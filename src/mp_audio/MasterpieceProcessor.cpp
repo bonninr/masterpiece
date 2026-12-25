@@ -9539,6 +9539,7 @@ void MasterpieceProcessor::applyWindRealism(int tier) {
   tier = std::clamp(tier, 1, 3);
   windRealism_.store(tier, std::memory_order_relaxed);
   voices_.setWindBrightness(tier >= 3 ? VoiceEngine::kWindBrightnessOn : 0.0f);
+  voices_.setEightTaps(tier >= 2);
 }
 
 void MasterpieceProcessor::setWindRealism(int tier) {

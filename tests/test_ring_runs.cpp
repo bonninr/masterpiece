@@ -141,6 +141,7 @@ struct Setup {
   int releaseBlocks = 40;
   double streamSeconds = 2.0;
   bool settleEachBlock = false;
+  bool eight = false;  // frames between two of the sample's from eight of them
 };
 
 struct Result {
@@ -159,6 +160,7 @@ Result play(Organ& organ, const Setup& s) {
   eng.prepare(kRate, s.voices, 2, s.block);
   eng.setSimdIsa(s.isa);
   eng.setRingRunReads(s.runs);
+  eng.setEightTaps(s.eight);
   eng.setSampleProvider(organ.provider());
   for (int k = 0; k < s.voices; ++k) {
     mp::VoiceStart st;
@@ -217,9 +219,10 @@ class RingRunReadsTest final : public mp::test::Test {
 public:
   RingRunReadsTest() : Test("functional.voice.ring-run-reads", Category::Functional) {}
   void run() override {
-    for (const int channels : {1, 2}) {
+    for (const int kind : {1, 2, 3, 4}) {
+      const int channels = 1 + (kind - 1) % 2;
       const auto all = releaseFrames(14000, channels);
-      const std::string w = channels == 1 ? "mono" : "stereo";
+      const std::string w = std::string(channels == 1 ? "mono" : "stereo") + (kind > 2 ? ", eight taps" : "");
       // A ring of a tenth of a second: the tail of 13,000 frames past its
       // head of 1,000 goes round it nearly three times.
       Setup s;
@@ -227,6 +230,7 @@ public:
       s.releaseBlocks = 15;
       s.streamSeconds = 0.1;
       s.settleEachBlock = true;
+      s.eight = kind > 2;
       // Frame by frame, everything: the per-frame path reads the whole tail.
       {
         Organ organ(attackTone(channels), streamed(all, channels, 1000), 10.0);
@@ -271,6 +275,7 @@ public:
         d.isa = mp::simd::detect();
         d.voices = 4;
         d.releaseBlocks = 30;
+        d.eight = kind > 2;
         d.runs = false;
         const auto one = play(organ, d);
         d.runs = true;

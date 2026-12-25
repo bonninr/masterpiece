@@ -82,6 +82,7 @@ struct PerFrame {
   const double* ratios = nullptr;
   const float* envs = nullptr;
   double grow = 0.0;
+  Taps taps = Taps::Four;
 };
 
 // Every run takes `base`, the frame `data` starts at (SimdRun.h). The frame a
@@ -1122,10 +1123,512 @@ double runNeon(const T* data, int channels, double cursor, double ratio, float e
 }
 #endif  // MP_SIMD_NEON
 
+// ------------------------------------------------------------ eight taps
+// A run goes in passes: where every frame reads, then the frames between the
+// first tap and the last as floats, one channel after the other, then the
+// taps. A group of frames that reads consecutive ones, nearly every group,
+// takes each tap with one load; so does a group that skips or repeats one,
+// with a second load a frame on. The arithmetic of a frame is the same in the
+// same order on every processor and in every place of a group.
+constexpr int kPassFrames = 128;  // the frames of a pass
+constexpr int kPassHeld = 384;    // the frames of the sample a pass can reach
+constexpr int kPassLanes = 8;     // what the arrays are filled up to
+constexpr int kPassBefore = 1;    // a frame of silence before the first tap, for the second load
+constexpr double kPassTop = 16.0;  // the longest step a pass has room for
+
+struct EightPass {
+  alignas(32) int32_t at[kPassFrames + kPassLanes];  // each frame's, from the first one's
+  alignas(32) float t[kPassFrames + kPassLanes];
+  alignas(32) float x[2][kPassHeld];  // from three frames before the first one's
+};
+
+template <typename T>
+inline float valueAt(const T* data, int64_t i) {
+  return static_cast<float>(data[i]);
+}
+inline float valueAt(const Pcm20* data, int64_t i) {
+  return static_cast<float>(pcm20At(data, static_cast<size_t>(i)));
+}
+
+// Frames `from` to `to` of a pass, a frame at a time.
+inline void eightScalar(const EightPass& s, int channels, int from, int to, float env, const float* envs,
+                       float* const* out, int numChannels, int start) {
+  for (int j = from; j < to; ++j) {
+    const float level = envs != nullptr ? envs[j] : env;
+    for (int ch = 0; ch < numChannels; ++ch) {
+      const int c = ch < channels ? ch : channels - 1;
+      out[ch][start + j] += eightTaps(s.x[c] + kPassBefore + s.at[j], s.t[j]) * level;
+    }
+  }
+}
+
+// `count` frames of the sample from frame `first` on as floats, the left and
+// the right. By their number: a 20-bit value can start inside a byte.
+template <typename T>
+inline void eightHeldScalar(const T* data, int channels, int64_t first, int from, int count, float* l, float* r) {
+  for (int i = from; i < count; ++i) l[i] = valueAt(data, (first + i) * channels);
+  if (channels == 2)
+    for (int i = from; i < count; ++i) r[i] = valueAt(data, (first + i) * 2 + 1);
+}
+
+#if defined(MP_SIMD_X86)
+template <typename T>
+MP_AVX2 void eightHeldAvx2(const T* data, int channels, int64_t first, int count, float* l, float* r) {
+  int i = 0;
+  if constexpr (kHasFrames8<T>) {
+    const T* const from = data + first * channels;
+    // A load of eight 24-bit frames reads four bytes past them.
+    constexpr int kPast = std::is_same_v<T, Pcm24> ? 2 : 0;
+    __m256 a, b;
+    if (channels == 2) {
+      for (; i + 8 + kPast <= count; i += 8) {
+        frames8(from + static_cast<int64_t>(i) * 2, 2, a, b);
+        _mm256_storeu_ps(l + i, a);
+        _mm256_storeu_ps(r + i, b);
+      }
+    } else {
+      for (; i + 8 + kPast <= count; i += 8) {
+        frames8(from + i, 1, a, b);
+        _mm256_storeu_ps(l + i, a);
+      }
+    }
+  }
+  eightHeldScalar(data, channels, first, i, count, l, r);
+}
+
+// Where the frames of a pass read, for positions on the grid: `n` rounded up
+// to whole groups. `whole` is the frame the pass counts from.
+MP_AVX2 void eightPlacesAvx2(EightPass& s, double cursor, double ratio, double grow, double whole, int n) {
+  const __m256d toLo = _mm256_setr_pd(0.0, 1.0, 2.0, 3.0), toHi = _mm256_setr_pd(4.0, 5.0, 6.0, 7.0);
+  const __m256d grownLo = _mm256_mul_pd(_mm256_setr_pd(0.0, 0.0, 1.0, 3.0), _mm256_set1_pd(grow));
+  const __m256d grownHi = _mm256_mul_pd(_mm256_setr_pd(6.0, 10.0, 15.0, 21.0), _mm256_set1_pd(grow));
+  double p = cursor - whole;
+  for (int j = 0; j < n; j += 8) {
+    const __m256d pv = _mm256_set1_pd(p), now = _mm256_set1_pd(ratio);
+    const __m256d plo = _mm256_add_pd(pv, _mm256_add_pd(_mm256_mul_pd(toLo, now), grownLo));
+    const __m256d phi = _mm256_add_pd(pv, _mm256_add_pd(_mm256_mul_pd(toHi, now), grownHi));
+    const __m128i klo = _mm256_cvttpd_epi32(plo), khi = _mm256_cvttpd_epi32(phi);
+    _mm256_store_si256(reinterpret_cast<__m256i*>(s.at + j), _mm256_set_m128i(khi, klo));
+    _mm256_store_ps(s.t + j, _mm256_set_m128(_mm256_cvtpd_ps(_mm256_sub_pd(phi, _mm256_cvtepi32_pd(khi))),
+                                             _mm256_cvtpd_ps(_mm256_sub_pd(plo, _mm256_cvtepi32_pd(klo)))));
+    p += 8.0 * ratio + 28.0 * grow;
+    ratio += 8.0 * grow;
+  }
+}
+
+MP_AVX2 inline __m256 tapSum8(__m256 x0, __m256 x1, __m256 x2, __m256 x3, __m256 x4, __m256 x5, __m256 x6,
+                               __m256 x7, const __m256* w) {
+  const __m256 a = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(x0, w[0]), _mm256_mul_ps(x1, w[1])),
+                                 _mm256_add_ps(_mm256_mul_ps(x2, w[2]), _mm256_mul_ps(x3, w[3])));
+  const __m256 b = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(x4, w[4]), _mm256_mul_ps(x5, w[5])),
+                                 _mm256_add_ps(_mm256_mul_ps(x6, w[6]), _mm256_mul_ps(x7, w[7])));
+  return _mm256_add_ps(a, b);
+}
+MP_AVX2 inline __m256 tapPick8(const float* x, __m256 later) {
+  return _mm256_blendv_ps(_mm256_loadu_ps(x), _mm256_loadu_ps(x + 1), later);
+}
+
+template <int Channels>
+MP_AVX2 void eightAvx2(const EightPass& s, int n, float env, const float* envs, float* const* out,
+                      int numChannels, int start) {
+  const __m256 envv = _mm256_set1_ps(env), half = _mm256_set1_ps(0.5f);
+  const __m256i lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+  const int sources = Channels == 1 || numChannels == 1 ? 1 : 2;
+  for (int j = 0; j < n; j += 8) {
+    const __m256 u = _mm256_sub_ps(_mm256_load_ps(s.t + j), half);
+    const __m256 v = _mm256_mul_ps(u, u);
+    __m256 w[8];
+    for (int p = 0; p < 4; ++p) {
+      const __m256 e = _mm256_add_ps(_mm256_set1_ps(kEight[p].e0), _mm256_mul_ps(_mm256_set1_ps(kEight[p].e1), v));
+      const __m256 o = _mm256_mul_ps(
+          _mm256_add_ps(_mm256_set1_ps(kEight[p].o0), _mm256_mul_ps(_mm256_set1_ps(kEight[p].o1), v)), u);
+      w[4 + p] = _mm256_add_ps(e, o);
+      w[3 - p] = _mm256_sub_ps(e, o);
+    }
+    const int a = s.at[j];
+    const __m256i at = _mm256_load_si256(reinterpret_cast<const __m256i*>(s.at + j));
+    const __m256i off = _mm256_sub_epi32(at, _mm256_add_epi32(_mm256_set1_epi32(a), lanes));
+    const __m256i still = _mm256_cmpeq_epi32(off, _mm256_setzero_si256());
+    const int same = _mm256_movemask_ps(_mm256_castsi256_ps(still));
+    __m256 y[2];
+    if (same == 0xff) {
+      for (int c = 0; c < sources; ++c) {
+        const float* const x = s.x[c] + kPassBefore + a;
+        y[c] = tapSum8(_mm256_loadu_ps(x), _mm256_loadu_ps(x + 1), _mm256_loadu_ps(x + 2), _mm256_loadu_ps(x + 3),
+                        _mm256_loadu_ps(x + 4), _mm256_loadu_ps(x + 5), _mm256_loadu_ps(x + 6),
+                        _mm256_loadu_ps(x + 7), w);
+      }
+    } else {
+      const __m256i on = _mm256_cmpeq_epi32(off, _mm256_set1_epi32(1));
+      const __m256i back = _mm256_cmpeq_epi32(off, _mm256_set1_epi32(-1));
+      const bool skips = (same | _mm256_movemask_ps(_mm256_castsi256_ps(on))) == 0xff;
+      const bool repeats = (same | _mm256_movemask_ps(_mm256_castsi256_ps(back))) == 0xff;
+      for (int c = 0; c < sources; ++c) {
+        if (skips || repeats) {
+          const __m256 later = _mm256_castsi256_ps(skips ? on : still);
+          const float* const x = s.x[c] + kPassBefore + a - (skips ? 0 : 1);
+          y[c] = tapSum8(tapPick8(x, later), tapPick8(x + 1, later), tapPick8(x + 2, later),
+                          tapPick8(x + 3, later), tapPick8(x + 4, later), tapPick8(x + 5, later),
+                          tapPick8(x + 6, later), tapPick8(x + 7, later), w);
+        } else {
+          const float* const x = s.x[c] + kPassBefore;
+          y[c] = tapSum8(_mm256_i32gather_ps(x, at, 4), _mm256_i32gather_ps(x + 1, at, 4),
+                          _mm256_i32gather_ps(x + 2, at, 4), _mm256_i32gather_ps(x + 3, at, 4),
+                          _mm256_i32gather_ps(x + 4, at, 4), _mm256_i32gather_ps(x + 5, at, 4),
+                          _mm256_i32gather_ps(x + 6, at, 4), _mm256_i32gather_ps(x + 7, at, 4), w);
+        }
+      }
+    }
+    const int left = n - j;
+    if (left >= 8) {
+      const __m256 level = envs != nullptr ? _mm256_loadu_ps(envs + j) : envv;
+      for (int ch = 0; ch < numChannels; ++ch) {
+        float* const o = out[ch] + start + j;
+        _mm256_storeu_ps(o, _mm256_add_ps(_mm256_loadu_ps(o), _mm256_mul_ps(y[ch < sources ? ch : sources - 1], level)));
+      }
+    } else {
+      alignas(32) float last[8];
+      for (int ch = 0; ch < numChannels; ++ch) {
+        _mm256_store_ps(last, y[ch < sources ? ch : sources - 1]);
+        for (int m = 0; m < left; ++m) out[ch][start + j + m] += last[m] * (envs != nullptr ? envs[j + m] : env);
+      }
+    }
+  }
+}
+
+template <typename T>
+void eightHeldSse2(const T* data, int channels, int64_t first, int count, float* l, float* r) {
+  int i = 0;
+  constexpr int kPast = std::is_same_v<T, Pcm24> ? 2 : 0;
+  __m128 row[2];
+  if (channels == 2) {
+    for (; i + 4 + kPast <= count; i += 4) {
+      tapsSse(data, 2, first + i + 1, row);
+      _mm_storeu_ps(l + i, row[0]);
+      _mm_storeu_ps(r + i, row[1]);
+    }
+  } else {
+    for (; i + 4 + kPast <= count; i += 4) {
+      tapsSse(data, 1, first + i + 1, row);
+      _mm_storeu_ps(l + i, row[0]);
+    }
+  }
+  eightHeldScalar(data, channels, first, i, count, l, r);
+}
+
+void eightPlacesSse2(EightPass& s, double cursor, double ratio, double grow, double whole, int n) {
+  double p = cursor - whole;
+  for (int j = 0; j < n; j += 4) {
+    const __m128d pv = _mm_set1_pd(p);
+    const __m128d p01 = _mm_add_pd(pv, _mm_setr_pd(0.0, ratio));
+    const __m128d p23 = _mm_add_pd(pv, _mm_setr_pd(2.0 * ratio + grow, 3.0 * ratio + 3.0 * grow));
+    const __m128i k01 = _mm_cvttpd_epi32(p01), k23 = _mm_cvttpd_epi32(p23);
+    _mm_store_si128(reinterpret_cast<__m128i*>(s.at + j), _mm_unpacklo_epi64(k01, k23));
+    _mm_store_ps(s.t + j, _mm_movelh_ps(_mm_cvtpd_ps(_mm_sub_pd(p01, _mm_cvtepi32_pd(k01))),
+                                        _mm_cvtpd_ps(_mm_sub_pd(p23, _mm_cvtepi32_pd(k23)))));
+    p += 4.0 * ratio + 6.0 * grow;
+    ratio += 4.0 * grow;
+  }
+}
+
+inline __m128 tapSum4(__m128 x0, __m128 x1, __m128 x2, __m128 x3, __m128 x4, __m128 x5, __m128 x6, __m128 x7,
+                       const __m128* w) {
+  const __m128 a = _mm_add_ps(_mm_add_ps(_mm_mul_ps(x0, w[0]), _mm_mul_ps(x1, w[1])),
+                              _mm_add_ps(_mm_mul_ps(x2, w[2]), _mm_mul_ps(x3, w[3])));
+  const __m128 b = _mm_add_ps(_mm_add_ps(_mm_mul_ps(x4, w[4]), _mm_mul_ps(x5, w[5])),
+                              _mm_add_ps(_mm_mul_ps(x6, w[6]), _mm_mul_ps(x7, w[7])));
+  return _mm_add_ps(a, b);
+}
+inline __m128 tapPick4(const float* x, __m128 later) {
+  return _mm_or_ps(_mm_andnot_ps(later, _mm_loadu_ps(x)), _mm_and_ps(later, _mm_loadu_ps(x + 1)));
+}
+inline __m128 tapEach4(const float* x, const int32_t* at) {
+  return _mm_setr_ps(x[at[0]], x[at[1]], x[at[2]], x[at[3]]);
+}
+
+template <int Channels>
+void eightSse2(const EightPass& s, int n, float env, const float* envs, float* const* out, int numChannels,
+              int start) {
+  const __m128 envv = _mm_set1_ps(env), half = _mm_set1_ps(0.5f);
+  const __m128i lanes = _mm_setr_epi32(0, 1, 2, 3);
+  const int sources = Channels == 1 || numChannels == 1 ? 1 : 2;
+  for (int j = 0; j < n; j += 4) {
+    const __m128 u = _mm_sub_ps(_mm_load_ps(s.t + j), half);
+    const __m128 v = _mm_mul_ps(u, u);
+    __m128 w[8];
+    for (int p = 0; p < 4; ++p) {
+      const __m128 e = _mm_add_ps(_mm_set1_ps(kEight[p].e0), _mm_mul_ps(_mm_set1_ps(kEight[p].e1), v));
+      const __m128 o =
+          _mm_mul_ps(_mm_add_ps(_mm_set1_ps(kEight[p].o0), _mm_mul_ps(_mm_set1_ps(kEight[p].o1), v)), u);
+      w[4 + p] = _mm_add_ps(e, o);
+      w[3 - p] = _mm_sub_ps(e, o);
+    }
+    const int a = s.at[j];
+    const __m128i at = _mm_load_si128(reinterpret_cast<const __m128i*>(s.at + j));
+    const __m128i off = _mm_sub_epi32(at, _mm_add_epi32(_mm_set1_epi32(a), lanes));
+    const __m128i still = _mm_cmpeq_epi32(off, _mm_setzero_si128());
+    const int same = _mm_movemask_ps(_mm_castsi128_ps(still));
+    __m128 y[2];
+    if (same == 0xf) {
+      for (int c = 0; c < sources; ++c) {
+        const float* const x = s.x[c] + kPassBefore + a;
+        y[c] = tapSum4(_mm_loadu_ps(x), _mm_loadu_ps(x + 1), _mm_loadu_ps(x + 2), _mm_loadu_ps(x + 3),
+                        _mm_loadu_ps(x + 4), _mm_loadu_ps(x + 5), _mm_loadu_ps(x + 6), _mm_loadu_ps(x + 7), w);
+      }
+    } else {
+      const __m128i on = _mm_cmpeq_epi32(off, _mm_set1_epi32(1));
+      const __m128i back = _mm_cmpeq_epi32(off, _mm_set1_epi32(-1));
+      const bool skips = (same | _mm_movemask_ps(_mm_castsi128_ps(on))) == 0xf;
+      const bool repeats = (same | _mm_movemask_ps(_mm_castsi128_ps(back))) == 0xf;
+      for (int c = 0; c < sources; ++c) {
+        if (skips || repeats) {
+          const __m128 later = _mm_castsi128_ps(skips ? on : still);
+          const float* const x = s.x[c] + kPassBefore + a - (skips ? 0 : 1);
+          y[c] = tapSum4(tapPick4(x, later), tapPick4(x + 1, later), tapPick4(x + 2, later),
+                          tapPick4(x + 3, later), tapPick4(x + 4, later), tapPick4(x + 5, later),
+                          tapPick4(x + 6, later), tapPick4(x + 7, later), w);
+        } else {
+          const float* const x = s.x[c] + kPassBefore;
+          const int32_t* const k = s.at + j;
+          y[c] = tapSum4(tapEach4(x, k), tapEach4(x + 1, k), tapEach4(x + 2, k), tapEach4(x + 3, k),
+                          tapEach4(x + 4, k), tapEach4(x + 5, k), tapEach4(x + 6, k), tapEach4(x + 7, k), w);
+        }
+      }
+    }
+    const int left = n - j;
+    if (left >= 4) {
+      const __m128 level = envs != nullptr ? _mm_loadu_ps(envs + j) : envv;
+      for (int ch = 0; ch < numChannels; ++ch) {
+        float* const o = out[ch] + start + j;
+        _mm_storeu_ps(o, _mm_add_ps(_mm_loadu_ps(o), _mm_mul_ps(y[ch < sources ? ch : sources - 1], level)));
+      }
+    } else {
+      alignas(16) float last[4];
+      for (int ch = 0; ch < numChannels; ++ch) {
+        _mm_store_ps(last, y[ch < sources ? ch : sources - 1]);
+        for (int m = 0; m < left; ++m) out[ch][start + j + m] += last[m] * (envs != nullptr ? envs[j + m] : env);
+      }
+    }
+  }
+}
+#endif  // MP_SIMD_X86
+
+#if defined(MP_SIMD_NEON)
+template <typename T>
+void eightHeldNeon(const T* data, int channels, int64_t first, int count, float* l, float* r) {
+  int i = 0;
+  constexpr int kPast = std::is_same_v<T, Pcm24> ? 2 : 0;
+  float32x4_t row[2];
+  if (channels == 2) {
+    for (; i + 4 + kPast <= count; i += 4) {
+      taps(data, 2, first + i + 1, row);
+      vst1q_f32(l + i, row[0]);
+      vst1q_f32(r + i, row[1]);
+    }
+  } else {
+    for (; i + 4 + kPast <= count; i += 4) {
+      taps(data, 1, first + i + 1, row);
+      vst1q_f32(l + i, row[0]);
+    }
+  }
+  eightHeldScalar(data, channels, first, i, count, l, r);
+}
+
+#if defined(__aarch64__)
+void eightPlacesNeon(EightPass& s, double cursor, double ratio, double grow, double whole, int n) {
+  double p = cursor - whole;
+  for (int j = 0; j < n; j += 4) {
+    const float64x2_t pv = vdupq_n_f64(p);
+    const float64x2_t p01 = vaddq_f64(pv, vsetq_lane_f64(ratio, vdupq_n_f64(0.0), 1));
+    const float64x2_t p23 = vaddq_f64(pv, vsetq_lane_f64(3.0 * ratio + 3.0 * grow, vdupq_n_f64(2.0 * ratio + grow), 1));
+    const int64x2_t k01 = vcvtq_s64_f64(p01), k23 = vcvtq_s64_f64(p23);
+    vst1q_s32(s.at + j, vcombine_s32(vmovn_s64(k01), vmovn_s64(k23)));
+    vst1q_f32(s.t + j, vcvt_high_f32_f64(vcvt_f32_f64(vsubq_f64(p01, vcvtq_f64_s64(k01))),
+                                         vsubq_f64(p23, vcvtq_f64_s64(k23))));
+    p += 4.0 * ratio + 6.0 * grow;
+    ratio += 4.0 * grow;
+  }
+}
+#endif
+
+inline float32x4_t tapSum4(float32x4_t x0, float32x4_t x1, float32x4_t x2, float32x4_t x3, float32x4_t x4,
+                            float32x4_t x5, float32x4_t x6, float32x4_t x7, const float32x4_t* w) {
+  const float32x4_t a = vaddq_f32(vaddq_f32(vmulq_f32(x0, w[0]), vmulq_f32(x1, w[1])),
+                                  vaddq_f32(vmulq_f32(x2, w[2]), vmulq_f32(x3, w[3])));
+  const float32x4_t b = vaddq_f32(vaddq_f32(vmulq_f32(x4, w[4]), vmulq_f32(x5, w[5])),
+                                  vaddq_f32(vmulq_f32(x6, w[6]), vmulq_f32(x7, w[7])));
+  return vaddq_f32(a, b);
+}
+inline float32x4_t tapPick4(const float* x, uint32x4_t later) {
+  return vbslq_f32(later, vld1q_f32(x + 1), vld1q_f32(x));
+}
+inline float32x4_t tapEach4(const float* x, const int32_t* at) {
+  const float f[4] = {x[at[0]], x[at[1]], x[at[2]], x[at[3]]};
+  return vld1q_f32(f);
+}
+
+template <int Channels>
+void eightNeon(const EightPass& s, int n, float env, const float* envs, float* const* out, int numChannels,
+              int start) {
+  const float32x4_t envv = vdupq_n_f32(env), half = vdupq_n_f32(0.5f);
+  static const int32_t kLanes[4] = {0, 1, 2, 3};
+  const int32x4_t lanes = vld1q_s32(kLanes);
+  const int sources = Channels == 1 || numChannels == 1 ? 1 : 2;
+  for (int j = 0; j < n; j += 4) {
+    const float32x4_t u = vsubq_f32(vld1q_f32(s.t + j), half);
+    const float32x4_t v = vmulq_f32(u, u);
+    float32x4_t w[8];
+    for (int p = 0; p < 4; ++p) {
+      const float32x4_t e = vaddq_f32(vdupq_n_f32(kEight[p].e0), vmulq_f32(vdupq_n_f32(kEight[p].e1), v));
+      const float32x4_t o =
+          vmulq_f32(vaddq_f32(vdupq_n_f32(kEight[p].o0), vmulq_f32(vdupq_n_f32(kEight[p].o1), v)), u);
+      w[4 + p] = vaddq_f32(e, o);
+      w[3 - p] = vsubq_f32(e, o);
+    }
+    const int32_t* const k = s.at + j;
+    const int a = k[0];
+    const int off1 = k[1] - a - 1, off2 = k[2] - a - 2, off3 = k[3] - a - 3;
+    float32x4_t y[2];
+    if ((off1 | off2 | off3) == 0) {
+      for (int c = 0; c < sources; ++c) {
+        const float* const x = s.x[c] + kPassBefore + a;
+        y[c] = tapSum4(vld1q_f32(x), vld1q_f32(x + 1), vld1q_f32(x + 2), vld1q_f32(x + 3), vld1q_f32(x + 4),
+                        vld1q_f32(x + 5), vld1q_f32(x + 6), vld1q_f32(x + 7), w);
+      }
+    } else {
+      const int32x4_t off = vsubq_s32(vld1q_s32(k), vaddq_s32(vdupq_n_s32(a), lanes));
+      const bool skips = ((off1 | off2 | off3) & ~1) == 0;
+      const bool repeats = off1 >= -1 && off1 <= 0 && off2 >= -1 && off2 <= 0 && off3 >= -1 && off3 <= 0;
+      for (int c = 0; c < sources; ++c) {
+        if (skips || repeats) {
+          const uint32x4_t later = vceqq_s32(off, vdupq_n_s32(skips ? 1 : 0));
+          const float* const x = s.x[c] + kPassBefore + a - (skips ? 0 : 1);
+          y[c] = tapSum4(tapPick4(x, later), tapPick4(x + 1, later), tapPick4(x + 2, later),
+                          tapPick4(x + 3, later), tapPick4(x + 4, later), tapPick4(x + 5, later),
+                          tapPick4(x + 6, later), tapPick4(x + 7, later), w);
+        } else {
+          const float* const x = s.x[c] + kPassBefore;
+          y[c] = tapSum4(tapEach4(x, k), tapEach4(x + 1, k), tapEach4(x + 2, k), tapEach4(x + 3, k),
+                          tapEach4(x + 4, k), tapEach4(x + 5, k), tapEach4(x + 6, k), tapEach4(x + 7, k), w);
+        }
+      }
+    }
+    const int left = n - j;
+    if (left >= 4) {
+      const float32x4_t level = envs != nullptr ? vld1q_f32(envs + j) : envv;
+      for (int ch = 0; ch < numChannels; ++ch) {
+        float* const o = out[ch] + start + j;
+        vst1q_f32(o, vaddq_f32(vld1q_f32(o), vmulq_f32(y[ch < sources ? ch : sources - 1], level)));
+      }
+    } else {
+      float last[4];
+      for (int ch = 0; ch < numChannels; ++ch) {
+        vst1q_f32(last, y[ch < sources ? ch : sources - 1]);
+        for (int m = 0; m < left; ++m) out[ch][start + j + m] += last[m] * (envs != nullptr ? envs[j + m] : env);
+      }
+    }
+  }
+}
+#endif  // MP_SIMD_NEON
+
+// The longest step of a run.
+inline double longestStep(double ratio, int frames, const PerFrame& pf) {
+  double top = std::max(ratio, ratio + static_cast<double>(frames) * pf.grow);
+  if (pf.ratios != nullptr) {
+    top = 0.0;
+    for (int j = 0; j < frames; ++j) top = std::max(top, pf.ratios[j]);
+  }
+  return top;
+}
+
+template <typename T>
+double runEight(Isa isa, const T* data, int channels, double cursor, double ratio, float env, float* const* out,
+               int numChannels, int start, int frames, PerFrame pf, int64_t base) {
+  EightPass s;
+  const double top = longestStep(ratio, frames, pf);
+  double p = cursor;
+  int done = 0;
+  while (done < frames) {
+    // As many frames as the pass has room for, at the longest step of the run.
+    int n = std::min(frames - done, kPassFrames);
+    const double room = static_cast<double>(kPassHeld - 24) - static_cast<double>(kPassLanes) * top;
+    if (static_cast<double>(n) * top > room) n = std::max(1, static_cast<int>(room / std::max(top, 1.0e-9)));
+    const int filled = (n + kPassLanes - 1) / kPassLanes * kPassLanes;
+    const auto first = static_cast<int64_t>(p);
+    const auto whole = static_cast<double>(first);
+    double next = p;
+    const bool onGrid = pf.ratios == nullptr && sweepExact(p, ratio, pf.grow, filled);
+    if (onGrid) next = sweepAt(p, ratio, pf.grow, n);
+#if defined(MP_SIMD_X86)
+    if (onGrid && isa == Isa::Avx2) eightPlacesAvx2(s, p, ratio, pf.grow, whole, filled);
+    else if (onGrid && isa == Isa::Sse2) eightPlacesSse2(s, p, ratio, pf.grow, whole, filled);
+    else
+#elif defined(MP_SIMD_NEON) && defined(__aarch64__)
+    if (onGrid && isa == Isa::Neon) eightPlacesNeon(s, p, ratio, pf.grow, whole, filled);
+    else
+#endif
+    {
+      double q = p, r = ratio;
+      for (int j = 0; j < filled; ++j) {
+        if (j == n) next = q;
+        const double from = q - whole;
+        s.at[j] = static_cast<int32_t>(from);
+        s.t[j] = static_cast<float>(from - static_cast<double>(s.at[j]));
+        q += pf.ratios != nullptr ? (j < n ? pf.ratios[done + j] : top) : r;
+        r += pf.grow;
+      }
+      if (n == filled) next = q;
+    }
+    // The frames from three before the first position to four after the last,
+    // silence before the sample's first one.
+    const int count = s.at[n - 1] + 8;
+    const int end = s.at[filled - 1] + 8 + kPassBefore + 1;
+    const auto missing = static_cast<int>(std::clamp<int64_t>(base + 3 - first, 0, 3));
+    const int64_t from = first - 3 + missing - base;
+    for (int c = 0; c < channels; ++c) {
+      std::fill_n(s.x[c], kPassBefore + missing, 0.0f);
+      std::fill(s.x[c] + kPassBefore + count, s.x[c] + kPassBefore + end, 0.0f);
+    }
+    float* const l = s.x[0] + kPassBefore + missing;
+    float* const r = s.x[1] + kPassBefore + missing;
+    const float* const envs = pf.envs != nullptr ? pf.envs + done : nullptr;
+#if defined(MP_SIMD_X86)
+    if (isa == Isa::Avx2) {
+      eightHeldAvx2(data, channels, from, count - missing, l, r);
+      if (channels == 1) eightAvx2<1>(s, n, env, envs, out, numChannels, start + done);
+      else eightAvx2<2>(s, n, env, envs, out, numChannels, start + done);
+    } else if (isa == Isa::Sse2) {
+      eightHeldSse2(data, channels, from, count - missing, l, r);
+      if (channels == 1) eightSse2<1>(s, n, env, envs, out, numChannels, start + done);
+      else eightSse2<2>(s, n, env, envs, out, numChannels, start + done);
+    } else
+#elif defined(MP_SIMD_NEON)
+    if (isa == Isa::Neon) {
+      eightHeldNeon(data, channels, from, count - missing, l, r);
+      if (channels == 1) eightNeon<1>(s, n, env, envs, out, numChannels, start + done);
+      else eightNeon<2>(s, n, env, envs, out, numChannels, start + done);
+    } else
+#endif
+    {
+      eightHeldScalar(data, channels, from, 0, count - missing, l, r);
+      eightScalar(s, channels, 0, n, env, envs, out, numChannels, start + done);
+    }
+    ratio += static_cast<double>(n) * pf.grow;
+    p = next;
+    done += n;
+  }
+  return p;
+}
+
 template <typename T>
 double run(Isa isa, const T* data, int channels, double cursor, double ratio, float env,
            float* const* out, int numChannels, int start, int frames, PerFrame pf,
            int64_t base) {
+  // At the recorded pitch from a whole frame there is nothing between frames.
+  if (pf.taps == Taps::Eight && channels <= 2 && longestStep(ratio, frames, pf) <= kPassTop &&
+      !(pf.ratios == nullptr && pf.grow == 0.0 && ratio == 1.0 &&
+        cursor == static_cast<double>(static_cast<int64_t>(cursor))))
+    return runEight(isa, data, channels, cursor, ratio, env, out, numChannels, start, frames, pf, base);
 #if defined(MP_SIMD_X86)
   if (isa == Isa::Avx2)
     return runAvx2(data, channels, cursor, ratio, env, out, numChannels, start, frames, pf,
@@ -1225,102 +1728,102 @@ bool runSupports(Isa isa, int bufChannels) {
 
 double renderRun(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base) {
-  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames, {},
-             base);
+                 int64_t base, Taps taps) {
+  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames,
+             PerFrame{nullptr, nullptr, 0.0, taps}, base);
 }
 double renderRun(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base) {
-  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames, {},
-             base);
+                 int64_t base, Taps taps) {
+  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames,
+             PerFrame{nullptr, nullptr, 0.0, taps}, base);
 }
 double renderRun(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base) {
-  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames, {},
-             base);
+                 int64_t base, Taps taps) {
+  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames,
+             PerFrame{nullptr, nullptr, 0.0, taps}, base);
 }
 double renderRun(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base) {
+                 int64_t base, Taps taps) {
   return runPcm20(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames,
-                  {}, base);
+                  PerFrame{nullptr, nullptr, 0.0, taps}, base);
 }
 
 double renderRunLevels(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base) {
+                       int frames, int64_t base, Taps taps) {
   return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs}, base);
+             PerFrame{nullptr, envs, 0.0, taps}, base);
 }
 double renderRunLevels(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base) {
+                       int frames, int64_t base, Taps taps) {
   return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs}, base);
+             PerFrame{nullptr, envs, 0.0, taps}, base);
 }
 double renderRunLevels(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base) {
+                       int frames, int64_t base, Taps taps) {
   return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs}, base);
+             PerFrame{nullptr, envs, 0.0, taps}, base);
 }
 double renderRunLevels(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base) {
+                       int frames, int64_t base, Taps taps) {
   return runPcm20(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-                  PerFrame{nullptr, envs}, base);
+                  PerFrame{nullptr, envs, 0.0, taps}, base);
 }
 
 double renderRunSweep(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
                       double grow, const float* envs, float* const* out, int numChannels, int start,
-                      int frames, int64_t base) {
+                      int frames, int64_t base, Taps taps) {
   return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs, grow}, base);
+             PerFrame{nullptr, envs, grow, taps}, base);
 }
 double renderRunSweep(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
                       double grow, const float* envs, float* const* out, int numChannels, int start,
-                      int frames, int64_t base) {
+                      int frames, int64_t base, Taps taps) {
   return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs, grow}, base);
+             PerFrame{nullptr, envs, grow, taps}, base);
 }
 double renderRunSweep(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
                       double grow, const float* envs, float* const* out, int numChannels, int start,
-                      int frames, int64_t base) {
+                      int frames, int64_t base, Taps taps) {
   return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs, grow}, base);
+             PerFrame{nullptr, envs, grow, taps}, base);
 }
 double renderRunSweep(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
                       double grow, const float* envs, float* const* out, int numChannels, int start,
-                      int frames, int64_t base) {
+                      int frames, int64_t base, Taps taps) {
   return runPcm20(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs, grow}, base);
+             PerFrame{nullptr, envs, grow, taps}, base);
 }
 
 double renderRunPerFrame(Isa isa, const float* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base) {
+                         int numChannels, int start, int frames, int64_t base, Taps taps) {
   return run(isa, data, bufChannels, cursor, 0.0, 0.0f, out, numChannels, start, frames,
-             PerFrame{ratios, envs}, base);
+             PerFrame{ratios, envs, 0.0, taps}, base);
 }
 double renderRunPerFrame(Isa isa, const int16_t* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base) {
+                         int numChannels, int start, int frames, int64_t base, Taps taps) {
   return run(isa, data, bufChannels, cursor, 0.0, 0.0f, out, numChannels, start, frames,
-             PerFrame{ratios, envs}, base);
+             PerFrame{ratios, envs, 0.0, taps}, base);
 }
 double renderRunPerFrame(Isa isa, const Pcm24* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base) {
+                         int numChannels, int start, int frames, int64_t base, Taps taps) {
   return run(isa, data, bufChannels, cursor, 0.0, 0.0f, out, numChannels, start, frames,
-             PerFrame{ratios, envs}, base);
+             PerFrame{ratios, envs, 0.0, taps}, base);
 }
 double renderRunPerFrame(Isa isa, const Pcm20* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base) {
+                         int numChannels, int start, int frames, int64_t base, Taps taps) {
   return runPcm20(isa, data, bufChannels, cursor, 0.0, 0.0f, out, numChannels, start, frames,
-                  PerFrame{ratios, envs}, base);
+                  PerFrame{ratios, envs, 0.0, taps}, base);
 }
 
 }  // namespace mp::simd

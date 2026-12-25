@@ -202,6 +202,8 @@ constexpr int kTremChunk = 256;
 // this many after it: room for a straight run to start, and when that runs
 // past the window's end, the window moves on to the next block.
 constexpr int64_t kHoldAhead = kWindowMargin - 2;
+// The same for a voice that reads from eight frames, which start two earlier.
+constexpr int64_t kHoldAheadEight = kHoldAhead - 2;
 // Render threads with a decoding scratch of their own: the audio thread and
 // its workers. The list has this many places from prepare() on, filled as
 // workers are made, so making them never moves a scratch in use.
@@ -2237,6 +2239,18 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   const SplitRiceStream* const coded = Coded ? buf.coded.get() : nullptr;
   DecodedWindow* const wins = Coded ? &windows_[voiceIndex * 2] : nullptr;
   const int bufChannels = buf.numChannels;
+  // A frame between two of the sample's is made from four of them, or from
+  // eight (setEightTaps): how many lie before the position's own and after it.
+  const bool eight = eightTaps_.load(std::memory_order_relaxed) && bufChannels <= 2 && v.ratio < 8.0;
+  const simd::Taps taps = eight ? simd::Taps::Eight : simd::Taps::Four;
+  const int64_t before = eight ? 3 : 1;
+  const int64_t after = eight ? 4 : 2;
+  const int64_t holdAhead = eight ? kHoldAheadEight : kHoldAhead;
+  // The first position a run may read at from frames held from `base` on.
+  // Before the sample's first one there is silence, which a run knows.
+  const auto runStart = [&](int64_t base) { return static_cast<double>(base > 0 ? base + before : 1); };
+  // The frames a loop's end is kept clear of: the last a run reads there.
+  const int64_t seam = after + 1;
   // The wind, read once per voice per block rather than per sample: the
   // pressure moves on the order of tenths of a second and the inner loop runs
   // twenty-five million times a second.
@@ -2444,12 +2458,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       scratch->onceUnlessCached = tail;
       scratch->onceBefore =
           tail ? 0
-               : v.loops() ? std::max<int64_t>(0, v.loopStart - v.loopFade - 2) / kBlockFrames * kBlockFrames
+               : v.loops() ? std::max<int64_t>(0, v.loopStart - v.loopFade - before - 1) / kBlockFrames * kBlockFrames
                            : static_cast<int64_t>(coded->numFrames);
       // In frames of the output, which is what the cache's clock counts.
       scratch->loopFrames =
           !tail && v.loops() && windRatio > 0.0 ? static_cast<int64_t>(static_cast<double>(v.loopEnd - v.loopStart) / windRatio) : 0;
-      scratch->ahead = static_cast<int64_t>(windRatio * static_cast<double>(numFrames) * 1.02) + 2 * kHoldAhead;
+      scratch->ahead = static_cast<int64_t>(windRatio * static_cast<double>(numFrames) * 1.02) + 2 * holdAhead;
     }
   }
   // One raw count of the voice's sample, and four of them interpolated, for
@@ -2469,6 +2483,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     } else {
       return readInterpolated<T>(buf, p, ch);
     }
+  };
+  // The frame at `f` and `t` of the way to the next, `tap` giving the raw
+  // frames, as the runs make it.
+  const auto between = [&](const auto& tap, int64_t f, float t, int ch, bool wide) -> float {
+    if (!wide) return hermite(tap(f - 1, ch), tap(f, ch), tap(f + 1, ch), tap(f + 2, ch), t);
+    const float x[8] = {tap(f - 3, ch), tap(f - 2, ch), tap(f - 1, ch), tap(f, ch),
+                        tap(f + 1, ch), tap(f + 2, ch), tap(f + 3, ch), tap(f + 4, ch)};
+    return simd::eightTaps(x, t);
   };
 
   // A release tail heard below the cutoff for a twentieth of a second ends.
@@ -2596,11 +2618,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     if (ob.coded != nullptr) {
       if (windows_.empty() || scratch == nullptr) return false;
       const auto o = static_cast<int64_t>(v.xfadeOldCursor);
-      int64_t last = o + kHoldAhead;
+      int64_t last = o + holdAhead;
       if (v.xfadeOldLoopStart >= 0 && v.xfadeOldLoopEnd > v.xfadeOldLoopStart)
         last = std::min(last, v.xfadeOldLoopEnd - 1);
       DecodedWindow& w = windows_[voiceIndex * 2 + (v.window ^ 1u)];
-      if (!holdFrames(w, *ob.coded, o - 1, last, *scratch)) return false;
+      if (!holdFrames(w, *ob.coded, o - before, last, *scratch)) return false;
       if (valueFormFor(ob.coded->bitDepth) == ValueForm::I16)
         side.i16 = reinterpret_cast<const int16_t*>(w.data);
       else
@@ -2619,7 +2641,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                              int n) {
     const auto run = [&](const auto* data) {
       return simd::renderRunSweep(isa_, data, ob.numChannels, v.xfadeOldCursor, oldStepAt(i), oldGrow,
-                                  levels, out, numChannels, i, n, side.base);
+                                  levels, out, numChannels, i, n, side.base, taps);
     };
     return side.i16 != nullptr   ? run(side.i16)
            : side.i24 != nullptr ? run(side.i24)
@@ -2699,13 +2721,13 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // the window is moved where it lands.
     if constexpr (Coded) {
       const auto p = static_cast<int64_t>(v.cursor);
-      int64_t last = p + kHoldAhead;
-      bool want = p - 1 < resident;
+      int64_t last = p + holdAhead;
+      bool want = p - before < resident;
       if (v.phase != VoicePhase::Release && v.loops()) {
         if (v.cursor >= static_cast<double>(v.loopEnd)) want = false;
         else last = std::min(last, v.loopEnd - 1);
       }
-      if (want && !hold(p - 1, last, v.phase == VoicePhase::Release ? 0 : 1)) {
+      if (want && !hold(p - before, last, v.phase == VoicePhase::Release ? 0 : 1)) {
         v.phase = VoicePhase::Idle;
         if (streaming) disarmStream(voiceIndex);
         return;
@@ -2731,12 +2753,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       double oldLimit = static_cast<double>(ob.numFrames - simd::kRunMargin);
       if (oldLoops)
         oldLimit = std::min(oldLimit, static_cast<double>(
-                                          v.xfadeOldLoopEnd - std::max<int64_t>(3, v.xfadeOldLoopFade)));
+                                          v.xfadeOldLoopEnd - std::max<int64_t>(seam, v.xfadeOldLoopFade)));
       OldSide old;
       if (oldRun(ob, old, oldLimit) &&
           oldRatio > 0.0 && simd::runSupports(isa_, ob.numChannels) &&
-          v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < newLimit &&
-          v.xfadeOldCursor >= static_cast<double>(old.base) + 1.0 &&
+          v.cursor >= runStart(fbase) && v.cursor < newLimit &&
+          v.xfadeOldCursor >= runStart(old.base) &&
           v.xfadeOldCursor < oldLimit) {
         int n = std::min({numFrames - i, v.relXfadeLeft, kXfadeChunk});
         const double newRoom = (newLimit - v.cursor) / windRatio;
@@ -2764,7 +2786,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             attackLevels[k] = level * oldScale * gones[k];
           }
           v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio,
-                                           tailLevels, out, numChannels, i, n, fbase);
+                                           tailLevels, out, numChannels, i, n, fbase, taps);
           v.xfadeOldCursor = renderOld(ob, old, attackLevels, i, n);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
@@ -2791,12 +2813,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       double oldLimit = static_cast<double>(ob.numFrames - simd::kRunMargin);
       if (oldLoops)
         oldLimit = std::min(oldLimit, static_cast<double>(
-                                          v.xfadeOldLoopEnd - std::max<int64_t>(3, v.xfadeOldLoopFade)));
+                                          v.xfadeOldLoopEnd - std::max<int64_t>(seam, v.xfadeOldLoopFade)));
       OldSide old;
       if (oldRun(ob, old, oldLimit) &&
           v.xfadeRatioScale > 0.0 && simd::runSupports(isa_, ob.numChannels) &&
-          v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < newLimit &&
-          v.xfadeOldCursor >= static_cast<double>(old.base) + 1.0 &&
+          v.cursor >= runStart(fbase) && v.cursor < newLimit &&
+          v.xfadeOldCursor >= runStart(old.base) &&
           v.xfadeOldCursor < oldLimit) {
         const int want = std::min({numFrames - i, v.relXfadeLeft, kXfadeChunk});
         // Every frame of the run reads short of both limits.
@@ -2819,7 +2841,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             attackLevels[k] = levels[k] * oldScale * gones[k];
           }
           v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
-                                          tailLevels, out, numChannels, i, n, fbase);
+                                          tailLevels, out, numChannels, i, n, fbase, taps);
           v.xfadeOldCursor = renderOld(ob, old, attackLevels, i, n);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
@@ -2842,10 +2864,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       if (!release || v.releaseIsSample) {
         double limit = static_cast<double>(readEnd);
         // Short of the loop's seam, which the per-frame path reads (atSeam).
-        if (!release && v.loops()) limit = std::min(limit, static_cast<double>(v.loopRunEnd()));
+        if (!release && v.loops()) limit = std::min(limit, static_cast<double>(v.loopRunEnd(seam)));
         if (release)
           limit = std::min(limit, static_cast<double>(total - kReleaseEndFadeFrames));
-        if (v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < limit) {
+        if (v.cursor >= runStart(fbase) && v.cursor < limit) {
           // One frame of slack: the positions are summed a frame at a time
           // and must not cross the limit on the last of them.
           const double room = (limit - v.cursor) / windRatio;
@@ -2862,7 +2884,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             if (release) envReal *= v.releaseGain;
             const float env = envReal * storeScale;
             v.cursor = simd::renderRun(isa_, frames, bufChannels, v.cursor, windRatio, env, out,
-                                       numChannels, i, n, fbase);
+                                       numChannels, i, n, fbase, taps);
             simdFramesHere += static_cast<uint64_t>(n);
             i += n - 1;
             continue;
@@ -2878,10 +2900,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       const bool release = v.phase == VoicePhase::Release;
       if (!release || v.releaseIsSample) {
         double limit = static_cast<double>(readEnd);
-        if (!release && v.loops()) limit = std::min(limit, static_cast<double>(v.loopRunEnd()));
+        if (!release && v.loops()) limit = std::min(limit, static_cast<double>(v.loopRunEnd(seam)));
         if (release)
           limit = std::min(limit, static_cast<double>(total - kReleaseEndFadeFrames));
-        if (v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < limit) {
+        if (v.cursor >= runStart(fbase) && v.cursor < limit) {
           // Every frame of the run reads short of the limit.
           const int n = framesShort(v.cursor, stepAt(i), sweepGrow, std::min(numFrames - i, kTremChunk), limit);
           if (n >= kMinSimdRun) {
@@ -2893,7 +2915,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             fillLevels(v.gain * wind.ampMul, i, n, envs);
             for (int k = 0; k < n; ++k) envs[k] *= storeScale;
             v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
-                                            envs, out, numChannels, i, n, fbase);
+                                            envs, out, numChannels, i, n, fbase, taps);
             simdFramesHere += static_cast<uint64_t>(n);
             i += n - 1;
             continue;
@@ -2911,9 +2933,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     if (canRun && v.phase != VoicePhase::Release && v.xfadeBuf == nullptr && v.loopFade > 0 &&
         v.loops() && v.loopEnd <= resident &&
         v.cursor >= static_cast<double>(v.loopEnd - v.loopFade) &&
-        v.cursor >= static_cast<double>(fbase) + 1.0) {
+        v.cursor >= runStart(fbase)) {
       const int64_t loopLen = v.loopEnd - v.loopStart;
-      double limit = static_cast<double>(std::min(readEnd, v.loopEnd - 3));
+      double limit = static_cast<double>(std::min(readEnd, v.loopEnd - seam));
       const T* earlier = frames;
       int64_t earlierBase = fbase;
       bool held = true;
@@ -2921,9 +2943,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       if constexpr (Coded) {
         const int64_t x = static_cast<int64_t>(v.cursor) - loopLen;
         DecodedWindow& w =
-            wins[v.window].holds(coded, x - 1, x + 2) ? wins[v.window] : wins[v.window ^ 1u];
-        held = w.holds(coded, x - 1, x + 2) ||
-               holdFrames(w, *coded, x - 1, x + kHoldAhead, *scratch);
+            wins[v.window].holds(coded, x - before, x + after) ? wins[v.window] : wins[v.window ^ 1u];
+        held = w.holds(coded, x - before, x + after) ||
+               holdFrames(w, *coded, x - before, x + holdAhead, *scratch);
         if (held) {
           earlier = reinterpret_cast<const T*>(w.data);
           earlierBase = w.start;
@@ -2953,11 +2975,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           earlierEnvs[m] = (levels[m] * (1.0f - own)) * storeScale;
         }
         if (n >= kMinSimdRun) {
-          const double before = v.cursor - static_cast<double>(loopLen);
+          const double back = v.cursor - static_cast<double>(loopLen);
           v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, step, sweepGrow, ownEnvs,
-                                          out, numChannels, i, n, fbase);
-          simd::renderRunSweep(isa_, earlier, bufChannels, before, step, sweepGrow, earlierEnvs, out,
-                               numChannels, i, n, earlierBase);
+                                          out, numChannels, i, n, fbase, taps);
+          simd::renderRunSweep(isa_, earlier, bufChannels, back, step, sweepGrow, earlierEnvs, out,
+                               numChannels, i, n, earlierBase, taps);
           simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
@@ -2990,7 +3012,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             std::min({static_cast<double>(st.base + filled - simd::kRunMargin),
                       base + lap - static_cast<double>(simd::kRunMargin),
                       static_cast<double>(total - kReleaseEndFadeFrames)});
-        if (v.cursor >= static_cast<double>(st.base) + 1.0 && v.cursor >= base + 1.0 &&
+        const auto lead = static_cast<double>(before);
+        if (v.cursor >= static_cast<double>(st.base) + lead && v.cursor >= base + lead &&
             v.cursor < limit) {
           const float* ring = st.ring.data();
           // Read in time: a shortfall counted before is over.
@@ -3006,7 +3029,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               // no storage scale, as the per-frame path does for it.
               const float env = v.gain * wind.ampMul * v.releaseGain;
               v.cursor = base + simd::renderRun(isa_, ring, st.channels, v.cursor - base,
-                                                windRatio, env, out, numChannels, i, n);
+                                                windRatio, env, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);
               i += n - 1;
               continue;
@@ -3019,7 +3042,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               float envs[kTremChunk];
               fillLevels(v.gain * wind.ampMul, i, n, envs);
               v.cursor = base + simd::renderRunSweep(isa_, ring, st.channels, v.cursor - base, stepAt(i),
-                                                     sweepGrow, envs, out, numChannels, i, n);
+                                                     sweepGrow, envs, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);
               i += n - 1;
               continue;
@@ -3044,8 +3067,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       // ring for a streamed tail.
       const VoiceStream* st = nullptr;
       double base = static_cast<double>(fbase);
+      double lead = runStart(fbase) - base;
       double limit = static_cast<double>(readEnd);
-      if (ending && streaming && v.cursor >= static_cast<double>(resident) + 1.0 &&
+      if (ending && streaming && v.cursor >= static_cast<double>(resident + before) &&
           voiceIndex < streams_.size()) {
         st = streams_[voiceIndex].get();
         if (st->armed.load(std::memory_order_acquire) && !st->ring.empty() &&
@@ -3054,6 +3078,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const double lap = static_cast<double>(st->frames());
           base = static_cast<double>(st->base) +
                  lap * std::floor((v.cursor - static_cast<double>(st->base)) / lap);
+          lead = static_cast<double>(before);
           limit = std::min(
               static_cast<double>(st->base + st->filled() -
                                   simd::kRunMargin),
@@ -3062,7 +3087,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           st = nullptr;
         }
       }
-      if ((fading || ending) && v.cursor >= base + 1.0 && v.cursor < limit &&
+      if ((fading || ending) && v.cursor >= base + lead && v.cursor < limit &&
           (!streaming || st != nullptr || v.cursor < static_cast<double>(runEnd))) {
         float envs[kTremChunk];
         const int want = std::min(numFrames - i, kTremChunk);
@@ -3097,10 +3122,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         if (n >= kMinSimdRun || (ends && n > 0)) {
           if (st != nullptr)
             v.cursor = base + simd::renderRunSweep(isa_, st->ring.data(), st->channels, v.cursor - base,
-                                                   stepAt(i), sweepGrow, envs, out, numChannels, i, n);
+                                                   stepAt(i), sweepGrow, envs, out, numChannels, i, n, 0, taps);
           else
             v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
-                                            envs, out, numChannels, i, n, fbase);
+                                            envs, out, numChannels, i, n, fbase, taps);
           if (fading) v.releaseGain = gain;
           else v.releaseGain = 1.0f;
           v.relXfadeLeft = 0;
@@ -3132,7 +3157,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         // one it leaves keeps the loop's end for the next time round.
         if constexpr (Coded) {
           const auto p = static_cast<int64_t>(v.cursor);
-          if (!hold(p - 1, std::min(p + kHoldAhead, v.loopEnd - 1), 2)) {
+          if (!hold(p - before, std::min(p + holdAhead, v.loopEnd - 1), 2)) {
             v.phase = VoicePhase::Idle;
             if (streaming) disarmStream(voiceIndex);
             return;
@@ -3203,6 +3228,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // tap per channel. The edges fall back to the checked reader.
     const auto pos = static_cast<int64_t>(v.cursor);
     const float frac = static_cast<float>(v.cursor - static_cast<double>(pos));
+    // From eight frames, but for a voice at the recorded pitch from a whole
+    // one: that reads its frames as they are, in a run and here.
+    const bool wide = eight && !(frac == 0.0f && ratio == 1.0);
 
     // The crossfade branch is hoisted out of the per-channel loop and out of
     // the common case entirely: a voice is blending for a few milliseconds
@@ -3215,7 +3243,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // one that ends on its loop's last frame (St David's rear samples, and
     // many more) read silence there, and every wrap clicked.
     const bool atSeam = v.phase != VoicePhase::Release && v.loops() &&
-                        pos + 2 >= v.loopEnd && pos >= v.loopStart + 1 &&
+                        pos + after >= v.loopEnd && pos >= v.loopStart + 1 &&
                         v.loopEnd - v.loopStart > 4 && v.loopEnd <= resident;
     const bool fading = v.loopFade > 0 && v.loops() && v.loopEnd <= resident &&
                         v.cursor < static_cast<double>(v.loopEnd) &&
@@ -3230,9 +3258,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       const int64_t x = pos - loopLen;
       // A coded sample: the frames a loop earlier go in the other window.
       if constexpr (Coded) {
-        if (!wins[v.window].holds(coded, x - 1, x + 2) &&
-            !wins[v.window ^ 1u].holds(coded, x - 1, x + 2))
-          holdFrames(wins[v.window ^ 1u], *coded, x - 1, x + kHoldAhead, *scratch);
+        if (!wins[v.window].holds(coded, x - before, x + after) &&
+            !wins[v.window ^ 1u].holds(coded, x - before, x + after))
+          holdFrames(wins[v.window ^ 1u], *coded, x - before, x + holdAhead, *scratch);
       }
       const float own = loopFadeOwn(static_cast<float>(
           (static_cast<double>(v.loopEnd) - v.cursor) / static_cast<double>(v.loopFade)));
@@ -3243,12 +3271,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       };
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-        out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
-                              tap(pos + 2, srcCh), frac) *
-                      ownEnv;
-        out[ch][i] += hermite(tap(x - 1, srcCh), tap(x, srcCh), tap(x + 1, srcCh),
-                              tap(x + 2, srcCh), frac) *
-                      earlierEnv;
+        out[ch][i] += between(tap, pos, frac, srcCh, wide) * ownEnv;
+        out[ch][i] += between(tap, x, frac, srcCh, wide) * earlierEnv;
       }
     } else if (atSeam) {
       const int64_t loopLen = v.loopEnd - v.loopStart;
@@ -3257,17 +3281,15 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       };
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-        out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
-                              tap(pos + 2, srcCh), frac) *
-                      envReal;
+        out[ch][i] += between(tap, pos, frac, srcCh, wide) * envReal;
       }
     } else {
-      if (pos >= 1 && pos + 2 < resident && pos - 1 >= fbase && pos + 2 < winEnd) {
+      if (!wide && pos >= 1 && pos + 2 < resident && pos - 1 >= fbase && pos + 2 < winEnd) {
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
           out[ch][i] += readInterior<T>(frames, bufChannels, srcCh, pos - fbase, frac) * env;
         }
-      } else if (streaming && pos + 2 >= resident) {
+      } else if (streaming && pos + after >= resident) {
         // At and past the end of the resident head. Each of the four taps
         // comes from wherever that FRAME lives — the head, or this voice's
         // ring — and not from wherever the cursor happens to be.
@@ -3290,11 +3312,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         };
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-          out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh),
-                                tap(pos + 1, srcCh), tap(pos + 2, srcCh),
-                                frac) *
-                        envReal;
+          out[ch][i] += between(tap, pos, frac, srcCh, wide) * envReal;
         }
+      } else if (wide) {
+        const auto tap = [&](int64_t f, int srcCh) { return raw(f, srcCh); };
+        for (int ch = 0; ch < numChannels; ++ch)
+          out[ch][i] += between(tap, pos, frac, ch < bufChannels ? ch : bufChannels - 1, true) * env;
       } else {
         for (int ch = 0; ch < numChannels; ++ch)
           out[ch][i] += interp(v.cursor, ch) * env;
@@ -3336,9 +3359,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                                     ? &windows_[voiceIndex * 2 + (v.window ^ 1u)]
                                     : nullptr;
       if (ow != nullptr)
-        holdFrames(*ow, *ob.coded, opos - 1,
-                   oldWraps ? std::min(opos + kHoldAhead, v.xfadeOldLoopEnd - 1)
-                            : opos + kHoldAhead,
+        holdFrames(*ow, *ob.coded, opos - before,
+                   oldWraps ? std::min(opos + holdAhead, v.xfadeOldLoopEnd - 1)
+                            : opos + holdAhead,
                    *scratch);
       const auto otap = [&](int64_t f, int srcCh) -> float {
         const int64_t g = oldWraps && f >= v.xfadeOldLoopEnd ? f - oldLoopLen : f;
@@ -3360,16 +3383,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                           (static_cast<double>(v.xfadeOldLoopEnd) - v.xfadeOldCursor) /
                           static_cast<double>(v.xfadeOldLoopFade)))
                     : 1.0f;
+      const bool oldWide = eight && !(ofrac == 0.0f && oldStepAt(i) == 1.0);
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < ob.numChannels ? ch : ob.numChannels - 1;
-        float value = hermite(otap(opos - 1, srcCh), otap(opos, srcCh), otap(opos + 1, srcCh),
-                              otap(opos + 2, srcCh), ofrac);
-        if (oldFading) {
-          const int64_t x = opos - oldLoopLen;
-          value = value * oldOwn + hermite(otap(x - 1, srcCh), otap(x, srcCh), otap(x + 1, srcCh),
-                                           otap(x + 2, srcCh), ofrac) *
-                                       (1.0f - oldOwn);
-        }
+        float value = between(otap, opos, ofrac, srcCh, oldWide);
+        if (oldFading)
+          value = value * oldOwn + between(otap, opos - oldLoopLen, ofrac, srcCh, oldWide) * (1.0f - oldOwn);
         out[ch][i] += value * oldEnv;
       }
       v.xfadeOldCursor += oldStepAt(i);

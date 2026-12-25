@@ -137,6 +137,9 @@ struct Played {
 
 constexpr int kBlock = 256;
 
+// Whether the frames between two of a sample's are made from eight of them.
+bool g_eightTaps = false;
+
 Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
   const int voices = static_cast<int>(p.ratios.size());
   std::vector<mp::Pipe> pipes(static_cast<size_t>(voices));
@@ -172,6 +175,7 @@ Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
   engine.setCodedWindows(windows);
   engine.prepare(48000.0, std::max(8, voices), 2, kBlock);
   engine.setSimdIsa(isa);
+  engine.setEightTaps(g_eightTaps);
   engine.setReleasePhaseAlign(p.phaseAlign);
   engine.setSampleProvider(provider);
   if (p.threads > 0) engine.setRenderThreads(p.threads, 1);
@@ -255,9 +259,10 @@ mp::SampleBuffer recoded(const mp::SampleBuffer& coded) {
   return b;
 }
 
-void compare(const std::string& what, Playing plainPlaying, Playing codedPlaying) {
-  for (const auto isa : units()) {
-    const std::string label = what + ", " + mp::simd::isaName(isa);
+void compareAs(const std::string& what, const Playing& plainPlaying, const Playing& codedPlaying,
+               const std::vector<mp::simd::Isa>& on) {
+  for (const auto isa : on) {
+    const std::string label = what + ", " + mp::simd::isaName(isa) + (g_eightTaps ? ", eight taps" : "");
     const Played a = play(plainPlaying, false, isa);
     const Played b = play(codedPlaying, true, isa);
     const double worst = worstDifference(a.out, b.out);
@@ -281,6 +286,16 @@ void compare(const std::string& what, Playing plainPlaying, Playing codedPlaying
     MP_CHECK(same(worst), label + ": coded plays what plain plays (worst difference " +
                               std::to_string(worst) + ")");
   }
+}
+
+// With four taps on every unit, and with eight on the frame-by-frame path and
+// on this machine's best.
+void compare(const std::string& what, const Playing& plainPlaying, const Playing& codedPlaying) {
+  const auto all = units();
+  compareAs(what, plainPlaying, codedPlaying, all);
+  g_eightTaps = true;
+  compareAs(what, plainPlaying, codedPlaying, all.size() > 2 ? std::vector{all.front(), all.back()} : all);
+  g_eightTaps = false;
 }
 
 } // namespace

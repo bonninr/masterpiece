@@ -555,8 +555,9 @@ struct Voice {
     return loopStart >= 0 && loopEnd > loopStart && buffer != nullptr &&
            loopEnd <= buffer->numFrames;
   }
-  // Where a straight run stops: short of the loop's seam and of its fade.
-  int64_t loopRunEnd() const { return loopEnd - std::max<int64_t>(3, loopFade); }
+  // Where a straight run stops: short of the loop's seam, by the frames a run
+  // reads past its last position, and of its fade.
+  int64_t loopRunEnd(int64_t seam) const { return loopEnd - std::max<int64_t>(seam, loopFade); }
 };
 // The fields every block reads stay in the four lines renderList fetches.
 static_assert(offsetof(Voice, driftWalk) < 256, "the hot fields of Voice fit four cache lines");
@@ -748,6 +749,13 @@ public:
   // Whether the per-frame path reads a streamed voice's ring a run of frames
   // at a time (the default) or one sample at a time, for the equivalence test.
   void setRingRunReads(bool on) { ringRunReads_ = on; }
+  // Whether a voice that reads between the sample's frames -- under a
+  // tremulant, at another pitch or rate than the recorded one -- makes each
+  // from eight of them rather than four (simd::Taps). A bright pipe keeps its
+  // sound to 14 kHz that way. A voice at the recorded pitch plays its frames
+  // as they are, either way.
+  void setEightTaps(bool on) { eightTaps_.store(on, std::memory_order_relaxed); }
+  bool eightTaps() const { return eightTaps_.load(std::memory_order_relaxed); }
   // Voice-frames rendered by the vector code since prepare(). Counted once
   // per run, not per frame, so it costs nothing to keep.
   uint64_t simdFrames() const { return simdFrames_.load(std::memory_order_relaxed); }
@@ -1716,6 +1724,7 @@ private:
   bool streamRings_ = true;
   bool ringsMade_ = false;  // what the pool was prepared with
   bool ringRunReads_ = true;
+  std::atomic<bool> eightTaps_{false};
   // Samples held coded: two windows a voice, their bytes in one block, and a
   // scratch for each render thread. All empty unless setCodedWindows().
   bool codedWindows_ = false;
