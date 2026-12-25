@@ -1754,7 +1754,6 @@ private:
   // Back among the others: what is done of it already is waited for.
   void comeBack(uint32_t slot);
   void scaleFilters(Voice& v, size_t slot, float by);
-  void sumTailSlot(size_t k, int numChannels);
   void playTails(float* const* const* busOut, int numChannels, int numFrames);
   void renderPool(float* const* const* busOut, int numBuses, int numChannels, int numFrames, int mixBus,
                   int mixBuses, bool every);
@@ -2152,45 +2151,57 @@ private:
   // each other more closely than a thread can be put to sleep and woken.
   std::mutex jobMutex_;
   std::condition_variable doneCv_;
-  // The job in hand, in one word: its number, whether each worker called has a
-  // share of its own, and how many threads hold it, the audio thread among
-  // them. Work taken a piece at a time needs no set number of threads: a
-  // worker enters the job it was called for only while it is open, and the
-  // audio thread, once no piece is left, closes it and waits for the workers
-  // inside alone. One the system wakes late finds the job closed and sleeps
-  // again, and the block ends without it. With shares of its own every worker
-  // called is counted from the start.
-  static constexpr int kJobNumberShift = 11;
-  static constexpr uint32_t kJobShares = 1u << 10;
-  static constexpr uint32_t kJobHolders = kJobShares - 1;
+  // A job with a share for each worker called, in one word: its number, and how
+  // many threads hold it, the audio thread among them.
+  static constexpr int kJobNumberBits = 21;
+  static constexpr int kJobNumberShift = 32 - kJobNumberBits;
+  static constexpr uint32_t kJobHolders = (1u << kJobNumberShift) - 1;
   std::atomic<uint32_t> job_{0};
   uint32_t jobNumber_ = 0;  // audio thread only
+  // Work taken a piece at a time needs no set number of threads. The job's
+  // number, how many pieces it has and the next to take, in one word: a piece
+  // is only ever taken of the job a worker was called for. And how many are
+  // done. The audio thread waits for the pieces in hand, not for the threads: a
+  // worker the system wakes late, or takes away between two pieces, holds
+  // nothing, and the block ends without it. The job's fields are read with a
+  // piece in hand alone, while they cannot change.
+  static constexpr int kPieceBits = 21;
+  static constexpr uint64_t kPieceMask = (uint64_t{1} << kPieceBits) - 1;
+  alignas(64) std::atomic<uint64_t> pieces_{0};
+  alignas(64) std::atomic<uint32_t> piecesDone_{0};
   // Under jobMutex_, the job's fields set: opens it to the first `helpers`
-  // workers.
-  void openJob(size_t helpers, bool shares);
-  // On a worker: whether it takes part in that job.
-  bool enterJob(uint32_t number);
+  // workers, a share for each of them, or `count` pieces for whoever comes.
+  void openShares(size_t helpers);
+  void openPieces(size_t count, size_t helpers);
+  uint32_t nextJobNumber();
+  // The next piece of that job, -1 when it has none left or is over.
+  int takePiece(uint32_t number);
+  void renderPiece(size_t k, int thread);
+  // On a worker, from its first piece of a job on.
+  void workPieces(uint32_t number, int piece, int thread);
+  // On the audio thread: pieces while there are any, then the wait for those
+  // the workers have in hand.
+  void finishPieces(size_t helpers);
   std::atomic<bool> shuttingDown_{false};
   int jobChannels_ = 0;
   int jobFrames_ = 0;
   // A renderBuses() job: how many buses, each with its own list.
   int jobBuses_ = 0;
-  // Dynamic chunks: the next voice (or, for buses, the next chunk) to take,
-  // and how many there are this job.
   ParallelTuning tuning_;
-  bool jobDynamic_ = false;
   int64_t sharedTaskRuns_ = 0;
   // A runTasks() job: the function and its argument.
   void (*jobTask_)(void*, int) = nullptr;
   void* jobTaskCtx_ = nullptr;
-  size_t jobCount_ = 0;
-  alignas(64) std::atomic<size_t> cursor_{0};
-  std::atomic<uint32_t> alertSeq_{0};
-  // How long an alerted worker looks for its job: alertSpinUs, or a block's
-  // time after wakeForStarts().
+  uint32_t jobCount_ = 0;
+  // runTasks() with at least one helper.
+  void shareTasks(int count, void (*fn)(void*, int), void* ctx, size_t helpers);
+  alignas(64) std::atomic<uint32_t> alertSeq_{0};
+  // How long a worker looks for its job after alertWorkers(): alertSpinUs.
+  // After wakeForStarts() it looks until the time below, and this is 0.
   std::atomic<int> alertSpinNowUs_{1000};
   // Until when the workers stay up between the jobs of a block that starts a
-  // chord, on the steady clock; 0 once its voices are handed out.
+  // chord, on the steady clock; 0 once its voices are handed out, or the audio
+  // thread takes them alone.
   std::atomic<int64_t> upUntilNs_{0};
   int64_t startWakes_ = 0;  // audio thread only
   size_t audioShareVoices_ = 0;  // audio thread only
@@ -2218,14 +2229,26 @@ private:
     for (int c = 0; c < channels; ++c)
       for (int i = 0; i < frames; ++i) out[c][i] += planes[c][i];
   }
+  // Every chunk's sound into its bus and every tail chunk's into its stretch,
+  // chunk by chunk in order. A large sum on up to `helpers` threads more.
+  void addChunks(float* const* const* busOut, int numChannels, int numFrames, size_t helpers);
   std::vector<std::vector<uint32_t>> busLists_;
   int busCount_ = 1;
   int lastThreads_ = 1;
-  // The audio thread lets go of the job and waits for the workers inside.
+  // The audio thread lets go of a job of shares and waits for the workers.
   void waitForWorkers();
-  // A worker's end of a job, and the audio thread's wake of its helpers, by
-  // the lock and condition variables or by the atomics themselves.
+  // The wait itself: a look at `done` first, then asleep until `word` says so.
+  template <typename Done, typename Word>
+  void waitUntil(bool already, Done done, const Word& word);
+  // Late-block tracing on a worker: a job's start and its end.
+  void openTrace();
+  void closeTrace();
+  // A worker's end of a job of shares, the wake of the audio thread by whoever
+  // ends a job, and the audio thread's wake of its helpers, by the lock and
+  // condition variables or by the atomics themselves.
   void finishJob();
+  template <typename Word>
+  void wakeAudio(Word& word);
   void wakeWorkers(size_t helpers);
   // Every worker up to look for a job: alertWorkers() and wakeForStarts().
   void signalWorkers();

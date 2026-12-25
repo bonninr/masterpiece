@@ -55,6 +55,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <chrono>
@@ -6400,6 +6401,38 @@ private:
       for (auto& r : ran) once = once && r.load() == 1;
     }
     MP_CHECK(once, how + "every task runs once");
+
+    // Jobs of every size one right after the other, between blocks too: each
+    // task runs once, and none after its job is over.
+    struct Job {
+      std::array<std::atomic<int>, 200> ran{};
+      std::atomic<bool> open{false};
+      std::atomic<int> late{0};
+    } job;
+    once = true;
+    same = true;
+    for (int n = 0; n < 6000; ++n) {
+      const int count = n % 3 == 0 ? 2 + n % 5 : 1 + (n * 7919) % 200;
+      for (int k = 0; k < count; ++k) job.ran[static_cast<size_t>(k)].store(0);
+      job.open.store(true);
+      held.runTasks(
+          count,
+          [](void* ctx, int k) {
+            auto& j = *static_cast<Job*>(ctx);
+            if (!j.open.load()) j.late.fetch_add(1);
+            j.ran[static_cast<size_t>(k)].fetch_add(1);
+          },
+          &job, 1 + n % 3);
+      job.open.store(false);
+      for (int k = 0; k < count; ++k) once = once && job.ran[static_cast<size_t>(k)].load() == 1;
+      if (n % 40 != 0) continue;
+      block(held, x);
+      block(free, y);
+      same = same && x == y;
+    }
+    MP_CHECK(once, how + "every task of every job runs once");
+    MP_CHECK(job.late.load() == 0, how + "no task runs after its job");
+    MP_CHECK(same, how + "the same samples between jobs");
     held.setWorkerHook({});
   }
 };
