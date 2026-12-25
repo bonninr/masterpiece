@@ -3,9 +3,9 @@
 // From a 1024-pixel window up every control of the band -- the menus, the
 // volume bar, the sequencer, the tuning button, save and panic -- sits in one
 // row, in every language the program ships, with the menus as wide as their
-// translated names up to a cap. Nothing overlaps, and the volume bar keeps
-// the width a hand can set a level on. A narrow window gives the menus and
-// the bar a row of their own.
+// translated names: whole from 1240 pixels up, and in a shorter row up to a
+// cap. Nothing overlaps, and the volume bar keeps the width a hand can set a
+// level on. A narrow window gives the menus and the bar a row of their own.
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "MpTest.h"
@@ -87,9 +87,12 @@ public:
         MP_CHECK(band.bar.getWidth() >= mp::ui::TopBar::kMinWidth,
                  where + ": the volume bar keeps " + std::to_string(mp::ui::TopBar::kMinWidth) + " px, got " +
                      std::to_string(band.bar.getWidth()));
-        for (size_t i = 0; i < menus.size(); ++i)
-          MP_CHECK(band.menus[i].getWidth() >= std::min(menus[i] + mp::ui::kMenuPadding, mp::ui::kMenuMaxWidth),
-                   where + ": menu " + std::to_string(i) + " fits its name");
+        for (size_t i = 0; i < menus.size(); ++i) {
+          const int whole = menus[i] + mp::ui::kMenuPadding;
+          MP_CHECK(band.menus[i].getWidth() >= (width >= 1240 ? whole : std::min(whole, mp::ui::kMenuMaxWidth)),
+                   where + ": menu " + std::to_string(i) + " fits its name, " + std::to_string(whole) + " px, in " +
+                       std::to_string(band.menus[i].getWidth()));
+        }
       }
 
       // Sanity: a narrow window does take the second row, and the bar keeps

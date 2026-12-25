@@ -6,10 +6,12 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_audio/Translations.h"
 #include "../src/mp_ui/Mobile.h"
 #include "../src/mp_ui/Ui.h"
 
 #include <string>
+#include <vector>
 
 class MenuBarTest final : public mp::test::Test {
 public:
@@ -55,5 +57,35 @@ public:
   }
 };
 static MenuBarTest g_menuBar;
+
+// Every menu's name ends inside the bar, in every language the program ships.
+// "Einstellungen" pushed the end of "Hilfe" out of it.
+class MenuBarNamesTest final : public mp::test::Test {
+public:
+  MenuBarNamesTest() : Test("functional.ui.menu-bar-names", mp::test::Category::Functional) {}
+
+  void run() override {
+    if (mp::ui::kMobile) return;
+    std::vector<juce::String> codes{"en"};
+    for (const auto& l : mp::availableLanguages()) codes.push_back(l.code);
+    for (const auto& code : codes) {
+      mp::MasterpieceProcessor proc;
+      mp::applyLanguage(code);
+      mp::ui::MasterpieceEditor editor(proc);
+      auto* bar = editor.menuBarForTest();
+      MP_CHECK(bar != nullptr, "a computer has a menu bar");
+      if (bar == nullptr) break;
+      if (code == "de") MP_CHECK(bar->getMenuBarNames()[3] == "Einstellungen", "the bar is in German");
+      for (const int width : {1280, 1024, 700}) {
+        editor.setSize(width, 700);
+        const int end = editor.menuBarNamesEndForTest(), room = editor.menuBarBoundsForTest().getWidth();
+        MP_CHECK(end > 0 && end <= room, code.toStdString() + " at " + std::to_string(width) + ": the last name ends at " +
+                                             std::to_string(end) + " of " + std::to_string(room));
+      }
+    }
+    mp::applyLanguage("en");
+  }
+};
+static MenuBarNamesTest g_menuBarNames;
 
 #endif  // MP_TEST_HAS_AUDIO

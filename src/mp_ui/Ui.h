@@ -328,9 +328,9 @@ constexpr int kFrameWidth = 96;
 // Around a menu's name: the button's 2 px margin and the text's own inset
 // on each side, with a little air.
 constexpr int kMenuPadding = 20;
-// The widest a menu button grows. A longer translated name is drawn
-// narrower to fit, and past that shortened with an ellipsis: the row holds
-// whatever length a language gives a word.
+// The widest a menu grows where the row has no room for every whole name. A
+// longer one is drawn narrower to fit, and past that shortened with an
+// ellipsis: the row holds whatever length a language gives a word.
 constexpr int kMenuMaxWidth = 88;
 // File, Organ, View, Settings, Window, Help.
 constexpr size_t kMenuCount = 6;
@@ -505,6 +505,12 @@ public:
   juce::MenuBarModel* menuBarForTest() { return menuModel_.get(); }
   juce::Rectangle<int> menuBarBoundsForTest() const {
     return menuBar_ != nullptr ? menuBar_->getBounds() : juce::Rectangle<int>();
+  }
+  // Where the last menu's name ends in the bar.
+  int menuBarNamesEndForTest() const {
+    return menuBar_ != nullptr && menuBar_->getNumChildComponents() > 0
+               ? menuBar_->getChildComponent(menuBar_->getNumChildComponents() - 1)->getRight()
+               : 0;
   }
   bool menuButtonsShownForTest() const { return fileMenu_.isVisible(); }
   bool exitFullScreenShownForTest() const { return exitFullScreen_.isVisible(); }

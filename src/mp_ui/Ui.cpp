@@ -1231,17 +1231,19 @@ int textButtonTextWidth(juce::TextButton& b) {
 TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile,
                             const std::vector<TopBarItem>* asked) {
   TopBandLayout out;
-  // Each menu button as wide as its own name, in every language: a width
-  // fitted to the longest English name left the short ones padded and the
-  // band too wide for one row at 1240 pixels. A fingertip wide on a phone or
-  // tablet.
+  // Each menu as wide as its own name, in every language: a width fitted to
+  // the longest English name left the short ones padded and the band too wide
+  // for one row at 1240 pixels. A fingertip wide on a phone or tablet.
   int menuWidths[kMenuCount] = {};
-  int menus = 0;
-  for (size_t i = 0; i < menuText.size(); ++i) {
-    menuWidths[i] = menuText[i] < 0 ? 0 : juce::jlimit(mobile ? 84 : 52, juce::jmax(mobile ? 84 : 52, kMenuMaxWidth),
-                                 menuText[i] + kMenuPadding);
-    menus += menuWidths[i];
-  }
+  const auto measureMenus = [&](int widest) {
+    const int least = mobile ? 84 : 52;
+    int sum = 0;
+    for (size_t i = 0; i < menuText.size(); ++i) {
+      menuWidths[i] = menuText[i] < 0 ? 0 : juce::jlimit(least, juce::jmax(least, widest), menuText[i] + kMenuPadding);
+      sum += menuWidths[i];
+    }
+    return sum;
+  };
   std::vector<TopBarItem> items;
   if (asked != nullptr) items = *asked;
   else
@@ -1260,7 +1262,12 @@ TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kM
   out.items.resize(items.size());
 
   auto row = area.removeFromTop(kTopBandHeight);
-  const int spare = row.getWidth() - menus - fixed - (volumeAt >= 0 ? TopBar::kMinWidth : 0);
+  // Whole names where the row has the room. In a shorter one the long names
+  // are held to kMenuMaxWidth.
+  const int roomForMenus = row.getWidth() - (volumeAt >= 0 ? TopBar::kMinWidth : 0);
+  int spare = roomForMenus - fixed - measureMenus(row.getWidth());
+  if (spare < 0) spare = roomForMenus - fixed - measureMenus(kMenuMaxWidth);
+  if (spare < 0 && others > 0 && measureMenus(row.getWidth()) > roomForMenus) measureMenus(kMenuMaxWidth);
   for (size_t i = 0; i < menuText.size(); ++i) out.menus[i] = row.removeFromLeft(menuWidths[i]);
   // From a 1024-pixel window up the standard band is one row: functional.ui.
   // top-band-one-row holds every language to it. Narrower, the buttons on
@@ -1480,20 +1487,25 @@ void MasterpieceEditor::chooseAndLoadOrgan(const juce::File& startIn) {
 
 // The six menus for the menu bar: each built as it opens, so its ticks are
 // current, and its choice acted on as under the button.
-// The menu bar drawn in the font of the buttons it stands for, each name as
-// wide as the band measured it: its own font left Window and Help cut off.
+// The menu bar drawn in the font of the buttons it stands for, each name in
+// the width the band gave it: its own font left Window and Help cut off, and
+// widths of its own cut the last menu in German, Czech, Italian and Dutch.
 class MenuBarLook final : public FollowingLook {
 public:
   explicit MenuBarLook(juce::TextButton& like) : like_(like) {}
+  void setWidths(const std::array<juce::Rectangle<int>, kMenuCount>& cells) {
+    for (size_t i = 0; i < cells.size(); ++i) widths_[i] = cells[i].getWidth();
+  }
   juce::Font getMenuBarFont(juce::MenuBarComponent&, int, const juce::String&) override {
     return like_.getLookAndFeel().getTextButtonFont(like_, 32);
   }
-  int getMenuBarItemWidth(juce::MenuBarComponent& bar, int index, const juce::String& name) override {
-    return juce::GlyphArrangement::getStringWidthInt(getMenuBarFont(bar, index, name), name) + kMenuPadding;
+  int getMenuBarItemWidth(juce::MenuBarComponent&, int index, const juce::String&) override {
+    return juce::isPositiveAndBelow(index, static_cast<int>(kMenuCount)) ? widths_[static_cast<size_t>(index)] : 0;
   }
 
 private:
   juce::TextButton& like_;
+  std::array<int, kMenuCount> widths_{};
 };
 
 class MasterpieceEditor::TopMenus final : public juce::MenuBarModel {
@@ -3252,7 +3264,11 @@ void MasterpieceEditor::resized() {
   for (size_t i = 0; i < topBarKeys_.size(); ++i)
     if (auto* c = topBarExtras_.find(topBarKeys_[i])) c->setBounds(band.items[i].reduced(2));
   for (size_t i = 0; i < menuText.size(); ++i) menuButtons[i]->setBounds(band.menus[i].reduced(2));
-  if (menuBar_ != nullptr) menuBar_->setBounds(band.menus.front().getUnion(band.menus.back()).reduced(0, 2));
+  if (menuBar_ != nullptr) {
+    static_cast<MenuBarLook&>(*menuLook_).setWidths(band.menus);
+    menuBar_->setBounds(band.menus.front().getUnion(band.menus.back()).reduced(0, 2));
+    menuBar_->resized();  // in a bar of the same size too
+  }
   panicButton_.setBounds(band.panic.reduced(2));
   saveStateButton_.setBounds(band.save.reduced(2));
   tuningButton_.setBounds(band.tuning.reduced(2));
