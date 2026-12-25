@@ -482,7 +482,7 @@ Each sounding pipe, attack or release, uses one voice. The pool of voices is bui
 | A typed number | Any number typed over the list, kept between 64 and 262,144. |
 | A number from the file | Any value from 64 to 262,144 in `polyphony` of `settings.mpglobal`; one that matches none of the choices is shown as itself. |
 
-**Default:** 725 voices for each processor thread, at least 1,536 and at most 65,536; 1,536 when release streaming is on. On a computer with 4 threads without streaming that is 2,900. A value equal to the default is stored as the default. **Takes effect:** at once. A smaller number limits the pool that exists. A larger number builds a new pool at once with the organ staying loaded; the voices sounding at that moment stop. The choice is stored in `settings.mpglobal`.
+**Default:** 1,450 voices for each processor thread, at least 1,536 and at most 65,536; 1,536 when release streaming is on. On a computer with 4 threads without streaming that is 5,800. A value equal to the default is stored as the default. **Takes effect:** at once. A smaller number limits the pool that exists. A larger number builds a new pool at once with the organ staying loaded; the voices sounding at that moment stop. The choice is stored in `settings.mpglobal`.
 
 The memory shown with each choice is the memory the voices take. With release streaming on it includes the rings described above, at the release buffer's length: 96,000 bytes a voice at 0.25 s and 768,000 bytes at 2 s, at 48 kHz, so a pool of 4,096 voices takes from about 0.4 GB to about 3 GB. With compression on, each voice adds its two decoding windows.
 
@@ -490,7 +490,7 @@ The **Performance** box above it sets the polyphony with the engine's threads, a
 
 | Preset | Threads | Voices |
 |---|---|---|
-| **Most voices** | Every logical processor | 8,192 |
+| **Most voices** | Every logical processor | Twice the default, at least 8,192 |
 | **Balanced (default)** | Every logical processor | The default |
 | **Steady** | Every processor but one, eight at most | The default |
 | **Fewer voices** | Every processor but one, eight at most | 1,024 |

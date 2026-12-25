@@ -1995,11 +1995,18 @@ public:
   // false puts the player's pool back and gives the memory back.
   void liftPolyphonyForCheck(bool lifted);
   bool polyphonyLifted() const { return polyphonyLifted_; }
-  // What this computer is given when the player has chosen nothing: 725
-  // voices a processor thread, at least 1,536; 1,536 when releases stream.
-  // Never above kMostVoicesUnasked: a larger pool is the player's choice.
+  // What this computer is given when the player has chosen nothing:
+  // kVoicesPerThread for each processor thread, at least 1,536; 1,536 when
+  // releases stream. Never above kMostVoicesUnasked: a larger pool is the
+  // player's choice.
   int defaultPolyphony() const;
+  // Below what the performance check holds in time on every computer
+  // measured: 2,400 voices a thread on a Raspberry Pi 5, 4,000 on a Core
+  // i7-9700, 1,650 on a Ryzen 9 7950X, which runs two threads a core.
+  static constexpr int kVoicesPerThread = 1450;
   static constexpr int kMostVoicesUnasked = 65536;
+  // The voices of the preset Most voices: twice the default, at least 8,192.
+  int mostVoices() const { return std::clamp(2 * defaultPolyphony(), 8192, maxPolyphonySetting()); }
   // The largest pool, 285 MB, for the player who chooses it. A 24-core
   // desktop held 44,000 voices at a third of its block time.
   static constexpr int maxPolyphonySetting() { return 262144; }

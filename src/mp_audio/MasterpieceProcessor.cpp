@@ -81,12 +81,12 @@ static int usableCores() {
 }
 
 int MasterpieceProcessor::defaultPolyphony() const {
-  // GrandOrgue's 725 voices a processor thread, never below 0.7.11's 1,536:
-  // a full pool takes a sounding pipe's place, and 768 on four threads took a
-  // pedal release on every note of a Widor toccata (#320). Streamed releases
-  // hold a 2-second ring a voice, 768 KB, so they keep 1,536.
+  // Never below 0.7.11's 1,536: a full pool takes a sounding pipe's place,
+  // and 768 on four threads took a pedal release on every note of a Widor
+  // toccata (#320). Streamed releases hold a 2-second ring a voice, 768 KB,
+  // so they keep 1,536.
   if (samples_.streamReleases()) return 1536;
-  return std::min(kMostVoicesUnasked, std::max(1536, 725 * usableCores()));
+  return std::clamp(kVoicesPerThread * usableCores(), 1536, kMostVoicesUnasked);
 }
 
 int MasterpieceProcessor::checkPolyphony() {

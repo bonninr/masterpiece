@@ -886,7 +886,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                 "at once. Start with Balanced. If the sound crackles in a full chord, move down "
                                 "the list until it plays clean. Steady helps when other programs run beside the "
                                 "organ."));
-  performance_.setTooltip(performance_.getTooltip() + "\n\n" + TRANS("Most voices: every processor core, 8192 voices. Balanced: every core, the default number of voices. Steady: one core left free for the system and other programs. Fewer voices: 1024. Fewest voices: 512, for a Raspberry Pi or a tablet."));
+  performance_.setTooltip(performance_.getTooltip() + "\n\n" + TRANS("Most voices: every processor core, twice the default number of voices. Balanced: every core, the default number of voices. Steady: one core left free for the system and other programs. Fewer voices: 1024. Fewest voices: 512."));
   performance_.onChange = [this] {
     if (performance_.getSelectedId() <= 5) applyPerformance(performance_.getSelectedId());
   };
@@ -1295,13 +1295,15 @@ constexpr QualityPreset kQuality[] = {
 };
 
 // The performance presets: from the most the computer can give to what a
-// small one keeps up with. Polyphony 0 is the computer's own default.
+// small one keeps up with. Polyphony 0 is the computer's own default, and
+// kMostVoices is what the program gives this computer at most.
+constexpr int kMostVoices = -1;
 struct PerformancePreset {
   bool faster, realtime, everyProcessor;
   int polyphony;
 };
 constexpr PerformancePreset kPerformance[] = {
-    {true, true, true, 8192},
+    {true, true, true, kMostVoices},
     {true, true, true, 0},
     {true, true, false, 0},
     {true, true, false, 1024},
@@ -1347,7 +1349,7 @@ void EnginePanel::applyPerformance(int id) {
   // A preset's processors are the automatic count's.
   proc_.setRenderThreadsChosen(0);
   fillRenderThreads();
-  proc_.setPolyphonyLimit(p.polyphony);
+  proc_.setPolyphonyLimit(p.polyphony == kMostVoices ? proc_.mostVoices() : p.polyphony);
   fillPolyphony();
 }
 
@@ -1357,7 +1359,8 @@ void EnginePanel::syncPerformance() {
     const auto& p = kPerformance[i];
     const bool realtime = !MasterpieceProcessor::realtimeThreadsSupported() || proc_.realtimeThreads() == p.realtime;
     if (proc_.fasterEngine() == p.faster && realtime && proc_.everyProcessor() == p.everyProcessor &&
-        proc_.renderThreadsChosen() == 0 && proc_.polyphonyLimit() == p.polyphony) {
+        proc_.renderThreadsChosen() == 0 &&
+        proc_.polyphonyLimit() == (p.polyphony == kMostVoices ? proc_.mostVoices() : p.polyphony)) {
       id = static_cast<int>(i) + 1;
       break;
     }
