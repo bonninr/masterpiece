@@ -672,6 +672,40 @@ public:
   // With VoiceStart::joinSpeaking, a pipe already speaking this layer is not
   // started again: the key press joins that voice, and its index is returned.
   int startVoice(const VoiceStart& start, uint64_t noteId);
+  // A chord's pipes started, or let go, together: a full registration moves
+  // two thousand of them in one block, and what each one reads and writes of
+  // its own is shared out among the render threads (runTasks). The audio
+  // thread keeps what they share -- the slots, the lists of held and speaking
+  // pipes, the order of the tails -- in the order the pipes come, so the
+  // voices stand in the same slots, and sound the same to the bit, as with
+  // startVoice() and noteOffPipe() called for one pipe after another.
+  //
+  // Whether it can be done now: not with a release sounding as a voice of its
+  // own.
+  bool chordsTogether() const;
+  // Any thread, while no voice starts: the sample this layer starts with, or
+  // null when startVoice() has to see to it -- a sample not in memory, a pipe
+  // that speaks already.
+  const SampleBuffer* chordSample(Id pipeId, const PipeLayer& layer, int attackIndex) const;
+  // Audio thread: the slot of the next of them, or that startVoice() goes on
+  // once those that have one are written. kReadsVoices: the pool is full, and
+  // only the voices themselves say which to take, for every one from here on.
+  // kJoins: the pipe has just started for another rank, which it holds too.
+  static constexpr int kReadsVoices = -2, kJoins = -3;
+  int takeStart(Id pipeId, const PipeLayer& layer, uint64_t noteId, int bus, int mixBus);
+  // Any thread, each slot on one: the start is made in place, then the voice.
+  VoiceStart& chordStart(int slot) { return pendingStart_[static_cast<size_t>(slot)].start; }
+  void writeChordStart(int slot, const SampleBuffer& buf, uint64_t noteId) {
+    const auto s = static_cast<size_t>(slot);
+    writeStart(s, pendingStart_[s].start, buf, noteId, false);
+  }
+  // Any thread, each pipe on one: the pipe's held voices go into their
+  // releases. Their slots, for takeRelease(), and how many; one that only
+  // stood in the list still comes as its complement. -1, and nothing done,
+  // when noteOffPipe() has to see to it.
+  int writeChordRelease(uint64_t noteId, Id pipeId, const NoteRelease& release, int32_t* slots, int room);
+  // Audio thread, in the pipes' order: the lists follow.
+  void takeRelease(Id pipeId, const int32_t* slots, int count);
 
   // The vector unit the straight runs use, found when the engine is prepared
   // (see SimdRun.h). Off renders every frame on the per-frame path, which is
@@ -809,6 +843,12 @@ private:
   // voice of its own (PipeLayer::independentRelease): from its head, at full
   // level, with no attack to fade from or to align with.
   void releaseVoice(Voice& v, const NoteRelease& release, bool independent = false);
+  // The two parts of a start and of a release: the audio thread's lists, and
+  // the voice's own, which any render thread may write.
+  void listStart(size_t slot, Id pipeId, const PipeLayer* speaking, uint64_t noteId);
+  void writeStart(size_t slot, const VoiceStart& start, const SampleBuffer& buf, uint64_t noteId, bool now);
+  NoteRelease releaseAsLetGo(const Voice& v, const NoteRelease& release, bool independent) const;
+  void writeRelease(Voice& v, size_t slot, const NoteRelease& rel);
   // The rest of a start: the voice's own setup, from its start and the note.
   void finishStart(Voice& v, size_t slot, const VoiceStart& start, uint64_t noteId);
   // The rest of a release: the release sample, its alignment and crossfade.
@@ -882,6 +922,8 @@ private:
            (speakingHead_.size() - 1);
   }
   void setSpeaking(size_t slot, SpeakingPipe s);
+  // Whether a key holds this pipe's layer, as the glances tell it.
+  bool speaks(Id pipeId, const PipeLayer& layer) const;
   // The slots a key may still hold, so a key-up and the wind demand read a
   // few hundred voices, not every release tail. A slot joins when its voice
   // starts and leaves when a reader finds it released or quiet.
@@ -908,8 +950,7 @@ private:
     if (next >= 0) heldPipePrev_[static_cast<size_t>(next)] = prev;
     heldPipeNext_[slot] = heldPipePrev_[slot] = -1;
   }
-  void addHeld(size_t slot) {
-    const Id pipeId = voices_[slot].pipeId;
+  void addHeld(size_t slot, Id pipeId) {
     if (heldAt_[slot] >= 0) {
       if (heldPipe_[slot] != pipeId) {
         unlinkHeldPipe(slot);
@@ -1531,7 +1572,8 @@ public:
 
 private:
   // Free slot, else the least musically costly voice to cut short.
-  int allocateVoice();
+  // `readVoices` false: kReadsVoices where only the voices say which.
+  int allocateVoice(bool readVoices = true);
   // `thread` is the render thread: 0 the audio thread, k + 1 worker k. It
   // picks the scratch a coded sample is decoded with.
   // `frameOffset` is where `out` starts inside the block when a late note-on
@@ -1698,8 +1740,8 @@ private:
     // Set by the audio thread when it starts a streaming voice, cleared when
     // the voice ends. The streamer only touches armed slots.
     std::atomic<bool> armed{false};
-    // A new generation with nothing written: the slot changes hands. Audio
-    // thread, the only one that arms and disarms.
+    // A new generation with nothing written: the slot changes hands. Only on
+    // the thread that starts or releases the slot's voice.
     void nextGeneration() {
       const uint64_t gen = (fill.load(std::memory_order_relaxed) >> kFillBits) + 1;
       fill.store(gen << kFillBits, std::memory_order_release);
@@ -1995,6 +2037,9 @@ private:
   // How long an alerted worker looks for its job: alertSpinUs, or a block's
   // time after wakeForStarts().
   std::atomic<int> alertSpinNowUs_{1000};
+  // Until when the workers stay up between the jobs of a block that starts a
+  // chord, on the steady clock; 0 once its voices are handed out.
+  std::atomic<int64_t> upUntilNs_{0};
   int64_t startWakes_ = 0;  // audio thread only
   size_t audioShareVoices_ = 0;  // audio thread only
   // When the last job was handed out and the block's period, for prewakeUs.

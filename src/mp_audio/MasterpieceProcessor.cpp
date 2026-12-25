@@ -7891,6 +7891,30 @@ void MasterpieceProcessor::playDirect(const ScorePlayer::DirectNote& d) {
   }
 }
 
+// The score's keys, then the drawn ones of a manual no channel reaches,
+// clicked on screen: one instant's keys, so the network works out their pipes
+// once, as it does for the keys of one MIDI instant.
+void MasterpieceProcessor::playDirectKeys() {
+  bool together = false;
+  const auto play = [&](const ScorePlayer::DirectNote& d) {
+    if (!together) {
+      together = keyBatch_ = true;
+      net().holdKeySettle(true);
+    }
+    playDirect(d);
+  };
+  scorePlayer_.takeDirect(play);
+  if (const int ready = directKeysFifo_.getNumReady(); ready > 0) {
+    const auto read = directKeysFifo_.read(ready);
+    for (int i = 0; i < read.blockSize1; ++i) play(directKeys_[static_cast<size_t>(read.startIndex1 + i)]);
+    for (int i = 0; i < read.blockSize2; ++i) play(directKeys_[static_cast<size_t>(read.startIndex2 + i)]);
+  }
+  if (!together) return;
+  flushKeys();
+  keyBatch_ = false;
+  net().holdKeySettle(false);
+}
+
 void MasterpieceProcessor::pressKeyDirect(Id keyboard, int note, bool on) {
   if (keyboard == 0 || note < 0 || note > 127) return;
   const auto write = directKeysFifo_.write(1);
@@ -8275,26 +8299,6 @@ void MasterpieceProcessor::buildPipeStarts() {
     }
 }
 
-// What a pipe's start reads, fetched while the pipes before it start.
-void MasterpieceProcessor::NetworkSink::pipeComing(const Pipe* pipe, int ahead) {
-  if (pipe == nullptr || owner->pipeStarts_.empty()) return;
-  if (ahead == kPipeAhead) {
-    prefetchLines(pipe, sizeof(Pipe));
-  } else if (ahead == kPipeAhead / 2) {
-    if (static_cast<size_t>(pipe->startIndex) < owner->pipeStarts_.size())
-      prefetchLines(&owner->pipeStarts_[static_cast<size_t>(pipe->startIndex)], sizeof(PipeStart));
-    if (!pipe->layers.empty()) prefetchLines(pipe->layers.data(), sizeof(PipeLayer));
-    owner->voices_.prefetchStart(pipe->pipeId);
-  } else if (!pipe->layers.empty() && !pipe->layers.front().attacks.empty()) {
-    prefetchLines(pipe->layers.front().attacks.data(), sizeof(AttackSample));
-  }
-}
-
-void MasterpieceProcessor::NetworkSink::pipeGoing(Id rankId, Id pipeId, int ahead) {
-  if (ahead == kPipeAhead) owner->eventSounding_.prefetch(networkNoteId(rankId, pipeId));
-  owner->voices_.prefetchStop(pipeId, ahead == kPipeAhead ? 0 : ahead == kPipeAhead / 2 ? 1 : 2);
-}
-
 // One pipe, every layer of it, under `noteId`. Shared by the key path, which
 // reaches pipes through the stops, and the pallet path, which reaches them
 // through the organ's own switch wiring: a pipe sounds the same whichever way
@@ -8306,179 +8310,408 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
   // A rank sent to a speaker group with no outputs stays silent.
   const int mixBus = mixBusForPipe(rankId, midiNote);
   if (mixBus < 0) return false;
-  const PipeStart at = static_cast<size_t>(pipe.startIndex) < pipeStarts_.size()
-                           ? pipeStarts_[static_cast<size_t>(pipe.startIndex)]
-                           : findPipeStart(pipe);
+  PipeStart found;
+  const PipeStart& at = pipeStartOf(pipe, found);
   for (const auto& layer : pipe.layers) {
-    NoteStrike strike;
-    strike.velocity = velocity;
-    strike.timeSinceCloseMs = voices_.msSincePipeClosed(pipe.pipeId);
-    strike.ctsValue = selectionValue(layer.attackSelectControlId);
-    const int attackIndex = selectAttack(layer, strike);
+    const int attackIndex = attackFor(pipe, layer, velocity);
     if (attackIndex < 0) continue; // this layer stays silent, by design
-
     VoiceStart vs;
-    vs.pipe = &pipe;
-    vs.layer = &layer;
-    vs.attackIndex = attackIndex;
-    vs.attackId = layer.attacks[static_cast<size_t>(attackIndex)].id;
-    vs.velocity = velocity;
-    // Pitch comes from the solver, against the pitch the FILE holds —
-    // not against the organ's reference A. See playbackRatioFor().
-    vs.ratio = playbackRatioFor(
-        pipe, layer.attacks[static_cast<size_t>(attackIndex)].sample,
-        layer);
-    // The layer's level is the organ's control, followed while the pipe
-    // sounds (#765); a level that names no control stays at full.
-    vs.gain = juce::Decibels::decibelsToGain(static_cast<float>(layer.gainDb), -100.0f);
-    vs.levelIndex = layerLevelIndexOf(layer);
-    // Its pitch control, the same way (#828).
-    followPitchControl(pipe, layer, vs);
-    // Its harmonics knob (#1626).
-    followHarmonicControl(layer, vs);
-
-    // How hard the key was struck. The organ states the attenuation at the
-    // softest touch; full velocity is unattenuated. Inverted, the sense
-    // swaps. Applied here and not per sample: a pipe keeps the level it
-    // began with until the next strike, which is what an organ does.
-    //
-    // The MAGNITUDE is the attenuation: every set stores one constant for
-    // its whole pipework, and while some write it +5 dB others write -5 or
-    // -6 (Alessandria +5, Giubiasco -6, Cracow -10). Read as a signed gain
-    // the negative sets would get LOUDER when played softly, which no
-    // tracker organ does; the field's own name is MaxAttenuation.
-    if (layer.velSensMaxAttenDb != 0.0) {
-      const double v01 = juce::jlimit(0.0, 1.0, static_cast<double>(velocity) / 127.0);
-      const double attn = layer.invertVelocitySens ? v01 : 1.0 - v01;
-      vs.gain *= juce::Decibels::decibelsToGain(
-          static_cast<float>(-std::fabs(layer.velSensMaxAttenDb) * attn), -100.0f);
-    }
-
-    // The player's own voicing, on top of what the organ declares.
-    // Gain and tuning are a multiply and a ratio at note-on and cost
-    // nothing per sample, so they apply even with the DSP switch off. The
-    // EQ, the pan and the width of a rank and a division are applied to
-    // its group's bus (RankEq.h), not here; a single pipe's bass and
-    // treble shelves are its voice's own filters (#1188), filtered only
-    // on a pipe that has them, and heard from its next note.
-    //
-    // The empty() guard is the point of the whole lookup: an organ
-    // nobody has voiced must not pay two hash lookups for every pipe of
-    // every chord. The Voicing box (Organ settings, Loading) turns it off,
-    // to hear the set as recorded against the voicing (#399).
-    if (graph_.engineSwitch.enableVoicing && !voicing_.live().empty()) {
-      const PipeVoicing own = voicing_.live().pipe(pipe.pipeId);
-      PipeVoicing pv = voicing_.live().rank(rankId);
-      pv.add(own);
-      // The level apart from the gain, so a change to it reaches the pipe
-      // while it sounds (voicingChanged).
-      if (pv.gainDb != 0.0f)
-        vs.voicingGain = juce::Decibels::decibelsToGain(pv.gainDb, -100.0f);
-      if (pv.tuningCents != 0.0f)
-        vs.ratio *= centsRatio(pv.tuningCents);
-      vs.releaseTailMs = pv.releaseMs;
-      // The pipe's own shelves only: the rank's are on its group's bus.
-      if (!graph_.engineSwitch.simpleWavOnly) {
-        vs.pipeBassDb = juce::jlimit(-RankEq::kMaxDb, RankEq::kMaxDb, own.bassDb);
-        vs.pipeBrightDb = juce::jlimit(-RankEq::kMaxDb, RankEq::kMaxDb, own.brightnessDb);
-      }
-    }
-
-    // A layer may declare its own loop, overriding the audio file's.
-    vs.loopStartOverride = layer.loopStartFrames;
-    vs.loopEndOverride = layer.loopEndFrames;
-    // Unevenness: each pipe a little off true, and the wind's slow sway.
-    // Neither is looked at while it is off.
-    if (const float d = pipeDetuneCents_.load(std::memory_order_relaxed); d > 0.0f)
-      vs.ratio *= centsRatio(d * pipeDetuneOffset(pipe.pipeId));
-    if (windSwayCents_.load(std::memory_order_relaxed) > 0.0f && swayChannels_ > 0) {
-      const auto s = rankSwayIndex_.find(rankId);
-      vs.swayIndex = s != rankSwayIndex_.end() ? s->second : swayChannels_ - 1;
-    }
-    if (const float d = pipeDriftCents_.load(std::memory_order_relaxed); d > 0.0f) {
-      vs.driftCents = d;
-      vs.driftSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++driftSeedCount_;
-    }
-    vs.busIndex = at.busIndex;
-    // A rank with an EQ plays into its group's bus, which adds into this one.
-    // A pipe with an EQ of its own plays into its own group (#1453): one
-    // check while no pipe has one.
-    int pipeEq = -1;
-    if (!pipeEqSlot_.empty()) {
-      const auto slot = pipeEqSlot_.find(pipe.pipeId);
-      if (slot != pipeEqSlot_.end()) pipeEq = slot->second;
-    }
-    if (rankEq_.wanted() || pipeEq >= 0) {
-      const auto eq = rankEqIndex_.find(rankId);
-      vs.busIndex = rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, vs.busIndex, pipeEq);
-    }
-    vs.mixBus = mixBus;
-    vs.rankIndex = liveRankIndexOf(rankId);
-    // The attack's emphasis, for a pipe's own speech only: a noise and a
-    // release start as they were recorded.
-    if (const float db = attackDb(); db != 0.0f && !once) {
-      vs.attackBoost = juce::Decibels::decibelsToGain(db) - 1.0f;
-      vs.attackFrames = static_cast<int>(attackMs() * 0.001 * voiceRate());
-    }
-    {
-      vs.windIndex = at.windIndex;
-      // What this pipe costs its chest. An organ that declares nothing
-      // still has to sag under a tutti, or the model is decorative.
-      vs.windFlowKgPerSec =
-          pipe.windMassFlowKgPerSec > 0.0
-              ? static_cast<float>(pipe.windMassFlowKgPerSec)
-              : 0.0005f;
-      // How much of the chest's movement this layer takes (#821), read as
-      // the tremulant's trims are: decibels on the level's swing, then a
-      // percentage of it from version 5, and a percentage of the pitch's.
-      if (vs.windIndex >= 0) {
-        vs.windAmpDepth = static_cast<float>(
-            juce::jlimit(0.0, 4.0, std::pow(10.0, layer.windAmpDepthAdjustDb / 20.0) *
-                                       layer.windAmpDepthAdjustPct / 100.0));
-        vs.windPitchDepth = juce::jlimit(0.0, 4.0, layer.windPitchDepthAdjustPct / 100.0);
-      }
-      // The drift of that draw (#807), seeded per voice as the tremulant's.
-      if (vs.windIndex >= 0 && pipe.windFlowRandom.active()) {
-        vs.windFlowRandom = pipe.windFlowRandom;
-        vs.windRandomSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++windSeedCount_;
-      }
-
-      // Which tremulant reaches this pipe, and how far it moves it. The
-      // organ states the depth per pipe, so a flute and a reed on the
-      // same chest wobble by different amounts — and the LAYER trims that
-      // depth again, which is how one stop on a chest can be left nearly
-      // steady while its neighbour shakes.
-      if (at.tremIndex >= 0) {
-        vs.tremIndex = at.tremIndex;
-        // The pipe's and the layer's adjustments to the waveform's own
-        // depth, as a linear swing about unity (tremulantAmpSwing); and
-        // percentages of the waveform's pitch swing, in semitones
-        // (tremulantPitchSwingSemitones).
-        vs.tremAmpDepth = static_cast<float>(
-            tremulantAmpSwing(at.tremAmpDepthDb + layer.tremAmpDepthAdjustDb) *
-            juce::jlimit(0.0, 4.0, layer.tremAmpDepthAdjustPct / 100.0));
-        vs.tremPitchDepth =
-            tremulantPitchSwingSemitones(at.tremPitchDepthPct) *
-            juce::jlimit(0.0, 4.0, layer.tremPitchDepthAdjustPct / 100.0);
-        // The drift of the pipe's share (#806), seeded per voice so two
-        // notes of one pipe drift apart, and the same way on every run.
-        if (pipe.tremDepthRandom.active()) {
-          vs.tremDepthRandom = pipe.tremDepthRandom;
-          vs.tremRandomSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++tremSeedCount_;
-        }
-      }
-    }
-    // LoopCrossfadeLengthInSrcSampleMs is stated against the SOURCE
-    // sample rate: the engine converts it with the file's rate.
-    vs.loopCrossfadeMs = layer.loopCrossfadeMs;
-    vs.startOffset = voiceOffset(eventOffset_);
-    // Two keys reaching this pipe, through a coupler and directly, sound it
-    // once (#521). An action noise sounds for every key that moves.
-    vs.joinSpeaking = !once;
-    vs.oneShot = once;
+    describeStart(vs, pipe, layer, rankId, attackIndex, velocity, at, busForStart(pipe, rankId, at.busIndex), mixBus,
+                  drawSeeds(seedsWanted(pipe, at)), once);
     if (voices_.startVoice(vs, noteId) >= 0) anyStarted = true;
   }
   return anyStarted;
+}
+
+const MasterpieceProcessor::PipeStart& MasterpieceProcessor::pipeStartOf(const Pipe& pipe, PipeStart& found) const {
+  if (static_cast<size_t>(pipe.startIndex) < pipeStarts_.size())
+    return pipeStarts_[static_cast<size_t>(pipe.startIndex)];
+  return found = findPipeStart(pipe);
+}
+
+// The recording a layer speaks with for this strike, -1 for none.
+int MasterpieceProcessor::attackFor(const Pipe& pipe, const PipeLayer& layer, int velocity) const {
+  NoteStrike strike;
+  strike.velocity = velocity;
+  strike.timeSinceCloseMs = voices_.msSincePipeClosed(pipe.pipeId);
+  strike.ctsValue = selectionValue(layer.attackSelectControlId);
+  return selectAttack(layer, strike);
+}
+
+// A rank with an EQ plays into its group's bus, which adds into this one. A
+// pipe with an EQ of its own plays into its own group (#1453): one check
+// while no pipe has one. Audio thread: a group is made here.
+int MasterpieceProcessor::busForStart(const Pipe& pipe, Id rankId, int busIndex) {
+  int pipeEq = -1;
+  if (!pipeEqSlot_.empty()) {
+    const auto slot = pipeEqSlot_.find(pipe.pipeId);
+    if (slot != pipeEqSlot_.end()) pipeEq = slot->second;
+  }
+  if (!rankEq_.wanted() && pipeEq < 0) return busIndex;
+  const auto eq = rankEqIndex_.find(rankId);
+  return rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, busIndex, pipeEq, onCSide(pipe.midiNote) ? -1 : 1);
+}
+
+// The random walks a voice of this pipe starts, each seeded by a count of its
+// own: drift, the air it draws, its share of the tremulant.
+uint8_t MasterpieceProcessor::seedsWanted(const Pipe& pipe, const PipeStart& at) const {
+  uint8_t wanted = 0;
+  if (pipeDriftCents_.load(std::memory_order_relaxed) > 0.0f) wanted |= StartSeeds::kDrift;
+  if (at.windIndex >= 0 && pipe.windFlowRandom.active()) wanted |= StartSeeds::kAir;
+  if (at.tremIndex >= 0 && pipe.tremDepthRandom.active()) wanted |= StartSeeds::kTrem;
+  return wanted;
+}
+
+MasterpieceProcessor::StartSeeds MasterpieceProcessor::drawSeeds(uint8_t wanted) {
+  StartSeeds s;
+  if ((wanted & StartSeeds::kDrift) != 0) s.drift = ++driftSeedCount_;
+  if ((wanted & StartSeeds::kAir) != 0) s.air = ++windSeedCount_;
+  if ((wanted & StartSeeds::kTrem) != 0) s.trem = ++tremSeedCount_;
+  return s;
+}
+
+// What a voice of one layer starts with. It only reads, so the render threads
+// make a chord's between them (startPipes).
+void MasterpieceProcessor::describeStart(VoiceStart& vs, const Pipe& pipe, const PipeLayer& layer, Id rankId,
+                                         int attackIndex, int velocity, const PipeStart& at, int busIndex, int mixBus,
+                                         const StartSeeds& seeds, bool once) const {
+  vs = VoiceStart{};
+  vs.pipe = &pipe;
+  vs.layer = &layer;
+  vs.attackIndex = attackIndex;
+  vs.attackId = layer.attacks[static_cast<size_t>(attackIndex)].id;
+  vs.velocity = velocity;
+  // Pitch comes from the solver, against the pitch the FILE holds —
+  // not against the organ's reference A. See playbackRatioFor().
+  vs.ratio = playbackRatioFor(
+      pipe, layer.attacks[static_cast<size_t>(attackIndex)].sample,
+      layer);
+  // The layer's level is the organ's control, followed while the pipe
+  // sounds (#765); a level that names no control stays at full.
+  vs.gain = juce::Decibels::decibelsToGain(static_cast<float>(layer.gainDb), -100.0f);
+  vs.levelIndex = layerLevelIndexOf(layer);
+  // Its pitch control, the same way (#828).
+  followPitchControl(pipe, layer, vs);
+  // Its harmonics knob (#1626).
+  followHarmonicControl(layer, vs);
+
+  // How hard the key was struck. The organ states the attenuation at the
+  // softest touch; full velocity is unattenuated. Inverted, the sense
+  // swaps. Applied here and not per sample: a pipe keeps the level it
+  // began with until the next strike, which is what an organ does.
+  //
+  // The MAGNITUDE is the attenuation: every set stores one constant for
+  // its whole pipework, and while some write it +5 dB others write -5 or
+  // -6 (Alessandria +5, Giubiasco -6, Cracow -10). Read as a signed gain
+  // the negative sets would get LOUDER when played softly, which no
+  // tracker organ does; the field's own name is MaxAttenuation.
+  if (layer.velSensMaxAttenDb != 0.0) {
+    const double v01 = juce::jlimit(0.0, 1.0, static_cast<double>(velocity) / 127.0);
+    const double attn = layer.invertVelocitySens ? v01 : 1.0 - v01;
+    vs.gain *= juce::Decibels::decibelsToGain(
+        static_cast<float>(-std::fabs(layer.velSensMaxAttenDb) * attn), -100.0f);
+  }
+
+  // The player's own voicing, on top of what the organ declares.
+  // Gain and tuning are a multiply and a ratio at note-on and cost
+  // nothing per sample, so they apply even with the DSP switch off. The
+  // EQ, the pan and the width of a rank and a division are applied to
+  // its group's bus (RankEq.h), not here; a single pipe's bass and
+  // treble shelves are its voice's own filters (#1188), filtered only
+  // on a pipe that has them, and heard from its next note.
+  //
+  // The empty() guard is the point of the whole lookup: an organ
+  // nobody has voiced must not pay two hash lookups for every pipe of
+  // every chord. The Voicing box (Organ settings, Loading) turns it off,
+  // to hear the set as recorded against the voicing (#399).
+  if (graph_.engineSwitch.enableVoicing && !voicing_.live().empty()) {
+    const PipeVoicing own = voicing_.live().pipe(pipe.pipeId);
+    PipeVoicing pv = voicing_.live().rank(rankId);
+    pv.add(own);
+    // The level apart from the gain, so a change to it reaches the pipe
+    // while it sounds (voicingChanged).
+    if (pv.gainDb != 0.0f)
+      vs.voicingGain = juce::Decibels::decibelsToGain(pv.gainDb, -100.0f);
+    if (pv.tuningCents != 0.0f)
+      vs.ratio *= centsRatio(pv.tuningCents);
+    vs.releaseTailMs = pv.releaseMs;
+    // The pipe's own shelves only: the rank's are on its group's bus.
+    if (!graph_.engineSwitch.simpleWavOnly) {
+      vs.pipeBassDb = juce::jlimit(-RankEq::kMaxDb, RankEq::kMaxDb, own.bassDb);
+      vs.pipeBrightDb = juce::jlimit(-RankEq::kMaxDb, RankEq::kMaxDb, own.brightnessDb);
+    }
+  }
+
+  // A layer may declare its own loop, overriding the audio file's.
+  vs.loopStartOverride = layer.loopStartFrames;
+  vs.loopEndOverride = layer.loopEndFrames;
+  // Unevenness: each pipe a little off true, and the wind's slow sway.
+  // Neither is looked at while it is off.
+  if (const float d = pipeDetuneCents_.load(std::memory_order_relaxed); d > 0.0f)
+    vs.ratio *= centsRatio(d * pipeDetuneOffset(pipe.pipeId));
+  if (windSwayCents_.load(std::memory_order_relaxed) > 0.0f && swayChannels_ > 0) {
+    const auto s = rankSwayIndex_.find(rankId);
+    vs.swayIndex = s != rankSwayIndex_.end() ? s->second : swayChannels_ - 1;
+  }
+  if (seeds.drift != 0) {
+    vs.driftCents = pipeDriftCents_.load(std::memory_order_relaxed);
+    vs.driftSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ seeds.drift;
+  }
+  vs.busIndex = busIndex;
+  vs.mixBus = mixBus;
+  vs.rankIndex = liveRankIndexOf(rankId);
+  // The attack's emphasis, for a pipe's own speech only: a noise and a
+  // release start as they were recorded.
+  if (const float db = attackDb(); db != 0.0f && !once) {
+    vs.attackBoost = juce::Decibels::decibelsToGain(db) - 1.0f;
+    vs.attackFrames = static_cast<int>(attackMs() * 0.001 * voiceRate());
+  }
+  {
+    vs.windIndex = at.windIndex;
+    // What this pipe costs its chest. An organ that declares nothing
+    // still has to sag under a tutti, or the model is decorative.
+    vs.windFlowKgPerSec =
+        pipe.windMassFlowKgPerSec > 0.0
+            ? static_cast<float>(pipe.windMassFlowKgPerSec)
+            : 0.0005f;
+    // How much of the chest's movement this layer takes (#821), read as
+    // the tremulant's trims are: decibels on the level's swing, then a
+    // percentage of it from version 5, and a percentage of the pitch's.
+    if (vs.windIndex >= 0) {
+      vs.windAmpDepth = static_cast<float>(
+          juce::jlimit(0.0, 4.0, std::pow(10.0, layer.windAmpDepthAdjustDb / 20.0) *
+                                     layer.windAmpDepthAdjustPct / 100.0));
+      vs.windPitchDepth = juce::jlimit(0.0, 4.0, layer.windPitchDepthAdjustPct / 100.0);
+    }
+    // The drift of that draw (#807), seeded per voice as the tremulant's.
+    if (seeds.air != 0) {
+      vs.windFlowRandom = pipe.windFlowRandom;
+      vs.windRandomSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ seeds.air;
+    }
+
+    // Which tremulant reaches this pipe, and how far it moves it. The
+    // organ states the depth per pipe, so a flute and a reed on the
+    // same chest wobble by different amounts — and the LAYER trims that
+    // depth again, which is how one stop on a chest can be left nearly
+    // steady while its neighbour shakes.
+    if (at.tremIndex >= 0) {
+      vs.tremIndex = at.tremIndex;
+      // The pipe's and the layer's adjustments to the waveform's own
+      // depth, as a linear swing about unity (tremulantAmpSwing); and
+      // percentages of the waveform's pitch swing, in semitones
+      // (tremulantPitchSwingSemitones).
+      vs.tremAmpDepth = static_cast<float>(
+          tremulantAmpSwing(at.tremAmpDepthDb + layer.tremAmpDepthAdjustDb) *
+          juce::jlimit(0.0, 4.0, layer.tremAmpDepthAdjustPct / 100.0));
+      vs.tremPitchDepth =
+          tremulantPitchSwingSemitones(at.tremPitchDepthPct) *
+          juce::jlimit(0.0, 4.0, layer.tremPitchDepthAdjustPct / 100.0);
+      // The drift of the pipe's share (#806), seeded per voice so two
+      // notes of one pipe drift apart, and the same way on every run.
+      if (seeds.trem != 0) {
+        vs.tremDepthRandom = pipe.tremDepthRandom;
+        vs.tremRandomSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ seeds.trem;
+      }
+    }
+  }
+  // LoopCrossfadeLengthInSrcSampleMs is stated against the SOURCE
+  // sample rate: the engine converts it with the file's rate.
+  vs.loopCrossfadeMs = layer.loopCrossfadeMs;
+  vs.startOffset = voiceOffset(eventOffset_);
+  // Two keys reaching this pipe, through a coupler and directly, sound it
+  // once (#521). An action noise sounds for every key that moves.
+  vs.joinSpeaking = !once;
+  vs.oneShot = once;
+}
+
+// The pipes one instant of the network moves. One by one where a pipe may be
+// left as it is, or waits for its sample; else a chord's worth at a time.
+void MasterpieceProcessor::NetworkSink::pipesMoved(const NetworkPipe* pipes, const int32_t* which, size_t count,
+                                                   bool on, double time) {
+  auto& p = *owner;
+  if (!p.palletsLive_.load(std::memory_order_acquire)) return;
+  const bool asPlayed = p.keyMoves_ || p.keysPending_ || !p.stopsLeaveHeldNotes() || p.eventKeys_.empty();
+  if (!p.chordsTogether_ || !asPlayed || !p.heldOrphans_.empty() || !p.voices_.chordsTogether()) {
+    NetworkListener::pipesMoved(pipes, which, count, on, time);
+    return;
+  }
+  for (size_t from = 0; from < count; from += kChordPipes) {
+    Chord chord{&p, pipes, which + from, std::min(count - from, kChordPipes)};
+    if (on) p.startPipes(chord);
+    else p.stopPipes(chord);
+  }
+}
+
+// Written once here, so its first chord meets no page fault.
+void MasterpieceProcessor::makeChordRoom() {
+  chordsTogether_ = featureOn("chords-together", true);
+  chordCounts_.assign(kChordPipes, 0);
+  chordVoices_.assign(kChordPipes / kPartPipes * kPartVoices, ChordVoice{});
+  chordSlots_.assign(kChordPipes / kPartPipes * kPartVoices, 0);
+}
+
+// Each of the chord's parts on whichever render thread is free. A thread more
+// for every so many pipes, of those that are up: a few pipes are done sooner
+// than a thread wakes.
+void MasterpieceProcessor::shareChord(Chord& chord, void (*part)(void*, int)) {
+  constexpr size_t kPipesAThread = 24;
+  if (chord.count >= 4 * kPipesAThread) wakeForBlockStarts();
+  const bool up = startsWokenAt_ == blockSerial_ || isNonRealtime();
+  voices_.runTasks(static_cast<int>((chord.count + kPartPipes - 1) / kPartPipes), part, &chord,
+                   up ? static_cast<int>(chord.count / kPipesAThread) : 0);
+}
+
+// What each pipe of a part reads, asked for together, so no pipe waits alone
+// for memory: its name, the pipe, its place and its first layer, that layer's
+// recordings.
+void MasterpieceProcessor::fetchPart(const Chord& chord, size_t first, size_t last) const {
+  for (size_t k = first; k < last; ++k) prefetchLines(&chord.pipe(k), sizeof(NetworkPipe));
+  for (size_t k = first; k < last; ++k) prefetchLines(chord.pipe(k).pipe, sizeof(Pipe));
+  for (size_t k = first; k < last; ++k) {
+    const Pipe& pipe = *chord.pipe(k).pipe;
+    if (static_cast<size_t>(pipe.startIndex) < pipeStarts_.size())
+      prefetchLines(&pipeStarts_[static_cast<size_t>(pipe.startIndex)], sizeof(PipeStart));
+    if (!pipe.layers.empty()) prefetchLines(pipe.layers.data(), sizeof(PipeLayer));
+    voices_.prefetchStart(pipe.pipeId);
+    eventSounding_.prefetch(networkNoteId(chord.pipe(k).rank, pipe.pipeId));
+  }
+  for (size_t k = first; k < last; ++k) {
+    const Pipe& pipe = *chord.pipe(k).pipe;
+    if (!pipe.layers.empty() && !pipe.layers.front().attacks.empty())
+      prefetchLines(pipe.layers.front().attacks.data(), sizeof(AttackSample));
+  }
+}
+
+// A chord's pipes started (VoiceEngine::chordsTogether): which voices they
+// are, then the audio thread gives each its slot in the pipes' order, then
+// the voices are written.
+void MasterpieceProcessor::startPipes(Chord& chord) {
+  shareChord(chord, [](void* ctx, int part) {
+    const Chord& c = *static_cast<const Chord*>(ctx);
+    auto& p = *c.owner;
+    const size_t first = static_cast<size_t>(part) * kPartPipes, last = std::min(first + kPartPipes, c.count);
+    p.fetchPart(c, first, last);
+    ChordVoice* v = p.chordVoices_.data() + static_cast<size_t>(part) * kPartVoices;
+    ChordVoice* const end = v + kPartVoices;
+    for (size_t k = first; k < last; ++k) {
+      const Pipe& pipe = *c.pipe(k).pipe;
+      const Id rankId = c.pipe(k).rank;
+      uint8_t& voices = p.chordCounts_[k];
+      voices = 0;
+      const int mixBus = p.mixBusForPipe(rankId, pipe.midiNote);
+      if (mixBus < 0) continue;
+      PipeStart found;
+      const PipeStart& at = p.pipeStartOf(pipe, found);
+      const uint8_t seeds = p.seedsWanted(pipe, at);
+      ChordVoice* const own = v;
+      for (const PipeLayer& layer : pipe.layers) {
+        const int attack = p.attackFor(pipe, layer, p.palletVelocity_);
+        if (attack < 0) continue;
+        const SampleBuffer* const sample = v < end ? p.voices_.chordSample(pipe.pipeId, layer, attack) : nullptr;
+        if (sample == nullptr) {
+          voices = kAlone;
+          break;
+        }
+        *v++ = ChordVoice{&pipe, &layer, sample, {}, rankId, attack, at.busIndex, mixBus, -1, seeds};
+      }
+      if (voices == kAlone) {
+        v = own;
+        continue;
+      }
+      voices = static_cast<uint8_t>(v - own);
+    }
+  });
+
+  bool full = false, left = false;
+  chord.eachVoices([&](size_t k, ChordVoice* v, int voices) {
+    const NetworkPipe& who = chord.pipe(k);
+    const uint64_t noteId = networkNoteId(who.rank, who.id);
+    eventSounding_.insert(noteId);
+    if (voices < 0) left = true;
+    for (; voices > 0; --voices, ++v) {
+      v->seeds = drawSeeds(v->wanted);
+      v->bus = busForStart(*v->pipe, v->rank, v->bus);
+      if (full) continue;
+      v->slot = voices_.takeStart(who.id, *v->layer, noteId, v->bus, v->mixBus);
+      full = v->slot == VoiceEngine::kReadsVoices;
+      left = left || v->slot < 0;
+    }
+  });
+
+  shareChord(chord, [](void* ctx, int part) {
+    const Chord& c = *static_cast<const Chord*>(ctx);
+    auto& p = *c.owner;
+    c.eachVoices(static_cast<size_t>(part), [&](size_t, const ChordVoice* v, int voices) {
+      for (; voices > 0; --voices, ++v)
+        if (v->slot >= 0) {
+          p.describeChordVoice(*v, p.voices_.chordStart(v->slot));
+          p.voices_.writeChordStart(v->slot, *v->sample, networkNoteId(v->rank, v->pipe->pipeId));
+        }
+    });
+  });
+
+  // Those the pool had no slot for without a look at its voices, a pipe two
+  // ranks sound, and the pipes with something of their own to see to.
+  if (!left) return;
+  chord.eachVoices([&](size_t k, const ChordVoice* v, int voices) {
+    const NetworkPipe& who = chord.pipe(k);
+    const uint64_t noteId = networkNoteId(who.rank, who.id);
+    if (voices < 0) startPipeLayers(*who.pipe, who.rank, who.pipe->midiNote, palletVelocity_, noteId);
+    for (; voices > 0; --voices, ++v)
+      if (v->slot < 0) {
+        VoiceStart vs;
+        describeChordVoice(*v, vs);
+        voices_.startVoice(vs, noteId);
+      }
+  });
+}
+
+void MasterpieceProcessor::describeChordVoice(const ChordVoice& v, VoiceStart& vs) const {
+  PipeStart found;
+  describeStart(vs, *v.pipe, *v.layer, v.rank, v.attack, palletVelocity_, pipeStartOf(*v.pipe, found), v.bus, v.mixBus,
+                v.seeds, false);
+}
+
+// A chord's pipes let go: each voice into its release, then the lists follow
+// in the pipes' order.
+void MasterpieceProcessor::stopPipes(Chord& chord) {
+  shareChord(chord, [](void* ctx, int part) {
+    const Chord& c = *static_cast<const Chord*>(ctx);
+    auto& p = *c.owner;
+    const size_t first = static_cast<size_t>(part) * kPartPipes, last = std::min(first + kPartPipes, c.count);
+    for (size_t k = first; k < last; ++k) prefetchLines(&c.pipe(k), sizeof(NetworkPipe));
+    for (size_t k = first; k < last; ++k) p.eventSounding_.prefetch(networkNoteId(c.pipe(k).rank, c.pipe(k).id));
+    for (int stage = 0; stage < 3; ++stage)
+      for (size_t k = first; k < last; ++k) p.voices_.prefetchStop(c.pipe(k).id, stage);
+    NoteRelease rel;
+    rel.velocity = p.palletVelocity_;
+    int32_t* slot = p.chordSlots_.data() + static_cast<size_t>(part) * kPartVoices;
+    int32_t* const end = slot + kPartVoices;
+    for (size_t k = first; k < last; ++k) {
+      const NetworkPipe& who = c.pipe(k);
+      const uint64_t noteId = networkNoteId(who.rank, who.id);
+      const int n = p.eventSounding_.contains(noteId)
+                        ? p.voices_.writeChordRelease(noteId, who.id, rel, slot, static_cast<int>(end - slot))
+                        : 0;
+      p.chordCounts_[k] = n < 0 ? kAlone : static_cast<uint8_t>(n);
+      if (n > 0) slot += n;
+    }
+  });
+  const int32_t* slots = nullptr;
+  for (size_t k = 0; k < chord.count; ++k) {
+    if (k % kPartPipes == 0) slots = chordSlots_.data() + k / kPartPipes * kPartVoices;
+    const NetworkPipe& who = chord.pipe(k);
+    const uint64_t noteId = networkNoteId(who.rank, who.id);
+    if (!eventSounding_.erase(noteId)) continue;
+    if (chordCounts_[k] == kAlone) {
+      NoteRelease rel;
+      rel.velocity = palletVelocity_;
+      voices_.noteOffPipe(noteId, who.id, rel);
+      continue;
+    }
+    voices_.takeRelease(who.id, slots, chordCounts_[k]);
+    slots += chordCounts_[k];
+  }
 }
 
 void MasterpieceProcessor::setKeyDown(Id keyboard, int note, bool down) {
@@ -12891,13 +13124,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // player's console may leave the pedal without a channel, and the score
   // still has a pedal part. Held per manual and key on channel 0, which no
   // device sends.
-  scorePlayer_.takeDirect([this](const ScorePlayer::DirectNote& d) { playDirect(d); });
-  // And the drawn keys of such a manual, clicked on screen.
-  if (const int ready = directKeysFifo_.getNumReady(); ready > 0) {
-    const auto read = directKeysFifo_.read(ready);
-    for (int i = 0; i < read.blockSize1; ++i) playDirect(directKeys_[static_cast<size_t>(read.startIndex1 + i)]);
-    for (int i = 0; i < read.blockSize2; ++i) playDirect(directKeys_[static_cast<size_t>(read.startIndex2 + i)]);
-  }
+  playDirectKeys();
 
   // Then fold the buffer's events, the score panel's among them, into the
   // keyboard state.
@@ -13718,6 +13945,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     size_t pipes = 0;
     for (const auto& [rankId, rank] : model_.ranks) pipes += rank.pipes.size();
     eventSounding_.reserve(pipes);
+    makeChordRoom();
     heldOrphans_.clear();
   }
   net().resetSwitches(model_);

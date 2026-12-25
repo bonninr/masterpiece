@@ -3936,9 +3936,8 @@ private:
   struct NetworkSink final : NetworkListener {
     MasterpieceProcessor* owner = nullptr;
     void switchMoved(Id switchId, bool engaged, double time) override;
-    void pipeComing(const Pipe* pipe, int ahead) override;
-    void pipeGoing(Id rankId, Id pipeId, int ahead) override;
     void pipeMoved(Id rankId, Id pipeId, bool on, double time, const Pipe* pipe) override;
+    void pipesMoved(const NetworkPipe* pipes, const int32_t* which, size_t count, bool on, double time) override;
     // A division's note played or let go: its key action noises, the
     // StopRank rows that sound on the key's edges (#998), as the legacy key
     // walk plays them.
@@ -4048,6 +4047,7 @@ private:
   juce::AbstractFifo directKeysFifo_{256};
   std::array<ScorePlayer::DirectNote, 256> directKeys_{};
   void playDirect(const ScorePlayer::DirectNote& d);
+  void playDirectKeys();
   void wakeForBlockStarts();
   uint64_t startsWokenAt_ = ~uint64_t{0};  // the block it last woke them in
   MidiArchive archive_;
@@ -5003,6 +5003,70 @@ private:
   // plays its recording out as it was made and is never held or joined.
   bool startPipeLayers(const Pipe& pipe, Id rankId, int midiNote, int velocity,
                        uint64_t noteId, bool once = false);
+  // The parts of it. Those that are const only read, so the render threads
+  // share a chord's between them.
+  int attackFor(const Pipe& pipe, const PipeLayer& layer, int velocity) const;
+  int busForStart(const Pipe& pipe, Id rankId, int busIndex);
+  const PipeStart& pipeStartOf(const Pipe& pipe, PipeStart& found) const;
+  // The counts that seed a voice's random walks, 0 for a walk it has not.
+  struct StartSeeds {
+    static constexpr uint8_t kDrift = 1, kAir = 2, kTrem = 4;
+    uint64_t drift = 0, air = 0, trem = 0;
+  };
+  uint8_t seedsWanted(const Pipe& pipe, const PipeStart& at) const;
+  StartSeeds drawSeeds(uint8_t wanted);
+  void describeStart(VoiceStart& vs, const Pipe& pipe, const PipeLayer& layer, Id rankId, int attackIndex,
+                     int velocity, const PipeStart& at, int busIndex, int mixBus, const StartSeeds& seeds,
+                     bool once) const;
+
+  // The pipes one instant of the network starts or stops, a chord's worth at
+  // a time, shared out among the render threads in parts of a few pipes
+  // (VoiceEngine::chordsTogether). A part has room for so many voices; a pipe
+  // past it, or with something of its own to see to, goes one by one.
+  static constexpr size_t kChordPipes = 2048, kPartPipes = 16, kPartVoices = 64;
+  static constexpr uint8_t kAlone = 255;
+  struct ChordVoice {
+    const Pipe* pipe = nullptr;
+    const PipeLayer* layer = nullptr;
+    const SampleBuffer* sample = nullptr;
+    StartSeeds seeds;
+    Id rank = 0;
+    int attack = 0, bus = 0, mixBus = 0;
+    int slot = -1;
+    uint8_t wanted = 0;  // the seeds
+  };
+  struct Chord {
+    MasterpieceProcessor* owner = nullptr;
+    const NetworkPipe* pipes = nullptr;
+    const int32_t* which = nullptr;
+    size_t count = 0;
+    const NetworkPipe& pipe(size_t k) const { return pipes[static_cast<size_t>(which[k])]; }
+    // f(k, the first of its voices, how many or -1 for one that goes alone)
+    // for each pipe of a part, or of every part.
+    template <class F>
+    void eachVoices(size_t part, F&& f) const {
+      ChordVoice* v = owner->chordVoices_.data() + part * kPartVoices;
+      for (size_t k = part * kPartPipes; k < std::min(count, (part + 1) * kPartPipes); ++k) {
+        const int voices = owner->chordCounts_[k] == kAlone ? -1 : owner->chordCounts_[k];
+        f(k, v, voices);
+        v += std::max(0, voices);
+      }
+    }
+    template <class F>
+    void eachVoices(F&& f) const {
+      for (size_t part = 0; part * kPartPipes < count; ++part) eachVoices(part, f);
+    }
+  };
+  bool chordsTogether_ = true;
+  std::vector<ChordVoice> chordVoices_;  // kPartVoices a part
+  std::vector<uint8_t> chordCounts_;     // how many of them each pipe has, or kAlone
+  std::vector<int32_t> chordSlots_;      // the voices a part lets go, kPartVoices a part
+  void makeChordRoom();
+  void startPipes(Chord& chord);
+  void stopPipes(Chord& chord);
+  void shareChord(Chord& chord, void (*part)(void*, int));
+  void fetchPart(const Chord& chord, size_t first, size_t last) const;
+  void describeChordVoice(const ChordVoice& v, VoiceStart& vs) const;
 
   // Key and stop action noises written as StopRank rows (#998); see
   // StopRankEntry::actionType. Each sounds as a voice of its own under a note

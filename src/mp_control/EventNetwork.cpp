@@ -1,6 +1,5 @@
 #include <iterator>
 #include "EventNetwork.h"
-#include "../mp_core/Prefetch.h"
 
 #include <algorithm>
 #include <cmath>
@@ -348,7 +347,7 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
     for (const Pipe& p : model.ranks.at(ranks[r]).pipes) {
       const auto pi = static_cast<int32_t>(pipes_.size());
       const int32_t pallet = p.palletSwitchId != 0 ? switchSlot(p.palletSwitchId) : -1;
-      pipes_.push_back(PipeName{&p, ranks[r], p.pipeId});
+      pipes_.push_back(NetworkPipe{&p, ranks[r], p.pipeId});
       pipeHasPallet_.push_back(p.palletSwitchId != 0 ? 1 : 0);
       if (pallet >= 0) {
         byPallet.emplace_back(pallet, pi);
@@ -370,6 +369,8 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
   onList_.reserve(pipes_.size());
   nextList_.clear();
   nextList_.reserve(pipes_.size());
+  movedList_.clear();
+  movedList_.reserve(pipes_.size());
 
   // Stops: each StopRank row the keys hold, under the stop's switch.
   stopRanks_.clear();
@@ -1164,42 +1165,24 @@ void EventNetwork::settleSounding() {
   for (int32_t s : palletSwitches_)
     if (on_[static_cast<size_t>(s)] != 0)
       for (const int32_t* p = pipesByPallet_.begin(s); p != pipesByPallet_.end(s); ++p) reach(*p);
-  // Those that stop, then those that start; what each will read is fetched
-  // while the ones before it are seen to.
-  constexpr int kAhead[] = {NetworkListener::kPipeAhead, NetworkListener::kPipeAhead / 2, NetworkListener::kPipeAhead / 4};
-  const auto nameAhead = [this](const std::vector<int32_t>& list, size_t k) {
-    if (k + 2 * NetworkListener::kPipeAhead < list.size())
-      prefetchLines(&pipes_[static_cast<size_t>(list[k + 2 * NetworkListener::kPipeAhead])], sizeof(PipeName));
-  };
-  for (size_t k = 0; k < onList_.size(); ++k) {
-    if (listener_ != nullptr) {
-      nameAhead(onList_, k);
-      for (const int ahead : kAhead) {
-        if (k + static_cast<size_t>(ahead) >= onList_.size()) continue;
-        const auto p = static_cast<size_t>(onList_[k + static_cast<size_t>(ahead)]);
-        if (pipeNext_[p] == 0) listener_->pipeGoing(pipes_[p].rank, pipes_[p].id, ahead);
-      }
-    }
-    const auto i = static_cast<size_t>(onList_[k]);
-    if (pipeNext_[i] != 0) continue;
-    pipeOn_[i] = 0;
-    if (listener_ != nullptr) listener_->pipeMoved(pipes_[i].rank, pipes_[i].id, false, now_, pipes_[i].pipe);
+  // Those that stop, then those that start.
+  movedList_.clear();
+  for (const int32_t p : onList_) {
+    if (pipeNext_[static_cast<size_t>(p)] != 0) continue;
+    pipeOn_[static_cast<size_t>(p)] = 0;
+    movedList_.push_back(p);
   }
-  for (size_t k = 0; k < nextList_.size(); ++k) {
-    if (listener_ != nullptr) {
-      nameAhead(nextList_, k);
-      for (const int ahead : kAhead) {
-        if (k + static_cast<size_t>(ahead) >= nextList_.size()) continue;
-        const auto p = static_cast<size_t>(nextList_[k + static_cast<size_t>(ahead)]);
-        if (pipeOn_[p] == 0) listener_->pipeComing(pipes_[p].pipe, ahead);
-      }
-    }
-    const auto i = static_cast<size_t>(nextList_[k]);
-    if (pipeOn_[i] == 0 && listener_ != nullptr)
-      listener_->pipeMoved(pipes_[i].rank, pipes_[i].id, true, now_, pipes_[i].pipe);
+  if (listener_ != nullptr && !movedList_.empty())
+    listener_->pipesMoved(pipes_.data(), movedList_.data(), movedList_.size(), false, now_);
+  movedList_.clear();
+  for (const int32_t p : nextList_) {
+    const auto i = static_cast<size_t>(p);
+    if (pipeOn_[i] == 0) movedList_.push_back(p);
     pipeOn_[i] = pipeNext_[i];
     pipeNext_[i] = 0;
   }
+  if (listener_ != nullptr && !movedList_.empty())
+    listener_->pipesMoved(pipes_.data(), movedList_.data(), movedList_.size(), true, now_);
   onList_.swap(nextList_);
 }
 

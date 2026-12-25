@@ -322,14 +322,11 @@ private:
   // Who a pipe is, read when it moves. What every pipe reached is asked --
   // whether it has a pallet, the ways it is reached now and in this settle --
   // is apart, two bytes a pipe, so a whole organ of it stays in the cache.
-  struct PipeName {
-    const Pipe* pipe = nullptr;
-    Id rank = 0, id = 0;
-  };
-  std::vector<PipeName> pipes_;
+  std::vector<NetworkPipe> pipes_;
   std::vector<uint8_t> pipeHasPallet_;
   std::vector<uint16_t> pipeOn_, pipeNext_;
   std::vector<int32_t> onList_, nextList_;    // pipes speaking; reached this settle
+  std::vector<int32_t> movedList_;            // those it stops, then those it starts
   std::vector<int32_t> palletSwitches_;       // switches that are some pipe's pallet
   Csr pipesByPallet_;                         // indexed by switch slot
 };

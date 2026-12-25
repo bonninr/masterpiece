@@ -27,6 +27,12 @@
 
 namespace mp {
 
+// A pipe as the network names it.
+struct NetworkPipe {
+  const Pipe* pipe = nullptr;
+  Id rank = 0, id = 0;
+};
+
 // What a network reports as it moves, with the time on its own clock in
 // seconds. Every call is made from inside the network's own calls, on the
 // thread that made them; an implementation must not allocate to make them.
@@ -40,12 +46,15 @@ public:
   // A pipe starts or stops speaking: through a drawn stop and a played
   // division note, or through its pallet switch.
   virtual void pipeMoved(Id /*rankId*/, Id /*pipeId*/, bool /*on*/, double /*time*/, const Pipe* /*pipe*/) {}
-  // The same pipe about to start, `ahead` pipes from now (kPipeAhead, half of
-  // it, a quarter): what its start reads can be fetched meanwhile.
-  static constexpr int kPipeAhead = 8;
-  virtual void pipeComing(const Pipe* /*pipe*/, int /*ahead*/) {}
-  // And one about to stop.
-  virtual void pipeGoing(Id /*rankId*/, Id /*pipeId*/, int /*ahead*/) {}
+  // The pipes one instant moves, whole: all that stop, then all that start,
+  // no pipe twice. `which` lists their places in `pipes`. One by one, in that
+  // order, unless a listener takes the list.
+  virtual void pipesMoved(const NetworkPipe* pipes, const int32_t* which, size_t count, bool on, double time) {
+    for (size_t k = 0; k < count; ++k) {
+      const NetworkPipe& p = pipes[static_cast<size_t>(which[k])];
+      pipeMoved(p.rank, p.id, on, time, p.pipe);
+    }
+  }
 };
 
 // General rules on top of the literal object model: behaviour sample sets by
