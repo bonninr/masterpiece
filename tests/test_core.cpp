@@ -10334,16 +10334,13 @@ class RingFromDiskTest final : public mp::test::Test {
 public:
   RingFromDiskTest() : Test("functional.sampler.ring-from-disk", Category::Functional) {}
 
-  // A tail that takes `latencyMs` plus a frame's worth per `framesPerMs`.
-  static std::shared_ptr<mp::SampleTail> slowTail(double latencyMs, double framesPerMs) {
+  // A tail whose read moves `clock` on by `latencyMs` plus a frame's worth per
+  // `framesPerMs`. The system's clock would count what a busy computer adds.
+  static std::shared_ptr<mp::SampleTail> slowTail(double& clock, double latencyMs, double framesPerMs) {
     auto tail = std::make_shared<mp::SampleTail>();
     tail->totalFrames = 48000 * 5;
-    tail->read = [latencyMs, framesPerMs](int64_t, int n, float* dest, int ch) -> int64_t {
-      const double ms = latencyMs + n / framesPerMs;
-      const auto until = std::chrono::steady_clock::now() +
-                         std::chrono::microseconds(static_cast<int64_t>(ms * 1000.0));
-      while (std::chrono::steady_clock::now() < until) {
-      }
+    tail->read = [&clock, latencyMs, framesPerMs](int64_t, int n, float* dest, int ch) -> int64_t {
+      clock += latencyMs + n / framesPerMs;
       std::fill(dest, dest + static_cast<size_t>(n) * static_cast<size_t>(ch), 0.0f);
       return n;
     };
@@ -10390,22 +10387,26 @@ public:
     MP_CHECK(mp::ringSecondsFor(middle, kRate, 64) < ring, "fewer releases, a shorter ring");
 
     // Measured: a disk of a known cost is read as that cost.
+    double clock = 0.0;
     std::vector<std::shared_ptr<mp::SampleTail>> keep;
     std::vector<mp::TailToTime> tails;
     for (int i = 0; i < 20; ++i) {
-      keep.push_back(slowTail(2.0, 20000.0));
+      keep.push_back(slowTail(clock, 2.0, 20000.0));
       tails.push_back({keep.back().get(), 48000, 2});
     }
     // One too short to time, left out.
-    auto shortTail = slowTail(2.0, 20000.0);
+    auto shortTail = slowTail(clock, 2.0, 20000.0);
     shortTail->totalFrames = 60000;
     tails.push_back({shortTail.get(), 48000, 2});
-    const auto cost = mp::measureTailReads(tails, 16);
+    const auto cost = mp::measureTailReads(tails, 16, [&clock] { return clock; });
     MP_CHECK(cost.files == 16, "sixteen files timed, " + std::to_string(cost.files));
-    MP_CHECK(cost.latencyMs > 1.5 && cost.latencyMs < 3.5,
+    MP_CHECK(std::fabs(cost.latencyMs - 2.0) < 1.0e-6,
              "the fixed part of a read, 2 ms, measured as " + std::to_string(cost.latencyMs));
-    MP_CHECK(cost.framesPerMs > 10000.0 && cost.framesPerMs < 40000.0,
+    MP_CHECK(std::fabs(cost.framesPerMs - 20000.0) < 0.1,
              "and its rate, 20000 frames a millisecond, as " + std::to_string(cost.framesPerMs));
+    // By the system's clock, where a read takes what the computer makes of it.
+    const auto real = mp::measureTailReads(tails, 4);
+    MP_CHECK(real.files == 4 && real.latencyMs >= 0.0 && real.framesPerMs >= 0.0, "four files timed by the system's clock");
     MP_CHECK(mp::measureTailReads({}, 16).files == 0, "no tails, nothing measured");
   }
 };
