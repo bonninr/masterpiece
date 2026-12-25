@@ -20,6 +20,7 @@
 #include "SimdRun.h"
 #include "DecodedWindow.h"
 #include "ZeroPages.h"
+#include "TailsAhead.h"
 #include "NoiseFloor.h"
 #include "Spread.h"
 
@@ -417,6 +418,8 @@ struct Voice {
   // level and the voicing together. The next block ramps from it. -1 before
   // the voice's first block, which starts at its own level.
   float blockLevel = -1.0f;
+  // The same level behind the shades of its enclosure, as it is heard.
+  float heardLevel = -1.0f;
   // The attack's emphasis: a level that starts at 1 + attackBoost and falls
   // in a straight line to 1 over attackTotal frames, attackLeft of them to
   // go. 0 left is no emphasis, and then nothing is done for it.
@@ -467,6 +470,13 @@ struct Voice {
   static constexpr uint8_t kPendingStart = 1;
   static constexpr uint8_t kPendingRelease = 2;
   uint8_t pending = 0;
+  // Tails ahead of time (setTailsAhead). `rests`: the level heard stood still
+  // in the last block. `ahead`: this tail goes into its bus's stretch.
+  // `fromRest`: it comes out of there under a tremulant that has started
+  // since, and swings from rest.
+  bool rests = false;
+  bool ahead = false;
+  bool fromRest = false;
   // The wind's tilt on this pipe's upper harmonics last block, and its
   // low-pass state per channel (#1322).
   float windTiltWas = 0.0f;
@@ -980,20 +990,33 @@ private:
   // lines in another core's cache, before the threads had anything to do.
   // Written with the voice: at its start, at its release and when the thread
   // that rendered it is done with it.
+  // For the tails ahead of time: kFree, nothing the player does reaches what
+  // it sounds next; kAhead, it goes into its bus's stretch, up to
+  // soundsUntil_; kEnded, its slot is free and the last of it still sounds
+  // from there; kFading, so does its crossfade, up to fadesUntil_.
   struct Glance {
     static constexpr uint8_t kActive = 1, kRelease = 2, kCrossfading = 4, kPlayable = 8;
+    static constexpr uint8_t kFree = 16, kAhead = 32, kEnded = 64, kFading = 128;
     uint8_t flags = 0;
+    uint8_t trem = 0;  // its tremulant's index and one, 255 for any past 253
     int16_t bus = 0;
     int16_t mixBus = 0;
     bool operator==(const Glance&) const = default;
   };
   std::vector<Glance> glances_;
+  static bool freeToGoAhead(const Voice& v) {
+    return v.phase == VoicePhase::Release && v.pending == 0 && v.rests && !v.alignPending && v.delayFrames <= 0 &&
+           v.attackLeft <= 0 && v.buffer != nullptr && !v.buffer->streams() &&
+           (v.xfadeBuf == nullptr || !v.xfadeBuf->streams());
+  }
   static Glance glanceOf(const Voice& v) {
     Glance g;
     if (!v.active()) return g;
     g.flags = static_cast<uint8_t>(Glance::kActive | (v.phase == VoicePhase::Release ? Glance::kRelease : 0) |
                                    (v.xfadeBuf != nullptr && v.relXfadeLeft > 0 ? Glance::kCrossfading : 0) |
-                                   (v.buffer != nullptr ? Glance::kPlayable : 0));
+                                   (v.buffer != nullptr ? Glance::kPlayable : 0) |
+                                   (freeToGoAhead(v) ? Glance::kFree : 0) | (v.ahead ? Glance::kAhead : 0));
+    g.trem = static_cast<uint8_t>(std::clamp(v.tremIndex + 1, 0, 255));
     g.bus = static_cast<int16_t>(v.busIndex);
     g.mixBus = static_cast<int16_t>(v.mixBus);
     return g;
@@ -1047,6 +1070,21 @@ public:
   // block, where a call per pair made one each.
   void renderBuses(float* const* const* busOut, int numBuses, int numChannels, int numFrames,
                    int mixBus = -1, int mixBuses = 0);
+  // Every voice, or those of one mixer bus, whatever enclosure they stand in,
+  // into one output: renderBuses() for an organ with nothing to tell apart.
+  void renderEvery(float* const* out, int numChannels, int numFrames, int mixBus = -1);
+  // Release tails ahead of time (TailsAhead.h): renderBuses() and
+  // renderEvery() render a tail for several blocks at one visit, as far ahead
+  // as the block has room for, and play what is done from a stretch of its bus.
+  // A tail under a moving tremulant, with a level that moves, or read from the
+  // disk goes block by block, and so do all while the meters measure. Whether
+  // the next prepare() makes the stretches; without them, nothing changes.
+  void setTailStretches(bool on) { tailStretches_ = on; }
+  // On the audio thread, before a block: whether tails go ahead in it. What is
+  // done already is played either way.
+  void setTailsAhead(bool on) { tailsAhead_ = on; }
+  // Frames of tails rendered past the end of their block so far, for tests.
+  int64_t framesAhead() const { return framesAhead_; }
   // How many buses renderBuses() is given, so each thread has room for a
   // share of every one. Off the audio thread; restarts the threads.
   void setBusCount(int buses);
@@ -1482,11 +1520,12 @@ public:
   // worker wakes, and waits on no thread the system holds back.
   static constexpr int kEveryWorker = 1 << 20;
   void runTasks(int count, void (*fn)(void*, int), void* ctx, int maxHelpers = kEveryWorker);
-  // The voices of one bus at the last renderBuses(). Where that rendered bus
-  // by bus and made no lists, every bus counts as playing.
+  // The voices of one bus at the last renderBuses(), and one more for its
+  // stretch of tails when that sounded. Where the call rendered bus by bus and
+  // made no lists, every bus counts as playing.
   size_t voicesListed(int bus) const {
     if (!listsMade_ || bus < 0 || bus >= static_cast<int>(busLists_.size())) return 1;
-    return busLists_[static_cast<size_t>(bus)].size();
+    return busLists_[static_cast<size_t>(bus)].size() + tailsPlayed_[static_cast<size_t>(bus)];
   }
   // Whether the voices counted at the last render are enough for a second
   // thread, as render() itself decides.
@@ -1540,7 +1579,9 @@ public:
   int voicesOnBus(int bus) const {
     int n = 0;
     for (size_t i = 0; i < scanEnd_ && i < voices_.size(); ++i)
-      if (voices_[i].active() && voices_[i].busIndex == bus) ++n;
+      if ((glances_[i].flags & Glance::kActive) != 0 && glances_[i].bus == bus) ++n;
+    for (int r = 0; r < rings_.count(); ++r)
+      if (rings_.sounds(r) && rings_.bus(r) == bus) ++n;
     return n;
   }
   int activeVoiceCount() const;
@@ -1591,7 +1632,7 @@ private:
   // placed: through its layer's shelf when it has one.
   void renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
                       int thread, DecodeScratch* scratch, bool meter, float tilt, int tiltGroup,
-                      int frameOffset);
+                      int frameOffset, float* const* tiltInto = nullptr);
   // How far the wind tilts this pipe's upper harmonics (#1322): below 0 a
   // sagging chest darkens them, above 0 a rising one brightens them. 0 off
   // the wind model and while the chest holds its pressure.
@@ -1609,6 +1650,115 @@ private:
   // twice and no locking is needed on the voices themselves.
   void renderList(const uint32_t* list, size_t count, float* const* out, int numChannels,
                   int numFrames, int thread);
+  // Voice slotAt(0), slotAt(1) and on, each given to render() with those after
+  // it fetched ahead.
+  template <typename SlotAt, typename Render>
+  void visitInOrder(size_t count, SlotAt slotAt, Render render);
+  // The pipe's harmonics knob, when it moved since the last block (#1626).
+  void followHarmonics(Voice& v, size_t index);
+
+  // --- tails ahead of time (setTailsAhead) ---
+  // A tail this block visits: its frames [from, to) past the block's start,
+  // into a stretch.
+  struct TailVisit {
+    uint32_t slot = 0;
+    uint16_t from = 0, to = 0;
+    uint8_t ring = 0;
+    bool twice = false;  // its crossfade still sounds: two samples a frame
+    double cost() const { return AheadPlan::kVisit + static_cast<double>(to - from) * (twice ? 2.0 : 1.0); }
+  };
+  // Where a run of them goes: a plane a channel from the block's start on, and
+  // two for the wind's tilt, clear up to `end`.
+  struct TailInto {
+    float* const* planes = nullptr;
+    float* const* tilt = nullptr;
+    bool tilted = false;
+  };
+  bool tailStretches_ = false, stretchesMade_ = false;
+  bool tailsAhead_ = true;
+  TailRings rings_;
+  AheadPlan plan_;
+  int64_t framesAhead_ = 0;
+  static constexpr int kMostRings = 64;
+  static constexpr int kMostReach = 4096;
+  static constexpr int kTailChannels = 16;
+  // A visit goes this many frames at a time, the largest block most play in.
+  static constexpr int kTailPiece = 1024;
+  // The frame a block starts at, on a clock that wraps, and how far past it
+  // another frame of that clock lies.
+  uint32_t blockAt_ = 0;
+  int pastBlock(uint32_t frame) const { return static_cast<int32_t>(frame - blockAt_); }
+  std::vector<uint32_t> soundsUntil_, fadesUntil_;  // by slot, see Glance
+  // Of this call: whether tails go ahead, how far, and from how much left on.
+  bool aheadNow_ = false;
+  bool tailsApart_ = false;     // each mixer bus's tails in stretches of their own
+  bool tailsTogether_ = false;  // every bus's in one
+  int aheadReach_ = 0, aheadMargin_ = 0, tailStep_ = 0;
+  std::array<bool, 256> tremMoves_{};
+  int tremSeen_ = 0;
+  // The enclosures' levels in the block before and in this one.
+  std::vector<float> boxWas_, boxNow_;
+  uint64_t blockNoted_ = ~uint64_t{0};
+  static float overBox(const std::vector<float>& level, int bus) {
+    if (bus < 0 || bus >= static_cast<int>(level.size()) || level[static_cast<size_t>(bus)] <= 1.0e-4f) return 1.0f;
+    return 1.0f / level[static_cast<size_t>(bus)];
+  }
+  // Tails with sound left for less than this block; those with more, by how
+  // many blocks; and the visits the plan makes of them, stretch by stretch.
+  std::vector<TailVisit> due_, visits_;
+  static constexpr int kWaits = 5;
+  std::array<std::vector<TailVisit>, kWaits> waiting_;
+  std::vector<int16_t> ringOf_;    // by list, the stretch its tails go into, -1 for none yet
+  std::vector<int16_t> listOf_;    // by stretch, the list this call plays it with, -1 for none
+  std::vector<uint8_t> tailsPlayed_;  // by list, whether a stretch sounded in it
+  int startsNow_ = 0, releasesNow_ = 0;  // since the last block
+  size_t tailsWorth_ = 0;  // the visits, counted in ordinary voices
+  // The tails' chunks come first, each into a slot of its own.
+  size_t tailChunks_ = 0;
+  size_t tailSlots_ = 0;
+  ZeroPages tailBytes_;
+  struct TailDone {
+    int end = 0;
+    bool tilted = false;
+  };
+  std::vector<TailDone> tailDone_;
+  int tailPlanes() const { return numChannels_ + TailRings::kTilts; }
+  float* tailPlane(size_t slot, int plane) const {
+    const size_t at = slot * static_cast<size_t>(tailPlanes()) + static_cast<size_t>(plane);
+    return reinterpret_cast<float*>(tailBytes_.data()) + at * static_cast<size_t>(rings_.reach());
+  }
+  void makeTails();
+  void makeTailSlots(size_t threads);
+  void forgetTails();
+  // Before anything of a block: where it starts, the enclosures' levels, and
+  // which tremulants move something in it.
+  void noteBlock(int numFrames);
+  // One mixer bus a call: its own stretches, and with the first those that
+  // hold every one's.
+  bool ringIsOf(int ring, int mixBus) const {
+    const int mix = rings_.mixBus(ring);
+    return mixBus < 0 || (mix < 0 ? mixBus == 0 : mix == mixBus);
+  }
+  // Before the pass over the voices, for this layout of lists: the stretches
+  // this call plays, and whether tails go ahead in it.
+  bool beginTails(int lists, int numFrames, int numChannels, int mixBus, int mixBuses, bool every);
+  // A voice of the pass that may go ahead or has: true when a stretch has it,
+  // false when it renders with the others.
+  bool sortTail(size_t slot, const Glance& g, int list, int numFrames);
+  void planTails(int numFrames, size_t ordinary, size_t twice);
+  // The visits cut into chunks of a share of `left`, the largest first.
+  void cutTails(size_t left, size_t smallest, size_t parts, int numFrames);
+  void renderChunk(size_t k, int numChannels, int numFrames, int thread);
+  void renderTails(const TailVisit* list, size_t count, TailInto& into, int numChannels, int thread);
+  void renderTail(const TailVisit& visit, TailInto& into, int numChannels, int thread);
+  // Back among the others: what is done of it already is waited for.
+  void comeBack(uint32_t slot);
+  void scaleFilters(Voice& v, size_t slot, float by);
+  void sumTailSlot(size_t k, int numChannels);
+  void playTails(float* const* const* busOut, int numChannels, int numFrames);
+  void renderPool(float* const* const* busOut, int numBuses, int numChannels, int numFrames, int mixBus,
+                  int mixBuses, bool every);
+  void renderListed(float* const* const* busOut, int numBuses, int numChannels, int numFrames);
   // The voice's state and first sample lines fetched ahead (ParallelTuning::prefetch).
   void prefetchVoice(const Voice& v, int lines) const;
   // The same in three steps, for the voices at three distances down the list.
@@ -1842,7 +1992,9 @@ private:
   // Armed by render() and renderBuses() before any voice renders.
   // `buses` is how many destinations renderBuses() has, for Paired.
   void beginTilt(TiltMode mode, int stride, int numFrames, int buses);
-  // The group a voice's tilt sums into, or -1 when it filters for itself.
+  // The group a voice's tilt sums into, or -1 when it filters for itself; For()
+  // readies the thread's planes for it.
+  int tiltGroupOf(const Voice& v) const;
   int tiltGroupFor(const Voice& v, int thread, int framesNeeded);
   float* tiltPlane(int thread, int group, int stream, int channel) {
     return tiltScratch_[static_cast<size_t>(thread)]->planes.data() +

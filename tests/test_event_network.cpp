@@ -471,7 +471,8 @@ public:
     const auto at = [&](const char* list) {
       return std::find(lists.lists.begin(), lists.lists.end(), list) - lists.lists.begin();
     };
-    MP_CHECK(at("off 1:101 2:201") < at("on 1:101 2:201") && at("on 1:101 2:201") < static_cast<std::ptrdiff_t>(lists.lists.size()),
+    MP_CHECK(at("off 1:101 2:201") < at("on 1:101 2:201") &&
+                 at("on 1:101 2:201") < static_cast<std::ptrdiff_t>(lists.lists.size()),
              "struck again in one instant: they stop, then they start");
     // The same pipes as one by one.
     std::vector<std::string> listed;

@@ -287,6 +287,9 @@ void MasterpieceProcessor::buildVoicePool(int blockFrames) {
   // Windows to read samples held compressed, when the organ loaded has any.
   const bool coded = samples_.codedCount() > 0;
   voices_.setCodedWindows(coded);
+  // Release tails rendered for several blocks at one visit, ahead of the
+  // blocks that strike a chord (TailsAhead.h).
+  voices_.setTailStretches(featureOn("tails-ahead", true));
   // As many voices as the system can give: a pool past what is free would
   // have the system end the program as it is made.
   graph_.maxVoices = voicesThatFit(voicePool(), rings, coded);
@@ -2150,8 +2153,14 @@ void MasterpieceProcessor::renderVoiceBuses(float* const* const* outs, int slots
 // One set of voices added into `dest`, through its own stream of the raise.
 void MasterpieceProcessor::renderVoicesInto(float* const* dest, int numCh, int numFrames, int bus,
                                             int mixBusFilter, int slot) {
+  const auto render = [&](float* const* into, int frames) {
+    if (bus < 0)
+      voices_.renderEvery(into, numCh, frames, mixBusFilter);
+    else
+      voices_.render(into, numCh, frames, bus, mixBusFilter);
+  };
   if (!nativeActive_) {
-    voices_.render(dest, numCh, numFrames, bus, mixBusFilter);
+    render(dest, numFrames);
     return;
   }
   const int frames = voiceFrames_;
@@ -2159,7 +2168,7 @@ void MasterpieceProcessor::renderVoicesInto(float* const* dest, int numCh, int n
   float* const* half = halfPlanes_.getArrayOfWritePointers();
   skipNow_ = false;  // as in renderVoiceBuses()
   for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::clear(half[c], frames);
-  if (frames > 0) voices_.render(half, numCh, frames, bus, mixBusFilter);
+  if (frames > 0) render(half, frames);
   const int pair = mixBusFilter < 0 ? 0 : mixBusFilter;
   for (int c = 0; c < numCh; ++c)
     halfBand_.addInto((pair * voiceSlotsPerPair_ + slot) * halfChannels_ + c, half[c], frames, dest[c], numFrames,
@@ -2445,7 +2454,9 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
       if (p.nativeActive_) p.nativePending_ = 2 * p.voiceFrames_ - (frames - p.nativePending_);
     }
   } nativeBlock{*this, numFrames};
-  // One block for the whole callback, whatever the bus count.
+  // One block for the whole callback, whatever the bus count. A render to a
+  // file has no block to be late for: its tails go with the rest.
+  voices_.setTailsAhead(!isNonRealtime());
   voices_.beginBlock(voiceFrames_);
   // EQ groups whose EQ was taken away go once their last pipe has stopped.
   if (rankEq_.groupBuses() > 0) rankEq_.beginBlock([this](int bus) { return voices_.voicesOnBus(bus); });
