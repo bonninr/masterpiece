@@ -2,7 +2,8 @@
 // The performance check (#1422): the test a player does by hand, run by the
 // program on the loaded organ. Every stop and coupler drawn, a chord struck
 // again and again so the release tails pile up, the chord growing until a
-// block comes late; then the same with each option turned the other way:
+// block comes late, and with every key down struck sooner and sooner; then
+// the same with each option turned the other way:
 // the faster engine, real-time render threads, every logical processor,
 // bypass of all effects, quick sleep of the render threads, and a series of
 // render thread counts (#1684). The most voices each setup sounded with every block
@@ -110,7 +111,7 @@ public:
     int keys = 0;         // the largest chord held with every block in time
     int stops = 0;        // the stops drawn at the most voices, 0 every stop
     bool late = false;    // stopped by a late block
-    bool reachedTop = false;  // every key, or the voice limit, with no late block
+    bool reachedTop = false;  // every key at every pace, or the voice limit, with no late block
     bool atLimit = false;     // stopped by the player's voice limit
     double speed = 0.0;       // processorSpeed() as the run began, 0 unknown
     std::string heat;         // Rig::heat() as the run began
@@ -126,6 +127,9 @@ public:
     // and ended runs at 0 voices on a 24-thread computer (#1505).
     int graceMs = 200;
     int maxMs = 600000;   // the whole check, at most
+    // Every key held in time: the chord held shorter and shorter, down to
+    // this, for as long as more of its tails sound at once.
+    int soonestMs = 75;
   };
 
   PerformanceCheck(Rig& rig, Timing t) : rig_(rig), t_(t) {}
@@ -206,6 +210,11 @@ private:
   bool fromOne_ = false;
   int levelVoices_ = 0;
   bool struck_ = false;
+  // How long the chord is held now before it is struck again, and that of the
+  // last level in time with its voices.
+  int heldMs_ = 0;
+  int timelyMs_ = 0;
+  int timelyVoices_ = 0;
   // Stop by stop (#1534): once a chord comes late, the check holds that
   // chord again with fewer stops and draws them one at a time, from about
   // the voices the chord before sounded, until a block comes late again.
