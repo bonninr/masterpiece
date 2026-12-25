@@ -656,10 +656,12 @@ pipes while it sags and rises under a full chord.
 | **Balanced** | Their level and pitch: a pipe goes a little flat while its wind sags. |
 | **Most realistic** | Their level, pitch and harmonics: a pipe sounds darker while its wind sags and brighter while it rises. |
 
-Each step plays fewer voices under a full organ. The setting applies at once
-and is saved per organ (`windrealism` in `organs/<organ>.mporgan`); an organ
-with no saved setting loads at the default: the wizard's choice, or the one kept
-with **Save for new organs** in the organ settings. **Fastest** until either sets one.
+**Balanced** plays as many voices as **Fastest**. **Most realistic** plays nearly
+as many on a desktop computer, and about two thirds as many on a Raspberry Pi 5.
+The setting applies at once and is saved per organ (`windrealism` in
+`organs/<organ>.mporgan`); an organ with no saved setting loads at the default:
+the wizard's choice, or the one kept with **Save for new organs** in the organ
+settings. **Fastest** until either sets one.
 
 At **Most realistic**, each pipe follows the wind curve its definition gives
 for the upper harmonics: the level they lose when its air flow drops to a
