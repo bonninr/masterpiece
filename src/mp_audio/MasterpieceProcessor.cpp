@@ -8215,6 +8215,8 @@ void MasterpieceProcessor::playDirect(const ScorePlayer::DirectNote& d) {
   if (d.on) {
     wakeForBlockStarts();
     keyPressed(d.note);
+    // The test note takes a drawn key as it takes any other.
+    if (testNoteOn_.load(std::memory_order_acquire) && testNoteKeyDown(d.note, 100)) return;
     startNoteOnKeyboard(d.keyboard, key, transposed(d.note), 100, d.note);
   } else {
     keyUp(key, 64);
