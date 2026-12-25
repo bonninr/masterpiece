@@ -784,6 +784,25 @@ public:
       press(21, 127);
       MP_CHECK(!p.liveSoloed(Strip::Pair, 0), "pressed again: off");
 
+      // A pedal whose top sends 91: its open position learnt, then typed in.
+      bindCc(22, mp::MidiTargetKind::PairLevel, 1);
+      press(22, 91);
+      const int short91 = p.livePairLevel(0);
+      MP_CHECK(short91 == 91, "a pedal that stops at 91 leaves the fader below full");
+      MP_CHECK(p.setPedalEnd(mp::MidiTargetKind::PairLevel, 1, true) == 91, "its open position is where it stands");
+      press(22, 90);
+      press(22, 91);
+      MP_CHECK(p.livePairLevel(0) == 127, "from then on its top is the level as voiced");
+      press(22, 0);
+      MP_CHECK(p.livePairLevel(0) == 0, "and its bottom silence");
+      MP_CHECK(p.setPedalRange(mp::MidiTargetKind::PairLevel, 1, 100, 20), "a range typed in, for a pedal that counts down");
+      press(22, 20);
+      MP_CHECK(p.livePairLevel(0) == 127, "20 is open");
+      press(22, 100);
+      MP_CHECK(p.livePairLevel(0) == 0, "100 is closed");
+      MP_CHECK(!p.setPedalRange(mp::MidiTargetKind::PairLevel, 1, 64, 64), "two ends the same are refused");
+      MP_CHECK(!p.setPedalRange(mp::MidiTargetKind::PairLevel, 2, 0, 100), "and so is a fader with no pedal");
+
       const std::string text = p.midiMap().toText();
       MP_CHECK(text.find("strip-mute") != std::string::npos && text.find("strip-solo") != std::string::npos,
                "named in the map file");

@@ -328,6 +328,20 @@ bool isGrandOrgueDefinition(const std::string& path) {
   return dot != std::string::npos && lower(path.substr(dot)) == ".organ";
 }
 
+// Whether the ranks name synthetic stops (StopType=) and not one pipe.
+static bool onlySyntheticStops(const std::string& text) {
+  std::istringstream lines(text);
+  bool synthetic = false;
+  for (std::string line; std::getline(lines, line);) {
+    const auto from = line.find_first_not_of(" \t");
+    if (from == std::string::npos) continue;
+    const std::string l = lower(line.substr(from, 16));
+    if (l.rfind("pipe", 0) == 0 && l.size() > 4 && l[4] >= '0' && l[4] <= '9') return false;
+    synthetic = synthetic || l.rfind("stoptype=", 0) == 0;
+  }
+  return synthetic;
+}
+
 GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
                                              bool headerOnly) {
   GrandOrgueImportReport rep;
@@ -373,6 +387,12 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     out.doc.save(xml, "  ", pugi::format_indent, pugi::encoding_utf8);
     rep.xml = xml.str();
     rep.ok = true;
+    return rep;
+  }
+  // An organ whose ranks name a synthetic stop and no pipe has no samples to
+  // play: it opened with a console and stayed silent (D#1757).
+  if (onlySyntheticStops(text)) {
+    rep.error = "this organ has no samples, only the names of synthetic stops";
     return rep;
   }
   const double organCents = centsAt(ini, "Organ");

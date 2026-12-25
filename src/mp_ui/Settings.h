@@ -749,6 +749,8 @@ private:
   int faderLevel(const Fader& f) const;
   void setFaderLevel(const Fader& f, int value);
   void faderMidiMenu(Fader& f);
+  // A box to type the values a level's pedal sends closed and open.
+  void askPedalRange(MidiTargetKind kind, Id id);
   std::vector<Fader> pairFaders_, divisionFaders_, groupFaders_, mixFaders_;
   // The strips in tabs, one kind at a time: divisions, perspectives or
   // windchest groups, mixes, outputs. Each tab has the full width.

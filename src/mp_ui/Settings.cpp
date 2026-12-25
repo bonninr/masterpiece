@@ -7049,6 +7049,34 @@ void MixerPanel::setFaderLevel(const Fader& f, int value) {
 
 // What the knob or pedal for this level is, and Learn and Clear. Learning
 // waits for a controller: a key pressed meanwhile plays.
+void MixerPanel::askPedalRange(MidiTargetKind kind, Id id) {
+  const MidiBinding* b = proc_.midiMap().bindingFor(kind, id);
+  if (b == nullptr) return;
+  const int lo = std::min(b->lowValue, b->highValue), hi = std::max(b->lowValue, b->highValue);
+  auto* box = new juce::AlertWindow(TRANS("Range"), TRANS("The values the pedal sends at its two ends, 0 to 127."),
+                                    juce::MessageBoxIconType::NoIcon, this);
+  box->addTextEditor("closed", juce::String(b->invert ? hi : lo), TRANS("Closed"));
+  box->addTextEditor("open", juce::String(b->invert ? lo : hi), TRANS("Open"));
+  for (const char* name : {"closed", "open"}) box->getTextEditor(name)->setInputRestrictions(3, "0123456789");
+  box->addButton(TRANS("OK"), 1, juce::KeyPress(juce::KeyPress::returnKey));
+  box->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+  juce::Component::SafePointer<MixerPanel> self(this);
+  juce::Component::SafePointer<juce::AlertWindow> safeBox(box);
+  box->enterModalState(true, juce::ModalCallbackFunction::create([self, safeBox, kind, id](int result) {
+                         if (self == nullptr || safeBox == nullptr || result != 1) return;
+                         const auto closed = safeBox->getTextEditorContents("closed");
+                         const auto open = safeBox->getTextEditorContents("open");
+                         if (closed.isEmpty() || open.isEmpty()) return;
+                         self->proc_.setPedalRange(kind, id, closed.getIntValue(), open.getIntValue());
+                       }),
+                       true);
+}
+
+namespace {
+// The fader menu's items past the learn and clear of its three targets.
+constexpr int kPedalClosed = 20, kPedalOpen = 21, kPedalRange = 22, kPedalWhole = 23;
+}  // namespace
+
 void MixerPanel::faderMidiMenu(Fader& f) {
   auto& map = proc_.midiMap();
   if (map.learning()) {
@@ -7066,15 +7094,47 @@ void MixerPanel::faderMidiMenu(Fader& f) {
     menu.addSectionHeader(names[t]);
     const auto existing = map.bindingsFor(targets[t].first, targets[t].second);
     if (existing.empty()) menu.addItem(-1, TRANS("Not mapped"), false);
-    for (const MidiBinding* b : existing) menu.addItem(-1, MidiEventDialog::describeBinding(*b), false);
+    for (const MidiBinding* b : existing) {
+      juce::String what = MidiEventDialog::describeBinding(*b);
+      const int lo = std::min(b->lowValue, b->highValue), hi = std::max(b->lowValue, b->highValue);
+      if (t == 0 && (lo != 0 || hi != 127 || b->invert))
+        what << "  " << TRANS("(closed at %1, open at %2)")
+                            .replace("%1", juce::String(b->invert ? hi : lo))
+                            .replace("%2", juce::String(b->invert ? lo : hi));
+      menu.addItem(-1, what, false);
+    }
     const int base = 1 + static_cast<int>(t) * 2;
     menu.addItem(base, t == 0 ? TRANS("Learn: move the knob or pedal") : TRANS("Learn: press the button"));
+    // The pedal's travel, as on a swell shoe: from where it stands, or typed.
+    if (t == 0) {
+      menu.addItem(kPedalClosed, TRANS("Closed position: where the pedal is now"), !existing.empty());
+      menu.addItem(kPedalOpen, TRANS("Open position: where the pedal is now"), !existing.empty());
+      menu.addItem(kPedalRange, TRANS("Range..."), !existing.empty());
+      menu.addItem(kPedalWhole, TRANS("Use the pedal's whole travel"), !existing.empty());
+    }
     menu.addItem(base + 1, TRANS("Clear mapping"), !existing.empty());
   }
   juce::Component::SafePointer<MixerPanel> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&f.strip->midi),
                      [self, targets](int choice) {
                        if (self == nullptr || choice <= 0) return;
+                       const auto& [levelKind, levelId] = targets[0];
+                       if (choice == kPedalClosed || choice == kPedalOpen) {
+                         if (self->proc_.setPedalEnd(levelKind, levelId, choice == kPedalOpen) < 0)
+                           juce::AlertWindow::showMessageBoxAsync(
+                               juce::MessageBoxIconType::InfoIcon, TRANS("Move the pedal first"),
+                               TRANS("Masterpiece has not heard from this pedal yet, or both ends would be "
+                                     "the same. Move it to the position you want, then choose this again."));
+                         return;
+                       }
+                       if (choice == kPedalRange) {
+                         self->askPedalRange(levelKind, levelId);
+                         return;
+                       }
+                       if (choice == kPedalWhole) {
+                         self->proc_.setPedalRange(levelKind, levelId, 0, 127);
+                         return;
+                       }
                        const auto& [kind, id] = targets[static_cast<size_t>((choice - 1) / 2)];
                        if ((choice - 1) % 2 == 0) {
                          self->proc_.beginLearn(kind, id, false);

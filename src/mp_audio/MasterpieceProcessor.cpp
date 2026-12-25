@@ -9955,32 +9955,25 @@ int MasterpieceProcessor::lastControllerValue(const MidiSource& source) const {
   return lastController_[static_cast<size_t>(source.number)].load(std::memory_order_relaxed) - 1;
 }
 
-int MasterpieceProcessor::setControlPedalEnd(Id controlId, bool open) {
-  const MidiBinding* found = midiMap_.bindingFor(MidiTargetKind::ContinuousControl, controlId);
+int MasterpieceProcessor::setPedalEnd(MidiTargetKind kind, Id targetId, bool open) {
+  const MidiBinding* found = midiMap_.bindingFor(kind, targetId);
   if (found == nullptr) return -1;
   const int raw = lastControllerValue(found->source);
   if (raw < 0) return -1;
+  const int lo = std::min(found->lowValue, found->highValue), hi = std::max(found->lowValue, found->highValue);
+  const int closedAt = found->invert ? hi : lo, openAt = found->invert ? lo : hi;
+  return setPedalRange(kind, targetId, open ? closedAt : raw, open ? raw : openAt) ? raw : -1;
+}
+
+bool MasterpieceProcessor::setPedalRange(MidiTargetKind kind, Id targetId, int closedAt, int openAt) {
+  const MidiBinding* found = midiMap_.bindingFor(kind, targetId);
+  closedAt = std::clamp(closedAt, 0, 127);
+  openAt = std::clamp(openAt, 0, 127);
+  if (found == nullptr || closedAt == openAt) return false;
   MidiBinding b = *found;
-  const int lo = std::min(b.lowValue, b.highValue), hi = std::max(b.lowValue, b.highValue);
-  int closedAt = b.invert ? hi : lo;
-  int openAt = b.invert ? lo : hi;
-  (open ? openAt : closedAt) = raw;
-  if (closedAt == openAt) return -1;
   b.lowValue = std::min(closedAt, openAt);
   b.highValue = std::max(closedAt, openAt);
   b.invert = closedAt > openAt;
-  if (!midiMap_.replace(b)) return -1;
-  saveMidiMap();
-  return raw;
-}
-
-bool MasterpieceProcessor::resetControlPedalRange(Id controlId) {
-  const MidiBinding* found = midiMap_.bindingFor(MidiTargetKind::ContinuousControl, controlId);
-  if (found == nullptr) return false;
-  MidiBinding b = *found;
-  b.lowValue = 0;
-  b.highValue = 127;
-  b.invert = false;
   if (!midiMap_.replace(b)) return false;
   saveMidiMap();
   return true;

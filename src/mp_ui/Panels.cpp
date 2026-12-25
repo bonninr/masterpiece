@@ -733,8 +733,9 @@ public:
     // The size drops only when the wrapped text still does not fit.
     const PanelElement e = owner_.shown(e_);
     auto text = r.reduced(6.0f, 4.0f);
-    const float h = std::min(20.0f * owner_.scale() / 100.0f,
-                           text.getHeight() * (e.footage.empty() ? 0.42f : 0.34f));
+    // One size on every button, whether it has a footage or not: a tremulant's
+    // or a coupler's name stood larger than the stops beside it.
+    const float h = std::min(20.0f * owner_.scale() / 100.0f, text.getHeight() * 0.34f);
     juce::Font font(juce::FontOptions(h, juce::Font::bold));
     if (!e.footage.empty()) {
       auto foot = text.removeFromBottom(text.getHeight() * 0.36f);

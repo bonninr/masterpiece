@@ -3384,8 +3384,19 @@ public:
   // A learned pedal's ends, from where it is now: a console whose swell shoe
   // only sends 55..127 still has to close the box (#90). Returns the value
   // taken, or -1 when the control is not mapped or nothing has arrived yet.
-  int setControlPedalEnd(Id controlId, bool open);
-  bool resetControlPedalRange(Id controlId);
+  int setControlPedalEnd(Id controlId, bool open) {
+    return setPedalEnd(MidiTargetKind::ContinuousControl, controlId, open);
+  }
+  bool resetControlPedalRange(Id controlId) {
+    return setPedalRange(MidiTargetKind::ContinuousControl, controlId, 0, 127);
+  }
+  // The same for anything a pedal or a knob moves, a volume fader among them:
+  // a pedal whose top sends 91 left the fader at -11.3 dB. A range typed in
+  // runs from the value sent closed to the value sent open, the larger first
+  // for a pedal that counts down. False when the two are the same or the
+  // target is not mapped.
+  int setPedalEnd(MidiTargetKind kind, Id targetId, bool open);
+  bool setPedalRange(MidiTargetKind kind, Id targetId, int closedAt, int openAt);
   // The player's console mappings, kept for every organ (stepper, generals,
   // setter, page and tuning buttons).
   static juce::File consoleMidiFile();

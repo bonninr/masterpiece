@@ -146,7 +146,7 @@ The strips stand side by side by kind, each kind under its title: **Master** (th
 | Meter | The strip's level. On the Master strip, the loudest output after the master volume; red near full scale. | | | Live |
 | **Mute** | Silences the strip; the fader stays where it is. | Off | On, off | At once |
 | **Solo** | On an output strip, only the soloed outputs sound, and an output that sends into a soloed output keeps playing its sends; on another strip, only the ranks under a soloed strip sound. | Off | On, off | At once |
-| **MIDI** | Learns a knob or a pedal for the level (**Learn: move the knob or pedal**), and buttons for mute and solo (**Learn: press the button**). **Clear mapping** removes it. | | | At once |
+| **MIDI** | Learns a knob or a pedal for the level (**Learn: move the knob or pedal**), and buttons for mute and solo (**Learn: press the button**). When a pedal stops short of the top or the bottom, **Closed position: where the pedal is now** and **Open position: where the pedal is now** take its ends from where it stands, and **Range...** takes them typed, 0 to 127. A closed value above the open one suits a pedal that counts down. **Use the pedal's whole travel** goes back to 0 to 127. **Clear mapping** removes the mapping. | | | At once |
 
 A double-click on a mix's name renames it; a right-click on its strip offers **Rename** and **Remove mix**. The box on a strip sends every rank under it to one output or speaker group.
 

@@ -16672,6 +16672,25 @@ public:
   }
 };
 static GrandOrgueHostileCountsTest g_grandOrgueHostileCounts;
+// An organ of synthetic stops has no samples (D#1757): it is refused with the
+// reason, and one rank with a pipe of its own still loads.
+class GrandOrgueSyntheticOrganTest : public mp::test::Test {
+public:
+  GrandOrgueSyntheticOrganTest() : Test("functional.grandorgue.synthetic-organ", Category::Functional) {}
+  void run() override {
+    const std::string head =
+        "[Organ]\nChurchName=Synthetic\nNumberOfManuals=1\nHasPedals=N\nNumberOfRanks=1\nNumberOfWindchestGroups=1\n"
+        "[WindchestGroup001]\nName=Main\n"
+        "[Rank001]\nName=Prestant 8\nStopType=Principal\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=1\nWindchestGroup=1\n";
+    const auto synthetic = mp::convertGrandOrgueText(head);
+    MP_CHECK(!synthetic.ok && synthetic.error.find("synthetic stops") != std::string::npos,
+             "an organ of synthetic stops is refused, with the reason");
+    MP_CHECK(mp::convertGrandOrgueText(head, "", true).ok, "its name still reads for the list of organs");
+    MP_CHECK(mp::convertGrandOrgueText(head + "Pipe001=P/036.wav\n").ok, "with a pipe of its own it converts");
+  }
+};
+static GrandOrgueSyntheticOrganTest g_grandOrgueSyntheticOrgan;
+
 // #314: the GrandOrgue demo names all six of its generals "1", and the
 // panels listed six pistons called 1. A name shared by several generals is
 // replaced by the general's number; a name of its own is kept.
