@@ -6607,11 +6607,16 @@ public:
       for (int b = 0; b < 4; ++b)
         for (int c = 0; c < 2; ++c) p[b][c] = planes[static_cast<size_t>(2 * b + c)].data();
       float* const* buses[4] = {p[0], p[1], p[2], p[3]};
-      for (int n = 0; n < 4; ++n) e.renderBuses(buses, 4, 2, kFrames);
-      int64_t busy = 0;
-      for (const int64_t ns : e.threadBusyNs()) busy += ns;
-      MP_CHECK(busy > 0, std::string(chunks ? "chunks" : "fixed shares") +
-                             ": the render threads share 640 voices on four buses");
+      const auto busy = [&e] {
+        int64_t sum = 0;
+        for (const int64_t ns : e.threadBusyNs()) sum += ns;
+        return sum;
+      };
+      // The audio thread waits for no thread that has taken nothing yet, and
+      // on a busy computer the others may wake some blocks late.
+      for (int n = 0; n < 4 || (n < 4000 && busy() == 0); ++n) e.renderBuses(buses, 4, 2, kFrames);
+      MP_CHECK(busy() > 0, std::string(chunks ? "chunks" : "fixed shares") +
+                               ": the render threads share 640 voices on four buses");
     }
   }
 };

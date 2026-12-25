@@ -101,11 +101,16 @@ public:
              "one figure for each render worker: " + std::to_string(busy.size()));
     MP_CHECK(std::accumulate(busy.begin(), busy.end(), int64_t{0}) == 0, "no time taken while the statistics are off");
 
-    // On: the workers' time is counted.
+    // On: the workers' time is counted. The audio thread waits for no worker
+    // that has taken nothing yet, and on a busy computer they may wake late.
     eng.setTiming(true);
+    const auto worked = [&eng] {
+      const auto ns = eng.threadBusyNs();
+      return std::accumulate(ns.begin(), ns.end(), int64_t{0});
+    };
     blocks(80);
-    busy = eng.threadBusyNs();
-    MP_CHECK(std::accumulate(busy.begin(), busy.end(), int64_t{0}) > 0, "the workers' busy time while on");
+    for (int k = 0; k < 400 && worked() == 0; ++k) blocks(10);
+    MP_CHECK(worked() > 0, "the workers' busy time while on");
 
     const auto phases = eng.countPhases();
     MP_CHECK(phases.attack + phases.loop + phases.release == kVoices,
