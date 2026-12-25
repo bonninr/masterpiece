@@ -206,6 +206,13 @@ public:
   // to a bare left channel.
   void setLoadMono(bool on) { loadMono_ = on; }
   bool loadMono() const { return loadMono_; }
+  // Single ranks held in mono (#1807), when the whole organ is not. A file
+  // that a rank outside `ranks` plays too stays stereo for both, so no rank
+  // loses its stereo to another's choice. Takes effect at the next load.
+  void setMonoRanks(std::set<Id> ranks) { monoRanks_ = std::move(ranks); }
+  const std::set<Id>& monoRanks() const { return monoRanks_; }
+  // The samples those ranks hold in mono.
+  static std::unordered_set<Id> monoSamplesOf(const OrganModel& model, const std::set<Id>& ranks);
 
   // Which of each pipe's releases are loaded. Many sets record a short and a
   // long release per pipe, chosen by how long the key was held; one of them
@@ -489,7 +496,7 @@ public:
                                   const OrganArchive* archive,
                                   const SparseSamples* wanted = nullptr) const;
   static SampleShape readShape(const ShapeJob& job);
-  int64_t residentBytes(const SampleShape& shape) const;
+  int64_t residentBytes(const SampleShape& shape, bool mono = false) const;
   const std::shared_ptr<const OrganArchive>& archive() const { return archive_; }
 
   // Whether any pipe of the rank has an attack sample that can be read: held
@@ -643,7 +650,7 @@ private:
   // frames the voice engine asks for. srcRate/dstRate tell it how to get back
   // to the file.
   void attachTail(SampleBuffer& out, const std::string& path,
-                  int64_t totalFrames, double srcRate, double dstRate) const;
+                  int64_t totalFrames, double srcRate, double dstRate, bool foldToMono) const;
   // Sustain loop from the WAV 'smpl' chunk, applied to what is resident.
   // Where the release begins inside a file that also holds the attack, in
   // FILE frames, or -1 when the file marks no such point.
@@ -690,6 +697,9 @@ private:
     return codeLossy_ != mp::LossyLevel::None ? mp::kLossyCodecLevel : codeLevel_;
   }
   bool loadMono_ = false;
+  std::set<Id> monoRanks_;
+  std::unordered_set<Id> monoSamples_;  // of monoRanks_, worked out as a load begins
+  bool heldMono(Id sampleId) const { return loadMono_ || monoSamples_.count(sampleId) != 0; }
   // How many notes of a rank are loaded: 1 for every note, 2 for every
   // second, 3 for every third.
   int sparseEvery_ = 1;

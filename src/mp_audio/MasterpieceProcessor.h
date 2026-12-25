@@ -2231,6 +2231,15 @@ public:
   }
   // What the last load left out of those, to tell a change from what is loaded.
   const std::set<Id>& ranksLeftOut() const { return ranksLeftOut_; }
+  // Single ranks held in mono (#1807), saved with the organ; each takes about
+  // half its memory. Takes effect at the next load.
+  const std::set<Id>& monoRanks() const { return monoRanks_; }
+  void setMonoRanks(std::set<Id> ranks) {
+    monoRanks_ = std::move(ranks);
+    markSettingsDirty();
+  }
+  // The mono ranks of the last load, to tell a change from what is loaded.
+  const std::set<Id>& monoRanksLoaded() const { return samples_.monoRanks(); }
   // Whether a stop's audio came with the last load. A left-out stop still
   // draws and records in pistons -- it simply makes no sound -- and the
   // console dims it so it is not taken for a broken one.
@@ -2251,8 +2260,8 @@ public:
   // the jobs from the model on the message thread, readShape() on a worker,
   // and the bytes at whatever the engine settings are now.
   std::vector<SampleLibrary::ShapeJob> sampleShapeJobs() const;
-  int64_t residentBytesFor(const SampleLibrary::SampleShape& shape) const {
-    return samples_.residentBytes(shape);
+  int64_t residentBytesFor(const SampleLibrary::SampleShape& shape, bool mono = false) const {
+    return samples_.residentBytes(shape, mono);
   }
   // The organ file loaded now, for loading it again.
   const juce::File& loadedOrganFile() const { return loadedOdf_; }
@@ -4260,6 +4269,7 @@ private:
   std::set<std::string> excludedPerspectives_;
   std::set<std::string> perspectivesLeftOut_;
   std::set<Id> excludedRanks_;
+  std::set<Id> monoRanks_;
   bool keepPortable_ = false;
   OrganCache organCache_ = OrganCache::AsProgram;
   // An organ's cache choice when its own file has none: the default saved.

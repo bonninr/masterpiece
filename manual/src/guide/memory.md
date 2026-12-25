@@ -123,6 +123,8 @@ The toggle **Load in mono (halves memory, gives up the stereo image)** folds eve
 
 Mono halves the memory of stereo files and has no effect on files that are already mono. It does not reduce the disk reads of streamed tails, because both channels are read to make the average.
 
+The **Mono** tick on a rank does the same for that rank alone: see [Making a large organ fit](#making-a-large-organ-fit).
+
 > [!CAUTION]
 > Mono folding gives up the recorded stereo image. For a set recorded in a building the image is part of the sound, and folding it changes the character of the room. Use mono when the choice is between mono and an organ that does not load.
 
@@ -526,13 +528,38 @@ The **Stops, ranks and perspectives** tab of Organ settings chooses what is load
 | **Perspectives** (**Windchest groups** for a GrandOrgue organ) | Leaves out every rank recorded from that microphone position, or in that windchest group. The stops still play from the others. At least one position stays. |
 | A stop under its division heading | Leaves out the ranks that only left-out stops use, including the alternate ranks a tremulant swaps in. The stop keeps its drawstop, dimmed, and makes no sound. A rank shared with a stop that stays loaded, a noise and a rank wired to the pallets always load. |
 | **Effects and noises** | Stops nobody draws: key-action noises, coupler and tremulant effects. They keep their own choice. |
-| **Ranks** | Leaves out one rank, whichever stop plays it. This is the finest choice, for the rear ranks of a few stops or a set's tremmed copies. |
+| **Ranks** | Leaves out one rank, whichever stop plays it. This is the finest choice, for the rear ranks of a few stops or a set's tremmed copies. **Mono** beside a rank holds it in mono, at about half the memory. |
 
 The buttons **All stops**, **No stops** and **Only the stops drawn now** set the stop ticks; the filter box and the buttons **Load only shown ranks**, **Load shown ranks** and **Leave out shown ranks** act on the ranks that match the filter; **Load only shown ranks** also leaves out every rank that does not. Clicking a division heading selects or clears its stops. A Shift-click sets every row from the one clicked before to this one, and a drag over the ticks sets every row it passes, within its own list of stops or ranks.
 
 A set recorded from three or four places holds the whole organ that many times over, so leaving out a perspective can decide whether the organ fits. Each entry shows its estimated memory. A left-out perspective or stop costs no memory; a stop shown dimmed was left out of the load and plays again once it is ticked and loaded.
 
 A partial load is a different set of samples from a full one and has its own cache fingerprint. Leaving a stop out is therefore a cache miss the first time.
+
+## Making a large organ fit
+
+The figures on the **Stops, ranks and perspectives** tab follow each choice, so every step below can be tried before the load.
+
+**Example: an organ of 10 GB on a computer with 8 GB to give.** The pedal ranks take 4 GB of the 10.
+
+1. Open **Organ settings**, then the **Stops, ranks and perspectives** tab.
+2. Type `Pedal` in the filter box. The list shows the ranks of the pedal.
+3. Press **Shown ranks mono**. The 4 GB become about 2 GB, and the total about 8 GB.
+4. Clear the filter and read the total. It turns red while it is over the limit.
+5. Press **Load the organ**.
+
+The manuals keep their stereo sound. The pedal keeps every pipe and sounds from the middle, where low notes are hard to place by ear in any case.
+
+| To save memory on | Do this | What changes in the sound |
+|---|---|---|
+| Low pedal ranks | Filter `Pedal`, then **Shown ranks mono** | The pedal sounds from the middle |
+| Key and stop noises | Tick **Mono** on the noise ranks | The noises sound from the middle |
+| A set recorded from several places | Untick the perspectives you play least | The other perspectives play on |
+| Tremmed ranks, when you play without tremulant | Filter `trem`, check the list, then **Leave out shown ranks** | The tremulant has no ranks of its own |
+| Long release tails | [Stream the releases](#release-streaming) | None, on a fast disk |
+| Every rank at once | [Hold the samples compressed](#compression-in-memory) | None with the lossless levels; the processor works harder |
+
+A rank in mono also takes less work to play than the same rank in stereo, which helps a Raspberry Pi or a phone.
 
 ## Load time
 

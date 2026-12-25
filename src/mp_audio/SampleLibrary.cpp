@@ -1403,7 +1403,36 @@ SampleLibrary::SampleShape SampleLibrary::readShape(const ShapeJob& job) {
   return shape;
 }
 
-int64_t SampleLibrary::residentBytes(const SampleShape& shape) const {
+std::unordered_set<Id> SampleLibrary::monoSamplesOf(const OrganModel& model, const std::set<Id>& ranks) {
+  std::unordered_set<Id> mono;
+  if (ranks.empty()) return mono;
+  const auto eachSample = [&model](bool wanted, const std::set<Id>& of, const auto& take) {
+    for (const auto& [rankId, rank] : model.ranks) {
+      if ((of.count(rankId) != 0) != wanted) continue;
+      for (const auto& pipe : rank.pipes)
+        for (const auto& layer : pipe.layers) {
+          for (const auto& a : layer.attacks) take(a.sample.sampleId);
+          for (const auto& rel : layer.releases) take(rel.sample.sampleId);
+        }
+    }
+  };
+  // By the file, as loadAll() reads them: one buffer serves every sample
+  // that names it.
+  const auto fileOf = [&model](Id id) {
+    const auto it = model.samples.find(id);
+    if (it == model.samples.end() || it->second.fileName.empty()) return "#" + std::to_string(id);
+    return std::to_string(it->second.installationPackageId) + "|" + it->second.fileName;
+  };
+  std::unordered_set<std::string> stereo;
+  eachSample(false, ranks, [&](Id id) { stereo.insert(fileOf(id)); });
+  eachSample(true, ranks, [&](Id id) {
+    if (id != 0 && stereo.count(fileOf(id)) == 0) mono.insert(id);
+  });
+  return mono;
+}
+
+int64_t SampleLibrary::residentBytes(const SampleShape& shape, bool mono) const {
+  mono = mono || loadMono_;
   if (shape.frames <= 0 || shape.channels <= 0) return 0;
   // A release the release choice leaves out is never read (#591).
   if (shape.releaseOnly && (shape.keptBy & kKeptAlways) == 0) {
@@ -1422,7 +1451,7 @@ int64_t SampleLibrary::residentBytes(const SampleShape& shape) const {
   // is not: those keep the wider size.
   if ((storage_ == SampleStorage::Int24 || storage_ == SampleStorage::Int20) &&
       shape.bits > 0 && shape.bits <= 16 &&
-      (!loadMono_ || shape.channels == 1) &&
+      (!mono || shape.channels == 1) &&
       (loadRate_ <= 0.0 || shape.rate <= 0.0 || std::abs(loadRate_ - shape.rate) <= 1.0))
     storeBytes = 2.0;
   // Coded, a sample takes a third to a half of its plain size, light a
@@ -1443,7 +1472,7 @@ int64_t SampleLibrary::residentBytes(const SampleShape& shape) const {
   } else if (shape.releaseOnly && streamReleases_ && !shape.fromPackage) {
     frames = std::min(frames, streamHeadFor(frames));
   }
-  const int channels = loadMono_ ? 1 : shape.channels;
+  const int channels = mono ? 1 : shape.channels;
   return static_cast<int64_t>(
       std::llround(static_cast<double>(frames) * static_cast<double>(channels) * storeBytes));
 }
@@ -1666,6 +1695,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   // An organ defined in GrandOrgue's format: the import writes where it
   // finds each rank, and nothing else does.
   grandOrgueLoops_ = !model.grandOrgueRanks.empty();
+  monoSamples_ = loadMono_ ? std::unordered_set<Id>{} : monoSamplesOf(model, monoRanks_);
   // The previous load's cache, if it is still being written, is stopped and
   // left unwritten: a write while playing runs only in silence and at the
   // lowest priority, so waiting for it held this load for minutes, or for
@@ -1981,7 +2011,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       Bake bakeOne;
       const bool ok =
           reader != nullptr &&
-          readInto(*reader, *buffer, head, loopSelection, storage_, loadMono_,
+          readInto(*reader, *buffer, head, loopSelection, storage_, heldMono(refIt->first),
                    loadRate_, releaseOnly, releaseMaxMs_, grandOrgueLoops_,
                    bakeFor(refIt->first, bakeOne));
       if (ok && stream) {
@@ -1996,7 +2026,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
         const auto totalResident = static_cast<int64_t>(
             std::llround(static_cast<double>(reader->lengthInSamples) * toResident));
         if (totalResident > buffer->numFrames)
-          attachTail(*buffer, mp::utf8Of(path), totalResident, srcRate, dstRate);
+          attachTail(*buffer, mp::utf8Of(path), totalResident, srcRate, dstRate, heldMono(refIt->first));
       }
 
       // Read whole: its file's cached pages go (see dropFromFileCache). A
@@ -2175,7 +2205,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           Bake bakeOne;
           const bool ok = reader != nullptr &&
                           readInto(*reader, *buffer, maxFramesPerSample, loopSelection, storage_,
-                                   loadMono_, loadRate_, releaseIds.count(id) != 0, releaseMaxMs_,
+                                   heldMono(id), loadRate_, releaseIds.count(id) != 0, releaseMaxMs_,
                                    grandOrgueLoops_, bakeFor(id, bakeOne));
           if (ok) narrowSampleBuffer(*buffer);
           if (ok && codeSamples_) codeSampleBuffer(*buffer, codingLevel(), codeLossy_);
@@ -2418,13 +2448,12 @@ bool readWavLayout(juce::InputStream& in, WavLayout& out) {
 
 void SampleLibrary::attachTail(SampleBuffer& out, const std::string& path,
                                int64_t totalFrames, double srcRate,
-                               double dstRate) const {
+                               double dstRate, bool foldToMono) const {
   auto tail = std::make_shared<SampleTail>();
   tail->totalFrames = totalFrames;
-  // The head may have been folded to mono; the file on disk was not. Without
+  // The head may have been folded to mono (`foldToMono`); the file on disk was not. Without
   // folding the tail the same way, a streamed release would splice from a
   // downmix straight into a bare left channel.
-  const bool foldToMono = loadMono_;
   // Source frames per resident frame. Exactly 1 when no conversion happened,
   // which is the path every set took before the rate became a setting.
   const double rateRatio =
@@ -2828,6 +2857,18 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // at one width is never read back at another.
   s += "|w" + std::to_string(static_cast<int>(storage_));
   s += "|m" + std::to_string(loadMono_ ? 1 : 0);
+  // Which samples are held in mono, when only some are. An organ with no mono
+  // rank keeps the fingerprint it had.
+  if (!monoSamples_.empty()) {
+    std::vector<Id> ids(monoSamples_.begin(), monoSamples_.end());
+    std::sort(ids.begin(), ids.end());
+    uint64_t h = 1469598103934665603ull;
+    for (Id id : ids) {
+      h ^= static_cast<uint64_t>(id);
+      h *= 1099511628211ull;
+    }
+    s += "|mr" + std::to_string(ids.size()) + "-" + std::to_string(h);
+  }
   s += "|r" + std::to_string(static_cast<int64_t>(loadRate_));
   // Retuned samples are what they were retuned for, and nothing else: the
   // tuning, the pitch and the device's rate, as the stamp names them. A
@@ -3417,7 +3458,7 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
         return false;
       // Rebuilt rather than stored: the tail is a reader and a lambda, and
       // the only durable parts of it are the path and the two rates.
-      attachTail(*buf, tp, total, sr, dr);
+      attachTail(*buf, tp, total, sr, dr, heldMono(static_cast<Id>(id)));
     }
     loaded.emplace(static_cast<Id>(id), std::move(buf));
   }

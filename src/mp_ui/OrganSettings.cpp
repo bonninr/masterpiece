@@ -55,7 +55,11 @@ StopsLoadPanel::StopsLoadPanel(MasterpieceProcessor& p, std::function<void()> re
   filter_.setTextToShowWhenEmpty(TRANS("Filter, for example: Rear, tremmed, Pedal"), kTextDim);
   filter_.setTooltip(TRANS("Shows only the perspectives, stops and ranks whose name holds this text"));
   filter_.onTextChange = [this] { applyFilter(); };
-  for (auto* b : {&onlyShown_, &loadShown_, &leaveShown_}) addAndMakeVisible(*b);
+  for (auto* b : {&onlyShown_, &loadShown_, &leaveShown_, &monoShown_, &stereoShown_}) addAndMakeVisible(*b);
+  monoShown_.onClick = [this] { setShownMono(true); };
+  stereoShown_.onClick = [this] { setShownMono(false); };
+  monoShown_.setTooltip(TRANS("Hold every rank in the list as it is filtered now in mono"));
+  stereoShown_.setTooltip(TRANS("Hold every rank in the list as it is filtered now in stereo, as recorded"));
   onlyShown_.onClick = [this] { setShownRanks(true, true); };
   loadShown_.onClick = [this] { setShownRanks(true); };
   leaveShown_.onClick = [this] { setShownRanks(false); };
@@ -235,11 +239,15 @@ void StopsLoadPanel::build() {
     list_.addAndMakeVisible(*ranksHeading_);
   }
   const auto& ranksOutNow = proc_.excludedRanks();
+  const auto& monoNow = proc_.monoRanks();
   for (const auto& [name, rankId] : byName) {
     RankRow row;
     row.rankId = rankId;
     row.own = ranksOutNow.count(rankId) == 0;
     if (const auto it = stopIdsOfRank.find(rankId); it != stopIdsOfRank.end()) row.stops = it->second;
+    for (const Id stopId : row.stops)
+      if (const auto d = divisions.find(model.stops.at(stopId).divisionId); d != divisions.end())
+        row.divisions.addIfNotAlreadyThere(juce::String(d->second.name));
     row.toggle = std::make_unique<juce::ToggleButton>(name.isEmpty() ? TRANS("Rank %1").replace("%1", juce::String(rankId)) : name);
     row.toggle->setToggleState(row.own, juce::dontSendNotification);
     const auto users = stopsOfRank.find(rankId);
@@ -277,10 +285,18 @@ void StopsLoadPanel::build() {
     row.size->setTooltip(TRANS("The memory this rank takes once loaded, at the settings in Settings > Sample loading. "
                                "A sample file that several pipes play counts once."));
     row.samples = proc_.samplesOfRanks({rankId});
+    row.mono = std::make_unique<juce::ToggleButton>(TRANS("Mono"));
+    row.mono->setToggleState(monoNow.count(rankId) != 0, juce::dontSendNotification);
+    row.mono->setTitle(row.toggle->getButtonText() + ", " + TRANS("Mono"));
+    row.mono->setTooltip(TRANS("Holds this rank in mono: about half the memory, and the sound in the middle. A sample "
+                               "file that a stereo rank also plays stays stereo."));
+    row.mono->onClick = [this] { applyMono(); };
     list_.addAndMakeVisible(*row.toggle);
+    list_.addAndMakeVisible(*row.mono);
     list_.addAndMakeVisible(*row.size);
     ranks_.push_back(std::move(row));
   }
+  monoSamples_ = SampleLibrary::monoSamplesOf(model, monoNow);
   applyFilter();
   refreshFigures();
 }
@@ -304,8 +320,11 @@ void StopsLoadPanel::applyFilter() {
   }
   bool anyRank = false;
   for (auto& r : ranks_) {
-    const bool on = shown(r.toggle->getButtonText());
+    // By its division too: "Pedal" finds the pedal's ranks whatever they are called.
+    const bool on = shown(r.toggle->getButtonText()) ||
+                    std::any_of(r.divisions.begin(), r.divisions.end(), [this](const auto& d) { return shown(d); });
     r.toggle->setVisible(on);
+    r.mono->setVisible(on);
     r.size->setVisible(on);
     anyRank = anyRank || on;
   }
@@ -317,6 +336,8 @@ void StopsLoadPanel::applyFilter() {
   onlyShown_.setEnabled(anyRank && filtering);
   loadShown_.setEnabled(anyRank);
   leaveShown_.setEnabled(anyRank);
+  monoShown_.setEnabled(anyRank);
+  stereoShown_.setEnabled(anyRank);
   resized();
 }
 
@@ -330,6 +351,26 @@ void StopsLoadPanel::setShownRanks(bool load, bool onlyThese) {
     else out.insert(r.rankId);
   }
   proc_.setExcludedRanks(std::move(out));
+  refreshFigures();
+}
+
+void StopsLoadPanel::setShownMono(bool mono) {
+  for (auto& r : ranks_)
+    if (r.toggle->isVisible()) r.mono->setToggleState(mono, juce::dontSendNotification);
+  applyMono();
+}
+
+std::set<Id> StopsLoadPanel::ranksMono() const {
+  std::set<Id> mono;
+  for (const auto& r : ranks_)
+    if (r.mono->getToggleState()) mono.insert(r.rankId);
+  return mono;
+}
+
+void StopsLoadPanel::applyMono() {
+  auto ranks = ranksMono();
+  monoSamples_ = SampleLibrary::monoSamplesOf(proc_.organModel(), ranks);
+  proc_.setMonoRanks(std::move(ranks));
   refreshFigures();
 }
 
@@ -528,7 +569,7 @@ bool StopsLoadPanel::choicePending() const {
   for (const auto& r : rows_)
     if (!proc_.stopLoaded(r.stopId)) loaded.insert(r.stopId);
   return loaded != proc_.excludedStops() || perspectivesOut() != proc_.perspectivesLeftOut() ||
-         ranksOut() != proc_.ranksLeftOut();
+         ranksOut() != proc_.ranksLeftOut() || ranksMono() != proc_.monoRanksLoaded();
 }
 
 void StopsLoadPanel::refreshFigures() {
@@ -546,7 +587,7 @@ void StopsLoadPanel::refreshFigures() {
   }
   auto bytesOf = [this](Id sampleId) -> int64_t {
     const auto it = shapes_.find(sampleId);
-    return it == shapes_.end() ? 0 : proc_.residentBytesFor(it->second);
+    return it == shapes_.end() ? 0 : proc_.residentBytesFor(it->second, monoSamples_.count(sampleId) != 0);
   };
   // The sample the load reads for this one: samples sharing a file are read
   // once, so they count once (#639).
@@ -631,6 +672,9 @@ void StopsLoadPanel::resized() {
   none_.setBounds(top.removeFromLeft(90).reduced(0, 2));
   top.removeFromLeft(6);
   drawn_.setBounds(top.removeFromLeft(210).reduced(0, 2));
+  stereoShown_.setBounds(top.removeFromRight(170).reduced(0, 2));
+  top.removeFromRight(6);
+  monoShown_.setBounds(top.removeFromRight(170).reduced(0, 2));
   r.removeFromTop(6);
   auto find = r.removeFromTop(28);
   leaveShown_.setBounds(find.removeFromRight(170).reduced(0, 2));
@@ -677,7 +721,13 @@ void StopsLoadPanel::resized() {
   if (!ranks_.empty()) {
     y += 6;
     head(ranksHeading_.get());
-    for (auto& r : ranks_) place(*r.toggle, *r.size);
+    for (auto& r : ranks_) {
+      place(*r.toggle, *r.size);
+      if (!r.toggle->isVisible()) continue;
+      auto name = r.toggle->getBounds();
+      r.mono->setBounds(name.removeFromRight(76));
+      r.toggle->setBounds(name);
+    }
   }
   list_.setSize(width, y);
 }

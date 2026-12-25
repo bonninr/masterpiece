@@ -116,10 +116,12 @@ Each row has a tick box and, at the right, the memory it takes. A stop whose ran
 | **All stops** | Ticks every stop, including the effects and noises. | | At once |
 | **No stops** | Unticks every drawn stop. Effects and noises keep their state. | | At once |
 | **Only the stops drawn now** | Loads only the stops drawn on the console at this moment. Effects and noises keep their state. | | At once |
-| Filter box | Shows only the perspectives, stops and ranks whose name holds the text. The placeholder reads **Filter, for example: Rear, tremmed, Pedal**. Division headings are hidden while a filter is active. | Empty | At once |
+| Filter box | Shows only the perspectives, stops and ranks whose name holds the text, and the ranks of a division whose name holds it. The placeholder reads **Filter, for example: Rear, tremmed, Pedal**. Division headings are hidden while a filter is active. | Empty | At once |
 | **Load only shown ranks** | Ticks every rank in the filtered list and unticks every other rank: filter for `middle`, then this button, to load one perspective. | | At once |
 | **Load shown ranks** | Ticks every rank in the filtered list; the other ranks keep their state. | | At once |
 | **Leave out shown ranks** | Unticks every rank in the filtered list. | | At once |
+| **Mono** on a rank | Holds the rank in mono: about half the memory, and the sound in the middle. Deep pedal ranks are a good choice for it. A sample file that a stereo rank also plays stays stereo. | Off | At the next load |
+| **Shown ranks mono**, **Shown ranks stereo** | Sets **Mono** on, or off, for every rank in the filtered list: filter for `Pedal`, then **Shown ranks mono**. | | At the next load |
 | **Load the organ** | Loads the organ again with the choice. Highlighted when the choice differs from what is loaded. Closes the window. | | At once |
 | Total line | **About N for this choice**, with **(the limit is N)** appended; red when the figure exceeds the limit. Reads **Estimating the memory each stop takes...** until the sample files have been measured. The figure is worked out as the load works it out, at the settings of the Loading tab: a sample a loaded rank shares counts once. When every single rank left out would leave nothing to play, it adds **The ranks left out would leave nothing to play, so they load**. | | Updated twice a second |
 

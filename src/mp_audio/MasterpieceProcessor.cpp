@@ -4720,6 +4720,7 @@ bool MasterpieceProcessor::saveSettings() const {
     for (Id stop : excludedStops_) text << "skipstop " << juce::String(stop) << "\n";
     for (const auto& p : excludedPerspectives_) text << "skipperspective " << juce::String(p) << "\n";
     for (Id rank : excludedRanks_) text << "skiprank " << juce::String(rank) << "\n";
+    for (Id rank : monoRanks_) text << "monorank " << juce::String(rank) << "\n";
     if (keepPortable_) text << "portable 1\n";
     if (organCache_ != defaultOrganCache_) text << "organcache " << organCacheLine(organCache_) << "\n";
     if (combWindow_.w > 0)
@@ -4795,6 +4796,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   excludedStops_.clear();
   excludedPerspectives_.clear();
   excludedRanks_.clear();
+  monoRanks_.clear();
   keepPortable_ = false;
   organCache_ = defaultOrganCache_;
   // Tuning belongs to the organ it was chosen for.
@@ -5049,6 +5051,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "organcache") {
       organCache_ = organCacheFromLine(val);
+      continue;
+    }
+    if (key == "monorank") {
+      monoRanks_.insert(static_cast<Id>(val.getLargeIntValue()));
       continue;
     }
     if (key == "skiprank") {
@@ -15269,6 +15275,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
         }
       }
     }
+    samples_.setMonoRanks(monoRanks_);
     if (!result.encryptedRefused)
       result.samples = samples_.loadAll(model_, opts.organRootDir, head,
                                         LoopSelection::Longest, &loadProgress_,

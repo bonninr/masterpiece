@@ -70,8 +70,9 @@ private:
     // a rank whose perspective is left out, or whose every stop is, does not
     // load whatever its own choice, and shows so (#53).
     bool own = true;
-    std::vector<Id> stops;  // the stops that play it
-    std::unique_ptr<juce::ToggleButton> toggle;
+    std::vector<Id> stops;        // the stops that play it
+    juce::StringArray divisions;  // and their divisions, for the filter
+    std::unique_ptr<juce::ToggleButton> toggle, mono;
     std::unique_ptr<juce::Label> size;
     std::vector<Id> samples;
   };
@@ -103,6 +104,12 @@ private:
   // every rank the filter hides is left out as well (#1207).
   void setShownRanks(bool load, bool onlyThese = false);
   std::set<Id> ranksOut() const;
+  // The ranks in the filtered list held in mono, or in stereo (#1807).
+  void setShownMono(bool mono);
+  std::set<Id> ranksMono() const;
+  void applyMono();
+  // The samples the ticks hold in mono, worked out as a tick changes.
+  std::unordered_set<Id> monoSamples_;
   void refreshFigures();
   void startEstimate();
   // The Loading tab changes the figures (16-bit, mono, streaming) without a
@@ -123,7 +130,8 @@ private:
   std::unique_ptr<juce::Label> ranksHeading_;
   juce::TextEditor filter_;
   juce::TextButton onlyShown_{TRANS("Load only shown ranks")}, loadShown_{TRANS("Load shown ranks")},
-      leaveShown_{TRANS("Leave out shown ranks")};
+      leaveShown_{TRANS("Leave out shown ranks")}, monoShown_{TRANS("Shown ranks mono")},
+      stereoShown_{TRANS("Shown ranks stereo")};
   std::set<std::string> perspectivesOut() const;
 
   // About stops only: perspectives and ranks keep their own choices (#53).
