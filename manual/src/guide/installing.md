@@ -289,25 +289,28 @@ At the start every MIDI input is opened, except those switched off earlier. A co
 
 ### The first-run wizard
 
-On a first start the window opens with a dialog titled **Welcome to Masterpiece**, 560 x 520 pixels. It has five steps, shown as **Step 1 of 5** and so on. **Back** and **Next** move between steps, **Next** becomes **Finish** on the last one, and **Skip setup** ends the wizard at any step. **Finish** and **Skip setup** both write `settings.mpglobal` with the current choices, which ends the first-run state.
+On a first start the window opens with a dialog titled **Welcome to Masterpiece**, 560 x 520 pixels. It has six steps, shown as **Step 1 of 6** and so on. **Back** and **Next** move between steps, **Next** becomes **Finish** on the last one, and **Skip setup** ends the wizard at any step. **Finish** and **Skip setup** both write `settings.mpglobal` with the current choices, which ends the first-run state.
 
 ![The wizard, step 1: Display mode](../images/wizard-display-mode.png)
 
 | Step | Title | What it asks | Takes effect |
 |---|---|---|---|
 | 1 | **Display mode** | **Simple**, the main settings with presets, or **Advanced**, every setting. **Simple** is chosen at first. The same choice is on **Settings > General...**. | At once |
-| 2 | **Audio device** | The output device and the buffer size, in the system's device selector (device type, output device, active output channels, sample rate, audio buffer size). The text reads **128 samples suit most computers; 256 if the sound crackles.** The same choices are on **Settings > Audio > Device...**. | At once; stored in `audio.xml` when the program quits |
-| 3 | **MIDI configuration** | **Default channels**: a box for the **Pedal** and for **Manual 1** to **Manual 5**, each **-** or a channel from 1 to 16, all **-** at first. They give the channel of each keyboard for every organ with no channels of its own. Below them, **MIDI inputs**: a tick box per input, ticked as the input is now. An input unticked here stays closed at later starts. When the system reports no input, the step reads **No MIDI inputs found. You can still play with the mouse on the on-screen keyboard, and plug a console in later.** The same choices are on **Settings > MIDI > Keyboards...**. | At once |
-| 4 | **Sound realism** | How much the wind of a chest moves its pipes while it sags and rises; each step sounds closer to a real organ. **Fastest** (chosen at first): the wind moves each pipe's level. **Balanced**: also each pipe's pitch, a little flat while its chest sags, with a clean treble under a tremulant; nearly as many voices as **Fastest**. **Most realistic**: also each pipe's harmonics, darker while its chest sags and brighter while it rises; fewer voices on a small computer. The choice holds for every organ without one of its own; the tuning panel on the top bar changes it for one organ. | At once |
-| 5 | **Organ** | The text reads **Definition file or package. The first load of a large set takes longer.** The button **Choose an organ...** closes the wizard and opens the file dialog, with the console in view while the organ loads. The line under it reads **No organ loaded yet** or **Loaded: &lt;name&gt;**. The box **Create the Test Sound organ** makes a small generated organ on **Finish**, so the program sounds before a sample set is installed; see [The Test Sound organ](opening.md#the-test-sound-organ). Where [Automatic setup](general-settings.md#automatic-setup) is offered, a note says that once the first organ loads Masterpiece measures the computer on a generated organ, silently, for one or two minutes, and sets the engine settings that give the most voices; the audio settings stay as they are. | The organ loads when chosen |
+| 2 | **Style** | The look of the program. **Style** offers the nine styles and **Buttons** the twelve shapes. Four pistons beside them show the shape. Both start at **Standard**. The same choices, and more, are in [Style](general-settings.md#style) on **Settings > General...**. | At once |
+| 3 | **Audio device** | The output device and the buffer size, in the system's device selector (device type, output device, active output channels, sample rate, audio buffer size). The text reads **128 samples suit most computers; 256 if the sound crackles.** The same choices are on **Settings > Audio > Device...**. | At once; stored in `audio.xml` when the program quits |
+| 4 | **MIDI configuration** | **Default channels**: a box for the **Pedal** and for **Manual 1** to **Manual 5**, each **-** or a channel from 1 to 16, all **-** at first, and beside it the MIDI device the keyboard comes from, **Any device** at first. They serve every organ with no channels of its own. Below them, **MIDI inputs**: a tick box per input, ticked as the input is now. An input unticked here stays closed at later starts. When the system reports no input, the step reads **No MIDI inputs found. You can still play with the mouse on the on-screen keyboard, and plug a console in later.** The same choices are on **Settings > MIDI > Keyboards...**. | At once |
+| 5 | **Sound realism** | How much the wind of a chest moves its pipes while it sags and rises; each step sounds closer to a real organ. **Fastest** (chosen at first): the wind moves each pipe's level. **Balanced**: also each pipe's pitch, a little flat while its chest sags, with a clean treble under a tremulant; nearly as many voices as **Fastest**. **Most realistic**: also each pipe's harmonics, darker while its chest sags and brighter while it rises; fewer voices on a small computer. The choice holds for every organ without one of its own; the tuning panel on the top bar changes it for one organ. | At once |
+| 6 | **Organ** | The text reads **Definition file or package. The first load of a large set takes longer.** The button **Choose an organ...** closes the wizard and opens the file dialog, with the console in view while the organ loads. The line under it reads **No organ loaded yet** or **Loaded: &lt;name&gt;**. The box **Create the Test Sound organ** makes a small generated organ on **Finish**, so the program sounds before a sample set is installed; see [The Test Sound organ](opening.md#the-test-sound-organ). Where [Automatic setup](general-settings.md#automatic-setup) is offered, a note says that once the first organ loads Masterpiece measures the computer on a generated organ, silently, for one or two minutes, and sets the engine settings that give the most voices; the audio settings stay as they are. | The organ loads when chosen |
 
-![The wizard, step 2: Audio device](../images/wizard-audio.png)
+![The wizard, step 2: Style](../images/wizard-style.png)
 
-![The wizard, step 3: MIDI configuration](../images/wizard-midi.png)
+![The wizard, step 3: Audio device](../images/wizard-audio.png)
 
-![The wizard, step 4: Sound realism](../images/wizard-sound.png)
+![The wizard, step 4: MIDI configuration](../images/wizard-midi.png)
 
-![The wizard, step 5: Organ](../images/wizard-organ.png)
+![The wizard, step 5: Sound realism](../images/wizard-sound.png)
+
+![The wizard, step 6: Organ](../images/wizard-organ.png)
 
 The wizard is a dialog of the standalone program. The plugins and the `--gui-only` mode skip it. It appears while `settings.mpglobal` is missing, and any write of that file ends the first-run state. **Finish** and **Skip setup** write it.
 

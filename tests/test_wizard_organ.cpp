@@ -167,7 +167,7 @@ struct RealismShotsProbe final : mp::test::Test {
       window.setContentNonOwned(&panel, true);
       window.setVisible(true);
       if (auto* next = findButton(panel, TRANS("Next")))
-        for (int i = 0; i < 3; ++i) next->onClick();
+        for (int i = 0; i < 4; ++i) next->onClick();
       save(panel, "wizard-sound-realism.png");
       window.clearContentComponent();
     }

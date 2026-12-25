@@ -60,7 +60,26 @@ Under them, the language and the look of the text:
 
 The note under them reads **Language and font apply at the next start.** A string that a translation lacks appears in English.
 
-**Stored.** In the global file: `displaymode`, `reopenlastorgan`, `loadticks`, `cachedir`, `packagedir`, `samplecache` and `cachewhileplaying`; `language <code>` (`en`, `cs`, `de`, `es`, `fr`, `it`, `nl` or `pl`; absent for **System default**), `textsize` (absent at 100) and `textfont` (absent for the program's own).
+### Style {#style}
+
+A style is the look of the whole program. The colours of the windows, the drawing of lists and sliders, the shape of the buttons, their colours and round pistons are its five parts. **Style** sets the five together. Each part below it can then change on its own.
+
+![The General page in the Black and gold style](../images/style-black-and-gold.png)
+
+| Control | What it does | Default | Range or options | Takes effect |
+|---|---|---|---|---|
+| **Style** | Sets the five parts. The box reads **Custom** while they match no style in the list. | **Standard** | **Standard**, **Midnight**, **Grey**, **Light**, **High contrast**, **Black and gold**, **V3**, **V2**, **V1**, then the styles you saved | At once |
+| **Save style...** | Keeps the five parts under a name of your own and puts it in the list. A name of a saved style replaces that style. | | | At once |
+| **Delete style** | Removes the saved style shown in the box. | | | At once |
+| **Colours** | The colours of every window. **High contrast** suits low vision. | **Standard** | **Standard**, **Midnight**, **Grey**, **Light**, **High contrast**, **Black and gold**, **Classic grey** | At once |
+| **Lists and sliders** | The drawing of lists, boxes, sliders and scroll bars. | **Flat** | **Flat**, **V3**, **V2**, **V1** | At once |
+| **Buttons** | The shape of the buttons and the pistons. | **Standard** | **Standard**, **Flat**, **Outline**, **Lit**, **Bevel**, **Glossy**, **Pill**, **Inset**, **Relief**, **Lit bar**, **Soft**, **Square** | At once |
+| **Button colours** | The colours of the buttons and the pistons. | **Standard** | **Standard**, **Blue**, **Silver**, **Ivory**, **Ebony**, **Brass**, **Gold on black**, **Amber**, **High contrast** | At once |
+| **Round pistons** | Draws generals and divisionals as round pistons. | Off | On, off | At once |
+
+The console of an organ keeps its own pictures in every style. The player bar under it follows the style.
+
+**Stored.** In the global file: `displaymode`, `reopenlastorgan`, `loadticks`, `cachedir`, `packagedir`, `samplecache` and `cachewhileplaying`; `language <code>` (`en`, `cs`, `de`, `es`, `fr`, `hu`, `it`, `nl` or `pl`; absent for **System default**), `textsize` (absent at 100) and `textfont` (absent for the program's own); `style` (absent for **Standard**) and a `styleuser` line for each style you saved.
 
 ## Audio
 
@@ -549,6 +568,8 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `fullclock` | `1` or `0`. Always written. | **Full processor speed** on the Performance page |
 | `running` | The path of the organ being loaded or played. Removed at a clean exit; one still present at the next start means the last session ended unexpectedly, which the log records. | The crash guard |
 | `language`, `textsize`, `textfont` | The language code, the text size in percent and the font. Written only when not the default. | The General page |
+| `style` | Five words for the five parts of the style, such as `gold modern bevel gold 1`. The last one is `1` with round pistons and `0` without. Absent for **Standard**. | **Style** on the General page |
+| `styleuser` | The same five words, then the name. One line for each saved style. | **Save style...** on the General page |
 | `metronome` | `<bpm> <beats> <level>`, then the sound: the tempo, the beats per bar, the level. | The **Metronome** window |
 | `metronomeoutput`, `metronomewindow` | The output pair of the click (written when not **Main**), and the window's place. | The **Metronome** window |
 | `limiter` | `<on> <ceilingDb> <releaseMs>`. | **Output limiter** on the **Device** page |
