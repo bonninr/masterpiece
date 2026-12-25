@@ -126,14 +126,14 @@ A large organ is rendered by the audio thread and several render threads that sh
 | Windows | Registers each render thread with MMCSS as "Pro Audio", the class Windows gives audio threads, and asks the system never to slow it down to save power. The system still chooses the core for each thread: on a processor with performance and efficiency cores, the performance cores first, and the efficiency cores too when the performance cores are busy. **Bind render threads to processors** chooses the processors instead. |
 | Linux, Raspberry Pi | SCHED_FIFO at priority 40, or the highest the user may have, for the render threads and for the audio thread when it is an ordinary thread (ALSA). A thread JACK has made real-time keeps the priority JACK gave it. When the user has no real-time rights, the program asks rtkit, the service most desktops run for this (priority 20 by default); in the Flatpak it asks the desktop's realtime portal. |
 | macOS, iOS | The time-constraint policy for each render thread, and a place in the audio device's workgroup, so the system runs them with the audio thread, to its deadline, on the performance cores of Apple silicon. |
-| Android | Not available; the box is hidden. |
+| Android | The priority of urgent audio work for each render thread, so the drawing of the screen waits for the sound. The audio callback is real-time already. |
 
 | Field | Value |
 |---|---|
 | Default | On, where the system offers it |
-| Takes effect | At once: each thread changes at its next share. The state is written to `settings.mpglobal` as `realtimethreads` |
+| Takes effect | At once: each thread changes at its next share. The state is written to `settings.mpglobal` as `realtimethreads`, on Android as `audiopriority` |
 | Stored | Program-wide |
-| Label | With the box on, it says what it found: **Real-time render threads: using SCHED_FIFO** (or MMCSS Pro Audio, rtkit, the realtime portal, Mach time constraint), or **Real-time render threads: no real-time rights on this system** |
+| Label | With the box on, it says what it found: **Real-time render threads: using SCHED_FIFO** (or MMCSS Pro Audio, rtkit, the realtime portal, Mach time constraint, URGENT_AUDIO), or **Real-time render threads: no real-time rights on this system** |
 | Log | `real-time render threads: on (MMCSS Pro Audio)` and the like at load and when it is turned on; each **late blocks** line adds how many render threads are real-time and how many are in the audio workgroup |
 | Advice | Leave it on. To find out whether it is the cause of a problem, compare the **late blocks** count in the status bar with the box on and off on a heavy registration. |
 

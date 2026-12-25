@@ -708,8 +708,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     syncPerformance();
   };
   showFasterUnit();
-  // Real-time render threads, on by default. Android gives an app no way to
-  // have them.
+  // Real-time render threads, on by default.
   if (MasterpieceProcessor::realtimeThreadsSupported())
     addAndMakeVisible(realtime_);
   else
@@ -717,7 +716,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   realtime_.setToggleState(proc_.realtimeThreads(), juce::dontSendNotification);
   realtime_.setTooltip(TRANS("Makes the threads that render the organ real-time threads, so the system runs "
                              "them first, on the fastest cores: MMCSS on Windows, SCHED_FIFO or rtkit on Linux, "
-                             "the audio workgroup on macOS."));
+                             "the audio workgroup on macOS, audio priority on Android."));
   realtime_.onClick = [this] {
     proc_.setRealtimeThreads(realtime_.getToggleState());
     showRealtimeUnit();

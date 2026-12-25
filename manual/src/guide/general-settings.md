@@ -131,7 +131,7 @@ How the audio engine uses the processor, and how many pipes sound at once. Every
 |---|---|---|---|---|---|
 | **Performance** | Sets the audio engine's threads and the number of voices together. Start with **Balanced**. If the sound crackles in a full chord, move down the list until it plays clean. **Steady** helps when other programs run beside the organ. Reads **Custom** when the four settings below match no preset. | **Balanced (default)** | The presets below, and **Custom** | At once | Both |
 | **Faster audio engine** | Renders several samples at a time with the processor's vector unit. The sound is the same, with more polyphony to spare. The label reads **Faster audio engine: using AVX2** (or SSE2, NEON) when the unit is found. | On | On, off | At once | Advanced |
-| **Real-time render threads** | Makes the threads that render the organ real-time threads, so the system runs them first, on the fastest cores: MMCSS on Windows, SCHED_FIFO or rtkit on Linux, the audio workgroup on macOS. The label says what it found: **Real-time render threads: using ...**. Hidden where the system offers none. | On | On, off | At once | Advanced |
+| **Real-time render threads** | Makes the threads that render the organ real-time threads, so the system runs them first, on the fastest cores: MMCSS on Windows, SCHED_FIFO or rtkit on Linux, the audio workgroup on macOS, audio priority on Android. The label says what it found: **Real-time render threads: using ...**. | On | On, off | At once | Advanced |
 | **Render on every logical processor** | Renders the organ on every logical processor, with none kept for the interface, disk streaming and the system: more polyphony on a machine doing nothing else. Off: every processor but one, eight at most. Greyed out while **Render threads** has a number. | On | On, off | At once | Advanced |
 | **Bind render threads to processors** | Keeps each render thread on a processor of its own: one on each core first, the fastest cores first. Off: the system places the threads, on any core, efficiency cores included. Apart from **Real-time render threads**. Hidden on macOS, iOS and Android. | Off | On, off | At once | Advanced |
 | **Quick sleep** | Render threads with no work left sleep at once and wake on a signal. Gives far more voices on some Macs. The performance check tries it. | Off | On, off | At once | Advanced |
@@ -153,7 +153,7 @@ Each preset sets **Render threads** to **Automatic** and leaves **Bind render th
 | **Fewer voices** | On | On | Off | 1024 |
 | **Fewest voices** | On | On | Off | 512 |
 
-**Stored.** In the global file: `fasterengine`, `realtimethreads`, `everyprocessor` and `bindthreads`, each always written as `1` or `0`; `renderthreads`, always written, `0` for automatic; `quicksleep`, always written; `polyphony` and `memlimit`, written only when set; `autovoicelimit 1`, written only while on. [Audio, room and mixer](audio.md#the-audio-engine) describes the engine and the threads.
+**Stored.** In the global file: `fasterengine`, `realtimethreads` (`audiopriority` on Android), `everyprocessor` and `bindthreads`, each always written as `1` or `0`; `renderthreads`, always written, `0` for automatic; `quicksleep`, always written; `polyphony` and `memlimit`, written only when set; `autovoicelimit 1`, written only while on. [Audio, room and mixer](audio.md#the-audio-engine) describes the engine and the threads.
 
 ## MIDI
 
@@ -391,7 +391,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `topbar` | The controls of the top bar in their order, with commas between them: `volume`, `set`, `frame`, `tuning`, `save`, `panic`, `cancel`, `record`, `showscope`, `setscope`, `metronome`, `midi`, `fullscreen`, `space`; `none` for no control. Written only when not the standard bar. | **View > Arrange top bar...** |
 | `narrowstrips` | `1`. Written only while on. | **Narrow strips** on the Outputs tab of Organ settings |
 | `displaymode` | `simple` or `professional`. Always written. | **Display mode** on the General tab (`professional` is **Advanced**) |
-| `fasterengine`, `realtimethreads`, `everyprocessor`, `bindthreads` | `1` or `0`. Always written. | The Performance tab |
+| `fasterengine`, `realtimethreads` (`audiopriority` on Android), `everyprocessor`, `bindthreads` | `1` or `0`. Always written. | The Performance tab |
 | `renderthreads` | The number of render threads, `0` for automatic. Always written. | **Render threads** on the Performance tab |
 | `midiinputoff` | A device name. One line per unticked input. | **MIDI inputs** |
 | `midioutput` | The name of a ticked MIDI output port, a line each. A port that is not plugged in keeps its name. | **MIDI outputs** |

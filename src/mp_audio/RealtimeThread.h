@@ -6,13 +6,13 @@
 // Real-time scheduling for the threads that render audio, the way each system
 // offers it: MMCSS "Pro Audio" on Windows (and never slowed down to save
 // power), SCHED_FIFO on Linux where the user may have it, the Mach
-// time-constraint policy on macOS and iOS. Each call acts on the calling
-// thread. No JUCE here: the platform headers stay out of the rest.
+// time-constraint policy on macOS and iOS, the priority of urgent audio work
+// on Android. Each call acts on the calling thread. No JUCE here: the platform
+// headers stay out of the rest.
 
 namespace mp::realtime {
 
-// Whether this system has a way the program uses. Android does not let an
-// app have one; its audio callback is real-time already.
+// Whether this system has a way the program uses.
 bool supported();
 
 // What it is called here, for the log. Empty where the system gives none,
@@ -20,7 +20,7 @@ bool supported();
 const char* method();
 
 // What the system answered the first time it refused a thread, for the log;
-// empty while nothing has been refused. Linux and rtkit only.
+// empty while nothing has been refused. Linux, rtkit and Android only.
 std::string refusal();
 
 // Makes the calling thread real-time, for audio work of up to blockSeconds

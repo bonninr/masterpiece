@@ -53,6 +53,14 @@ namespace {
 // own, for a console button with no combination behind it.
 constexpr int kAsgnSequencerNext = 900366, kAsgnSequencerPrevious = 900369, kAsgnGeneralCancel = 900581;
 
+// The settings file's name for Real-time render threads. The older one holds a
+// 0 from every phone: the program had no way for it on Android then.
+#if JUCE_ANDROID
+constexpr const char* kRealtimeKey = "audiopriority";
+#else
+constexpr const char* kRealtimeKey = "realtimethreads";
+#endif
+
 // Writes every channel of a buffer once, so the audio thread's first use of it
 // is no page fault: setSize with a clear asks the system for zero pages, which
 // come into memory at the first write.
@@ -5105,7 +5113,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // turned it off has to find it off.
   text << "fasterengine " << (fasterEngine_.load() ? 1 : 0) << "\n";
   // Written either way too: on is the default since 0.9.0.
-  text << "realtimethreads " << (realtimeThreads_.load() ? 1 : 0) << "\n";
+  text << kRealtimeKey << " " << (realtimeThreads_.load() ? 1 : 0) << "\n";
   text << "everyprocessor " << (everyProcessor_.load() ? 1 : 0) << "\n";
   text << "quicksleep " << (quickSleep_.load() ? 1 : 0) << "\n";
   text << "fullclock " << (fullClock_.load() ? 1 : 0) << "\n";
@@ -5579,7 +5587,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       rememberWindowPlaces_.store(val.getIntValue() != 0);
     } else if (key == "fasterengine") {
       fasterEngine_.store(val.getIntValue() != 0);
-    } else if (key == "realtimethreads") {
+    } else if (key == kRealtimeKey) {
       realtimeThreads_.store(val.getIntValue() != 0 && realtime::supported());
       if (realtimeThreads_.load()) {
         voices_.setWorkerHook([this] { realtimeHere(); });

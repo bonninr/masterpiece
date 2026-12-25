@@ -181,7 +181,7 @@ A worker looks for its next job for 40 µs before it sleeps, and for a block's t
 
 `BlockHints` does the same work under Android 13 and later through the system's performance hints. It opens a session with the render threads and the audio thread and a target of 45% of a block, and reports the time of every block. A thread of its own opens the sessions, because the system answers in its own time. New threads or another block length bring a new session. The calls are looked up as the program runs, since older Androids lack them.
 
-Real-time render threads are on by default wherever the system offers a way (`RealtimeThread.h`): MMCSS "Pro Audio" on Windows, `SCHED_FIFO` or rtkit on Linux, the Mach time-constraint policy on macOS and iOS, where the workers also join the audio device's workgroup. Android gives an app none; its audio callback is real-time already. On Linux the ALSA audio thread is made real-time with the workers unless JACK has done so. Where the system refuses, the log and the settings say so and the workers run at normal priority.
+Real-time render threads are on by default wherever the system offers a way (`RealtimeThread.h`): MMCSS "Pro Audio" on Windows, `SCHED_FIFO` or rtkit on Linux, the Mach time-constraint policy on macOS and iOS, where the workers also join the audio device's workgroup. On Android the workers take the priority of urgent audio work (`setpriority`, -19). The audio callback there is real-time already. On Linux the ALSA audio thread is made real-time with the workers unless JACK has done so. Where the system refuses, the log and the settings say so and the workers run at normal priority.
 
 ### The voice pool
 
