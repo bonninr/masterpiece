@@ -690,6 +690,7 @@ MasterpieceProcessor::LoadHoldsEngine::~LoadHoldsEngine() {
 
 void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock) {
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
+  lampRate_.store(sampleRate_, std::memory_order_relaxed);
   maxBlock_ = juce::jmax(1, samplesPerBlock);
   // A plugin hears only its host: the mappings learned on a console in the
   // program answer the host's messages, which name no device (#1600).
@@ -9454,9 +9455,15 @@ void copyMoved(const std::vector<Id>& moved, const std::unordered_set<Id>& from,
 }  // namespace
 
 void MasterpieceProcessor::publishShown() {
-  if (!shownStale_) return;
+  // A load changes what is drawn from its own thread: a copy made meanwhile
+  // read the sets as they were rebuilt.
+  if (engineSuspended_.load() || !shownStale_) return;
   const std::unique_lock<std::mutex> lock(shownMutex_, std::try_to_lock);
   if (!lock.owns_lock()) return;  // the window is reading: the next block tries again
+  copyShown();
+}
+
+void MasterpieceProcessor::copyShown() {
   if (shownStopsStale_) shownStops_ = engagedStops_;
   if (shownAllSwitches_) shownSwitches_ = engagedSwitches_;
   else copyMoved(shownMoved_, engagedSwitches_, shownSwitches_);
@@ -13388,6 +13395,14 @@ MasterpieceProcessor::EngineSuspension::EngineSuspension(MasterpieceProcessor& p
 }
 
 MasterpieceProcessor::EngineSuspension::~EngineSuspension() {
+  // What the load drew, handed to the window while the blocks still stand
+  // aside. A copy the system has no memory for is made at the next block.
+  try {
+    const std::lock_guard<std::mutex> lock(proc.shownMutex_);
+    proc.shownStopsStale_ = proc.shownAllSwitches_ = true;
+    proc.copyShown();
+  } catch (...) {
+  }
   proc.engineSuspended_.store(false);
 }
 
@@ -13401,9 +13416,19 @@ bool MasterpieceProcessor::stopSourcesEngaged(Id stopId) const {
 
 void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
   juce::ScopedNoDenormals noDenormals;
+  // Counted in before looking at the flag, counted out on every way out.
+  inAudioCallback_.fetch_add(1);
+  struct Leave {
+    std::atomic<int>& count;
+    ~Leave() { count.fetch_sub(1); }
+  } leave{inAudioCallback_};
+  // An organ is being loaded: the render threads, the voices and what is
+  // drawn are being rebuilt on the load's thread, and this block touches none
+  // of them, down to its last line.
+  const bool loading = engineSuspended_.load();
   // The render workers start waking now, while this thread reads MIDI and
   // moves the wind (MP_PARALLEL early=1).
-  voices_.alertWorkers();
+  if (!loading) voices_.alertWorkers();
   buffer.clear();
   ++blockSerial_;
   // A bounce faster than real time (#1466): streamed samples waited for,
@@ -13427,14 +13452,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                          std::memory_order_relaxed);
   }
 
-  // Counted in before looking at the flag, counted out on every way out.
-  inAudioCallback_.fetch_add(1);
-  struct Leave {
-    std::atomic<int>& count;
-    ~Leave() { count.fetch_sub(1); }
-  } leave{inAudioCallback_};
   // What this block changed that the window draws, handed over on every way
-  // out.
+  // out (a load hands it over itself).
   struct Publish {
     MasterpieceProcessor& p;
     ~Publish() { p.publishShown(); }
@@ -13443,10 +13462,11 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // Timed on every way out too: how long this block took against the time
   // the audio it makes lasts (#120).
   struct Timed {
-    Timed(MasterpieceProcessor& owner, double seconds) : p(owner), budget(seconds) {}
+    Timed(MasterpieceProcessor& owner, double seconds, bool load) : p(owner), budget(seconds), loading(load) {}
     MasterpieceProcessor& p;
     const juce::int64 start = juce::Time::getHighResolutionTicks();
     const double budget;
+    const bool loading;
     ~Timed() {
       if (budget <= 0.0) return;
       const double took = juce::Time::highResolutionTicksToSeconds(
@@ -13455,7 +13475,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
       p.audioBlocks_.fetch_add(1, std::memory_order_relaxed);
       p.blockPermille_.record(permille);
       if (permille >= 1000) p.lateBlocks_.fetch_add(1, std::memory_order_relaxed);
-      if (p.liveStats_.load(std::memory_order_relaxed)) {
+      if (!loading && p.liveStats_.load(std::memory_order_relaxed)) {
         p.loadHist_[static_cast<size_t>(loadBucket(permille))].fetch_add(1, std::memory_order_relaxed);
         const auto phases = p.voices_.countPhases();
         p.phaseAttack_.store(phases.attack, std::memory_order_relaxed);
@@ -13468,14 +13488,13 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
              !p.worstBlockPermille_.compare_exchange_weak(worst, permille,
                                                           std::memory_order_relaxed)) {}
     }
-  } timed(*this, getSampleRate() > 0.0 && !offline ? buffer.getNumSamples() / getSampleRate() : 0.0);
+  } timed(*this, getSampleRate() > 0.0 && !offline ? buffer.getNumSamples() / getSampleRate() : 0.0, loading);
   // The ready lamp, every block: it blinks through a load, when nothing
   // else runs.
   pumpReadyLamp(buffer.getNumSamples());
-  // An organ is being loaded: the engine is being rebuilt under us. Silence,
-  // and the notes that arrive meanwhile are dropped -- the organ they were
-  // played on is the one being replaced.
-  if (engineSuspended_.load()) {
+  // Silence through a load, and the notes that arrive meanwhile are dropped --
+  // the organ they were played on is the one being replaced.
+  if (loading) {
     midi.clear();
     blocksSkippedForLoad_.fetch_add(1, std::memory_order_relaxed);
     return;
@@ -16216,7 +16235,7 @@ bool MasterpieceProcessor::readyLampMessage(const ReadyLamp& lamp, bool lit, Raw
 // loads, and four times a second while a quit or power-off button is held,
 // so a player who lets go in time knows nothing will happen.
 void MasterpieceProcessor::pumpReadyLamp(int numFrames) {
-  const double rate = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
+  const double rate = lampRate_.load(std::memory_order_relaxed);
   lampFrames_ += static_cast<uint64_t>(juce::jmax(0, numFrames));
   const double t = static_cast<double>(lampFrames_) / rate;
   int lit;

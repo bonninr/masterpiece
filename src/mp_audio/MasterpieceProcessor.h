@@ -4004,7 +4004,8 @@ private:
   // either has changed since it was made. The copy is made by whoever changed
   // them -- at the end of the audio block, or as the audio lock is let go --
   // and only if the window is not reading at that instant: the audio thread
-  // does not wait for it, and tries again at the next block.
+  // does not wait for it, and tries again at the next block. A load makes it
+  // once, at its end.
   mutable std::mutex shownMutex_;
   std::unordered_set<Id> shownStops_;
   std::unordered_set<Id> shownSwitches_;
@@ -4020,6 +4021,7 @@ private:
   static constexpr size_t kMovesKept = 1024;
   std::vector<Id> engagedMoved_;
   void publishShown();
+  void copyShown();  // with shownMutex_ held
   std::atomic<bool> logMidi_{false};
   int64_t loggedUnderruns_ = 0;
   // Each controller's last value plus one; 0 until it sends anything.
@@ -5556,6 +5558,7 @@ private:
 
 #endif
   double sampleRate_ = 48000.0;
+  std::atomic<double> lampRate_{48000.0};  // the same, for the ready lamp, which blinks through a load
   // Remembered so a mixer change can re-plan a bus convolver without waiting
   // for the next prepareToPlay.
   int maxBlock_ = 512;
