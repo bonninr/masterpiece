@@ -341,7 +341,7 @@ Masterpiece saves **Load the rest** with the organ, as the key `encryptedok`, ho
 
 **File > Open organ...** shows the window titled **Open**. It lists the favourites, up to 64 organs in numbered slots, or the organs installed in the organs folder, and is resizable.
 
-![The Open window, listing the organs installed](../images/open-window.png)
+![The Open window with four favourites](../images/open-window.png)
 
 Started with no organ to open, the program shows this window at once, its search box ready for typing, when there is a favourite or an installed organ to choose from. With no favourite yet and organs installed, the window opens on **Installed**.
 

@@ -79,8 +79,9 @@ struct ManualShotsProbe final : mp::test::Test {
     out_.createDirectory();
     mp::setDataFolder(out_.getChildFile("data"));
     juce::MessageManager::getInstance();
-    // MP_SHOTS_STYLE: the pictures in that style.
-    if (const char* style = std::getenv("MP_SHOTS_STYLE")) mp::ui::applyStyle(shotsStyle(style), {});
+    // MP_SHOTS_STYLE: the pictures in that style, else in the standard one.
+    const char* styled = std::getenv("MP_SHOTS_STYLE");
+    mp::ui::applyStyle(styled != nullptr ? shotsStyle(styled) : mp::ui::StyleParts{}, {});
     {
       mp::MasterpieceProcessor proc;
       proc.prepareToPlay(48000.0, 256);
@@ -94,13 +95,17 @@ struct ManualShotsProbe final : mp::test::Test {
 
       {
         mp::ui::WizardPanel panel(proc, devices);
-        panel.setSize(571, 580);
-        save(panel, "wizard-step-1.png");
-        if (auto* next = button(panel, TRANS("Next")))
-          for (int i = 2; i <= 6 && next->isVisible() && next->isEnabled(); ++i) {
+        panel.setSize(mp::ui::WizardPanel::kWidth, mp::ui::WizardPanel::kHeight);
+        auto* next = button(panel, TRANS("Next"));
+        // Left at its last step: the setup changes the settings as it ends.
+        const juce::StringArray steps{"display-mode", "style", "audio", "midi", "sound", "organ"};
+        for (const auto& step : steps) {
+          if (step != steps[0]) {
+            if (next == nullptr || !next->isVisible() || !next->isEnabled()) break;
             next->onClick();
-            save(panel, "wizard-step-" + juce::String(i) + ".png");
           }
+          save(panel, "wizard-" + step + ".png");
+        }
       }
 
       bool loaded = false;
@@ -198,7 +203,7 @@ struct ManualShotsProbe final : mp::test::Test {
       };
       {
         mp::ui::CombinationsPanel c(proc);
-        panel(c, 860, 512, "combinations.png");
+        panel(c, 860, c.preferredHeight(860), "combinations.png");
       }
       {
         mp::ui::CouplersPanel c(proc);
@@ -253,6 +258,8 @@ struct ManualShotsProbe final : mp::test::Test {
           editor.organLoadedForTest(result, false);
         else
           editor.organLoadedForTest();
+        // The tuning, the frame and the crescendo, as the window's timer writes them.
+        editor.tickForTest();
         save(editor, "console-nancy.jpg");
         editor.chooseViewItemForTest(15);
         save(editor, "stop-list.png");
@@ -275,7 +282,7 @@ struct ManualShotsProbe final : mp::test::Test {
       }
     }
     mp::setDataFolder({});
-    if (std::getenv("MP_SHOTS_STYLE") != nullptr) mp::ui::releaseStyle();
+    mp::ui::releaseStyle();
   }
 };
 ManualShotsProbe g_manualShots;
