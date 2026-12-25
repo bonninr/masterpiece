@@ -252,6 +252,7 @@ void OpenPanel::refresh() {
   uninstall_.setVisible(installed && !kMobile);
   search_.setTextToShowWhenEmpty(installed ? TRANS("Search the installed organs") : TRANS("Search the favourites"),
                                  kDim);
+  search_.repaint();  // JUCE leaves the old words on the screen
   if (installed) {
     installed_ = proc_.installedOrgans();
     const auto query = search_.getText().trim().toLowerCase();
