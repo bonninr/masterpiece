@@ -25,6 +25,7 @@
 #include "OutputLimits.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cmath>
@@ -205,11 +206,10 @@ public:
     const bool pairSolo = anySolo(pairSw_.get(), kMaxPairs);
     // One that plays into others keeps its gain under another's solo, so
     // what it sends goes on; the solo silences it after its sends (#1368).
-    const uint64_t sources = sendSources_.load(std::memory_order_relaxed);
     for (size_t i = 0; i < pairNow_.size(); ++i) {
       const int sw = pairSw_[i].load(std::memory_order_relaxed);
       const bool heard = !pairSolo || (sw & kSolo) != 0;
-      const bool sends = ((sources >> i) & 1u) != 0;
+      const bool sends = ((sendSources_[i / 64].load(std::memory_order_relaxed) >> (i % 64)) & 1u) != 0;
       const bool open = (sw & kMute) == 0 && (heard || sends);
       glide(open ? gainOf(pairSet_[i].load(std::memory_order_relaxed)) : 0.0f, pairNow_[i]);
       glide(heard || !sends ? 1.0f : 0.0f, pairSoloNow_[i]);
@@ -249,8 +249,16 @@ public:
   // The outputs that play into others, a bit each (#1368), and what a solo
   // leaves of one of them on its own output, after its sends: 0 or 1,
   // gliding. 1 for every other output, whose solo is in pairGain.
-  void setSendSources(uint64_t mask) {
-    sendSources_.store(mask, std::memory_order_relaxed);
+  // `sends` holds one entry per output, not zero for one that plays into
+  // another; the outputs past its end play into none.
+  template <typename Flags>
+  void setSendSources(const Flags& sends) {
+    for (size_t w = 0; w < sendSources_.size(); ++w) {
+      uint64_t bits = 0;
+      for (size_t b = 0; b < 64 && w * 64 + b < sends.size(); ++b)
+        if (sends[w * 64 + b] != 0) bits |= uint64_t{1} << b;
+      sendSources_[w].store(bits, std::memory_order_relaxed);
+    }
     dirty_.store(true, std::memory_order_release);
   }
   float pairSoloGain(int i) const {
@@ -319,7 +327,7 @@ private:
   // Audio thread only. rankOpen_ is each rank's mute and solo, 0 to 1.
   std::vector<float> rankNow_, divisionNow_, groupNow_, pairNow_, mixNow_, rankGain_, rankOpen_;
   std::vector<float> pairSoloNow_;
-  std::atomic<uint64_t> sendSources_{0};
+  std::array<std::atomic<uint64_t>, (kMaxPairs + 63) / 64> sendSources_{};
   bool active_ = false;
   bool moving_ = false;
   std::atomic<bool> dirty_{false};

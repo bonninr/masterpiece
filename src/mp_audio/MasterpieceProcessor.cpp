@@ -1106,10 +1106,7 @@ void MasterpieceProcessor::refreshSends() {
 void MasterpieceProcessor::sizeSendTaps() {
   // The outputs that play into others keep playing into them under another
   // output's solo (#1368).
-  uint64_t sources = 0;
-  for (size_t i = 0; i < busSends_.size() && i < static_cast<size_t>(LiveLevels::kMaxPairs); ++i)
-    if (busSends_[i] != 0) sources |= uint64_t{1} << i;
-  liveLevels_.setSendSources(sources);
+  liveLevels_.setSendSources(busSends_);
   sendTap_.resize(busSends_.size());
   for (size_t i = 0; i < busSends_.size(); ++i)
     if (busSends_[i] != 0)
