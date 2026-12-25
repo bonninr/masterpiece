@@ -1664,9 +1664,12 @@ private:
   // tests which one it is reading, and for a sample held coded or not, so a
   // plain sample's loop is the one it always was. Defined in the .cpp; every
   // instantiation is reached through renderVoice().
+  // `at` is the place of the first of these frames in the block the mixer
+  // asked for, from which the tremulant's ramp is counted: a shelved or
+  // metered voice comes in pieces, and a late note-on part-way in.
   template <typename T, bool Coded>
   void renderVoiceFrom(Voice& v, size_t voiceIndex, float* const* out,
-                       int numChannels, int numFrames, DecodeScratch* scratch);
+                       int numChannels, int numFrames, DecodeScratch* scratch, int at);
   // The voice as it reaches the output, once its start in the block is
   // placed: through its layer's shelf when it has one.
   void renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
@@ -1677,7 +1680,7 @@ private:
   // the wind model and while the chest holds its pressure.
   float windTiltFor(const Voice& v) const;
   void renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
-                      DecodeScratch* scratch);
+                      DecodeScratch* scratch, int at);
   // A release to or from a coded sample, started in phase (Voice::alignPending).
   void alignPendingRelease(Voice& v, DecodeScratch& scratch);
   // The frames until a tail heard at `level` has its level looked at again.

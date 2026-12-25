@@ -2221,7 +2221,7 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
   const bool meter = meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_;
   const float tilt = windTiltFor(v);
   if (!v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f) {
-    renderVoiceRaw(v, index, out, numChannels, numFrames, scratch);
+    renderVoiceRaw(v, index, out, numChannels, numFrames, scratch, frameOffset);
     return;
   }
   const int group = (tilt != 0.0f || v.windTiltWas != 0.0f) && !v.shelf && !meter
@@ -2260,7 +2260,7 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
           ? shelfScratch_[static_cast<size_t>(thread)].get()
           : nullptr;
   if (buf == nullptr || numChannels > numChannels_) {
-    renderVoiceRaw(v, index, out, numChannels, numFrames, scratch);
+    renderVoiceRaw(v, index, out, numChannels, numFrames, scratch, frameOffset);
     return;
   }
   constexpr int kMaxChannels = 16;
@@ -2274,7 +2274,7 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
   for (int done = 0; done < numFrames && v.active();) {
     const int n = std::min(kShelfChunk, numFrames - done);
     for (int c = 0; c < channels; ++c) std::fill(planes[c], planes[c] + n, 0.0f);
-    renderVoiceRaw(v, index, planes, channels, n, scratch);
+    renderVoiceRaw(v, index, planes, channels, n, scratch, frameOffset + done);
     // The wind's tilt (#1322): the part above the low-pass, more or less of
     // it, ramped across the block from where it stood.
     // In a shared group (setChestTilt) the pipe adds its sound times the ramp's
@@ -2369,7 +2369,7 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
 }
 
 void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels,
-                                 int numFrames, DecodeScratch* scratch) {
+                                 int numFrames, DecodeScratch* scratch, int at) {
   // A coded sample is read through the voice's windows, decoded with this
   // thread's scratch. Without them it cannot sound.
   if (v.buffer != nullptr && v.buffer->coded != nullptr) {
@@ -2380,9 +2380,9 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
     }
     // Its windows hold the sample's own width, as a plain sample does.
     if (v.buffer->coded->bitDepth <= 16)
-      renderVoiceFrom<int16_t, true>(v, index, out, numChannels, numFrames, scratch);
+      renderVoiceFrom<int16_t, true>(v, index, out, numChannels, numFrames, scratch, at);
     else
-      renderVoiceFrom<Pcm24, true>(v, index, out, numChannels, numFrames, scratch);
+      renderVoiceFrom<Pcm24, true>(v, index, out, numChannels, numFrames, scratch, at);
     if (v.buffer->streams()) publishReadPosition(index, v);
     fallReleaseLevel(v, index, numFrames);
     return;
@@ -2390,13 +2390,13 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
   // Twenty-bit storage is tested before the others: it is compact too, and a
   // 20-bit buffer read as 16-bit counts sounds like noise.
   if (v.buffer != nullptr && v.buffer->packed20())
-    renderVoiceFrom<Pcm20, false>(v, index, out, numChannels, numFrames, scratch);
+    renderVoiceFrom<Pcm20, false>(v, index, out, numChannels, numFrames, scratch, at);
   else if (v.buffer != nullptr && v.buffer->wide())
-    renderVoiceFrom<Pcm24, false>(v, index, out, numChannels, numFrames, scratch);
+    renderVoiceFrom<Pcm24, false>(v, index, out, numChannels, numFrames, scratch, at);
   else if (v.buffer != nullptr && v.buffer->compact())
-    renderVoiceFrom<int16_t, false>(v, index, out, numChannels, numFrames, scratch);
+    renderVoiceFrom<int16_t, false>(v, index, out, numChannels, numFrames, scratch, at);
   else
-    renderVoiceFrom<float, false>(v, index, out, numChannels, numFrames, scratch);
+    renderVoiceFrom<float, false>(v, index, out, numChannels, numFrames, scratch, at);
   // Only a streaming sample has a ring to tell where it reads.
   if (v.buffer != nullptr && v.buffer->streams()) publishReadPosition(index, v);
   fallReleaseLevel(v, index, numFrames);
@@ -2415,7 +2415,7 @@ void VoiceEngine::fallReleaseLevel(Voice& v, size_t index, int numFrames) {
 template <typename T, bool Coded>
 void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                                   float* const* out, int numChannels,
-                                  int numFrames, DecodeScratch* scratch) {
+                                  int numFrames, DecodeScratch* scratch, int at) {
   const SampleBuffer& buf = *v.buffer;
   // The resident head, and the whole file. They are the same length unless
   // this sample streams, which is the only difference between the two modes:
@@ -2518,7 +2518,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   v.cursor = simd::onGrid(v.cursor);
   // The tremulant, as a ramp across the block. Its own value is a signed
   // swing in -1..1; this pipe's depths turn that into a gain and a pitch.
-  const TremMod trem = tremModFor(v.tremIndex);
+  TremMod trem = tremModFor(v.tremIndex);
+  if (at > 0) {
+    trem.ampStart += trem.ampStep * static_cast<float>(at);
+    trem.pitchStart += trem.pitchStep * static_cast<double>(at);
+  }
   float tremPhase = trem.ampStart;
   // Whether the tremulant moves anything in this block. A pipe that stands
   // under a tremulant is under it whether it is drawn or not, and most pipes
