@@ -136,7 +136,7 @@ Pitch and level are unchanged at every rate. A converted attack joined to a conv
 
 The **Sample rate** list offers **As recorded**, **48 kHz** and **44.1 kHz**.
 
-At **As recorded**, each sample is retuned once at load to its pipe's pitch and the device rate, so a voice plays its samples without interpolation while its pitch holds still. A pitch that moves while sounding, and every pipe after a temperament or pitch change until the organ is loaded again, is interpolated during play. On a device at exactly twice the rate of every sample held, the voices render at the samples' rate and each output is raised to the device rate once by a half-band upsampler; the latency it adds is reported to a plugin host. The environment variable `MP_FEAT_NATIVE_RATE=0` turns that path off.
+At **As recorded**, each sample is retuned once at load to its pipe's pitch and the device rate, so a voice plays its samples without interpolation while its pitch holds still. A pitch that moves while sounding, and every pipe after a temperament or pitch change until the organ is loaded again, is interpolated during play. Where the samples are at half the device's rate, such as 48 kHz on a 96 kHz device, the voices render at that rate, with half the work, and each output is raised to the device rate once by a half-band upsampler; the latency it adds is reported to a plugin host. Pipes recorded at a lower rate are brought to it as they load, and up to one sample in ten may stay lower, so a noise at 44.1 kHz does not hold the organ back. The environment variable `MP_FEAT_NATIVE_RATE=0` turns that path off.
 
 ## Audio fidelity
 

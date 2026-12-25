@@ -14,6 +14,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <cstring>
 #include <chrono>
 #include <filesystem>
@@ -792,8 +793,9 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     bakePitch = asked;
     if (!(bakePitch > 0.5 && bakePitch < 2.0)) bakePitch = 1.0;
     if (bakeTo <= 0.0 && bake->rate > 0.0)
-      bakeTo = bake->keepHalfRate && std::abs(bake->rate - 2.0 * out.sampleRate) <= 2.0 ? out.sampleRate
-                                                                                           : bake->rate;
+      bakeTo = !bake->keepHalfRate || out.sampleRate > 0.5 * bake->rate + 1.0 ? bake->rate
+               : std::abs(bake->rate - 2.0 * out.sampleRate) <= 2.0          ? out.sampleRate
+                                                                             : 0.5 * bake->rate;
     const bool bakeRateMoves = bakeTo > 0.0 && std::abs(bakeTo - out.sampleRate) > 1.0;
     if (bakePitch != 1.0 || bakeRateMoves) {
       const double step = bakePitch * (bakeRateMoves ? out.sampleRate / bakeTo : 1.0);
@@ -2936,7 +2938,7 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // Retuned samples are what they were retuned for, and nothing else: the
   // tuning, the pitch and the device's rate, as the stamp names them. A
   // library that retunes nothing keeps the fingerprint it had.
-  if (bakes()) s += "|b" + std::to_string(static_cast<int64_t>(bakeRate_)) + (bakeHalfRate_ ? "h" : "") + ":" + bakeStamp_;
+  if (bakes()) s += "|b" + std::to_string(static_cast<int64_t>(bakeRate_)) + (!bakeHalfRate_ ? "" : bakeRate_ > 80000.0 ? "H" : "h") + ":" + bakeStamp_;
   // Filtered samples are filtered for their pipes' shelves (#1749). A
   // library that filters nothing keeps the fingerprint it had.
   if (!shelfStamp_.empty()) s += "|sh" + shelfStamp_;
@@ -3371,29 +3373,62 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   // window counts them.
   if (progress != nullptr)
     progress->beginPhase(LoadProgress::Phase::ReadingCache, static_cast<int>(count));
-  Store loaded;
-  loaded.reserve(static_cast<size_t>(count));
-  for (uint64_t i = 0; i < count; ++i) {
-    if (progress != nullptr && (i & 63) == 0) {
-      progress->done.store(static_cast<int>(i), std::memory_order_relaxed);
-      progress->waitWhileHeld();
-      if (progress->isCancelled()) return false;
+  // One thread at a time reads the file, always straight on, as a hard disk
+  // wants it. What a sample costs beside the disk is most of the time a load
+  // takes -- its memory made, its frames copied and checked -- and runs on
+  // every thread at once.
+  struct Record {
+    Id id = 0;
+    std::shared_ptr<SampleBuffer> buf;  // none for a sample sharing another's
+    Id sharedWith = 0;
+    std::shared_ptr<SplitRiceStream> coded;
+    uint8_t width = 0;
+    uint64_t bytes = 0, stored = 0;
+    const char* frames = nullptr;  // where they were read to
+    bool streams = false;
+    int64_t tailFrames = 0;
+    std::string tailPath;
+    double tailRate = 0.0, tailTo = 0.0;
+  };
+  // The memory a sample's frames are kept in; none for a size no sample has.
+  const auto room = [](Record& r) -> char* {
+    SampleBuffer& buf = *r.buf;
+    if (r.coded != nullptr) {
+      r.coded->data.resize(static_cast<size_t>(r.bytes));
+      return reinterpret_cast<char*>(r.coded->data.data());
     }
+    if (r.width == 1) {
+      buf.pcm24.resize(static_cast<size_t>(r.bytes / sizeof(Pcm24)));
+      return reinterpret_cast<char*>(buf.pcm24.data());
+    }
+    if (r.width == 2) {
+      buf.pcm16.resize(static_cast<size_t>(r.bytes / sizeof(int16_t)));
+      return reinterpret_cast<char*>(buf.pcm16.data());
+    }
+    if (r.width == 3) {
+      buf.pcm20.resize(static_cast<size_t>(r.bytes));
+      return reinterpret_cast<char*>(buf.pcm20.data());
+    }
+    buf.frames.resize(static_cast<size_t>(r.bytes / sizeof(float)));
+    return reinterpret_cast<char*>(buf.frames.data());
+  };
+  // Frames up to this many bytes are read into a buffer the thread uses again
+  // and again; longer ones straight to where they stay, so the threads'
+  // buffers stay small beside the organ on a computer short of memory.
+  constexpr uint64_t kShared = uint64_t{8} << 20;
+  const auto read = [&](Record& r, std::unique_ptr<char[]>& shared) {
     uint32_t id = 0;
     int32_t channels = 0;
-    uint8_t width = 0, streams = 0;
-    uint64_t bytes = 0;
     auto buf = std::make_shared<SampleBuffer>();
     if (!getPod(is, id) || !getPod(is, buf->numFrames)) return false;
+    r = Record{};
+    r.id = static_cast<Id>(id);
     // A sample sharing a buffer written before it.
     if (buf->numFrames == -1) {
       uint32_t sharedWith = 0;
       if (!getPod(is, sharedWith)) return false;
-      const auto it = loaded.find(static_cast<Id>(sharedWith));
-      if (it == loaded.end()) return false;
-      auto shared = it->second;
-      loaded.emplace(static_cast<Id>(id), std::move(shared));
-      continue;
+      r.sharedWith = static_cast<Id>(sharedWith);
+      return true;
     }
     if (!getPod(is, channels) ||
         !getPod(is, buf->sampleRate) || !getPod(is, buf->loopStart) ||
@@ -3417,11 +3452,10 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
       if (!getPod(is, shelf) || shelf > 1) return false;
       buf->shelfBaked = shelf != 0;
     }
-    if (!getPod(is, buf->pcmScale) || !getPod(is, width)) return false;
+    if (!getPod(is, buf->pcmScale) || !getPod(is, r.width)) return false;
     buf->numChannels = channels;
     // A coded sample: its width and its block offsets come before its data.
-    std::shared_ptr<SplitRiceStream> coded;
-    if (width == 4 || width == 5) {
+    if (r.width == 4 || r.width == 5) {
       uint8_t depth = 0;
       uint64_t blocks = 0;
       if (!getPod(is, depth) || !getPod(is, blocks)) return false;
@@ -3430,102 +3464,151 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
       if ((depth != 16 && depth != 24) || channels < 1 || channels > kSplitRiceMaxChannels ||
           blocks != (frames + kSplitRiceBlockFrames - 1) / kSplitRiceBlockFrames)
         return false;
-      coded = std::make_shared<SplitRiceStream>();
-      coded->numFrames = frames;
-      coded->channels = channels;
-      coded->bitDepth = depth;
-      coded->blockOffsets.resize(static_cast<size_t>(blocks));
-      for (auto& o : coded->blockOffsets)
-        if (!getPod(is, o)) return false;
-      if (width == 5) {
+      r.coded = std::make_shared<SplitRiceStream>();
+      r.coded->numFrames = frames;
+      r.coded->channels = channels;
+      r.coded->bitDepth = depth;
+      r.coded->blockOffsets.resize(static_cast<size_t>(blocks));
+      is.read(reinterpret_cast<char*>(r.coded->blockOffsets.data()),
+              static_cast<std::streamsize>(blocks * sizeof(uint32_t)));
+      if (!is) return false;
+      if (r.width == 5) {
         uint64_t shiftCount = 0;
         if (!getPod(is, shiftCount) ||
             shiftCount != (frames + kSplitRiceShiftFrames - 1) / kSplitRiceShiftFrames)
           return false;
-        coded->shifts.resize(static_cast<size_t>(shiftCount));
-        is.read(reinterpret_cast<char*>(coded->shifts.data()), static_cast<std::streamsize>(shiftCount));
+        r.coded->shifts.resize(static_cast<size_t>(shiftCount));
+        is.read(reinterpret_cast<char*>(r.coded->shifts.data()), static_cast<std::streamsize>(shiftCount));
         if (!is) return false;
-        for (const uint8_t sh : coded->shifts)
+        for (const uint8_t sh : r.coded->shifts)
           if (sh > depth - 2) return false;
       }
     }
-    if (!getPod(is, bytes)) return false;
-    if (bytes > (uint64_t)1 << 34) return false;   // 16 GB for one sample: corrupt
+    if (!getPod(is, r.bytes)) return false;
+    if (r.bytes > (uint64_t)1 << 34) return false;   // 16 GB for one sample: corrupt
     // Nor can one sample hold more than the whole file: a damaged length is
     // refused before it is allocated.
-    if (!sizeError && bytes > static_cast<uint64_t>(cacheBytes)) return false;
+    if (!sizeError && r.bytes > static_cast<uint64_t>(cacheBytes)) return false;
+    // The twenty-bit buffer carries its own padding, so its size follows from
+    // the frame count: a file that says otherwise is damaged.
+    if (r.width == 3 && r.bytes != static_cast<uint64_t>(pcm20Bytes(
+                                       static_cast<size_t>(std::max<int64_t>(0, buf->numFrames)) *
+                                       static_cast<size_t>(std::max(1, channels)))))
+      return false;
+    // Whole values, or the frames would be read past their memory.
+    if ((r.width == 1 && r.bytes % sizeof(Pcm24) != 0) || (r.width == 2 && r.bytes % sizeof(int16_t) != 0) ||
+        (r.width == 0 && r.bytes % sizeof(float) != 0) || r.width > 5)
+      return false;
+    // Each block starts inside the data, after the one before.
+    if (r.coded != nullptr)
+      for (size_t b = 0; b < r.coded->blockOffsets.size(); ++b)
+        if (r.coded->blockOffsets[b] >= r.bytes ||
+            (b > 0 && r.coded->blockOffsets[b] <= r.coded->blockOffsets[b - 1]))
+          return false;
     // The system's figure, asked as the cache comes in: the rest of the
     // computer may take memory meanwhile.
-    if (progress != nullptr && !progress->watch(static_cast<int64_t>(bytes))) return false;
+    if (progress != nullptr && !progress->watch(static_cast<int64_t>(r.bytes))) return false;
 
-    if (coded != nullptr) {
-      coded->data.resize(static_cast<size_t>(bytes));
-      if (bytes) is.read(reinterpret_cast<char*>(coded->data.data()),
-                         static_cast<std::streamsize>(bytes));
-      // Each block starts inside the data, after the one before.
-      for (size_t b = 0; b < coded->blockOffsets.size(); ++b)
-        if (coded->blockOffsets[b] >= bytes ||
-            (b > 0 && coded->blockOffsets[b] <= coded->blockOffsets[b - 1]))
-          return false;
-    } else if (width == 1) {
-      buf->pcm24.resize(static_cast<size_t>(bytes / sizeof(Pcm24)));
-      if (bytes) is.read(reinterpret_cast<char*>(buf->pcm24.data()),
-                         static_cast<std::streamsize>(bytes));
-    } else if (width == 2) {
-      buf->pcm16.resize(static_cast<size_t>(bytes / sizeof(int16_t)));
-      if (bytes) is.read(reinterpret_cast<char*>(buf->pcm16.data()),
-                         static_cast<std::streamsize>(bytes));
-    } else if (width == 3) {
-      // The twenty-bit buffer carries its own padding, so its size follows
-      // from the frame count: a file that says otherwise is damaged.
-      const auto want = static_cast<uint64_t>(pcm20Bytes(
-          static_cast<size_t>(std::max<int64_t>(0, buf->numFrames)) *
-          static_cast<size_t>(std::max(1, channels))));
-      if (bytes != want) return false;
-      buf->pcm20.resize(static_cast<size_t>(bytes));
-      if (bytes) is.read(reinterpret_cast<char*>(buf->pcm20.data()),
-                         static_cast<std::streamsize>(bytes));
+    r.buf = std::move(buf);
+    char* into = nullptr;
+    if (r.bytes <= kShared) {
+      if (shared == nullptr) shared.reset(new char[static_cast<size_t>(kShared)]);
+      into = shared.get();
     } else {
-      buf->frames.resize(static_cast<size_t>(bytes / sizeof(float)));
-      if (bytes) is.read(reinterpret_cast<char*>(buf->frames.data()),
-                         static_cast<std::streamsize>(bytes));
+      into = room(r);
     }
-    if (!is) return false;
-    {
-      const char* got = coded != nullptr      ? reinterpret_cast<const char*>(coded->data.data())
-                        : !buf->pcm24.empty() ? reinterpret_cast<const char*>(buf->pcm24.data())
-                        : !buf->pcm16.empty() ? reinterpret_cast<const char*>(buf->pcm16.data())
-                        : !buf->pcm20.empty() ? reinterpret_cast<const char*>(buf->pcm20.data())
-                                              : reinterpret_cast<const char*>(buf->frames.data());
-      uint64_t stored = 0;
-      if (!getPod(is, stored)) return false;
-      if (stored != cacheChecksum(got, bytes)) {
-        juce::Logger::writeToLog("cache: sample " + juce::String(static_cast<int>(id)) +
-                                 " is damaged on the disk; the samples are read instead "
-                                 "and the cache written again");
-        return false;
-      }
+    if (r.bytes) is.read(into, static_cast<std::streamsize>(r.bytes));
+    r.frames = into;
+    uint8_t streams = 0;
+    if (!is || !getPod(is, r.stored) || !getPod(is, streams)) return false;
+    r.streams = streams != 0;
+    return !r.streams || (getPod(is, r.tailFrames) && getStr(is, r.tailPath, 4096u) &&
+                          getPod(is, r.tailRate) && getPod(is, r.tailTo));
+  };
+  // The rest of the work on a sample, away from the file.
+  const auto keep = [&](Record& r) {
+    if (r.stored != cacheChecksum(r.frames, r.bytes)) {
+      juce::Logger::writeToLog("cache: sample " + juce::String(static_cast<int>(r.id)) +
+                               " is damaged on the disk; the samples are read instead "
+                               "and the cache written again");
+      return false;
     }
-    if (coded != nullptr) {
-      splitRiceMark(*coded);
-      buf->coded = std::move(coded);
+    if (r.bytes <= kShared && r.bytes > 0) std::memcpy(room(r), r.frames, static_cast<size_t>(r.bytes));
+    if (r.coded != nullptr) {
+      splitRiceMark(*r.coded);
+      r.buf->coded = std::move(r.coded);
     }
     // A cache written before #676 holds 16-bit files at 24 bits.
-    narrowSampleBuffer(*buf);
+    narrowSampleBuffer(*r.buf);
+    // Rebuilt rather than stored: the tail is a reader and a lambda, and
+    // the only durable parts of it are the path and the two rates.
+    if (r.streams) attachTail(*r.buf, r.tailPath, r.tailFrames, r.tailRate, r.tailTo, heldMono(r.id));
+    return true;
+  };
 
-    if (!getPod(is, streams)) return false;
-    if (streams) {
-      int64_t total = 0;
-      std::string tp;
-      double sr = 0.0, dr = 0.0;
-      if (!getPod(is, total) || !getStr(is, tp, 4096u) || !getPod(is, sr) ||
-          !getPod(is, dr))
-        return false;
-      // Rebuilt rather than stored: the tail is a reader and a lambda, and
-      // the only durable parts of it are the path and the two rates.
-      attachTail(*buf, tp, total, sr, dr, heldMono(static_cast<Id>(id)));
+  std::mutex file;
+  uint64_t next = 0;  // the sample the file stands at; `file` held
+  std::atomic<bool> stop{false};
+  std::exception_ptr threw;  // `file` held
+  Store loaded;              // `file` held
+  loaded.reserve(static_cast<size_t>(count));
+  std::vector<std::pair<Id, Id>> sharing;  // `file` held
+  const auto work = [&] {
+    std::unique_ptr<char[]> shared;
+    Record r;
+    try {
+      for (;;) {
+        {
+          const std::lock_guard<std::mutex> lock(file);
+          if (r.buf != nullptr) loaded.emplace(r.id, std::move(r.buf));
+          if (stop.load(std::memory_order_relaxed) || next >= count) return;
+          if (progress != nullptr && (next & 63) == 0) {
+            progress->done.store(static_cast<int>(next), std::memory_order_relaxed);
+            progress->waitWhileHeld();
+            if (progress->isCancelled()) {
+              stop.store(true, std::memory_order_relaxed);
+              return;
+            }
+          }
+          ++next;
+          if (!read(r, shared)) {
+            stop.store(true, std::memory_order_relaxed);
+            return;
+          }
+          if (r.buf == nullptr) {
+            sharing.emplace_back(r.id, r.sharedWith);
+            continue;
+          }
+        }
+        if (!keep(r)) {
+          stop.store(true, std::memory_order_relaxed);
+          return;
+        }
+      }
+    } catch (...) {
+      const std::lock_guard<std::mutex> lock(file);
+      if (threw == nullptr) threw = std::current_exception();
+      stop.store(true, std::memory_order_relaxed);
     }
-    loaded.emplace(static_cast<Id>(id), std::move(buf));
+  };
+  const int cores = static_cast<int>(std::thread::hardware_concurrency());
+  const int threads = count < 32 ? 1 : loadThreads_ > 0 ? std::min(loadThreads_, 8) : std::clamp(cores, 1, 8);
+  if (threads <= 1) {
+    work();
+  } else {
+    std::vector<std::thread> pool;
+    pool.reserve(static_cast<size_t>(threads - 1));
+    for (int t = 1; t < threads; ++t) pool.emplace_back(work);
+    work();
+    for (auto& t : pool) t.join();
+  }
+  if (threw != nullptr) std::rethrow_exception(threw);
+  if (stop.load()) return false;
+  for (const auto& [id, sharedWith] : sharing) {
+    const auto it = loaded.find(sharedWith);
+    if (it == loaded.end()) return false;
+    auto buffer = it->second;
+    loaded.emplace(id, std::move(buffer));
   }
   cacheRead_ = static_cast<int64_t>(is.tellg());
   out = std::move(loaded);
@@ -3630,14 +3713,19 @@ bool SampleLibrary::uniformRate(double& hz) const {
   const Store* store = live_.load(std::memory_order_acquire);
   if (store == nullptr || store->empty()) return false;
   double rate = 0.0;
+  size_t held = 0, atRate = 0;
   for (const auto& [id, buf] : *store) {
     (void)id;
     if (buf == nullptr) continue;
-    if (rate <= 0.0) rate = buf->sampleRate;
-    else if (std::abs(buf->sampleRate - rate) > 0.5) return false;
+    ++held;
+    if (buf->sampleRate > rate + 0.5) {
+      rate = buf->sampleRate;
+      atRate = 0;
+    }
+    if (std::abs(buf->sampleRate - rate) <= 0.5) ++atRate;
   }
   hz = rate;
-  return rate > 0.0;
+  return rate > 0.0 && (held - atRate) * 10 <= held;
 }
 
 int64_t SampleLibrary::residentBytes() const {

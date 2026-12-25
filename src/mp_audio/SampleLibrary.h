@@ -285,11 +285,14 @@ public:
   }
   bool bakes() const { return static_cast<bool>(bakeRatio_); }
   // A file recorded at half the device's rate keeps that rate when it is
-  // retuned at load, so the voices can render at the samples' rate and the
+  // retuned at load, and one recorded lower is brought to that rate, so the voices can render at the samples' rate and the
   // processor raise each bus once (#1591). The pitch is baked as before.
   void setBakeKeepsHalfRate(bool on) { bakeHalfRate_ = on; }
-  // The one rate every sample held has, false for none loaded or for a mix:
-  // the rate the voices can render at.
+  // The rate the samples held have, the rate the voices can render at. A few
+  // at a lower rate, up to one in ten, do not count: many sets have noises at
+  // 44.1 kHz among thousands of files at 48, and the voices read those
+  // between their frames at any rate. False for none loaded, for a
+  // wider mix, and for any sample at a higher rate, whose top would be lost.
   bool uniformRate(double& hz) const;
   // How many samples the last load retuned.
   size_t bakedCount() const;
@@ -300,7 +303,7 @@ public:
     double rate = 0.0;                     // the device's, 0 to keep the file's
     std::function<double(double)> ratio;   // from the file's note
     double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
-    bool keepHalfRate = false;             // a file at half the device's rate keeps its rate
+    bool keepHalfRate = false;             // a file at half the device's rate or lower is held at half
     // The pipe's own shelves to filter into the frames, from the file's note:
     // transition kHz, width in percent of it, and dB, each a high shelf
     // (layerShelfFigures).

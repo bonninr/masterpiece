@@ -899,7 +899,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                             "scaled by its own peak first."));
   preload_.setTooltip(TRANS("\"First loop\" keeps each attack to the end of its sustain loop, all a held "
                             "note plays."));
-  profile_.setTooltip(TRANS("How the samples are held in memory. Uncompressed, Light and Full compression play the "
+  profile_.setTooltip(TRANS("How the samples are held in memory. Uncompressed, Adaptive and Full compression play the "
                             "original sound. Lossy compression removes detail under the recording's own noise. "
                             "Applies at the next load."));
   applyPart();

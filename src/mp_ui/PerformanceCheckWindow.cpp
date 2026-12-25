@@ -352,7 +352,8 @@ juce::String padLeft(juce::String s, int width) {
 // compression, streaming (#1579).
 static juce::String loadingSummary(const MasterpieceProcessor& p) {
   juce::StringArray parts;
-  parts.add(p.loadMono() ? "mono" : "stereo");
+  parts.add(p.loadMono() ? "mono" : p.monoPedal() ? "mono pedal" : "stereo");
+  if (p.shortReleases()) parts.add("short releases");
   switch (p.sampleStorage()) {
     case SampleStorage::Float32: parts.add("32-bit float samples"); break;
     case SampleStorage::Int24: parts.add("24-bit samples"); break;

@@ -194,6 +194,9 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
     case K::StepperLast: return TRANS("Last frame");
     case K::StepperBack10: return TRANS("Ten frames back");
     case K::StepperForward10: return TRANS("Ten frames on");
+    case K::StepperBack100: return TRANS("A hundred frames back");
+    case K::StepperForward100: return TRANS("A hundred frames on");
+    case K::StepperHundred: return TRANS("Frame %1").replace("%1", juce::String::formatted("%02d", static_cast<int>(id)));
     case K::StepperCurrent: return TRANS("Current frame");
     case K::StepperDigit: return TRANS("Digit %1").replace("%1", n);
     case K::StepperFrame: return TRANS("Frame %1").replace("%1", n);
@@ -330,7 +333,7 @@ juce::String MidiListPanel::signature() const {
   if (of_ == Of::CombinationButtons) {
     const auto& pc = proc_.playerCombinations();
     s << "|" << pc.generalCount() << "," << pc.divisionalCount() << "," << pc.reversibleCount() << ","
-      << pc.scopedCount();
+      << pc.scopedCount() << "," << proc_.frameButtons();
   } else if (of_ == Of::ProgramButtons) {
     s << "|" << static_cast<int>(proc_.mixer().buses.size());
   }
@@ -391,9 +394,10 @@ void MidiListPanel::fill() {
     add(K::Setter, kSetterTarget, true);
     section = TRANS("Sequencer");
     for (K k : {K::StepperPrev, K::StepperNext, K::StepperFirst, K::StepperLast, K::StepperBack10,
-                K::StepperForward10, K::StepperCurrent, K::StepperOff})
+                K::StepperForward10, K::StepperBack100, K::StepperForward100, K::StepperCurrent, K::StepperOff})
       add(k);
     for (Id d = 0; d <= 9; ++d) add(K::StepperDigit, d);
+    for (int n = 0; n < proc_.frameButtons(); ++n) add(K::StepperHundred, n);
     section = TRANS("Divisionals");
     for (const auto& d : pc.divisions()) {
       for (int n = 1; n <= pc.divisionalCount(); ++n) add(K::PlayerDivisional, playerDivisionalTarget(d.divisionId, n));
