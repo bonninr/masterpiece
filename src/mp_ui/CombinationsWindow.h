@@ -209,6 +209,7 @@ private:
   PistonButton stepPrev_{"<"};
   PistonButton stepNext_{">"};
   PistonButton stepFirst_{"|<"};
+  PistonButton stepOff_{"--"};
   PistonButton stepLast_{">|"};
   PistonButton stepAgain_{TRANS("Again")};
   PistonButton stepBack10_{"-10"};
@@ -222,7 +223,7 @@ private:
   // The stepper as levels of generals (#1246): always in the simple view, and
   // by the style box in the other.
   bool levels_ = false;
-  static constexpr int kStyleW = 170;
+  static constexpr int kStyleW = 150;
   juce::ComboBox style_;
   juce::TextButton fewerLevel_{"-"}, moreLevel_{"+"};
   juce::Label levelSize_;

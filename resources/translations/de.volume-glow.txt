@@ -1,0 +1,12 @@
+# Volume buttons and the glow on drawn stops
+"Volume buttons" = "Lautstärketasten"
+"What a press of Master volume + or - does, and where they stop" = "Was ein Druck auf Gesamtlautstärke + oder - bewirkt und wo sie enden"
+"Step %1 dB" = "Schritt %1 dB"
+"Lowest %1 dB" = "Tiefstens %1 dB"
+"Highest %1 dB" = "Höchstens %1 dB"
+"Master volume +" = "Gesamtlautstärke +"
+"Master volume -" = "Gesamtlautstärke -"
+"Glow on drawn stops" = "Leuchten um gezogene Register"
+"A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, for players who find the pictures hard to tell apart." = "Ein heller Umriss um jedes eingeschaltete Register, jede Koppel und jeden Tremulanten, in der Form des Zugs oder der Wippe, für Spieler, die die Bilder schwer unterscheiden können."
+"No frame" = "Kein Schritt"
+"No frame: the sequencer back before frame 000, with the stops left as they are" = "Kein Schritt: der Sequenzer zurück vor Schritt 000, die Register bleiben, wie sie sind"

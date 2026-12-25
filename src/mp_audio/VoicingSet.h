@@ -37,13 +37,16 @@ struct PipeVoicing {
   // and the stereo width (1 as recorded, 0 mono, 2 twice as wide).
   float balance = 0.0f;  // -1 left, +1 right
   float width = 1.0f;
+  // A rank's two sides of the chest apart: the C side this far to the left and
+  // the C# side as far to the right, -1 to +1 (#1820).
+  float spread = 0.0f;
   // A rank's release: the longest it sounds after the key, in milliseconds;
   // 0 is as the organ plays it (#1784).
   int releaseMs = 0;
 
   bool isNeutral() const {
     return gainDb == 0.0f && tuningCents == 0.0f && brightnessDb == 0.0f &&
-           bassDb == 0.0f && balance == 0.0f && width == 1.0f && releaseMs == 0;
+           bassDb == 0.0f && balance == 0.0f && width == 1.0f && releaseMs == 0 && spread == 0.0f;
   }
   void add(const PipeVoicing& o) {
     gainDb += o.gainDb;
@@ -52,6 +55,7 @@ struct PipeVoicing {
     bassDb += o.bassDb;
     balance += o.balance;
     width *= o.width;
+    spread += o.spread;
     if (o.releaseMs > 0 && (releaseMs == 0 || o.releaseMs < releaseMs)) releaseMs = o.releaseMs;
   }
 };

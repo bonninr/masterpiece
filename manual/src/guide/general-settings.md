@@ -42,6 +42,7 @@ Each page has a **Save** button at its top. Most settings act and are saved as t
 | **Display mode** | How much the Settings and Organ settings windows show. | **Simple** | **Simple**, **Advanced** | At once | Both |
 | **Reopen the last organ when Masterpiece starts** | Loads, at start, the organ that last loaded completely, after an unexpected close too. | Off | On, off | At the next start | Both |
 | **Start Masterpiece in full screen** | Opens the window in full screen, so a console that starts with the computer comes up ready to play. F11 or Escape leaves full screen. Windows, macOS and Linux. | Off | On, off | At the next start | Both |
+| **Glow on drawn stops** | A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, on the console of every organ. For players who find the pictures hard to tell apart. | Off | On, off | At once. Global file key `stopglow`, written only while on. | Both |
 | **Click at each 10% while loading** | Plays a short tap at each 10% of a load, so a large set can be followed by ear. | Off | On, off | At the next load | Advanced |
 | **Cache folder** | Where the sample cache is written, and where organs unpacked from their archives are kept (`Packaged/`). A folder that cannot be created is replaced by the default for that load. | **Default**, the `cache` folder in the data folder | **Choose...** opens a folder chooser; **Default** returns to the default folder | At the next load | Advanced |
 | **Delete all caches** | Deletes the sample cache in the folder shown. Each organ then reads its samples again at its next load. The tooltip gives the size, or **No sample cache in this folder**. | | | At once | Advanced |
@@ -281,6 +282,8 @@ The console's pedals, learned once for every organ: **Expression pedal 1** to **
 ![The Program buttons page](../images/general-program-buttons.png)
 
 What the console's buttons do in the program, the same on every organ: panic, the pages and the layouts, the windows, the transposer, the temperaments, the recorder, the volume and more, in a list with what works each. The list has a filter, **Learn**, **Learn in turn**, **Clear** and **MIDI window...**, described under [Stops and controls](organ-settings.md#stops-and-controls).
+
+**Master volume +** and **Master volume -** move the master volume a step with each press. **Volume buttons**, under the list, sets the step (**Step 1 dB** by default, 0.5 to 6 dB) and where the buttons stop (**Lowest -40 dB** and **Highest 24 dB** by default). Global file key `volumebuttons`.
 
 ### Combination buttons {#combination-buttons}
 

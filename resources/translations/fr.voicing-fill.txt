@@ -1,0 +1,3 @@
+# Fill between, for the pipe faders in Voicing
+"Fill between" = "Remplir entre"
+"Sets every other pipe from the marked ones: on a smooth curve through them, and level beyond the first and the last. A pipe set by itself is marked with a dot; a right-click marks it or takes the mark away." = "Règle tous les autres tuyaux d’après les tuyaux marqués : sur une courbe douce qui passe par eux, à la même valeur au-delà du premier et du dernier. Un tuyau réglé seul reçoit un point ; un clic droit pose ou retire la marque."

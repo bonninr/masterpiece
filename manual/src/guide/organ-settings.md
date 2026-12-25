@@ -243,6 +243,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **Brightness** | The treble shelf, above 3 kHz, of the rank's EQ or of the pipes chosen. A pipe's own shelf is on top of its rank's. | 0 dB | -12 to +12 dB in steps of 0.5 on the slider; -24 to +24 dB on the pipe faders and with the console's buttons; -12 to +12 dB through the control API | At once for a rank, on the pipes sounding too; from the next note for a pipe |
 | **Bass** | The bass shelf, below 200 Hz, as **Brightness**. | 0 dB | As **Brightness** | As **Brightness** |
 | **Pan** | Where the rank stands, from full left to full right. A rank's only. | 0 | -100 to +100 | At once |
+| **C / C#** | The two sides of the chest apart: the C side (C, D, E, F#, G#, A#) this far to the left and the C# side as far to the right, on top of **Pan**. Below 0, the other way round. It opens up a mono rank, or one whose **Width** is reduced. A rank's only. | 0 | -100 to +100 | From the next note |
 | **Width** | The rank's stereo width: 0% mono, 100% as recorded, 200% twice as wide. A rank's only. | 100% | 0 to 200% | At once |
 | **Release** | The longest the rank sounds after the key is let go. The shorter of this and **Release tail** in [Sample loading](general-settings.md#sample-loading) counts. A rank's only. | Max | 50 ms to 5 s, Max | On the next note |
 | **A / B** | Swaps between the two complete voicing sets A and B, so a change can be compared with what was there before. | Slot A | A, B | At once |
@@ -257,6 +258,8 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 
 ### All pipes
 Under the sliders, a desk of upright faders: the rank's own value at the left (**Rank**), then a fader per pipe, lowest note first, a gap between octaves, the sharps coloured as on a keyboard. **Shows** chooses what the desk shows and sets: **Level**, **Tuning**, **Brightness** or **Bass**. The faders go 24 dB either way, or 50 cents for **Tuning**. Every pipe is named under its fader; the C's and the chosen pipe are brighter, the sharps dimmer. A click on a pipe's fader chooses that pipe above and sets it; a drag across the pipes draws them, each note on the straight line between the two values; a double-click puts one back; the wheel moves one a step. With several ranks chosen, a pipe's fader moves the pipe at that note in every rank chosen.
+
+**Fill between** shapes a rank from a few pipes. Set two or more pipes one at a time: each gets a dot. **Fill between** then puts the pipes between the dots on a smooth curve through them, which never goes above or below the two dots it runs between, and gives the pipes beyond the first and the last dot the value of the nearest one. A double-click makes a point at 0. A right-click marks a pipe at the value it has, or takes its mark away. The dots go when another rank or another value is shown.
 
 ### EQ, pan and width
 

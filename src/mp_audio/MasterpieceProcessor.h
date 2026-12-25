@@ -6,6 +6,7 @@
 #include <functional>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "GainGlide.h"
 #include "../mp_core/OrganModel.h"
 #include "../mp_control/Control.h"
 #include "../mp_control/DeviceProfile.h"
@@ -953,6 +954,9 @@ public:
   bool stepperNext();
   bool stepperPrev();
   bool stepperGoto(int frame);
+  // To before the first frame, with every stop left as it is (#1818): the
+  // next step on recalls frame 000.
+  bool stepperOff();
   // The longer moves (#298). First and last are the ends of the frames that
   // hold anything. A jump of several frames stops at those ends, as stepping
   // does; with the setter on it may run past the last one, as stepping may.
@@ -2680,6 +2684,17 @@ public:
   Id organCrescendoControl() const { return organCrescendo_; }
   bool playersCrescendoAlways() const { return playersCrescendoAlways_; }
   void setPlayersCrescendoAlways(bool on);
+  // A glow round every stop, coupler and tremulant that is on, on the
+  // console's pictures.
+  bool stopGlow() const { return stopGlow_; }
+  void setStopGlow(bool on);
+  // The master volume a step up (1) or down (-1), from a button (#1810): the
+  // step and the levels it stops at, in dB. Any thread.
+  void stepMasterVolume(int direction);
+  float volumeStep() const { return volumeStepDb_.load(std::memory_order_relaxed); }
+  float volumeLow() const { return volumeLowDb_.load(std::memory_order_relaxed); }
+  float volumeHigh() const { return volumeHighDb_.load(std::memory_order_relaxed); }
+  void setVolumeButtons(float stepDb, float lowDb, float highDb);
 
   // --- the mixer -------------------------------------------------------
   // Whose configuration this is: the player's, not the organ's. No sample set
@@ -3631,6 +3646,9 @@ private:
   mutable bool playedRowsValid_ = false;
   Id organCrescendo_ = 0;
   bool playersCrescendoAlways_ = false;
+  bool stopGlow_ = false;
+  std::atomic<float> volumeStepDb_{1.0f}, volumeLowDb_{-40.0f}, volumeHighDb_{24.0f};
+  GainGlide masterGlide_;
   Id playerCrescendo_ = 0;  // kPlayerCrescendoId when the organ has no crescendo
   // Sized at load, like recallScratch_: a piston pressed on the audio thread
   // must not allocate.

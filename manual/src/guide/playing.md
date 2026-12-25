@@ -194,7 +194,7 @@ shown, so they match the settings in force.
 | **Pistons leave the bass coupler** | The generals, divisionals and sequencer steps neither store nor recall the organ's bass and melody couplers, which stay as the player set them, as on consoles where they belong to the hands. The cancels still push them in. Off by default; kept for every organ. |
 | **Set** | A toggle. While on, a piston stores what is drawn and recalls nothing. It is lit red while capture is on. |
 | **GC** | The general cancel: pushes in every stop, coupler and tremulant of the registration, and the switches the organ's own cancels hold that no player control reaches. |
-| **\|<**, **-10**, **<**, readout, **>**, **+10**, **>\|** | The sequencer: first frame, ten frames back, previous, the frame readout, next, ten frames on, last frame that holds anything. |
+| **--**, **\|<**, **-10**, **<**, readout, **>**, **+10**, **>\|** | The sequencer: no frame, first frame, ten frames back, previous, the frame readout, next, ten frames on, last frame that holds anything. |
 | **Again** | Recalls the current frame: its registration comes back after a change by hand. Disabled while no frame is current. A right-click maps it to a console button. |
 | **Insert**, **Delete** | **Insert** copies the current frame into a new one after it, and the frames after it move up one. **Delete** takes the current frame out, and the frames after it move down one. |
 | Digits **0** to **9** | Go to the frame, among the ten the current frame belongs to, whose number ends in that digit: from frame 012, **5** goes to frame 015. |
@@ -307,6 +307,8 @@ for the pistons of a piece: one press, no looking.
 - With **Set** on, stepping captures what is drawn into the frame it lands on,
   and may run past the last frame up to frame 998. Keep **Set** on, walk forwards
   and set each frame as you go: that is how a sequence for a piece is built.
+- **--** goes back before frame 000 and leaves the stops as they are. **>** then
+  recalls frame 000.
 - **\|<** goes to frame 000, **>\|** to the last frame that holds anything,
   **-10** and **+10** move by ten frames and stop at the ends.
 - The digits **0** to **9** pick among the ten frames the current one belongs
