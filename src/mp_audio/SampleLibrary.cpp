@@ -4413,7 +4413,7 @@ bool SampleLibrary::readFile(const FileJob& job, const Reading& as, const Bake& 
     const double dstRate = buffer->sampleRate;
     const auto total = static_cast<int64_t>(
         std::llround(static_cast<double>(reader->lengthInSamples) * (srcRate > 0.0 ? dstRate / srcRate : 1.0)));
-    if (total > buffer->numFrames) attachTail(*buffer, job.path, total, srcRate, dstRate);
+    if (total > buffer->numFrames) attachTail(*buffer, job.path, total, srcRate, dstRate, job.mono);
   }
   if (!factsOnly) {
     reader.reset();
