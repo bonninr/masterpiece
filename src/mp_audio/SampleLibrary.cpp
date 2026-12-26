@@ -3346,8 +3346,9 @@ void putIndex(std::ostream& os, const std::vector<IndexEntry>& entries, uint32_t
   putPod<uint64_t>(os, static_cast<uint64_t>(block.size()));
   os.write(kIndexMagic, 4);
 }
-// The index block of a cache, or nothing: an older cache has none.
-std::string indexBlock(std::istream& is, uint64_t fileBytes) {
+// The index block of a cache, or nothing: an older cache has none, and one
+// that is there and cannot be right sets `damaged`.
+std::string indexBlock(std::istream& is, uint64_t fileBytes, bool& damaged) {
   constexpr uint64_t kEnd = 8 + 8 + 4;
   if (fileBytes <= kEnd) return {};
   uint64_t sum = 0, size = 0;
@@ -3355,12 +3356,64 @@ std::string indexBlock(std::istream& is, uint64_t fileBytes) {
   is.seekg(static_cast<std::streamoff>(fileBytes - kEnd));
   if (!getPod(is, sum) || !getPod(is, size)) return {};
   is.read(magic, 4);
-  if (!is || std::memcmp(magic, kIndexMagic, 4) != 0 || size > fileBytes - kEnd) return {};
+  if (!is || std::memcmp(magic, kIndexMagic, 4) != 0) return {};
+  damaged = true;
+  if (size > fileBytes - kEnd) return {};
   std::string block(static_cast<size_t>(size), '\0');
   is.seekg(static_cast<std::streamoff>(fileBytes - kEnd - size));
   is.read(block.data(), static_cast<std::streamsize>(size));
   if (!is || cacheChecksum(block.data(), size) != sum) return {};
+  damaged = false;
   return block;
+}
+// One sample as the index tells of it.
+struct IndexRecord {
+  mp::Id id = 0;
+  int64_t at = -1;
+  mp::Id sharedWith = 0;
+  std::shared_ptr<mp::SampleBuffer> buf;  // none for a sample sharing another's
+  uint8_t width = 0;
+  uint64_t bytes = 0;
+  TailFacts tail;
+};
+// Each of them in turn, while `each` says to go on. False for what no index
+// of this many samples can be.
+template <typename Each>
+bool readIndex(const std::string& block, uint64_t count, uint32_t version, uint64_t fileBytes, const Each& each) {
+  std::istringstream is(block, std::ios::binary);
+  uint32_t indexVersion = 0;
+  uint64_t entries = 0;
+  if (!getPod(is, indexVersion) || indexVersion != kIndexVersion || !getPod(is, entries) || entries != count) return false;
+  for (uint64_t i = 0; i < count; ++i) {
+    IndexRecord e;
+    uint32_t id = 0;
+    if (!getPod(is, id) || !getPod(is, e.at)) return false;
+    e.id = static_cast<mp::Id>(id);
+    if (e.at < 0) {
+      uint32_t sharedWith = 0;
+      if (!getPod(is, sharedWith)) return false;
+      e.sharedWith = static_cast<mp::Id>(sharedWith);
+    } else {
+      uint8_t depth = 0;
+      e.buf = std::make_shared<mp::SampleBuffer>();
+      if (!getPod(is, e.buf->numFrames) || !getFacts(is, *e.buf, version, e.width) || !getPod(is, depth) ||
+          !getPod(is, e.bytes) || !getTail(is, e.tail))
+        return false;
+      if (static_cast<uint64_t>(e.at) >= fileBytes || e.bytes > fileBytes || e.buf->numFrames < 0) return false;
+    }
+    if (!each(e)) return false;
+  }
+  return true;
+}
+// Whether two readings of a sample's description agree. A record's frames
+// have a checksum and its description has none: the index is the second copy.
+bool sameFacts(const mp::SampleBuffer& a, const mp::SampleBuffer& b) {
+  return a.numFrames == b.numFrames && a.numChannels == b.numChannels && a.sampleRate == b.sampleRate &&
+         a.loopStart == b.loopStart && a.loopEnd == b.loopEnd && a.releaseCue == b.releaseCue &&
+         a.fileMidiNote == b.fileMidiNote && a.bakedRatio == b.bakedRatio && a.loopFadeBaked == b.loopFadeBaked &&
+         a.shelfBaked == b.shelfBaked && a.pcmScale == b.pcmScale &&
+         std::equal(a.allLoops.begin(), a.allLoops.end(), b.allLoops.begin(), b.allLoops.end(),
+                    [](const auto& x, const auto& y) { return x.start == y.start && x.end == y.end; });
 }
 
 } // namespace
@@ -4068,9 +4121,12 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   if (!getPod(is, count) || count > 4000000ull) return false;
 
   bool indexed = false;
+  std::string block;
   if (!sizeError) {
     const auto first = is.tellg();
-    const std::string block = indexBlock(is, static_cast<uint64_t>(cacheBytes));
+    bool damaged = false;
+    block = indexBlock(is, static_cast<uint64_t>(cacheBytes), damaged);
+    if (damaged) return passedOver(path + " is damaged");
     indexed = !block.empty();
     if (indexed && loadOrder_.playWhileLoading &&
         openFill(out, block, count, version, path, static_cast<uint64_t>(cacheBytes), progress, larger)) {
@@ -4178,6 +4234,17 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     auto buffer = it->second;
     loaded.emplace(id, std::move(buffer));
   }
+  if (indexed && !readIndex(block, count, version, fileBytes, [&loaded](const IndexRecord& e) {
+        const auto it = loaded.find(e.id);
+        if (it == loaded.end()) return false;
+        if (e.buf != nullptr) return sameFacts(*e.buf, *it->second);
+        const auto other = loaded.find(e.sharedWith);
+        return other != loaded.end() && other->second == it->second;
+      })) {
+    juce::Logger::writeToLog("cache: a sample's description is damaged on the disk; the samples are read instead "
+                             "and the cache written again");
+    return false;
+  }
   cacheRead_ = static_cast<int64_t>(is.tellg());
   out = std::move(loaded);
   is.close();
@@ -4195,11 +4262,6 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
 
 bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t count, uint32_t version,
                              const std::string& path, uint64_t fileBytes, LoadProgress* progress, bool counted) {
-  std::istringstream is(index, std::ios::binary);
-  uint32_t indexVersion = 0;
-  uint64_t entries = 0;
-  if (!getPod(is, indexVersion) || indexVersion != kIndexVersion || !getPod(is, entries) || entries != count)
-    return false;
   const auto fill = std::make_shared<Fill>();
   fill->path = path;
   fill->version = version;
@@ -4214,33 +4276,23 @@ bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t coun
   fill->slots.reserve(static_cast<size_t>(count));
   std::vector<std::pair<Id, Id>> sharing;
   out.reserve(static_cast<size_t>(count));
-  for (uint64_t i = 0; i < count; ++i) {
-    uint32_t id = 0;
-    int64_t at = 0;
-    if (!getPod(is, id) || !getPod(is, at)) return false;
-    if (at < 0) {
-      uint32_t sharedWith = 0;
-      if (!getPod(is, sharedWith)) return false;
-      sharing.emplace_back(static_cast<Id>(id), static_cast<Id>(sharedWith));
-      continue;
-    }
-    auto buf = std::make_shared<SampleBuffer>();
-    uint8_t width = 0, depth = 0;
-    uint64_t bytes = 0;
-    TailFacts tail;
-    if (!getPod(is, buf->numFrames) || !getFacts(is, *buf, version, width) || !getPod(is, depth) ||
-        !getPod(is, bytes) || !getTail(is, tail))
-      return false;
-    if (static_cast<uint64_t>(at) >= fileBytes || bytes > fileBytes || buf->numFrames < 0) return false;
-    if (tail.streams) attachTail(*buf, tail.path, tail.totalFrames, tail.srcRate, tail.dstRate, heldMono(static_cast<Id>(id)));
-    buf->coming = static_cast<uint32_t>(fill->slots.size());
-    buf->comingBytes = static_cast<int64_t>(bytes);
-    buf->comingCoded = width == 4 || width == 5;
-    buf->arrival.here.store(false, std::memory_order_relaxed);
-    fill->bytesTotal += buf->comingBytes;
-    fill->slots.push_back({static_cast<Id>(id), at, buf->comingBytes, buf});
-    out.emplace(static_cast<Id>(id), std::move(buf));
-  }
+  if (!readIndex(index, count, version, fileBytes, [&](IndexRecord& e) {
+        if (e.buf == nullptr) {
+          sharing.emplace_back(e.id, e.sharedWith);
+          return true;
+        }
+        SampleBuffer& buf = *e.buf;
+        if (e.tail.streams) attachTail(buf, e.tail.path, e.tail.totalFrames, e.tail.srcRate, e.tail.dstRate, heldMono(e.id));
+        buf.coming = static_cast<uint32_t>(fill->slots.size());
+        buf.comingBytes = static_cast<int64_t>(e.bytes);
+        buf.comingCoded = e.width == 4 || e.width == 5;
+        buf.arrival.here.store(false, std::memory_order_relaxed);
+        fill->bytesTotal += buf.comingBytes;
+        fill->slots.push_back({e.id, e.at, buf.comingBytes, e.buf});
+        out.emplace(e.id, std::move(e.buf));
+        return true;
+      }))
+    return false;
   for (const auto& [id, sharedWith] : sharing) {
     const auto it = out.find(sharedWith);
     if (it == out.end()) return false;
@@ -4545,7 +4597,7 @@ namespace {
 // heard in the audio, so what the full read found takes its place.
 bool sameShape(const SampleBuffer& a, const SampleBuffer& b, bool fromFiles) {
   if (fromFiles) return a.numFrames > 0 && a.numChannels == b.numChannels;
-  return a.numFrames == b.numFrames && a.numChannels == b.numChannels && a.loopStart == b.loopStart && a.loopEnd == b.loopEnd;
+  return sameFacts(a, b);
 }
 void putInPlace(SampleBuffer& into, SampleBuffer& from) {
   // Only what differs is written, all of it before `here` is set.
@@ -4667,7 +4719,13 @@ void SampleLibrary::keepMostUsed(Fill& fill, juce::AudioFormatManager& formats) 
       s.taken = false;
     };
     const auto within = [&] { return fill.budget <= 0 || fill.used.load() + s.bytes <= fill.budget; };
-    if (!fill.fits(s.bytes, 0) && (!makeRoom(fill, s.bytes + fill.aside() / 2) || !within())) {
+    // Its size here is an estimate. With nothing left to let go it is read
+    // all the same, and weighed below for what it really takes.
+    const auto nothingHeld = [&] {
+      const std::lock_guard<std::mutex> lock(fill.file);
+      return fill.held_.empty();
+    };
+    if (!fill.fits(s.bytes, 0) && (!makeRoom(fill, s.bytes + fill.aside() / 2) || !within()) && !nothingHeld()) {
       // Asked for again as long as its key is down.
       back();
       std::this_thread::sleep_for(std::chrono::milliseconds(20));

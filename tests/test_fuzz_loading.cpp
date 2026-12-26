@@ -391,6 +391,7 @@ public:
       if (again && !cached) break;
       mp::LoadProgress progress;
       progress.resetBudget(budget);
+      std::atomic<uint64_t> blocks{0};  // read by the library's threads to the last
       L l;
       set.apply(l, room, true, true, full);
       Listener listener(l, organ.ids, seed * 31u + (again ? 1u : 0u));
@@ -434,7 +435,7 @@ public:
         // Every one comes when a key asks, in a silence, and is right. The
         // blocks go on by themselves.
         std::atomic<bool> done{false};
-        std::atomic<uint64_t> blocks{listener.blocks()};
+        blocks.store(listener.blocks());
         l.setCacheBusy([] { return false; });
         l.setBlockCount([&blocks] { return blocks.load(); });
         std::thread clock([&] {
