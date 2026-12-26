@@ -66,10 +66,10 @@ KNOB_STYLES = [
 
 
 def drawstop(n, on):
-    # Seen from a little above and to the left. Off, the knob is in and only
-    # the room lights its cap. On, it is out, a lamp behind the cap shines
-    # through the plastic, and the light falls on the ring's inner lip and on
-    # the wood around it.
+    # Seen from a little above and to the left. Off, only the room lights the
+    # cap. On, the knob stays where it is; a lamp behind the cap shines through
+    # the plastic, and the light falls on the ring's inner lip and on the wood
+    # around it.
     import numpy as np
     w = h = 65
     s = SS
@@ -97,15 +97,15 @@ def drawstop(n, on):
     # The room's light comes from the top left.
     lx, ly = -0.62 / math.hypot(0.62, 0.78), -0.78 / math.hypot(0.62, 0.78)
     fx = fy = 32.5                              # the middle of the face, where the name goes
-    reach = 5.0 if on else 2.0                  # how far the knob stands out
+    reach = 2.0                                 # how far the knob stands out
     bx, by = fx - reach * 0.45, fy - reach * 0.8
     r_ring, r_cap = 25.4, 21.9
-    r_base = r_ring * (0.93 if on else 0.98)
+    r_base = r_ring * 0.98
 
     # The shadow on the wood, faded out before the picture's edge.
-    soft = 5 if on else 3
+    soft = 3
     shadow = np.clip((r_base + 3 + soft / 2 - dist(bx + 1.2 + reach * 0.6, by + 1.8 + reach * 0.95)) / soft, 0, 1)
-    over(shadow ** 1.5 * (0.22 if on else 0.36) * np.clip((64.6 - np.maximum(xx, yy)) / 4, 0, 1), np.zeros(3))
+    over(shadow ** 1.5 * 0.36 * np.clip((64.6 - np.maximum(xx, yy)) / 4, 0, 1), np.zeros(3))
     d = dist(fx, fy)
     if on:
         fall = np.exp(-np.clip(d - r_ring, 0, None) ** 2 / 30)
