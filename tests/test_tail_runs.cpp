@@ -269,13 +269,13 @@ public:
     constexpr int kFrames = 4200;
     std::vector<float> x[2];
     for (int c = 0; c < 2; ++c) {
-      x[c].resize(static_cast<size_t>(kFrames));
+      x[c].resize(static_cast<size_t>(kFrames) + 1);  // one before the first, which it reads
       for (int i = 0; i < kFrames; ++i)
-        x[c][static_cast<size_t>(i)] = static_cast<float>(0.6 * std::sin(0.13 * i + c) + 0.001 * (i * 7919 % 101));
+        x[c][static_cast<size_t>(i) + 1] = static_cast<float>(0.6 * std::sin(0.13 * i + c) + 0.001 * (i * 7919 % 101));
     }
-    const float* const from[2] = {x[0].data(), x[1].data()};
+    const float* const from[2] = {x[0].data() + 1, x[1].data() + 1};
     const auto four = [&](int c, uint64_t at) {
-      const float* const f = x[c].data() + (at >> 32) + mp::simd::kShiftBefore;
+      const float* const f = from[c] + (at >> 32) + mp::simd::kShiftBefore;
       const double t = static_cast<double>(at & 0xFFFFFFFFu) / kOne;
       const double a = f[-1], b = f[0], d = f[1], e = f[2];
       return b + 0.5 * t * (d - a + t * (2.0 * a - 5.0 * b + 4.0 * d - e + t * (3.0 * (b - d) + e - a)));

@@ -263,7 +263,7 @@ std::string difference(const mp::SampleBuffer& a, const mp::SampleBuffer& b) {
 class Listener {
 public:
   Listener(L& lib, std::vector<mp::Id> ids, uint32_t seed) : lib_(lib), ids_(std::move(ids)), dice_(seed) {
-    lib_.setCacheBusy([this] { return sounding_.load(std::memory_order_relaxed) > 0; });
+    lib_.setCacheBusy([this] { return sounding_.load() > 0 || reading_.load(); });
     lib_.setBlockCount([this] { return blocks_.load(); });
   }
   void start() {
@@ -275,6 +275,8 @@ public:
     if (thread_.joinable()) thread_.join();
   }
   void quiet(bool on) { quiet_.store(on); }
+  // Held as a voice holds it: what is here once this is on stays here.
+  void reading(bool on) { reading_.store(on); }
   uint64_t blocks() const { return blocks_.load(); }
 
 private:
@@ -325,20 +327,10 @@ private:
   Dice dice_;
   std::atomic<uint64_t> blocks_{0};
   std::atomic<int> sounding_{0};
-  std::atomic<bool> stop_{false}, quiet_{false};
+  std::atomic<bool> stop_{false}, quiet_{false}, reading_{false};
   std::atomic<uint32_t> sum_{0};
   std::thread thread_;
 };
-
-// The sample as a key gets it: asked for until it comes.
-const mp::SampleBuffer* ask(const L& l, mp::Id id, int ms = 20000) {
-  const auto provide = l.provider();
-  for (int i = 0; i < ms; ++i) {
-    if (const auto* b = provide(id)) return b;
-    juce::Thread::sleep(1);
-  }
-  return nullptr;
-}
 
 class FuzzLoadingTest final : public mp::test::Test {
 public:
@@ -391,7 +383,6 @@ public:
       if (again && !cached) break;
       mp::LoadProgress progress;
       progress.resetBudget(budget);
-      std::atomic<uint64_t> blocks{0};  // read by the library's threads to the last
       L l;
       set.apply(l, room, true, true, full);
       Listener listener(l, organ.ids, seed * 31u + (again ? 1u : 0u));
@@ -431,35 +422,25 @@ public:
         MP_CHECK(full, about + what + ": all came in");
         juce::Thread::sleep(d.in(5, 60));  // the listener asks for its own
         listener.quiet(true);
-        listener.stop();
-        // Every one comes when a key asks, in a silence, and is right. The
-        // blocks go on by themselves.
-        std::atomic<bool> done{false};
-        blocks.store(listener.blocks());
-        l.setCacheBusy([] { return false; });
-        l.setBlockCount([&blocks] { return blocks.load(); });
-        std::thread clock([&] {
-          while (!done.load()) {
-            blocks.fetch_add(1);
-            std::this_thread::sleep_for(std::chrono::microseconds(200));
-          }
-        });
-        int64_t largest = 0;
-        for (const mp::Id id : organ.ids)
-          if (const auto* a = whole.provider()(id)) largest = std::max(largest, a->residentBytes());
+        // Every one comes when a key asks, in a silence, and is right.
         std::string wrong;
         for (const mp::Id id : organ.ids) {
           const auto* a = whole.provider()(id);
           if (a == nullptr || a->residentBytes() * 4 > budget) continue;
-          const auto* b = ask(l, id);
+          const mp::SampleBuffer* b = nullptr;
+          for (int tries = 0; tries < 20000; ++tries) {
+            listener.reading(true);
+            if ((b = l.provider()(id)) != nullptr) break;
+            listener.reading(false);
+            juce::Thread::sleep(1);
+          }
           if (b == nullptr) wrong = "sample " + std::to_string(id) + " did not come when asked";
           else if (const auto other = difference(*a, *b); !other.empty()) wrong = "sample " + std::to_string(id) + " differs when asked: " + other;
           else if (const int64_t now = inMemory(l, organ.ids); now > budget)
             wrong = "over the budget: " + std::to_string(now) + " of " + std::to_string(budget);
+          listener.reading(false);
           if (!wrong.empty()) break;
         }
-        done.store(true);
-        clock.join();
         MP_CHECK(wrong.empty(), about + what + ", memory full: " + wrong);
       }
       cached = cache() != juce::File();

@@ -190,7 +190,11 @@ private:
         for (int ch = 1; ch <= 3; ++ch)
           for (int k = 0; k < 128; ++k) midi.addEvent(juce::MidiMessage::noteOff(ch, k), 0);
       }
-      p_.processBlock(block, midi);
+      {
+        // As the program's own player does it.
+        const juce::ScopedLock lock(p_.getCallbackLock());
+        p_.processBlock(block, midi);
+      }
       for (int c = 0; c < 2; ++c)
         for (int i = 0; i < n; ++i) {
           const float v = block.getSample(c, i);
