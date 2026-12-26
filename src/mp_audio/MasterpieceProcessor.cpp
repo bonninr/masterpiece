@@ -5554,6 +5554,38 @@ int MasterpieceProcessor::useDefaultLoadingForEveryOrgan() {
   return count;
 }
 
+bool MasterpieceProcessor::readLoadingLine(const juce::String& key, const juce::String& val) {
+  if (key == "playwhileloading") {
+    playWhileLoading_.store(val.getIntValue() != 0);
+  } else if (key == "whenmemoryfull") {
+    keepMostUsed_.store(val.getIntValue() != 0);
+  } else if (key == "loadfirst") {
+    loadFirst_.store(juce::jlimit(1, 4, val.getIntValue()));
+  } else if (key == "countplayed") {
+    countPlayed_.store(val.getIntValue() != 0);
+  } else if (key == "showloadedstops") {
+    showLoadedStops_.store(val.getIntValue() != 0);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+bool MasterpieceProcessor::readArchiveLine(const juce::String& key, const juce::String& val) {
+  if (key == "archive") {
+    archiveOn_.store(val.getIntValue() != 0);
+  } else if (key == "archivesilence") {
+    archiveSilence_ = juce::jlimit(10, 600, val.getIntValue());
+  } else if (key == "archivemb") {
+    archiveMegabytes_ = juce::jmax(1, val.getIntValue());
+  } else if (key == "archivedays") {
+    archiveDays_ = juce::jmax(1, val.getIntValue());
+  } else {
+    return false;
+  }
+  return true;
+}
+
 void MasterpieceProcessor::applyChosenLanguage() {
   const auto f = globalSettingsFile();
   if (f.existsAsFile())
@@ -5737,26 +5769,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       pedalCoupled_.store(val.getIntValue() != 0);
     } else if (key == "learnnoisefilter") {
       learnNoiseFilter_.store(val.getIntValue() != 0);
-    } else if (key == "archive") {
-      archiveOn_.store(val.getIntValue() != 0);
-    } else if (key == "archivesilence") {
-      archiveSilence_ = juce::jlimit(10, 600, val.getIntValue());
-    } else if (key == "archivemb") {
-      archiveMegabytes_ = juce::jmax(1, val.getIntValue());
-    } else if (key == "archivedays") {
-      archiveDays_ = juce::jmax(1, val.getIntValue());
+    } else if (readLoadingLine(key, val) || readArchiveLine(key, val)) {
+      // Read there: one chain of these is as long as the compiler takes.
     } else if (key == "cachewhileplaying") {
       cacheWhilePlaying_.store(val.getIntValue() != 0);
-    } else if (key == "playwhileloading") {
-      playWhileLoading_.store(val.getIntValue() != 0);
-    } else if (key == "whenmemoryfull") {
-      keepMostUsed_.store(val.getIntValue() != 0);
-    } else if (key == "loadfirst") {
-      loadFirst_.store(juce::jlimit(1, 4, val.getIntValue()));
-    } else if (key == "countplayed") {
-      countPlayed_.store(val.getIntValue() != 0);
-    } else if (key == "showloadedstops") {
-      showLoadedStops_.store(val.getIntValue() != 0);
     } else if (key == "tuneatload") {
       tuneAtLoad_.store(val.getIntValue() != 0);
     } else if (key == "samplecache" || key == "cache") {

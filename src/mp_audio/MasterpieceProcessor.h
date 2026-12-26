@@ -4739,6 +4739,9 @@ private:
   // The loading values of a program never set, for a file that lacks them.
   std::map<juce::String, juce::String> factoryLoading_;
   std::map<juce::String, juce::String> sharedLoading() const;
+  // A line of the global settings, by its key; false for a key of another kind.
+  bool readLoadingLine(const juce::String& key, const juce::String& val);
+  bool readArchiveLine(const juce::String& key, const juce::String& val);
   void applySharedLoading();
   bool writeGlobalFile() const;
   // The global file as this instance last read or wrote it, to see when
