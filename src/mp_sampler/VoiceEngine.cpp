@@ -1310,6 +1310,7 @@ void VoiceEngine::writeStart(size_t slot, const VoiceStart& start, const SampleB
 bool VoiceEngine::chordsTogether() const {
   return lazyStarts_ && pendingStart_.size() == voices_.size() && pendingRelease_.size() == voices_.size() &&
          pendingChosen_.size() == voices_.size() && !heldPipeHead_.empty() && heldReleaseCount_ == 0 &&
+         awaited_.empty() && !filling_.load(std::memory_order_relaxed) &&
          !logReleases_.load(std::memory_order_acquire);
 }
 
