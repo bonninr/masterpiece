@@ -5622,7 +5622,9 @@ void VoiceEngine::renderTail(const TailVisit& visit, TailInto& into, RunSums* su
     float* out[kTailChannels];
     for (int c = 0; c < numChannels; ++c) out[c] = into.planes[c] + at;
     if (!v.shelf && tilt == 0.0f && v.windTiltWas == 0.0f) {
-      renderVoiceRaw(v, slot, out, numChannels, n, scratch);
+      // A tail goes ahead only while its tremulant rests (placeTail), so no
+      // frame of it lies further along a swing than another.
+      renderVoiceRaw(v, slot, out, numChannels, n, scratch, 0);
     } else {
       float* beside[TailRings::kTilts];
       for (int c = 0; c < TailRings::kTilts; ++c) beside[c] = into.tilt[c] + at;
