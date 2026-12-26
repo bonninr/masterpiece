@@ -66,7 +66,11 @@ public:
   explicit PlayerBar(MasterpieceProcessor& p);
   ~PlayerBar() override;
 
+  // Its height in a window that high: a finger's size on a small screen, and
+  // larger pistons where the console has room to give (D#1721).
   static constexpr int kHeight = 48;
+  static constexpr int kTallHeight = 56;
+  static int heightIn(int windowHeight) { return windowHeight >= 900 ? kTallHeight : kHeight; }
 
   // A line for the status bar: the file a take was saved to.
   std::function<void(const juce::String&)> onStatus;

@@ -3330,7 +3330,7 @@ void MasterpieceEditor::resized() {
   // console and the keyboard share what is left.
   playerBar_.setVisible(proc_.showPlayerBar());
   if (playerBar_.isVisible()) {
-    playerBar_.setBounds(r.removeFromBottom(PlayerBar::kHeight));
+    playerBar_.setBounds(r.removeFromBottom(PlayerBar::heightIn(getHeight())));
     playerBar_.toFront(false);
     playerBar_.showFrame(stepFrame_);
   }
