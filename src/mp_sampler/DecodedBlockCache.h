@@ -22,6 +22,13 @@
 // done under a short lock; decoding into it is not, and a block still being
 // decoded is not read: the voice that wanted it decodes its own.
 //
+// Most questions never come to the lock. A chord's pipes ask by the thousand
+// for blocks that are not here, and ask ahead for blocks already asked for; on
+// 22 threads the lock was half the time of the block that starts a chord. Two
+// tables of marks answer those at a look. A mark can be wrong, where two
+// blocks fall in one place: then a voice decodes for itself what was here, or
+// a block is decoded when it is played and not before. The sound is the same.
+//
 // JUCE-free, like the rest of mp_sampler.
 #pragma once
 
@@ -120,6 +127,29 @@ public:
 
 private:
   using Lock = WaitLock::Scoped;
+  // The marks: what the blocks here and those asked for were called.
+  class Marks {
+  public:
+    void make() { marks_ = std::make_unique<std::atomic<uint32_t>[]>(kPlaces); }
+    void drop() { marks_.reset(); }
+    void forget() {
+      if (marks_ != nullptr)
+        for (size_t i = 0; i < kPlaces; ++i) marks_[i].store(0, std::memory_order_relaxed);
+    }
+    bool has(uint64_t key) const { return marks_[place(key)].load(std::memory_order_relaxed) == name(key); }
+    void set(uint64_t key) { marks_[place(key)].store(name(key), std::memory_order_relaxed); }
+    void clear(uint64_t key) {
+      if (has(key)) marks_[place(key)].store(0, std::memory_order_relaxed);
+    }
+
+  private:
+    static constexpr size_t kPlaces = size_t{1} << 16;
+    static size_t place(uint64_t key) { return static_cast<size_t>(mixed(key) & (kPlaces - 1)); }
+    static uint32_t name(uint64_t key) { return static_cast<uint32_t>(mixed(key) >> 32) | 1u; }
+    static uint64_t mixed(uint64_t key) { return (key ^ (key >> 29)) * 0xBF58476D1CE4E5B9ull; }
+    std::unique_ptr<std::atomic<uint32_t>[]> marks_;
+  };
+  Marks here_, asked_;
   struct Chunk {
     std::unique_ptr<unsigned char[]> bytes;
     std::unique_ptr<CachedBlock[]> blocks;

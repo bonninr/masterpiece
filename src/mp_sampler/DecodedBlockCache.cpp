@@ -22,6 +22,8 @@ void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
   chunks_made_ = 0;
   table_.clear();
   ghosts_.clear();
+  here_.drop();
+  asked_.drop();
   mask_ = 0;
   hand_ = 0;
   hits_.store(0, std::memory_order_relaxed);
@@ -35,6 +37,8 @@ void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
     maxChunks_ = 0;
     return;
   }
+  here_.make();
+  asked_.make();
   chunks_ = std::make_unique<std::unique_ptr<Chunk>[]>(maxChunks_);
   size_t slots = 1;
   while (slots < maxChunks_ * perChunk_ * 2) slots <<= 1;
@@ -133,6 +137,8 @@ CachedBlock* DecodedBlockCache::lookup(uint64_t serial, int64_t block) {
 
 void DecodedBlockCache::want(const SplitRiceStream& s, int64_t block) {
   if (!active() || block < 0 || static_cast<size_t>(block) >= s.blockCount()) return;
+  const uint64_t key = keyOf(s.serial, block);
+  if (here_.has(key) || asked_.has(key)) return;
   bool wake = false;
   {
     const Lock lock(lock_);
@@ -144,6 +150,7 @@ void DecodedBlockCache::want(const SplitRiceStream& s, int64_t block) {
     const Want& last = wants_[(head - 1) & (kWants - 1)];
     if (head != wantTail_ && last.serial == s.serial && last.block == block) return;
     wants_[head & (kWants - 1)] = {&s, s.serial, block};
+    asked_.set(key);
     wake = head == wantTail_;
     wantHead_.store(head + 1, std::memory_order_release);
   }
@@ -159,6 +166,7 @@ bool DecodedBlockCache::decodeOneAhead(DecodeScratch& sc) {
   const Want w = wants_[tail & (kWants - 1)];
   wantTail_.store(tail + 1, std::memory_order_release);
   if (w.stream != nullptr && w.stream->serial == w.serial) release(acquire(*w.stream, w.block, sc));
+  asked_.clear(keyOf(w.serial, w.block));
   return true;
 }
 
@@ -174,10 +182,12 @@ size_t DecodedBlockCache::decodeAhead(DecodeScratch& sc) {
 void DecodedBlockCache::dropWants() {
   const std::lock_guard<std::mutex> hold(aheadLock_);
   wantTail_.store(wantHead_.load(std::memory_order_acquire), std::memory_order_release);
+  asked_.forget();
 }
 
 CachedBlock* DecodedBlockCache::acquireReady(const SplitRiceStream& s, int64_t block) {
   if (!active() || block < 0 || static_cast<size_t>(block) >= s.blockCount()) return nullptr;
+  if (!here_.has(keyOf(s.serial, block))) return nullptr;
   const Lock lock(lock_);
   CachedBlock* hit = lookup(s.serial, block);
   if (hit != nullptr) hits_.fetch_add(1, std::memory_order_relaxed);
@@ -223,6 +233,7 @@ CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block,
       const uint64_t gone = keyOf(b->serial, b->block) | 1u;
       ghosts_[gone & (kGhosts - 1)] = gone;
       erase(find(b->serial, b->block));
+      here_.clear(keyOf(b->serial, b->block));
     }
     b->ready.store(false, std::memory_order_relaxed);
     b->pins.store(1, std::memory_order_relaxed);
@@ -231,6 +242,7 @@ CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block,
     b->used = true;
     b->again.store(0, std::memory_order_relaxed);
     table_[find(s.serial, block)] = static_cast<int32_t>(victim);
+    here_.set(keyOf(s.serial, block));
   }
 
   // The margin: the last frames of the block before, when it is here.
@@ -254,6 +266,7 @@ CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block,
   if (!decodeSplitRiceBlockInto(s, static_cast<size_t>(block), form, own, sc.rice)) {
     const Lock lock(lock_);
     erase(find(b->serial, b->block));
+    here_.clear(keyOf(b->serial, b->block));
     b->serial = 0;
     b->block = -1;
     b->pins.store(0, std::memory_order_release);

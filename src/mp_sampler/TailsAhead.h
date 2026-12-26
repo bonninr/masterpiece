@@ -180,11 +180,12 @@ struct AheadPlan {
   // What things cost, in frames of a tail at rest: a visit to a voice beside
   // its frames, a frame of a voice held, a frame that two samples sound in
   // while an attack crossfades into its release, and a pipe's start and its
-  // release beside all that. Fitted to the times of whole blocks of up to forty
-  // thousand voices, plain and packed, on a desktop computer and a small ARM
-  // board, which agree within a half of each: a start is mostly the lists and
-  // the first lines of the pipe's sample, a release the match with its attack.
-  static constexpr double kVisit = 150.0, kHeldFrame = 1.5, kFadeFrame = 2.6, kStart = 800.0, kRelease = 1500.0;
+  // release beside all that. Fitted to the times of whole blocks of up to
+  // eighty thousand voices, plain and packed, on 4, 8 and 22 threads, so that
+  // the blocks round a chord come out level. Half of a start is the lists that
+  // one thread makes while the others wait; of a release, the match with its
+  // attack.
+  static constexpr double kVisit = 150.0, kHeldFrame = 1.5, kFadeFrame = 2.6, kStart = 1500.0, kRelease = 1500.0;
   static double heldVisit(double frames) { return kVisit + kHeldFrame * frames; }
   // The level kept, against the work of the last blocks. One in which many
   // pipes start or stop gets no more than that work: its tails wait for the
