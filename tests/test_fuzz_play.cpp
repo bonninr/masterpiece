@@ -490,6 +490,11 @@ public:
   }
 
   void run() override {
+    // As the program starts, for a file holds only what differs from that.
+    mp::MasterpieceProcessor::setPlayWhileLoadingForTests(true);
+    const struct Back {
+      ~Back() { mp::MasterpieceProcessor::setPlayWhileLoadingForTests(false); }
+    } back;
     const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(fuzzSeconds());
     uint32_t seed = fuzzSeed();
     int rounds = 0;
