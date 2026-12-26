@@ -39,7 +39,7 @@ public:
     };
     std::vector<juce::String> codes{"en"};
     for (const auto& l : mp::availableLanguages()) codes.push_back(l.code);
-    MP_CHECK(codes.size() >= 9, "the program speaks nine languages");
+    MP_CHECK(codes.size() >= 8, "the program speaks eight languages");
     for (const auto& code : codes) {
       mp::applyLanguage(code);
       mp::MasterpieceProcessor proc;

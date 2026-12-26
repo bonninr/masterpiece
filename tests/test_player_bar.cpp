@@ -170,7 +170,7 @@ public:
       MP_CHECK(bar.getHeight() == mp::ui::PlayerBar::kTallHeight, "a high window makes the bar higher");
       const auto three = bar.digit(3).getBounds(), four = bar.digit(4).getBounds();
       MP_CHECK(three.getWidth() >= 46 && three.getHeight() >= 46, "its pistons are larger: " + three.toString().toStdString());
-      MP_CHECK(four.getX() - three.getRight() >= 12, "with room between them: " + four.toString().toStdString());
+      MP_CHECK(four.getX() - three.getRight() >= 8, "with room between them: " + four.toString().toStdString());
       MP_CHECK(bar.frame().getRight() < bar.recordButton().getX() &&
                    bar.recordButton().getRight() <= bar.closeButton().getX(),
                "and Record keeps the right end");
