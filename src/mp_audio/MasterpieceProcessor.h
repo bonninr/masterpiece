@@ -3315,6 +3315,8 @@ public:
   // which pipes come in first, and how far the rest has got. Off, the organ
   // opens with every sample in memory.
   bool playWhileLoading() const { return playWhileLoading_.load(); }
+  // Off for the tests, which play faster than the clock right after a load.
+  static void setPlayWhileLoadingForTests(bool on) { playsWhileLoading_.store(on); }
   void setPlayWhileLoading(bool on) {
     playWhileLoading_.store(on);
     writeGlobalFile();
@@ -4915,7 +4917,8 @@ private:
   int combinationsFolded_ = 0;
   int frameButtons_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
-  std::atomic<bool> playWhileLoading_{true};
+  static inline std::atomic<bool> playsWhileLoading_{true};
+  std::atomic<bool> playWhileLoading_{playsWhileLoading_.load()};
   std::atomic<bool> keepMostUsed_{true};
   // Audio blocks begun, for the sample library to give memory back by.
   std::atomic<uint64_t> blocksBegun_{0};

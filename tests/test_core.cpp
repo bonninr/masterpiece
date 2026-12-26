@@ -27081,6 +27081,8 @@ int main(int argc, char** argv) {
   const auto cache = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-tests-cache");
   cache.createDirectory();
   mp::MasterpieceProcessor::setCacheDirectoryForTests(cache);
+  // The tests of the loading turn it on.
+  mp::MasterpieceProcessor::setPlayWhileLoadingForTests(false);
 #endif
   return mp::test::runAll(filter, only) == 0 ? 0 : 1;
 }

@@ -673,6 +673,7 @@ public:
     {
       // The first load reads the files; keys 38 and 39 are played.
       mp::MasterpieceProcessor p;
+      p.setPlayWhileLoading(true);
       MP_CHECK(start(p) && p.samplesFilling().samples == 0, "the first load reads every file");
       block(p, {juce::MidiMessage::noteOn(1, 38, 0.8f), juce::MidiMessage::noteOn(1, 39, 0.8f)});
       block(p, {juce::MidiMessage::noteOff(1, 38), juce::MidiMessage::noteOff(1, 39)});
@@ -682,6 +683,7 @@ public:
     }
     {
       mp::MasterpieceProcessor p;
+      p.setPlayWhileLoading(true);
       p.holdSampleFill(true);
       MP_CHECK(start(p), "the second load opens the cache");
       MP_CHECK(p.playedPipesKnown() == 2, "the pipes played are remembered: " + std::to_string(p.playedPipesKnown()));
@@ -734,6 +736,7 @@ public:
     for (const bool fromCache : {false, true}) {
       const std::string what = fromCache ? "from the cache" : "from the files";
       mp::MasterpieceProcessor p;
+      p.setPlayWhileLoading(true);
       p.setCacheDirectory(room.dir.getChildFile("cache"));
       p.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
       p.prepareToPlay(48000.0, 256);
@@ -807,6 +810,7 @@ public:
     };
     {
       mp::MasterpieceProcessor p;
+      p.setPlayWhileLoading(true);
       const double from = juce::Time::getMillisecondCounterHiRes();
       open(p);
       std::printf("    open: first load, from the files %.1f s\n", seconds(from));

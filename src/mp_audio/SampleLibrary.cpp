@@ -3673,6 +3673,7 @@ struct SampleLibrary::Fill {
     bool taken = false;  // `file` held
   };
   std::vector<Slot> slots;
+  std::mutex joining;           // a bounce and the window may both wait for the threads
   std::vector<uint32_t> order;  // the slots as they are read
   size_t next = 0;              // `file` held
   size_t first = 0;             // how many come in before the organ is played
@@ -4885,6 +4886,7 @@ void SampleLibrary::finishFill(bool abandon) {
     if (fill->keeper.load()) return;
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
+  const std::lock_guard<std::mutex> lock(fill->joining);
   for (auto& t : fill->threads)
     if (t.joinable()) t.join();
 }

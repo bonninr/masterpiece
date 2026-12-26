@@ -306,11 +306,13 @@ public:
       proc.pressDivisionalCancel(1);
       MP_CHECK(proc.switchEngaged(20), "and its divisional cancel");
 
+#if MP_HAS_SCORE
       // A score mark.
       mp::ui::ScoreOrganState mark = mp::ui::captureScoreState(proc);
       mark.drawn.clear();
       mp::ui::applyScoreState(proc, mark);
       MP_CHECK(proc.switchEngaged(20) && proc.switchEngaged(30), "a score mark leaves them");
+#endif
 
       // The hand still moves it, and then no piston puts it back.
       proc.setSwitchEngaged(20, false);
