@@ -49,6 +49,24 @@ static_assert(LiveLevels::kMaxPairs >= MasterpieceProcessor::kMaxOutputs);
 static_assert(VoicingEq::kMaxChannels >= MasterpieceProcessor::kMaxOutputChannels);
 
 namespace {
+// The lines of a settings text, without those that hold a "nan" or an "inf"
+// where a number goes, as a damaged file can: no limit catches the first.
+juce::StringArray settingsLines(const juce::String& text) {
+  auto lines = juce::StringArray::fromLines(text);
+  for (int i = lines.size(); --i >= 0;) {
+    if (!lines[i].containsIgnoreCase(" nan") && !lines[i].containsIgnoreCase("inf")) continue;
+    const auto words = juce::StringArray::fromTokens(lines[i], " ", "");
+    for (int w = 1; w < words.size(); ++w) {
+      const auto word = words[w].trimCharactersAtStart("+-").trim();
+      if (word.equalsIgnoreCase("nan") || word.equalsIgnoreCase("inf")) {
+        lines.remove(i);
+        break;
+      }
+    }
+  }
+  return lines;
+}
+
 // A switch's DefaultInputOutputSwitchAsgnCode for a function of the player's
 // own, for a console button with no combination behind it.
 constexpr int kAsgnSequencerNext = 900366, kAsgnSequencerPrevious = 900369, kAsgnGeneralCancel = 900581;
@@ -4840,7 +4858,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   // output 1 follow the default now: unchanged to the ear, and the ranks
   // move with the player's default destination (#1023).
   bool routesByHand = false;
-  for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+  for (const auto& line : settingsLines(f.loadFileAsString())) {
     if (line.trim().isEmpty() || line.trimStart().startsWith("#")) continue;
     const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
     const auto val = line.fromFirstOccurrenceOf(" ", false, false).trim();
@@ -4979,7 +4997,9 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "pitchhz") {
       // Read back as written; the setter's limits applied when it was set.
-      masterPitchHz_.store(juce::jmax(0.0, val.getDoubleValue()), std::memory_order_relaxed);
+      // Past any organ's pitch, the file is damaged: the organ's own pitch.
+      const double hz = val.getDoubleValue();
+      masterPitchHz_.store(hz > 200.0 && hz < 900.0 ? hz : 0.0, std::memory_order_relaxed);
       continue;
     }
     if (key == "pitchnote") {
@@ -5629,7 +5649,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   const auto fileText = f.loadFileAsString();
   globalSeen_ = fileText;
   globalSeenSet_ = true;
-  for (const auto& line : juce::StringArray::fromLines(fileText)) {
+  for (const auto& line : settingsLines(fileText)) {
     if (line.trim().isEmpty() || line.trimStart().startsWith("#")) continue;
     const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
     // A path may contain spaces, so the value is taken whole, not tokenised.
@@ -14269,8 +14289,13 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrgan(
   auto failed = [&](const std::string& why) {
     juce::Logger::writeToLog("load: FAILED: " + juce::String(why));
     try {
+      const EngineSuspension suspended(*this);
       voices_.reset();
       samples_.clear();
+      model_ = OrganModel{};
+      couplers_.reset(model_);
+      pipeById_.clear();
+      loadedOdf_ = juce::File();
     } catch (...) {
     }
     LoadResult r;
@@ -15651,6 +15676,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     if (outOfMemory) memoryStopFigures(result);
     samples_.clear();
     model_ = OrganModel{};
+    couplers_.reset(model_);  // it reads the organ's own key actions
     pipeById_.clear();
     // The organ is not loaded, so nothing may name its files after it: with
     // loadedOdf_ still set, organFile() took the name from this empty model,
