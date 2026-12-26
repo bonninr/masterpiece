@@ -29,7 +29,7 @@ juce::String formatOf(const juce::File& f) {
 }  // namespace
 
 // One favourite: its name and file, opened by a touch anywhere on it.
-class OpenPanel::Row : public juce::Component {
+class OpenPanel::Row : public juce::Component, public juce::SettableTooltipClient {
 public:
   Row(OpenPanel& owner, int slot, juce::String name, juce::String detail, bool canUp, bool canDown)
       : owner_(owner), slot_(slot), name_(std::move(name)), detail_(std::move(detail)) {
@@ -268,6 +268,7 @@ void OpenPanel::refresh() {
                                                     : f.getParentDirectory().getParentDirectory().getFullPathName();
       if (const auto kind = formatOf(f); kind.isNotEmpty()) detail = kind + ": " + detail;
       auto row = std::make_unique<Row>(*this, -(i + 1), name, detail, false, false);
+      row->setTooltip(name + "\n" + (archive != juce::File() ? archive : f).getFullPathName());
       rows_.addAndMakeVisible(*row);
       row->setBounds(0, y, 10, kRowH);
       y += kRowH;
@@ -305,6 +306,9 @@ void OpenPanel::refresh() {
     const bool canMove = canDrag();
     auto row = std::make_unique<Row>(*this, slot, name, detail, canMove && i > 0,
                                      canMove && i + 1 < slots.size());
+    // A long name is cut where the row ends; the whole of it, and which file
+    // it is, under the pointer (#1836).
+    row->setTooltip(name + "\n" + f.getFullPathName());
     rows_.addAndMakeVisible(*row);
     row->setBounds(0, y, 10, kRowH);
     y += kRowH;

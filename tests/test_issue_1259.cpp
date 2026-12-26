@@ -128,6 +128,13 @@ public:
                              [&asked](const juce::File& f) { asked = f; });
       auto* settingsButton = rowButton(with);
       MP_CHECK(settingsButton != nullptr, "each organ has a Settings button");
+      // The row tells the whole name and the file under the pointer (#1836).
+      auto* row = settingsButton != nullptr
+                      ? dynamic_cast<juce::SettableTooltipClient*>(settingsButton->getParentComponent())
+                      : nullptr;
+      const juce::String tip = row != nullptr ? row->getTooltip() : juce::String();
+      MP_CHECK(tip.endsWith("\n" + odf.getFullPathName()) && !tip.startsWith("\n"),
+               "a row's tooltip holds its name and its file, got " + tip.toStdString());
       if (settingsButton != nullptr) settingsButton->onClick();
       MP_CHECK(asked == odf && opened == juce::File(), "it opens that organ's settings and does not load it");
       mp::ui::OpenPanel without(proc, [](const juce::File&) {}, [] {});
