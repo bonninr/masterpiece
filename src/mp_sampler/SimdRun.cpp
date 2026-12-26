@@ -1453,10 +1453,15 @@ void eightPlacesNeon(EightPass& s, double cursor, double ratio, double grow, dou
 
 inline float32x4_t tapSum4(float32x4_t x0, float32x4_t x1, float32x4_t x2, float32x4_t x3, float32x4_t x4,
                             float32x4_t x5, float32x4_t x6, float32x4_t x7, const float32x4_t* w) {
+#if defined(__aarch64__)
+  const float32x4_t a = vfmaq_f32(vfmaq_f32(vfmaq_f32(vmulq_f32(x0, w[0]), x1, w[1]), x2, w[2]), x3, w[3]);
+  const float32x4_t b = vfmaq_f32(vfmaq_f32(vfmaq_f32(vmulq_f32(x4, w[4]), x5, w[5]), x6, w[6]), x7, w[7]);
+#else
   const float32x4_t a = vaddq_f32(vaddq_f32(vmulq_f32(x0, w[0]), vmulq_f32(x1, w[1])),
                                   vaddq_f32(vmulq_f32(x2, w[2]), vmulq_f32(x3, w[3])));
   const float32x4_t b = vaddq_f32(vaddq_f32(vmulq_f32(x4, w[4]), vmulq_f32(x5, w[5])),
                                   vaddq_f32(vmulq_f32(x6, w[6]), vmulq_f32(x7, w[7])));
+#endif
   return vaddq_f32(a, b);
 }
 inline float32x4_t tapPick4(const float* x, uint32x4_t later) {
@@ -1479,11 +1484,18 @@ void eightNeon(const EightPass& s, int n, float env, const float* envs, float* c
     const float32x4_t v = vmulq_f32(u, u);
     float32x4_t w[8];
     for (int p = 0; p < 4; ++p) {
+#if defined(__aarch64__)
+      const float32x4_t e = vfmaq_f32(vdupq_n_f32(kEight[p].e0), vdupq_n_f32(kEight[p].e1), v);
+      const float32x4_t o = vfmaq_f32(vdupq_n_f32(kEight[p].o0), vdupq_n_f32(kEight[p].o1), v);
+      w[4 + p] = vfmaq_f32(e, o, u);
+      w[3 - p] = vfmsq_f32(e, o, u);
+#else
       const float32x4_t e = vaddq_f32(vdupq_n_f32(kEight[p].e0), vmulq_f32(vdupq_n_f32(kEight[p].e1), v));
       const float32x4_t o =
           vmulq_f32(vaddq_f32(vdupq_n_f32(kEight[p].o0), vmulq_f32(vdupq_n_f32(kEight[p].o1), v)), u);
       w[4 + p] = vaddq_f32(e, o);
       w[3 - p] = vsubq_f32(e, o);
+#endif
     }
     const int32_t* const k = s.at + j;
     const int a = k[0];
@@ -1621,13 +1633,68 @@ double runEight(Isa isa, const T* data, int channels, double cursor, double rati
 }
 
 template <typename T>
+void hold(Isa isa, const T* data, int channels, int64_t first, int count, float* l, float* r) {
+#if defined(MP_SIMD_X86)
+  if (isa == Isa::Avx2) return eightHeldAvx2(data, channels, first, count, l, r);
+  if (isa == Isa::Sse2) return eightHeldSse2(data, channels, first, count, l, r);
+#elif defined(MP_SIMD_NEON)
+  if (isa == Isa::Neon) return eightHeldNeon(data, channels, first, count, l, r);
+#endif
+  (void)isa;
+  eightHeldScalar(data, channels, first, 0, count, l, r);
+}
+
+// One step and one level, as most voices have: the short way (addShifted), from
+// the frames a pass reads as floats.
+template <typename T>
+double runSteady(Isa isa, const T* data, int channels, double cursor, double ratio, float env, float* const* out,
+                 int numChannels, int start, int frames, int64_t base, Taps taps) {
+  constexpr int kPass = 256, kBefore = 1;
+  float held[2][kBefore + 2 * kPass + 8 + kShiftPast];
+  // Four taps read one frame before the place and two after it, eight three and four.
+  const int skip = taps == Taps::Eight ? 0 : 2;
+  double p = cursor;
+  for (int done = 0; done < frames;) {
+    const int n = std::min(frames - done, kPass);
+    const auto first = static_cast<int64_t>(p);
+    const double from = p - static_cast<double>(first);
+    const int count = static_cast<int>(from + static_cast<double>(n - 1) * ratio) + 8 - skip;
+    // Silence before the sample's first frame.
+    const int missing = std::max(skip, static_cast<int>(std::clamp<int64_t>(base + kShiftBefore - first, 0, kShiftBefore)));
+    for (int c = 0; c < channels; ++c) std::fill_n(held[c], kBefore + missing, 0.0f);
+    hold(isa, data, channels, first - kShiftBefore + missing - base, count - missing, held[0] + kBefore + missing,
+         held[1] + kBefore + missing);
+    const float* const x[2] = {held[0] + kBefore, held[1] + kBefore};
+    const auto at = static_cast<uint64_t>(from * 4294967296.0), step = static_cast<uint64_t>(ratio * 4294967296.0);
+    if (channels == numChannels) {
+      float* const into[2] = {out[0] + start + done, out[channels - 1] + start + done};
+      addShifted(isa, x, channels, at, step, n, env, into, taps);
+    } else {
+      // One channel into every output.
+      float alone[kPass];
+      std::fill_n(alone, n, 0.0f);
+      float* const into[2] = {alone, alone};
+      addShifted(isa, x, 1, at, step, n, env, into, taps);
+      for (int ch = 0; ch < numChannels; ++ch)
+        for (int j = 0; j < n; ++j) out[ch][start + done + j] += alone[j];
+    }
+    p += static_cast<double>(n) * ratio;
+    done += n;
+  }
+  return p;
+}
+
+template <typename T>
 double run(Isa isa, const T* data, int channels, double cursor, double ratio, float env,
            float* const* out, int numChannels, int start, int frames, PerFrame pf,
            int64_t base) {
   // At the recorded pitch from a whole frame there is nothing between frames.
-  if (pf.taps == Taps::Eight && channels <= 2 && longestStep(ratio, frames, pf) <= kPassTop &&
-      !(pf.ratios == nullptr && pf.grow == 0.0 && ratio == 1.0 &&
-        cursor == static_cast<double>(static_cast<int64_t>(cursor))))
+  const bool between = !(pf.ratios == nullptr && pf.grow == 0.0 && ratio == 1.0 &&
+                         cursor == static_cast<double>(static_cast<int64_t>(cursor)));
+  if (between && isa != Isa::None && pf.ratios == nullptr && pf.envs == nullptr && pf.grow == 0.0 &&
+      ratio <= 2.0 && gridExact(cursor, ratio, frames) && (channels == numChannels ? channels <= 2 : channels == 1))
+    return runSteady(isa, data, channels, cursor, ratio, env, out, numChannels, start, frames, base, pf.taps);
+  if (between && pf.taps == Taps::Eight && channels <= 2 && longestStep(ratio, frames, pf) <= kPassTop)
     return runEight(isa, data, channels, cursor, ratio, env, out, numChannels, start, frames, pf, base);
 #if defined(MP_SIMD_X86)
   if (isa == Isa::Avx2)
@@ -1671,6 +1738,397 @@ double runPcm20(Isa isa, const Pcm20* data, int channels, double cursor, double 
     return runScalar(data, channels, cursor, ratio, env, out, numChannels, start, frames, pf, 0,
                      base);
   return run(isa, data, channels, cursor, ratio, env, out, numChannels, start, frames, pf, base);
+}
+
+// ---------------------------------------------------------------- a step that rests
+
+// The arithmetic is the plain code's (eightTaps, hermite) in its order, with no
+// step joined to the next on x86: a voice sounds the same to the bit whichever
+// way it is read and wherever its runs are cut. Positions are on the grid
+// (onGrid), so a fraction is a whole number of 2^-28 and becomes a float with
+// the one rounding the plain code gives it.
+constexpr float kFraction = 1.0f / 268435456.0f;
+// The fraction's 32 bits with their top one turned, to compare them as signed.
+inline uint32_t turned(uint64_t at) { return static_cast<uint32_t>(at) ^ 0x80000000u; }
+// How many frames of the sample lie between the first and the last a group reads from.
+inline int shiftSpan(uint64_t at, uint64_t step, int last) {
+  return static_cast<int>((static_cast<uint64_t>(static_cast<uint32_t>(at)) + step * static_cast<uint64_t>(last)) >> 32);
+}
+
+void shiftedScalar(const float* const* x, int channels, uint64_t at, uint64_t step, int count, float level,
+                   float* const* sum, Taps taps) {
+  for (int j = 0; j < count; ++j, at += step) {
+    const auto a = static_cast<int64_t>(at >> 32);
+    const float t = static_cast<float>(static_cast<double>(static_cast<uint32_t>(at)) / 4294967296.0);
+    for (int c = 0; c < channels; ++c) {
+      const float* const f = x[c] + a;
+      sum[c][j] += (taps == Taps::Eight ? eightTaps(f, t) : hermite(f[2], f[3], f[4], f[5], t)) * level;
+    }
+  }
+}
+
+#if defined(MP_SIMD_X86)
+// The eight frames of one tap. By how far the group reads: frames one after
+// another, one skipped on the way, all within one load, within two, or wide apart.
+enum class Reads { Straight, Skip, One, Two, Wide };
+struct Places8 {
+  __m256i k, up;  // each frame's from the first; the upper four from their own first
+  __m256 later;   // Skip: the frames past it
+  int h;
+};
+template <Reads How>
+MP_AVX2 inline __m256 tapOf8(const float* f, const Places8& p) {
+  if constexpr (How == Reads::Straight) return _mm256_loadu_ps(f);
+  else if constexpr (How == Reads::Skip) return _mm256_blendv_ps(_mm256_loadu_ps(f), _mm256_loadu_ps(f + 1), p.later);
+  else if constexpr (How == Reads::One) return _mm256_permutevar8x32_ps(_mm256_loadu_ps(f), p.k);
+  else if constexpr (How == Reads::Two)
+    return _mm256_blend_ps(_mm256_permutevar8x32_ps(_mm256_loadu_ps(f), p.k),
+                           _mm256_permutevar8x32_ps(_mm256_loadu_ps(f + p.h), p.up), 0xf0);
+  else return _mm256_i32gather_ps(f, p.k, 4);
+}
+// Written out, tap by tap: a loop over arrays of them goes through memory.
+template <Reads How>
+MP_AVX2 inline __m256 tapsOf8(const float* f, const Places8& p, __m256 w0, __m256 w1, __m256 w2, __m256 w3, __m256 w4,
+                              __m256 w5, __m256 w6, __m256 w7) {
+  const __m256 a = _mm256_add_ps(_mm256_mul_ps(tapOf8<How>(f, p), w0), _mm256_mul_ps(tapOf8<How>(f + 1, p), w1));
+  const __m256 b = _mm256_add_ps(_mm256_mul_ps(tapOf8<How>(f + 2, p), w2), _mm256_mul_ps(tapOf8<How>(f + 3, p), w3));
+  const __m256 c = _mm256_add_ps(_mm256_mul_ps(tapOf8<How>(f + 4, p), w4), _mm256_mul_ps(tapOf8<How>(f + 5, p), w5));
+  const __m256 d = _mm256_add_ps(_mm256_mul_ps(tapOf8<How>(f + 6, p), w6), _mm256_mul_ps(tapOf8<How>(f + 7, p), w7));
+  return _mm256_add_ps(_mm256_add_ps(a, b), _mm256_add_ps(c, d));
+}
+template <Reads How>
+MP_AVX2 inline __m256 fourOf8(const float* f, const Places8& p, __m256 t) {
+  return hermite8(tapOf8<How>(f + 2, p), tapOf8<How>(f + 3, p), tapOf8<How>(f + 4, p), tapOf8<How>(f + 5, p), t);
+}
+
+// Whole groups of eight. From the position to the sum is one short chain: with
+// a long one a processor cannot take up the next groups beside it.
+template <int Channels, int Pairs>
+MP_AVX2 void shiftedAvx2(const float* const* x, uint64_t at, uint64_t step, int count, float level, float* const* sum) {
+  alignas(32) int32_t whole[8], part[8];
+  for (int i = 0; i < 8; ++i) {
+    const uint64_t q = step * static_cast<uint64_t>(i);
+    whole[i] = static_cast<int32_t>(q >> 32);
+    part[i] = static_cast<int32_t>(static_cast<uint32_t>(q));
+  }
+  const __m256i m = _mm256_load_si256(reinterpret_cast<const __m256i*>(whole));
+  const __m256i fr = _mm256_load_si256(reinterpret_cast<const __m256i*>(part));
+  const __m256i lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+  const __m256 envv = _mm256_set1_ps(level);
+  const bool longer = step >= (uint64_t{1} << 32);
+  for (int j = 0; j + 8 <= count; j += 8, at += 8 * step) {
+    const __m256i base = _mm256_set1_epi32(static_cast<int32_t>(turned(at)));
+    const __m256i frac = _mm256_add_epi32(base, fr);
+    Places8 p;
+    p.k = _mm256_sub_epi32(m, _mm256_cmpgt_epi32(base, frac));
+    const __m256i parts = _mm256_xor_si256(_mm256_srli_epi32(frac, 4), _mm256_set1_epi32(0x08000000));
+    const __m256 t = _mm256_mul_ps(_mm256_cvtepi32_ps(parts), _mm256_set1_ps(kFraction));
+    const __m256 u = _mm256_sub_ps(t, _mm256_set1_ps(0.5f)), v = _mm256_mul_ps(u, u);
+#define MP_PAIR(i, before, after)                                                                                     \
+  const __m256 e##i = _mm256_add_ps(_mm256_set1_ps(kEight[i].e0), _mm256_mul_ps(_mm256_set1_ps(kEight[i].e1), v));    \
+  const __m256 o##i = _mm256_mul_ps(                                                                                  \
+      _mm256_add_ps(_mm256_set1_ps(kEight[i].o0), _mm256_mul_ps(_mm256_set1_ps(kEight[i].o1), v)), u);                \
+  after = _mm256_add_ps(e##i, o##i);                                                                                  \
+  before = _mm256_sub_ps(e##i, o##i);
+    __m256 w0 = t, w1 = t, w2 = t, w3 = t, w4 = t, w5 = t, w6 = t, w7 = t;
+    if constexpr (Pairs == 4) {
+      MP_PAIR(0, w3, w4)
+      MP_PAIR(1, w2, w5)
+      MP_PAIR(2, w1, w6)
+      MP_PAIR(3, w0, w7)
+    }
+#undef MP_PAIR
+    // The frames never fall back, so how far the last one lies says how the others do.
+    const int span = shiftSpan(at, step, 7);
+    const Reads how = span == 7                ? Reads::Straight
+                      : span == 8 && longer    ? Reads::Skip
+                      : span < 8               ? Reads::One
+                      : span < 16              ? Reads::Two
+                                               : Reads::Wide;
+    p.h = shiftSpan(at, step, 4);
+    p.later = _mm256_castsi256_ps(_mm256_cmpgt_epi32(p.k, lanes));
+    p.up = _mm256_sub_epi32(_mm256_permute2x128_si256(p.k, p.k, 0x11), _mm256_set1_epi32(p.h));
+    for (int c = 0; c < Channels; ++c) {
+      const float* const f = x[c] + (at >> 32);
+      __m256 y;
+#define MP_TAPS(how)                                                             \
+  if constexpr (Pairs == 4) y = tapsOf8<how>(f, p, w0, w1, w2, w3, w4, w5, w6, w7); \
+  else y = fourOf8<how>(f, p, t);
+      switch (how) {
+        case Reads::Straight: MP_TAPS(Reads::Straight) break;
+        case Reads::Skip: MP_TAPS(Reads::Skip) break;
+        case Reads::One: MP_TAPS(Reads::One) break;
+        case Reads::Two: MP_TAPS(Reads::Two) break;
+        default: MP_TAPS(Reads::Wide) break;
+      }
+#undef MP_TAPS
+      _mm256_storeu_ps(sum[c] + j, _mm256_add_ps(_mm256_loadu_ps(sum[c] + j), _mm256_mul_ps(y, envv)));
+    }
+  }
+}
+#endif  // MP_SIMD_X86
+
+#if defined(MP_SIMD_X86) || defined(MP_SIMD_NEON)
+// Four at a time, on SSE2 and on ARM.
+#if defined(MP_SIMD_X86)
+using F4 = __m128;
+using I4 = __m128i;
+inline F4 all4(float v) { return _mm_set1_ps(v); }
+inline F4 load4(const float* p) { return _mm_loadu_ps(p); }
+inline void store4(float* p, F4 v) { _mm_storeu_ps(p, v); }
+inline F4 mul4(F4 a, F4 b) { return _mm_mul_ps(a, b); }
+inline F4 add4(F4 a, F4 b) { return _mm_add_ps(a, b); }
+inline F4 more4(F4 a, F4 b, F4 to) { return _mm_add_ps(to, _mm_mul_ps(a, b)); }
+inline F4 less4(F4 a, F4 b, F4 from) { return _mm_sub_ps(from, _mm_mul_ps(a, b)); }
+inline I4 ints4(const int32_t* p) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p)); }
+inline I4 all4(int32_t v) { return _mm_set1_epi32(v); }
+inline I4 plus4(I4 a, I4 b) { return _mm_add_epi32(a, b); }
+inline I4 minus4(I4 a, I4 b) { return _mm_sub_epi32(a, b); }
+inline F4 sub4(F4 a, F4 b) { return _mm_sub_ps(a, b); }
+// A turned fraction as a float from 0 to 1.
+inline F4 fraction4(I4 v) {
+  return _mm_mul_ps(_mm_cvtepi32_ps(_mm_xor_si128(_mm_srli_epi32(v, 4), _mm_set1_epi32(0x08000000))), _mm_set1_ps(kFraction));
+}
+// Ones where a < b.
+inline I4 under4(I4 a, I4 b) { return _mm_cmplt_epi32(a, b); }
+inline F4 pick4(I4 mask, F4 yes, F4 no) {
+  const __m128 m = _mm_castsi128_ps(mask);
+  return _mm_or_ps(_mm_and_ps(m, yes), _mm_andnot_ps(m, no));
+}
+inline void across4(F4& a, F4& b, F4& c, F4& d) { _MM_TRANSPOSE4_PS(a, b, c, d); }
+#else
+using F4 = float32x4_t;
+using I4 = int32x4_t;
+inline F4 all4(float v) { return vdupq_n_f32(v); }
+inline F4 load4(const float* p) { return vld1q_f32(p); }
+inline void store4(float* p, F4 v) { vst1q_f32(p, v); }
+inline F4 mul4(F4 a, F4 b) { return vmulq_f32(a, b); }
+inline F4 add4(F4 a, F4 b) { return vaddq_f32(a, b); }
+#if defined(__aarch64__)
+inline F4 more4(F4 a, F4 b, F4 to) { return vfmaq_f32(to, a, b); }
+inline F4 less4(F4 a, F4 b, F4 from) { return vfmsq_f32(from, a, b); }
+#else
+inline F4 more4(F4 a, F4 b, F4 to) { return vaddq_f32(to, vmulq_f32(a, b)); }
+inline F4 less4(F4 a, F4 b, F4 from) { return vsubq_f32(from, vmulq_f32(a, b)); }
+#endif
+inline I4 ints4(const int32_t* p) { return vld1q_s32(p); }
+inline I4 all4(int32_t v) { return vdupq_n_s32(v); }
+inline I4 plus4(I4 a, I4 b) { return vaddq_s32(a, b); }
+inline I4 minus4(I4 a, I4 b) { return vsubq_s32(a, b); }
+inline F4 sub4(F4 a, F4 b) { return vsubq_f32(a, b); }
+inline F4 fraction4(I4 v) {
+  return vcvtq_n_f32_u32(veorq_u32(vreinterpretq_u32_s32(v), vdupq_n_u32(0x80000000u)), 32);
+}
+inline I4 under4(I4 a, I4 b) { return vreinterpretq_s32_u32(vcltq_s32(a, b)); }
+inline F4 pick4(I4 mask, F4 yes, F4 no) { return vbslq_f32(vreinterpretq_u32_s32(mask), yes, no); }
+inline void across4(F4& a, F4& b, F4& c, F4& d) {
+  const float32x4x2_t ab = vtrnq_f32(a, b), cd = vtrnq_f32(c, d);
+  a = vcombine_f32(vget_low_f32(ab.val[0]), vget_low_f32(cd.val[0]));
+  b = vcombine_f32(vget_low_f32(ab.val[1]), vget_low_f32(cd.val[1]));
+  c = vcombine_f32(vget_high_f32(ab.val[0]), vget_high_f32(cd.val[0]));
+  d = vcombine_f32(vget_high_f32(ab.val[1]), vget_high_f32(cd.val[1]));
+}
+#endif
+
+// The four frames of a tap: one after another, or with one skipped or one read
+// twice on the way.
+struct Straight4 {
+  const float* f;
+  F4 operator()(int t) const { return load4(f + t); }
+};
+struct Beside4 {
+  const float* f;
+  int past;  // 1 or -1: from where the later ones read
+  I4 later;
+  F4 operator()(int t) const { return pick4(later, load4(f + t + past), load4(f + t)); }
+};
+template <int Pairs, typename Tap>
+inline F4 tapsOf4(const Tap& tap, F4 t, F4 w0, F4 w1, F4 w2, F4 w3, F4 w4, F4 w5, F4 w6, F4 w7) {
+  if constexpr (Pairs == 4) {
+#if defined(__aarch64__)
+    const F4 low = more4(tap(3), w3, more4(tap(2), w2, more4(tap(1), w1, mul4(tap(0), w0))));
+    const F4 high = more4(tap(7), w7, more4(tap(6), w6, more4(tap(5), w5, mul4(tap(4), w4))));
+    return add4(low, high);
+#else
+    const F4 a = more4(tap(1), w1, mul4(tap(0), w0)), b = more4(tap(3), w3, mul4(tap(2), w2));
+    const F4 c = more4(tap(5), w5, mul4(tap(4), w4)), d = more4(tap(7), w7, mul4(tap(6), w6));
+    return add4(add4(a, b), add4(c, d));
+#endif
+  } else {
+    const F4 xm1 = tap(2), x0 = tap(3), x1 = tap(4), x2 = tap(5), half = all4(0.5f);
+    const F4 c = mul4(sub4(x1, xm1), half), v = sub4(x0, x1), w = add4(c, v);
+    const F4 a = add4(add4(w, v), mul4(sub4(x2, x0), half)), b = add4(w, a);
+    const F4 r = add4(mul4(sub4(mul4(a, t), b), t), c);
+    return add4(mul4(r, t), x0);
+  }
+}
+
+template <int Channels, int Pairs>
+void shifted4(const float* const* x, uint64_t at, uint64_t step, int count, float level, float* const* sum) {
+  int32_t whole[4], part[4];
+  for (int i = 0; i < 4; ++i) {
+    const uint64_t q = step * static_cast<uint64_t>(i);
+    whole[i] = static_cast<int32_t>(q >> 32);
+    part[i] = static_cast<int32_t>(static_cast<uint32_t>(q));
+  }
+  const I4 fr = ints4(part);
+  const bool longer = step >= (uint64_t{1} << 32);
+  constexpr int32_t kLanes[4] = {0, 1, 2, 3};
+  const I4 m = ints4(whole), lanes = ints4(kLanes);
+  const F4 envv = all4(level);
+  F4 ce[4], cf[4], co[4], cp[4];
+  for (int i = 0; i < 4; ++i) {
+    ce[i] = all4(kEight[i].e0);
+    cf[i] = all4(kEight[i].e1);
+    co[i] = all4(kEight[i].o0);
+    cp[i] = all4(kEight[i].o1);
+  }
+  for (int j = 0; j + 4 <= count; j += 4, at += 4 * step) {
+    const I4 base = all4(static_cast<int32_t>(turned(at)));
+    const I4 frac = plus4(base, fr);
+    const F4 t = fraction4(frac), u = sub4(t, all4(0.5f)), v = mul4(u, u);
+#define MP_PAIR(i, before, after)                                              \
+  const F4 e##i = more4(cf[i], v, ce[i]), o##i = more4(cp[i], v, co[i]);       \
+  after = more4(o##i, u, e##i);                                                \
+  before = less4(o##i, u, e##i);
+    F4 w0 = t, w1 = t, w2 = t, w3 = t, w4 = t, w5 = t, w6 = t, w7 = t;
+    if constexpr (Pairs == 4) {
+      MP_PAIR(0, w3, w4)
+      MP_PAIR(1, w2, w5)
+      MP_PAIR(2, w1, w6)
+      MP_PAIR(3, w0, w7)
+    }
+#undef MP_PAIR
+    const int span = shiftSpan(at, step, 3);
+    for (int c = 0; c < Channels; ++c) {
+      const float* const f = x[c] + (at >> 32);
+      F4 y;
+      if (span == 3) {
+        y = tapsOf4<Pairs>(Straight4{f}, t, w0, w1, w2, w3, w4, w5, w6, w7);
+      } else if (longer ? span == 4 : span == 2) {
+        // One further on where the fraction ran over.
+        const I4 k = minus4(m, under4(frac, base));
+        const I4 later = longer ? under4(lanes, k) : under4(k, lanes);
+        y = tapsOf4<Pairs>(Beside4{f, longer ? 1 : -1, later}, t, w0, w1, w2, w3, w4, w5, w6, w7);
+      } else {
+        const float* const f1 = f + shiftSpan(at, step, 1);
+        const float* const f2 = f + shiftSpan(at, step, 2);
+        const float* const f3 = f + span;
+        F4 t0 = load4(f), t1 = load4(f1), t2 = load4(f2), t3 = load4(f3);
+        F4 t4 = load4(f + 4), t5 = load4(f1 + 4), t6 = load4(f2 + 4), t7 = load4(f3 + 4);
+        across4(t0, t1, t2, t3);
+        across4(t4, t5, t6, t7);
+        const F4 all[8] = {t0, t1, t2, t3, t4, t5, t6, t7};
+        y = tapsOf4<Pairs>([&all](int i) { return all[i]; }, t, w0, w1, w2, w3, w4, w5, w6, w7);
+      }
+      store4(sum[c] + j, add4(load4(sum[c] + j), mul4(y, envv)));
+    }
+  }
+}
+#endif
+
+
+// ---------------------------------------------------------------- values as they are stored
+
+// Where value `i` of a sample lies; of a packed twenty-bit one, for an even `i`.
+template <typename T>
+inline const T* placeOf(const T* data, int64_t i) {
+  return data + i;
+}
+inline const Pcm20* placeOf(const Pcm20* data, int64_t i) { return data + i / 2 * 5; }
+
+#if defined(MP_SIMD_X86)
+MP_AVX2 inline __m256 plain8(const float* p) { return _mm256_loadu_ps(p); }
+MP_AVX2 inline __m256 plain8(const int16_t* p) {
+  return _mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p))));
+}
+MP_AVX2 inline __m256 plain8(const Pcm24* p) { return widen24x8(p); }
+// Eight packed twenty-bit counts are twenty bytes: each one's three bytes go to
+// the top of its lane, those that start on a whole byte four bits further up.
+MP_AVX2 inline __m256 plain8(const Pcm20* p) {
+  const __m256i v = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 10)),
+                                     _mm_loadu_si128(reinterpret_cast<const __m128i*>(p)));
+  const __m256i pick = _mm256_setr_epi8(-1, 0, 1, 2, -1, 2, 3, 4, -1, 5, 6, 7, -1, 7, 8, 9,
+                                        -1, 0, 1, 2, -1, 2, 3, 4, -1, 5, 6, 7, -1, 7, 8, 9);
+  const __m256i up = _mm256_setr_epi32(4, 0, 4, 0, 4, 0, 4, 0);
+  return _mm256_cvtepi32_ps(_mm256_srai_epi32(_mm256_sllv_epi32(_mm256_shuffle_epi8(v, pick), up), 12));
+}
+template <typename T>
+MP_AVX2 int plainAvx2(const T* data, int64_t first, int count, float level, float* sum) {
+  const __m256 l = _mm256_set1_ps(level);
+  int i = 0;
+  for (; i + 16 <= count; i += 16) {
+    const __m256 a = _mm256_mul_ps(plain8(placeOf(data, first + i)), l);
+    const __m256 b = _mm256_mul_ps(plain8(placeOf(data, first + i + 8)), l);
+    _mm256_storeu_ps(sum + i, _mm256_add_ps(_mm256_loadu_ps(sum + i), a));
+    _mm256_storeu_ps(sum + i + 8, _mm256_add_ps(_mm256_loadu_ps(sum + i + 8), b));
+  }
+  return i;
+}
+inline __m128 plain4(const float* p) { return _mm_loadu_ps(p); }
+inline __m128 plain4(const int16_t* p) {
+  const __m128i v = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(p));
+  return _mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(v, v), 16));
+}
+inline __m128 plain4(const Pcm24* p) { return _mm_cvtepi32_ps(widen24(p)); }
+inline __m128 plain4(const Pcm20* p) {
+  return _mm_cvtepi32_ps(_mm_setr_epi32(pcm20At(p, 0), pcm20At(p, 1), pcm20At(p, 2), pcm20At(p, 3)));
+}
+template <typename T>
+int plainSse2(const T* data, int64_t first, int count, float level, float* sum) {
+  const __m128 l = _mm_set1_ps(level);
+  int i = 0;
+  for (; i + 4 <= count; i += 4)
+    _mm_storeu_ps(sum + i, _mm_add_ps(_mm_loadu_ps(sum + i), _mm_mul_ps(plain4(placeOf(data, first + i)), l)));
+  return i;
+}
+#endif
+#if defined(MP_SIMD_NEON)
+inline float32x4_t plain4(const float* p) { return vld1q_f32(p); }
+inline float32x4_t plain4(const int16_t* p) { return vcvtq_f32_s32(vmovl_s16(vld1_s16(p))); }
+inline float32x4_t plain4(const Pcm24* p) { return vcvtq_f32_s32(widen24(p)); }
+inline float32x4_t plain4(const Pcm20* p) {
+  static const uint8_t kPick[16] = {255, 0, 1, 2, 255, 2, 3, 4, 255, 5, 6, 7, 255, 7, 8, 9};
+  static const int32_t kUp[4] = {4, 0, 4, 0};
+  const uint8x16_t v = vld1q_u8(reinterpret_cast<const uint8_t*>(p));
+#if defined(__aarch64__)
+  const uint8x16_t w = vqtbl1q_u8(v, vld1q_u8(kPick));
+#else
+  const uint8x8x2_t t = {{vget_low_u8(v), vget_high_u8(v)}};
+  const uint8x16_t w = vcombine_u8(vtbl2_u8(t, vld1_u8(kPick)), vtbl2_u8(t, vld1_u8(kPick + 8)));
+#endif
+  return vcvtq_f32_s32(vshrq_n_s32(vshlq_s32(vreinterpretq_s32_u8(w), vld1q_s32(kUp)), 12));
+}
+template <typename T>
+int plainNeon(const T* data, int64_t first, int count, float level, float* sum) {
+  const float32x4_t l = vdupq_n_f32(level);
+  int i = 0;
+  for (; i + 8 <= count; i += 8) {
+    const float32x4_t a = vmulq_f32(plain4(placeOf(data, first + i)), l);
+    const float32x4_t b = vmulq_f32(plain4(placeOf(data, first + i + 4)), l);
+    vst1q_f32(sum + i, vaddq_f32(vld1q_f32(sum + i), a));
+    vst1q_f32(sum + i + 4, vaddq_f32(vld1q_f32(sum + i + 4), b));
+  }
+  return i;
+}
+#endif
+
+template <typename T>
+void plain(Isa isa, const T* data, int64_t first, int count, float level, float* sum) {
+  // Two twenty-bit counts share a byte: from an even one on.
+  if (std::is_same_v<T, Pcm20> && (first & 1) != 0 && count > 0) {
+    *sum++ += valueAt(data, first++) * level;
+    --count;
+  }
+  int i = 0;
+#if defined(MP_SIMD_X86)
+  if (isa == Isa::Avx2) i = plainAvx2(data, first, count, level, sum);
+  else if (isa == Isa::Sse2) i = plainSse2(data, first, count, level, sum);
+#elif defined(MP_SIMD_NEON)
+  if (isa == Isa::Neon) i = plainNeon(data, first, count, level, sum);
+#endif
+  (void)isa;
+  for (; i < count; ++i) sum[i] += valueAt(data, first + i) * level;
 }
 
 }  // namespace
@@ -1724,6 +2182,65 @@ bool runSupports(Isa isa, int bufChannels) {
   if (isa == Isa::Sse2) return bufChannels <= 2;
   if (isa == Isa::Neon) return bufChannels <= 2;
   return false;
+}
+
+void addPlain(Isa isa, const float* data, int64_t first, int count, float level, float* sum) {
+  plain(isa, data, first, count, level, sum);
+}
+void addPlain(Isa isa, const int16_t* data, int64_t first, int count, float level, float* sum) {
+  plain(isa, data, first, count, level, sum);
+}
+void addPlain(Isa isa, const Pcm24* data, int64_t first, int count, float level, float* sum) {
+  plain(isa, data, first, count, level, sum);
+}
+void addPlain(Isa isa, const Pcm20* data, int64_t first, int count, float level, float* sum) {
+  plain(isa, data, first, count, level, sum);
+}
+
+void holdFloats(Isa isa, const float* data, int channels, int64_t first, int count, float* l, float* r) {
+  hold(isa, data, channels, first, count, l, r);
+}
+void holdFloats(Isa isa, const int16_t* data, int channels, int64_t first, int count, float* l, float* r) {
+  hold(isa, data, channels, first, count, l, r);
+}
+void holdFloats(Isa isa, const Pcm24* data, int channels, int64_t first, int count, float* l, float* r) {
+  hold(isa, data, channels, first, count, l, r);
+}
+void holdFloats(Isa isa, const Pcm20* data, int channels, int64_t first, int count, float* l, float* r) {
+  hold(isa, data, channels, first, count, l, r);
+}
+
+void addShifted(Isa isa, const float* const* x, int channels, uint64_t at, uint64_t step, int count, float level,
+                float* const* sum, Taps taps) {
+#if defined(MP_SIMD_X86) || defined(MP_SIMD_NEON)
+  if (isa != Isa::None) {
+    using Kernel = void (*)(const float* const*, uint64_t, uint64_t, int, float, float* const*);
+    const bool mono = channels == 1, eight = taps == Taps::Eight;
+    Kernel go = mono ? (eight ? shifted4<1, 4> : shifted4<1, 2>) : (eight ? shifted4<2, 4> : shifted4<2, 2>);
+    int lanes = 4;
+#if defined(MP_SIMD_X86)
+    if (isa == Isa::Avx2) {
+      go = mono ? (eight ? shiftedAvx2<1, 4> : shiftedAvx2<1, 2>) : (eight ? shiftedAvx2<2, 4> : shiftedAvx2<2, 2>);
+      lanes = 8;
+    }
+#endif
+    const int whole = count / lanes * lanes;
+    go(x, at, step, whole, level, sum);
+    if (whole < count) {
+      // The rest: a group of its own, of which the first frames count. Added to
+      // the sums as the others are, so a frame comes out the same to the bit
+      // wherever the run was cut.
+      float last[2][8] = {};
+      float* const into[2] = {last[0], last[1]};
+      for (int c = 0; c < channels; ++c) std::copy(sum[c] + whole, sum[c] + count, last[c]);
+      go(x, at + static_cast<uint64_t>(whole) * step, step, lanes, level, into);
+      for (int c = 0; c < channels; ++c) std::copy(last[c], last[c] + (count - whole), sum[c] + whole);
+    }
+    return;
+  }
+#endif
+  (void)isa;
+  shiftedScalar(x, channels, at, step, count, level, sum, taps);
 }
 
 double renderRun(Isa isa, const float* data, int bufChannels, double cursor, double ratio,

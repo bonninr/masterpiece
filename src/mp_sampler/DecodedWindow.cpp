@@ -130,7 +130,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
     return false;
   }
   // Frames the voice plays once: only the groups this audio block reads.
-  if (sc.groupReads && (sc.onceUnlessCached ? sc.groupTails : first < sc.onceBefore) && splitRiceHasGroups(s)) {
+  if ((sc.onceUnlessCached ? sc.groupTails : first < sc.onceBefore) && sc.byGroups(s)) {
     if (sc.onceUnlessCached && sc.cache != nullptr) {
       CachedBlock* c = sc.cache->acquireReady(s, first / kBlock);
       if (c != nullptr && first >= c->start && last < c->start + c->count) {

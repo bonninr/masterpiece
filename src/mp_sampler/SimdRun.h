@@ -17,6 +17,7 @@
 #pragma once
 
 #include <vector>
+#include <cmath>
 #include <cstdint>
 
 namespace mp {
@@ -66,11 +67,27 @@ inline constexpr EightWeights kEight[4] = {
 };
 
 // One frame from eight, `x[3]` the position's own and `t` the way to the next:
-// the arithmetic every unit runs, in its order.
+// the arithmetic every unit runs, in its order. Every 64-bit ARM processor
+// has a product and a sum in one step, so there it is always that one; on x86,
+// where some have it and some do not, never.
 inline float eightTaps(const float* x, float t) {
   const float u = t - 0.5f;
   const float v = u * u;
   float w[8] = {};
+#if defined(__aarch64__)
+  for (int p = 0; p < 4; ++p) {
+    const float e = std::fma(kEight[p].e1, v, kEight[p].e0);
+    const float o = std::fma(kEight[p].o1, v, kEight[p].o0);
+    w[4 + p] = std::fma(o, u, e);
+    w[3 - p] = std::fma(-o, u, e);
+  }
+  float a = x[0] * w[0], b = x[4] * w[4];
+  for (int p = 1; p < 4; ++p) {
+    a = std::fma(x[p], w[p], a);
+    b = std::fma(x[4 + p], w[4 + p], b);
+  }
+  return a + b;
+#else
   for (int p = 0; p < 4; ++p) {
     const float e = kEight[p].e0 + kEight[p].e1 * v;
     const float o = (kEight[p].o0 + kEight[p].o1 * v) * u;
@@ -79,6 +96,7 @@ inline float eightTaps(const float* x, float t) {
   }
   return ((x[0] * w[0] + x[1] * w[1]) + (x[2] * w[2] + x[3] * w[3])) +
          ((x[4] * w[4] + x[5] * w[5]) + (x[6] * w[6] + x[7] * w[7]));
+#endif
 }
 
 // The frames the vector code needs on either side of a tap: a run may use
@@ -98,6 +116,32 @@ constexpr int64_t kRunMargin = 4;
 // start further in. The cursor stays the position in the whole sample, so a
 // coded sample sums its positions exactly as the same sample held as PCM.
 bool runSupports(Isa isa, int bufChannels);
+
+// `count` values of a sample as they are stored, one after another from value
+// `first` on, each added to `sum` as float(value) * level: a sample's two
+// channels stay side by side there, left, right, left, right. What a run at the
+// recorded pitch gives, with the channels parted once for many voices. Reads up
+// to kRunMargin frames past the last.
+void addPlain(Isa isa, const float* data, int64_t first, int count, float level, float* sum);
+void addPlain(Isa isa, const int16_t* data, int64_t first, int count, float level, float* sum);
+void addPlain(Isa isa, const Pcm24* data, int64_t first, int count, float level, float* sum);
+void addPlain(Isa isa, const Pcm20* data, int64_t first, int count, float level, float* sum);
+
+// `count` frames of a sample from frame `first` on as floats, a channel each.
+void holdFloats(Isa isa, const float* data, int channels, int64_t first, int count, float* l, float* r);
+void holdFloats(Isa isa, const int16_t* data, int channels, int64_t first, int count, float* l, float* r);
+void holdFloats(Isa isa, const Pcm24* data, int channels, int64_t first, int count, float* l, float* r);
+void holdFloats(Isa isa, const Pcm20* data, int channels, int64_t first, int count, float* l, float* r);
+
+// `count` frames read between the frames of a sample at one step, each added to
+// `sum` at one level: what a run gives, for a tail whose step and level rest.
+// `at` and `step` are whole frames with 32 bits of fraction. Frame i of the
+// sample is x[c][i + kShiftBefore]. Reads kShiftPast frames past the last one
+// the taps need, whose values do not matter, and one before the first.
+constexpr int kShiftBefore = 3, kShiftPast = 80;
+constexpr uint64_t kShiftMost = uint64_t{4} << 32;  // the longest step
+void addShifted(Isa isa, const float* const* x, int channels, uint64_t at, uint64_t step, int count, float level,
+                float* const* sum, Taps taps);
 double renderRun(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
                  int64_t base = 0, Taps taps = Taps::Four);

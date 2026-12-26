@@ -18,6 +18,8 @@
 
 namespace mp {
 
+struct SplitRiceStream;
+
 // The stretches. Audio thread, except prepare(). A stretch has a plane for each
 // channel, and two more for the wind's tilt (#1322): the sound times each
 // pipe's tilt, of which the part above a low-pass is added as it is played.
@@ -176,9 +178,15 @@ private:
 // never read off a clock: the same playing gives the same work.
 struct AheadPlan {
   // What a visit to a voice costs beside its frames, and a start and a release
-  // beside the visit.
-  static constexpr double kVisit = 200.0, kStart = 250.0, kRelease = 450.0;
-  static constexpr double kLevel = 1.25, kLeast = 0.25, kMemorySeconds = 0.27;
+  // beside the visit, in frames of a tail. Measured with whole blocks of up to
+  // seventy thousand voices: a struck pipe meets its voice, its sample and its
+  // lists out of the caches. With half of it the struck block is the highest,
+  // for the tails it takes on.
+  static constexpr double kVisit = 300.0, kStart = 4500.0, kRelease = 2300.0;
+  // The level kept, against the work of the last blocks. One in which many
+  // pipes start or stop gets no more than that work: its tails wait for the
+  // quiet blocks after it.
+  static constexpr double kLevel = 1.1, kStruckLevel = 1.0, kLeast = 0.1, kMemorySeconds = 0.27;
   // A stretch goes this far, or three blocks where those are more, and a tail
   // is taken up again once less than three sevenths of that is left of it.
   static constexpr int kReach = 1792;
@@ -189,10 +197,96 @@ struct AheadPlan {
   // Work past `must` this block has room for. A block in which nothing much
   // starts or stops always has some, so a level that began low rises.
   double room(double must, bool struck) const {
-    return std::max(kLevel * average - must, struck ? 0.0 : kLeast * must);
+    return struck ? std::max(0.0, kStruckLevel * average - must) : std::max(kLevel * average - must, kLeast * must);
   }
   void did(double work, double seconds) {
     average += (work - average) * std::min(1.0, std::max(0.0, seconds) / kMemorySeconds);
+  }
+};
+
+// A tail that only has to be read and added: past its crossfade, its step and
+// its level at rest, with no shelf. One at the recorded pitch from a whole
+// frame is added as it is stored, another is read between the frames. A visit
+// to it reads this, one cache line, and the sample, and nothing else of the
+// voice; what changed of the voice is written back when the run closes.
+struct alignas(64) TailRun {
+  enum class Form : uint8_t { None, Groups, I16, I20, I24, F32 };
+  const uint8_t* at = nullptr;             // Groups: the next one; else where the sample's values start
+  uint32_t room = 0;                       // Groups: the bytes from there to the end of their block
+  uint32_t frame = 0;                      // the next it plays
+  uint32_t part = 0;                       // and how far past it, in 32 bits of fraction
+  uint32_t step = 0;                       // from frame to frame, times 2^30; 0 at the recorded pitch
+  int32_t left = 0;                        // the frames of the run from there on
+  int32_t rest = 0;                        // the frames until its level is looked at again
+  float gain = 0.0f;                       // of its level, its pipe's own
+  float scale = 0.0f;                      // and what a count is worth, at its recording's level
+  float still = 0.0f;                      // what it keeps of the wind, the shades and the voicing
+  float level = 0.0f;                      // that and the levels the player and the organ move, at the last visit
+  float tilt = 0.0f;                       // the wind's on its harmonics (#1322)
+  int16_t rank = -1, pair = 0, layer = -1, box = -1;
+  uint16_t setting = 0;                    // VoiceEngine::tiltSetting_ when it opened
+  Form form = Form::None;
+  uint8_t channels = 0;
+  bool open() const { return form != Form::None; }
+  // The longest step that has room, and one as it is held.
+  static constexpr double kMostStep = 3.99;
+  static uint32_t held(double ratio) { return static_cast<uint32_t>(ratio * 1073741824.0 + 0.5); }
+};
+static_assert(sizeof(TailRun) == 64);
+
+// What the runs of one thread add up before the channels are parted: samples of
+// two channels, left and right side by side, those of one by themselves, and
+// the same times each pipe's tilt. Clear outside [from, to).
+struct RunSums {
+  float* sum[2][2] = {};  // by channels less one, and tilted or not
+  float* one = nullptr;   // one pipe's, where it goes into two sums
+  float* flat[2][2] = {};  // tilted or not, by channel: what is read between the frames, its channels parted
+  int from[3][2] = {}, to[3][2] = {};
+  // What is read between the frames, unpacked first, a channel each.
+  static constexpr int kHeld = 5 * kAdaptiveFrames, kHeldRoom = kHeld + 96, kHeldBefore = 8;
+  float* held[2] = {};
+  static constexpr size_t floats(size_t reach) { return 12 * reach + 2 * (kHeldRoom + kHeldBefore); }
+  uint64_t frames = 0;  // played by runs, since they were last counted
+  void wrote(int channels, bool tilted, int a, int b) { reached(channels - 1, tilted, a, b); }
+  void wroteFlat(bool tilted, int a, int b) { reached(2, tilted, a, b); }
+  void reached(int kind, bool tilted, int a, int b) {
+    int& lo = from[kind][tilted ? 1 : 0];
+    int& hi = to[kind][tilted ? 1 : 0];
+    lo = hi > lo ? std::min(lo, a) : a;
+    hi = std::max(hi, b);
+  }
+  // Into the planes, and clear again. A plane past the sample's channels gets
+  // its last one, as a voice by itself gives it.
+  void part(float* const* planes, int channels, float* const* tilt, int tilts) {
+    for (int t = 0; t < 2; ++t) {
+      float* const* const out = t == 0 ? planes : tilt;
+      const int count = t == 0 ? channels : std::min(channels, tilts);
+      if (int &a = from[0][t], &b = to[0][t]; b > a) {
+        float* const s = sum[0][t];
+        for (int c = 0; c < count; ++c)
+          for (int i = a; i < b; ++i) out[c][i] += s[i];
+        std::fill(s + a, s + b, 0.0f);
+        a = b = 0;
+      }
+      if (int &a = from[2][t], &b = to[2][t]; b > a) {
+        for (int c = 0; c < count; ++c) {
+          const float* const s = flat[t][std::min(c, 1)];
+          for (int i = a; i < b; ++i) out[c][i] += s[i];
+        }
+        for (float* s : flat[t]) std::fill(s + a, s + b, 0.0f);
+        a = b = 0;
+      }
+      if (int &a = from[1][t], &b = to[1][t]; b > a) {
+        float* const s = sum[1][t];
+        for (int c = 0; c < count; ++c) {
+          const float* const x = s + std::min(c, 1);
+          float* const o = out[c];
+          for (int i = a; i < b; ++i) o[i] += x[2 * i];
+        }
+        std::fill(s + 2 * a, s + 2 * b, 0.0f);
+        a = b = 0;
+      }
+    }
   }
 };
 

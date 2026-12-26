@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -47,6 +48,9 @@ struct Layout {
 };
 constexpr std::array<Layout, kMaxBits + 1> makeLayouts() {
   std::array<Layout, kMaxBits + 1> all{};
+  // A run of no bits is nothing.
+  for (auto& half : all[0].bytes)
+    for (auto& b : half) b = 0x80;
   for (int w = 1; w <= kMaxBits; ++w) {
     auto& t = all[static_cast<size_t>(w)];
     t.second = 4 * w / 8;
@@ -366,6 +370,263 @@ UnpackFn vectorFor(int order, int channels, int bytes) {
   return bytes == 2 ? kOrders<1, 2>[o] : bytes == 3 ? kOrders<1, 3>[o] : kOrders<1, 4>[o];
 }
 #endif
+
+#if defined(MP_AP_NEON) || defined(MP_AP_X86)
+constexpr int kSteps = kAdaptiveFrames * 2 / kLanes;  // of a stereo group's lanes; a mono one's have half
+constexpr int kEach = 4;                              // steps at a time
+
+#if defined(MP_AP_NEON)
+using Level = float32x4_t;
+MP_AP_INLINE Level levelOf(float x) { return vdupq_n_f32(x); }
+MP_AP_INLINE void addTo(float* out, V v, Level level) {
+  vst1q_f32(out, vfmaq_f32(vld1q_f32(out), vcvtq_f32_s32(v), level));
+}
+MP_AP_INLINE V lowPairs(V a, V b) { return vzip1q_s32(a, b); }
+MP_AP_INLINE V highPairs(V a, V b) { return vzip2q_s32(a, b); }
+#else
+using Level = __m128;
+MP_AP_SSE41 MP_AP_INLINE Level levelOf(float x) { return _mm_set1_ps(x); }
+MP_AP_SSE41 MP_AP_INLINE void addTo(float* out, V v, Level level) {
+  _mm_storeu_ps(out, _mm_add_ps(_mm_loadu_ps(out), _mm_mul_ps(_mm_cvtepi32_ps(v), level)));
+}
+MP_AP_SSE41 MP_AP_INLINE V lowPairs(V a, V b) { return _mm_unpacklo_epi32(a, b); }
+MP_AP_SSE41 MP_AP_INLINE V highPairs(V a, V b) { return _mm_unpackhi_epi32(a, b); }
+#endif
+
+// Where the values go: added to a sum, a sample's channels side by side in it,
+// or written as they are, each channel by itself.
+enum Into : int { kAddMono = 1, kAddStereo = 2, kHoldMono = 3, kHoldStereo = 4 };
+constexpr int channelsOf(int into) { return into % 2 == 0 ? 2 : 1; }
+#if defined(MP_AP_NEON)
+MP_AP_INLINE void putFloats(float* out, V v) { vst1q_f32(out, vcvtq_f32_s32(v)); }
+#else
+MP_AP_SSE41 MP_AP_INLINE void putFloats(float* out, V v) { _mm_storeu_ps(out, _mm_cvtepi32_ps(v)); }
+#endif
+
+// The sums one step further, the order's last difference first.
+#define MP_AP_SUM(x)                                   \
+  if constexpr (Order > 4) x = s4 = add(s4, x);        \
+  if constexpr (Order > 3) x = s3 = add(s3, x);        \
+  if constexpr (Order > 2) x = s2 = add(s2, x);        \
+  if constexpr (Order > 1) x = s1 = add(s1, x);        \
+  if constexpr (Order > 0) x = s0 = add(s0, x);
+
+// One group. Four steps of the four lanes come out as four frames of each lane, which lie in one place each.
+template <int Order, int To>
+MP_AP_FN void addGroup(const uint8_t* p, const uint8_t* bits, float gain, float* sum, ptrdiff_t apart) {
+  constexpr int kLaneFrames = kSteps * channelsOf(To) / 2;
+  // From lane to lane: a quarter of a mono group, or the other channel and the other half.
+  const ptrdiff_t second = To == kHoldStereo ? apart : kLaneFrames;
+  constexpr ptrdiff_t kThird = To == kHoldStereo ? kLaneFrames : 2 * kLaneFrames;
+  V s0 = zero(), s1 = zero(), s2 = zero(), s3 = zero(), s4 = zero();
+  if constexpr (Order > 0) {
+    V b[Order];
+    for (int o = 0; o < Order; ++o) b[o] = from24(p + 12 * o);
+    for (int o = 1; o < Order; ++o)
+      for (int k = Order - 1; k >= o; --k) b[k] = sub(b[k - 1], b[k]);
+    s0 = b[0];
+    if constexpr (Order > 1) s1 = b[1];
+    if constexpr (Order > 2) s2 = b[2];
+    if constexpr (Order > 3) s3 = b[3];
+    if constexpr (Order > 4) s4 = b[4];
+    p += 12 * Order;
+  }
+  const Level level = levelOf(gain);
+  int at = 0;
+  for (int r = 0; r < kRuns; ++r) {
+    const int w = bits[r];
+    const Unpack u(w);
+    for (int i = 0; i < kLaneFrames / kRuns; i += kEach, at += kEach) {
+      V a = zero(), b = zero(), c = zero(), d = zero();
+      if (w > 0) {
+        a = u.first(p);
+        b = u.next(p);
+        c = u.first(p + w);
+        d = u.next(p + w);
+        p += 2 * w;
+      }
+      MP_AP_SUM(a)
+      MP_AP_SUM(b)
+      MP_AP_SUM(c)
+      MP_AP_SUM(d)
+      if constexpr (To == kAddStereo) {
+        float* const x = sum + 2 * at;
+        addTo(x, lows(a, b), level);
+        addTo(x + 4, lows(c, d), level);
+        addTo(x + 2 * kLaneFrames, highs(a, b), level);
+        addTo(x + 2 * kLaneFrames + 4, highs(c, d), level);
+      } else {
+        const V l01 = lowPairs(a, b), h01 = highPairs(a, b), l23 = lowPairs(c, d), h23 = highPairs(c, d);
+        float* const x = sum + at;
+        if constexpr (To == kAddMono) {
+          addTo(x, lows(l01, l23), level);
+          addTo(x + second, highs(l01, l23), level);
+          addTo(x + kThird, lows(h01, h23), level);
+          addTo(x + kThird + second, highs(h01, h23), level);
+        } else {
+          putFloats(x, lows(l01, l23));
+          putFloats(x + second, highs(l01, l23));
+          putFloats(x + kThird, lows(h01, h23));
+          putFloats(x + kThird + second, highs(h01, h23));
+        }
+      }
+    }
+  }
+}
+#undef MP_AP_SUM
+
+#if defined(MP_AP_X86)
+using W = __m256i;
+MP_AP_AVX2 MP_AP_INLINE W both(const void* a, const void* b) {
+  return _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128(static_cast<const __m128i*>(a))),
+                                 _mm_loadu_si128(static_cast<const __m128i*>(b)), 1);
+}
+// Two groups' runs side by side, each with a width of its own.
+struct UnpackTwo {
+  W b0, b1, u0, u1, down;
+  int64_t second[2];
+  MP_AP_AVX2 MP_AP_INLINE UnpackTwo(int v, int w) {
+    const Layout &x = kLayouts[static_cast<size_t>(v)], &y = kLayouts[static_cast<size_t>(w)];
+    b0 = both(x.bytes[0].data(), y.bytes[0].data());
+    b1 = both(x.bytes[1].data(), y.bytes[1].data());
+    u0 = both(x.up[0].data(), y.up[0].data());
+    u1 = both(x.up[1].data(), y.up[1].data());
+    down = _mm256_inserti128_si256(_mm256_set1_epi32(32 - v), _mm_set1_epi32(32 - w), 1);
+    second[0] = x.second;
+    second[1] = y.second;
+  }
+  MP_AP_AVX2 MP_AP_INLINE W first(const uint8_t* p, const uint8_t* q) const {
+    return _mm256_srav_epi32(_mm256_sllv_epi32(_mm256_shuffle_epi8(both(p, q), b0), u0), down);
+  }
+  MP_AP_AVX2 MP_AP_INLINE W next(const uint8_t* p, const uint8_t* q) const {
+    return _mm256_srav_epi32(_mm256_sllv_epi32(_mm256_shuffle_epi8(both(p + second[0], q + second[1]), b1), u1), down);
+  }
+};
+MP_AP_AVX2 MP_AP_INLINE void addTo(float* out, W v, __m256 level) {
+  _mm256_storeu_ps(out, _mm256_add_ps(_mm256_loadu_ps(out), _mm256_mul_ps(_mm256_cvtepi32_ps(v), level)));
+}
+MP_AP_AVX2 MP_AP_INLINE void addTo(float* a, float* b, W v, __m256 level) {
+  const __m256 x = _mm256_mul_ps(_mm256_cvtepi32_ps(v), level);
+  const __m256 y = _mm256_add_ps(x, _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(a)), _mm_loadu_ps(b), 1));
+  _mm_storeu_ps(a, _mm256_castps256_ps128(y));
+  _mm_storeu_ps(b, _mm256_extractf128_ps(y, 1));
+}
+
+MP_AP_AVX2 MP_AP_INLINE void putFloats(float* a, float* b, W v) {
+  const __m256 x = _mm256_cvtepi32_ps(v);
+  _mm_storeu_ps(a, _mm256_castps256_ps128(x));
+  _mm_storeu_ps(b, _mm256_extractf128_ps(x, 1));
+}
+
+// Two groups at once, `next` frames apart in the sum. A group of a lower order than the other's passes the sums above
+// its own by: they start and stay at nothing (Mixed).
+template <int Order, bool Mixed, int To>
+MP_AP_AVX2 void addTwo(const uint8_t* p, const uint8_t* q, float gain, float* sum, ptrdiff_t apart) {
+  constexpr int kLaneFrames = kSteps * channelsOf(To) / 2;
+  const ptrdiff_t second = To == kHoldStereo ? apart : kLaneFrames;
+  constexpr ptrdiff_t kThird = To == kHoldStereo ? kLaneFrames : 2 * kLaneFrames;
+  const uint8_t *const pb = p + 1, *const qb = q + 1;
+  const int po = p[0], qo = q[0];
+  p += kHead;
+  q += kHead;
+  W s[5], keep[5];
+  for (W& x : s) x = _mm256_setzero_si256();
+  if constexpr (Order > 0) {
+    V b[Order], c[Order];
+    for (int o = 0; o < Order; ++o) {
+      b[o] = o < po ? from24(p + 12 * o) : _mm_setzero_si128();
+      c[o] = o < qo ? from24(q + 12 * o) : _mm_setzero_si128();
+    }
+    for (int o = 1; o < Order; ++o)
+      for (int k = Order - 1; k >= o; --k) {
+        b[k] = _mm_sub_epi32(b[k - 1], b[k]);
+        c[k] = _mm_sub_epi32(c[k - 1], c[k]);
+      }
+    for (int o = 0; o < Order; ++o) {
+      keep[o] = _mm256_inserti128_si256(_mm256_set1_epi32(o < po ? -1 : 0), _mm_set1_epi32(o < qo ? -1 : 0), 1);
+      s[o] = _mm256_inserti128_si256(_mm256_castsi128_si256(b[o]), c[o], 1);
+    }
+    p += 12 * po;
+    q += 12 * qo;
+  }
+  W s0 = s[0], s1 = s[1], s2 = s[2], s3 = s[3], s4 = s[4];
+#define MP_AP_KEEP(k) (Mixed ? _mm256_and_si256(s##k, keep[k]) : s##k)
+#define MP_AP_SUM(x)                                                          \
+  if constexpr (Order > 4) x = s4 = _mm256_add_epi32(MP_AP_KEEP(4), x);       \
+  if constexpr (Order > 3) x = s3 = _mm256_add_epi32(MP_AP_KEEP(3), x);       \
+  if constexpr (Order > 2) x = s2 = _mm256_add_epi32(MP_AP_KEEP(2), x);       \
+  if constexpr (Order > 1) x = s1 = _mm256_add_epi32(MP_AP_KEEP(1), x);       \
+  if constexpr (Order > 0) x = s0 = _mm256_add_epi32(MP_AP_KEEP(0), x);
+  const __m256 level = _mm256_set1_ps(gain);
+  int at = 0;
+  for (int r = 0; r < kRuns; ++r) {
+    const int v = pb[r], w = qb[r];
+    const UnpackTwo u(v, w);
+    for (int i = 0; i < kLaneFrames / kRuns; i += kEach, at += kEach) {
+      W a = u.first(p, q), b = u.next(p, q), c = u.first(p + v, q + w), d = u.next(p + v, q + w);
+      p += 2 * v;
+      q += 2 * w;
+      MP_AP_SUM(a)
+      MP_AP_SUM(b)
+      MP_AP_SUM(c)
+      MP_AP_SUM(d)
+      if constexpr (To == kAddStereo) {
+        // Four frames of a group in a row: its half of two pairs of steps.
+        const W l01 = _mm256_unpacklo_epi64(a, b), h01 = _mm256_unpackhi_epi64(a, b);
+        const W l23 = _mm256_unpacklo_epi64(c, d), h23 = _mm256_unpackhi_epi64(c, d);
+        float* const x = sum + 2 * at;
+        float* const y = x + 2 * kAdaptiveFrames;
+        addTo(x, _mm256_permute2x128_si256(l01, l23, 0x20), level);
+        addTo(x + 2 * kLaneFrames, _mm256_permute2x128_si256(h01, h23, 0x20), level);
+        addTo(y, _mm256_permute2x128_si256(l01, l23, 0x31), level);
+        addTo(y + 2 * kLaneFrames, _mm256_permute2x128_si256(h01, h23, 0x31), level);
+      } else {
+        const W l01 = _mm256_unpacklo_epi32(a, b), h01 = _mm256_unpackhi_epi32(a, b);
+        const W l23 = _mm256_unpacklo_epi32(c, d), h23 = _mm256_unpackhi_epi32(c, d);
+        float* const x = sum + at;
+        float* const y = x + kAdaptiveFrames;
+        if constexpr (To == kAddMono) {
+          addTo(x, y, _mm256_unpacklo_epi64(l01, l23), level);
+          addTo(x + second, y + second, _mm256_unpackhi_epi64(l01, l23), level);
+          addTo(x + kThird, y + kThird, _mm256_unpacklo_epi64(h01, h23), level);
+          addTo(x + kThird + second, y + kThird + second, _mm256_unpackhi_epi64(h01, h23), level);
+        } else {
+          putFloats(x, y, _mm256_unpacklo_epi64(l01, l23));
+          putFloats(x + second, y + second, _mm256_unpackhi_epi64(l01, l23));
+          putFloats(x + kThird, y + kThird, _mm256_unpacklo_epi64(h01, h23));
+          putFloats(x + kThird + second, y + kThird + second, _mm256_unpackhi_epi64(h01, h23));
+        }
+      }
+    }
+  }
+#undef MP_AP_SUM
+#undef MP_AP_KEEP
+}
+using TwoFn = void (*)(const uint8_t*, const uint8_t*, float, float*, ptrdiff_t);
+template <int To>
+constexpr std::array<TwoFn, kAdaptiveOrder + 1> kSame = {addTwo<0, false, To>, addTwo<1, false, To>, addTwo<2, false, To>,
+                                                         addTwo<3, false, To>, addTwo<4, false, To>, addTwo<5, false, To>};
+template <int To>
+constexpr std::array<TwoFn, kAdaptiveOrder + 1> kMixed = {addTwo<0, false, To>, addTwo<1, true, To>, addTwo<2, true, To>,
+                                                          addTwo<3, true, To>, addTwo<4, true, To>, addTwo<5, true, To>};
+#endif
+using OneFn = void (*)(const uint8_t*, const uint8_t*, float, float*, ptrdiff_t);
+template <int To>
+constexpr std::array<OneFn, kAdaptiveOrder + 1> kOne = {addGroup<0, To>, addGroup<1, To>, addGroup<2, To>,
+                                                        addGroup<3, To>, addGroup<4, To>, addGroup<5, To>};
+#endif
+
+// The bytes of the group at `p`, 0 when `size` bytes do not hold one.
+size_t bytesOf(const uint8_t* p, size_t size, int channels) {
+  if (size < static_cast<size_t>(kHead) || p[0] > kAdaptiveOrder) return 0;
+  const int run = kAdaptiveFrames * channels / kRuns;
+  size_t need = static_cast<size_t>(kHead + 3 * p[0] * kLanes);
+  for (int r = 0; r < kRuns; ++r) {
+    if (p[1 + r] > kMaxBits) return 0;
+    need += static_cast<size_t>(p[1 + r] * run / 8);
+  }
+  return need > size ? 0 : need;
+}
 }  // namespace
 
 void adaptivePack(const int32_t* v, int channels, std::vector<uint8_t>& out) {
@@ -417,15 +678,10 @@ void adaptivePack(const int32_t* v, int channels, std::vector<uint8_t>& out) {
 
 size_t adaptiveUnpack(const uint8_t* p, size_t size, int channels, int valueBytes, unsigned char* out,
                       AdaptiveCode code) {
-  if (size < static_cast<size_t>(kHead) || channels < 1 || channels > 2 || valueBytes < 2 || valueBytes > 4) return 0;
-  const int order = p[0], run = kAdaptiveFrames * channels / kRuns;
-  if (order > kAdaptiveOrder) return 0;
-  size_t need = static_cast<size_t>(kHead + 3 * order * kLanes);
-  for (int r = 0; r < kRuns; ++r) {
-    if (p[1 + r] > kMaxBits) return 0;
-    need += static_cast<size_t>(p[1 + r] * run / 8);
-  }
-  if (need > size) return 0;
+  if (channels < 1 || channels > 2 || valueBytes < 2 || valueBytes > 4) return 0;
+  const size_t need = bytesOf(p, size, channels);
+  if (need == 0) return 0;
+  const int order = p[0];
 #if defined(MP_AP_NEON) || defined(MP_AP_X86)
 #if defined(MP_AP_X86)
   if (code == AdaptiveCode::Avx2) {
@@ -442,6 +698,116 @@ size_t adaptiveUnpack(const uint8_t* p, size_t size, int channels, int valueByte
 #endif
   unpackPlain(p + kHead, order, p + 1, channels, valueBytes, out);
   return need;
+}
+
+#if defined(MP_AP_NEON) || defined(MP_AP_X86)
+namespace {
+OneFn oneFor(int into, int order) {
+  const auto o = static_cast<size_t>(order);
+  return into == kAddMono ? kOne<kAddMono>[o] : into == kAddStereo ? kOne<kAddStereo>[o] : into == kHoldMono ? kOne<kHoldMono>[o] : kOne<kHoldStereo>[o];
+}
+#if defined(MP_AP_X86)
+template <int To>
+TwoFn twoOf(int a, int b) {
+  return (a == b ? kSame<To> : kMixed<To>)[static_cast<size_t>(std::max(a, b))];
+}
+TwoFn twoFor(int into, int a, int b) {
+  return into == kAddMono ? twoOf<kAddMono>(a, b) : into == kAddStereo ? twoOf<kAddStereo>(a, b) : into == kHoldMono ? twoOf<kHoldMono>(a, b) : twoOf<kHoldStereo>(a, b);
+}
+#endif
+}  // namespace
+#endif
+
+const uint8_t* adaptiveHold(const uint8_t* p, const uint8_t* end, int count, int channels, float* l, float* r,
+                            const uint8_t** starts, AdaptiveCode code) {
+  if (channels < 1 || channels > 2) return nullptr;
+  for (int g = 0; g < count; ++g) {
+    const size_t bytes = p >= end ? 0 : bytesOf(p, static_cast<size_t>(end - p), channels);
+    if (bytes == 0) return nullptr;
+    starts[g] = p;
+    p += bytes;
+  }
+  int g = 0;
+#if defined(MP_AP_NEON) || defined(MP_AP_X86)
+  const int into = channels == 2 ? kHoldStereo : kHoldMono;
+  const ptrdiff_t apart = channels == 2 ? r - l : 0;
+#endif
+#if defined(MP_AP_X86)
+  if (code == AdaptiveCode::Avx2)
+    for (; g + 2 <= count; g += 2)
+      twoFor(into, starts[g][0], starts[g + 1][0])(starts[g], starts[g + 1], 1.0f, l + g * kAdaptiveFrames, apart);
+#endif
+#if defined(MP_AP_NEON) || defined(MP_AP_X86)
+  if (code != AdaptiveCode::Plain)
+    for (; g < count; ++g)
+      oneFor(into, starts[g][0])(starts[g] + kHead, starts[g] + 1, 1.0f, l + g * kAdaptiveFrames, apart);
+#endif
+  for (; g < count; ++g) {
+    int32_t v[2 * kAdaptiveFrames];
+    adaptiveUnpack(starts[g], static_cast<size_t>(end - starts[g]), channels, 4, reinterpret_cast<unsigned char*>(v), AdaptiveCode::Plain);
+    for (int i = 0; i < kAdaptiveFrames; ++i) {
+      l[g * kAdaptiveFrames + i] = static_cast<float>(v[i * channels]);
+      if (channels == 2) r[g * kAdaptiveFrames + i] = static_cast<float>(v[2 * i + 1]);
+    }
+  }
+  return p;
+}
+
+const uint8_t* adaptiveAdd(const uint8_t* p, const uint8_t* end, int count, int channels, float level, float* sum,
+                           AdaptiveCode code) {
+  if (channels < 1 || channels > 2 || count < 1 || count > kAdaptiveMostGroups) return nullptr;
+  const uint8_t* at[kAdaptiveMostGroups + 1] = {p};
+  for (int g = 0; g < count; ++g) {
+    const size_t bytes = at[g] >= end ? 0 : bytesOf(at[g], static_cast<size_t>(end - at[g]), channels);
+    if (bytes == 0) return nullptr;
+    at[g + 1] = at[g] + bytes;
+  }
+  const size_t each = static_cast<size_t>(kAdaptiveFrames * channels);
+  int g = 0;
+#if defined(MP_AP_X86)
+  if (code == AdaptiveCode::Avx2)
+    for (; g + 2 <= count; g += 2, sum += 2 * each) {
+      twoFor(channels == 2 ? kAddStereo : kAddMono, at[g][0], at[g + 1][0])(at[g], at[g + 1], level, sum, 0);
+    }
+#endif
+#if defined(MP_AP_NEON) || defined(MP_AP_X86)
+  if (code != AdaptiveCode::Plain)
+    for (; g < count; ++g, sum += each)
+      oneFor(channels == 2 ? kAddStereo : kAddMono, at[g][0])(at[g] + kHead, at[g] + 1, level, sum, 0);
+#endif
+  for (; g < count; ++g, sum += each) {
+    int32_t v[2 * kAdaptiveFrames];
+    adaptiveUnpack(at[g], static_cast<size_t>(end - at[g]), channels, 4, reinterpret_cast<unsigned char*>(v), AdaptiveCode::Plain);
+    for (size_t i = 0; i < each; ++i) {
+#if defined(MP_AP_NEON)
+      sum[i] = std::fma(static_cast<float>(v[i]), level, sum[i]);  // one rounding, as addTo
+#else
+      sum[i] += static_cast<float>(v[i]) * level;
+#endif
+    }
+  }
+  return at[count];
+}
+
+int32_t adaptiveReaches(const uint8_t* p, int count, int channels) {
+  int32_t most = 0;
+  for (int g = 0; g < count; ++g) {
+    const int order = p[0], run = kAdaptiveFrames * channels / kRuns;
+    if (order > 0) {
+      for (int l = 0; l < kLanes; ++l) {
+        const uint8_t* const b = p + kHead + 3 * l;
+        const uint32_t up = static_cast<uint32_t>(b[0]) << 8 | static_cast<uint32_t>(b[1]) << 16 | static_cast<uint32_t>(b[2]) << 24;
+        most = std::max(most, std::abs(static_cast<int32_t>(up) >> 8));
+      }
+    } else {
+      // The largest of a run needs all its bits: half of what they hold.
+      for (int r = 0; r < kRuns; ++r) most = std::max(most, p[1 + r] > 1 ? int32_t{1} << (p[1 + r] - 2) : int32_t{p[1 + r]});
+    }
+    size_t need = static_cast<size_t>(kHead + 3 * order * kLanes);
+    for (int r = 0; r < kRuns; ++r) need += static_cast<size_t>(p[1 + r] * run / 8);
+    p += need;
+  }
+  return most;
 }
 
 }  // namespace mp

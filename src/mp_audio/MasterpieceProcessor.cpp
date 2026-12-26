@@ -2481,8 +2481,8 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
     }
   } nativeBlock{*this, numFrames};
   // One block for the whole callback, whatever the bus count. A render to a
-  // file has no block to be late for: its tails go with the rest.
-  voices_.setTailsAhead(!isNonRealtime());
+  // file goes the same way as a performance, tails ahead of their blocks
+  // included: the same sums in the same order, so the same sound to the bit.
   voices_.beginBlock(voiceFrames_);
   // EQ groups whose EQ was taken away go once their last pipe has stopped.
   if (rankEq_.groupBuses() > 0) rankEq_.beginBlock([this](int bus) { return voices_.voicesOnBus(bus); });
@@ -8390,7 +8390,7 @@ int MasterpieceProcessor::busForStart(const Pipe& pipe, Id rankId, int busIndex)
   }
   if (!rankEq_.wanted() && pipeEq < 0) return busIndex;
   const auto eq = rankEqIndex_.find(rankId);
-  return rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, busIndex, pipeEq, onCSide(pipe.midiNote) ? -1 : 1);
+  return rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, busIndex, pipeEq);
 }
 
 // The random walks a voice of this pipe starts, each seeded by a count of its

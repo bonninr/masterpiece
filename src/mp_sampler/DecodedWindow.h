@@ -128,6 +128,12 @@ struct DecodeScratch {
   // an attack up to its loop, a tail. A loop's blocks come from the cache, as
   // they are read round after round.
   bool groupReads = true;
+  // Adaptive samples so whatever groupReads says. A struck chord unpacked a
+  // block of 4096 frames for each pipe's first few hundred.
+  bool adaptiveReads = false;
+  bool byGroups(const SplitRiceStream& s) const {
+    return (groupReads || (adaptiveReads && splitRiceIsAdaptive(s))) && splitRiceHasGroups(s);
+  }
   bool groupTails = true;  // and the tails so, or whole from the cache
   int64_t onceBefore = 0;  // frames before this one are played once by the voice rendered
   int64_t loopFrames = 0;  // the frames from one read of a loop's block to the next; 0 for a voice in no loop

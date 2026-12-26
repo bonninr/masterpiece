@@ -7,6 +7,7 @@
 
 #ifdef MP_TEST_HAS_SAMPLER
 
+#include "../src/mp_sampler/SimdRun.h"
 #include "../src/mp_sampler/SplitRice.h"
 #include "../src/mp_sampler/TailsAhead.h"
 #include "../src/mp_sampler/VoiceEngine.h"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -184,25 +186,36 @@ static TailStretchesTest g_tailStretches;
 
 // --- the engine ----------------------------------------------------------------
 
-mp::SampleBuffer sound(int frames, int channels, double hz, double seconds, bool loops, bool coded) {
+// `bits`: 16, 20 or 24, or 32 for floats. The packing takes 16 and 24.
+mp::SampleBuffer sound(int frames, int channels, double hz, double seconds, bool loops, bool coded, int bits) {
   mp::SampleBuffer b;
   b.numChannels = channels;
   b.sampleRate = kRate;
   b.numFrames = frames;
-  b.pcm16.resize(static_cast<size_t>(frames) * static_cast<size_t>(channels));
+  const size_t count = static_cast<size_t>(frames) * static_cast<size_t>(channels);
+  const double top = bits == 16 ? 32767.0 : bits == 20 ? 524287.0 : 8388607.0;
+  if (bits == 16) b.pcm16.resize(count);
+  else if (bits == 20) b.pcm20.resize(mp::pcm20Bytes(count));
+  else if (bits == 24) b.pcm24.resize(count);
+  else b.frames.resize(count);
   for (int i = 0; i < frames; ++i)
     for (int c = 0; c < channels; ++c) {
       const double w = 2.0 * kPi * hz * i / kRate + 0.4 * c;
       const double x = (0.5 * std::sin(w) + 0.2 * std::sin(2.0 * w) + 0.1 * std::sin(5.0 * w + 1.0)) *
                        (seconds > 0.0 ? std::exp(-i / (seconds * kRate)) : 1.0);
-      b.pcm16[static_cast<size_t>(i * channels + c)] = static_cast<int16_t>(std::lround(x * 32767.0));
+      const auto at = static_cast<size_t>(i * channels + c);
+      const auto v = static_cast<int32_t>(std::lround(x * top));
+      if (bits == 16) b.pcm16[at] = static_cast<int16_t>(v);
+      else if (bits == 20) mp::pcm20Put(b.pcm20.data(), at, v);
+      else if (bits == 24) std::memcpy(&b.pcm24[at], &v, 3);
+      else b.frames[at] = static_cast<float>(x);
     }
-  b.pcmScale = 1.0f / 32767.0f;
+  if (bits != 32) b.pcmScale = static_cast<float>(1.0 / top);
   if (loops) {
     b.loopStart = frames / 3;
     b.loopEnd = frames - 1200;
   }
-  if (coded) MP_CHECK(mp::codeSampleBuffer(b, mp::SplitRiceLevel::Adaptive), "the sample codes");
+  if (coded && (bits == 16 || bits == 24)) MP_CHECK(mp::codeSampleBuffer(b, mp::SplitRiceLevel::Adaptive), "the sample codes");
   return b;
 }
 
@@ -215,11 +228,11 @@ struct Organ {
   std::vector<mp::SampleBuffer> attacks, releases;
   std::vector<mp::Pipe> pipes;
 
-  Organ() {
+  explicit Organ(int bits) {
     for (int k = 0; k < 6; ++k)
-      attacks.push_back(sound(14000 + 900 * k, 1 + k % 2, 180.0 + 53.0 * k, 0.0, true, k % 3 != 0));
+      attacks.push_back(sound(14000 + 900 * k, 1 + k % 2, 180.0 + 53.0 * k, 0.0, true, k % 3 != 0, bits));
     for (int k = 0; k < 5; ++k)
-      releases.push_back(sound(9000 + 13000 * k, 1 + k % 2, 181.0 + 53.0 * k, 0.06 + 0.11 * k, false, k % 3 != 1));
+      releases.push_back(sound(9000 + 13000 * k, 1 + k % 2, 181.0 + 53.0 * k, 0.06 + 0.11 * k, false, k % 3 != 1, bits));
     pipes.resize(kPipes);
     for (int p = 0; p < kPipes; ++p) {
       mp::Pipe& pipe = pipes[static_cast<size_t>(p)];
@@ -237,7 +250,9 @@ struct Organ {
         mp::ReleaseSample r;
         r.id = 21;
         r.sample.sampleId = 11 + p % 5;
-        r.sample.resolvedPitchHz = 181.0 + 53.0 * (p % 5);
+        // Two pipes of three have attack and release at one pitch, and some of
+        // those sound as they were recorded.
+        r.sample.resolvedPitchHz = p % 3 != 0 ? a.sample.resolvedPitchHz : 181.0 + 53.0 * (p % 5);
         r.releaseCrossfadeMs = 5.0 + 12.0 * (p % 4);
         r.phaseAlign = p % 2 == 0;
         layer.releases.push_back(r);
@@ -272,9 +287,9 @@ struct Organ {
   }
 };
 
-const Organ& organ() {
-  static const Organ made;
-  return made;
+const Organ& organ(int bits) {
+  static const Organ made[] = {Organ(16), Organ(20), Organ(24), Organ(32)};
+  return made[bits == 16 ? 0 : bits == 20 ? 1 : bits == 24 ? 2 : 3];
 }
 
 enum class Into { Buses, Pairs, Every, PairByPair };
@@ -293,12 +308,15 @@ struct Playing {
   bool wind = false;      // the wind sags under half the pipes
   bool shelves = true;    // with the pipes that have a shelf
   bool pauses = false;    // now and then a block of tails kept back
+  int bits = 16;          // how its samples are held
+  bool runs = true;       // tails read straight into a sum where they can be
 };
 
 struct Played {
   std::vector<std::vector<float>> out;  // a plane after another, list by list
   std::vector<int> voices;              // after each block
   int64_t ahead = 0;
+  uint64_t inRuns = 0;
   bool glances = true;
   int most = 0;
 };
@@ -306,10 +324,11 @@ struct Played {
 constexpr int kStill = 48000;  // frames at the end in which no key moves
 
 Played play(const Playing& p, bool ahead) {
-  const Organ& o = organ();
+  const Organ& o = organ(p.bits);
   mp::VoiceEngine engine;
   engine.setCodedWindows(true);
   engine.setTailStretches(ahead);
+  engine.setTailRuns(p.runs);
   const int largest = *std::max_element(p.blocks.begin(), p.blocks.end());
   engine.prepare(kRate, p.voices, 2, p.maxBlock > 0 ? p.maxBlock : largest);
   engine.setSimd(true);
@@ -400,6 +419,7 @@ Played play(const Playing& p, bool ahead) {
     at += n;
   }
   r.ahead = engine.framesAhead();
+  r.inRuns = engine.framesInRuns();
   return r;
 }
 
@@ -471,6 +491,17 @@ public:
       p.pauses = true;
       compare(p, "the wind moving, tails kept back now and then", 3.0e-5);
     }
+    // Every way a sample is held, with the wind and without it.
+    for (const int bits : {20, 24, 32})
+      for (const bool wind : {false, true}) {
+        Playing p;
+        p.bits = bits;
+        p.wind = wind;
+        p.threads = wind ? 4 : 0;
+        compare(p, std::string(bits == 32 ? "floats" : bits == 24 ? "24 bits" : "20 bits") + (wind ? ", the wind moving" : ""),
+                wind ? 3.0e-5 : 3.0e-6);
+      }
+    straightIntoTheSum();
     {
       Playing p;
       p.into = Into::PairByPair;
@@ -503,6 +534,31 @@ private:
     MP_CHECK(off.glances && on.glances, what + ": the table beside the voices stays true");
     MP_CHECK(off.most > 60, what + ": voices enough");
     MP_CHECK(std::llabs(sum[0] - sum[1]) * 100 < sum[0], what + ": the voices counted are those that sound");
+  }
+
+  // Tails at the recorded pitch read straight into a sum (TailRun) sound as
+  // they do on the common route, for as many blocks.
+  static void straightIntoTheSum() {
+    for (const int bits : {16, 20, 24, 32})
+      for (const int threads : {0, 4}) {
+        Playing p;
+        p.bits = bits;
+        p.threads = threads;
+        p.boxes = p.wind = threads > 0;
+        p.cutoff = threads > 0 ? 3.2e-5f : 0.0f;
+        Playing common = p;
+        common.runs = false;
+        const Played a = play(common, true), b = play(p, true);
+        const double d = apart(a, b);
+        int64_t sum[2] = {0, 0};
+        for (size_t k = 0; k < a.voices.size(); ++k) sum[0] += a.voices[k], sum[1] += b.voices[k];
+        std::printf("tails-ahead: straight into the sum, %d bits, %d threads: %.2e apart, %.0f s of tails in runs\n", bits,
+                    std::max(1, threads), d, static_cast<double>(b.inRuns) / kRate);
+        MP_CHECK(d < 3.0e-6, "a run sounds as the common route does");
+        MP_CHECK(a.inRuns == 0, "switched off, no tail is a run");
+        if (mp::simd::detect() != mp::simd::Isa::None) MP_CHECK(b.inRuns > 48000u, "tails at the recorded pitch are runs");
+        MP_CHECK(std::llabs(sum[0] - sum[1]) * 200 < sum[0], "and end where they did");
+      }
   }
 
   // A level that moves reaches a tail once what is done of it has played: a

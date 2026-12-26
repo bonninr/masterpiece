@@ -104,6 +104,7 @@
 // JUCE-free, like the rest of mp_sampler.
 #pragma once
 
+#include "AdaptivePack.h"
 #include "SampleCodec.h"
 
 #include <cstddef>
@@ -236,6 +237,13 @@ bool decodeSplitRiceGroups(const SplitRiceStream& stream, int64_t group, int cou
 // One group of an adaptive stream, as counts: kSplitRiceGroupFrames *
 // channels values, whatever lies past the sample's end among them.
 bool decodeSplitRiceGroup(const SplitRiceStream& stream, int64_t group, int32_t* out);
+
+// Where group `group` of an adaptive stream lies, counted from the sample's
+// start, and in `room` the bytes from there to the end of its block: what
+// adaptiveAdd() reads. Null where there is none.
+const uint8_t* splitRiceGroupAt(const SplitRiceStream& stream, int64_t group, uint32_t& room);
+// The code adaptive groups are unpacked with on this machine.
+AdaptiveCode splitRiceAdaptiveCode();
 
 // Decodes `count` frames from `firstFrame`, the blocks that hold them only.
 bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, uint64_t count,

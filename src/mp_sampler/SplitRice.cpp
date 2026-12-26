@@ -2399,11 +2399,8 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
 }
 
 // Groups `first` to `first + count` of an adaptive block.
-CodecError decodeAdaptiveGroups(const uint8_t* data, size_t begin, size_t end, int n, int channels, int bitDepth,
-                                int first, int count, int32_t* out, unsigned char* narrow, ValueForm form) {
-  const int groups = (n + kGroup - 1) / kGroup;
-  const size_t head = 1 + 2 * static_cast<size_t>(groups);
-  if (first < 0 || count < 1 || first + count > groups || end - begin < head) return CodecError::BadHeader;
+}  // namespace
+AdaptiveCode splitRiceAdaptiveCode() {
   AdaptiveCode code = AdaptiveCode::Plain;
 #if defined(MP_SR_X86) || defined(MP_SR_NEON)
   if (machineHasVector() && vectorWanted().load(std::memory_order_relaxed)) code = AdaptiveCode::Vector;
@@ -2412,6 +2409,15 @@ CodecError decodeAdaptiveGroups(const uint8_t* data, size_t begin, size_t end, i
   if (code == AdaptiveCode::Vector && machineHasAvx2() && avx2Wanted().load(std::memory_order_relaxed))
     code = AdaptiveCode::Avx2;
 #endif
+  return code;
+}
+namespace {
+CodecError decodeAdaptiveGroups(const uint8_t* data, size_t begin, size_t end, int n, int channels, int bitDepth,
+                                int first, int count, int32_t* out, unsigned char* narrow, ValueForm form) {
+  const int groups = (n + kGroup - 1) / kGroup;
+  const size_t head = 1 + 2 * static_cast<size_t>(groups);
+  if (first < 0 || count < 1 || first + count > groups || end - begin < head) return CodecError::BadHeader;
+  const AdaptiveCode code = splitRiceAdaptiveCode();
   const int32_t low = static_cast<int32_t>(codecSampleMin(bitDepth)), high = static_cast<int32_t>(codecSampleMax(bitDepth));
   int32_t v[2 * kGroup];
   const size_t groupValues = static_cast<size_t>(kGroup * channels);
@@ -2957,6 +2963,22 @@ bool decodeSplitRiceGroups(const SplitRiceStream& s, int64_t group, int count, V
   cur.valuesAt = at + body;
   if (frames != nullptr) *frames = got;
   return true;
+}
+
+const uint8_t* splitRiceGroupAt(const SplitRiceStream& s, int64_t group, uint32_t& room) {
+  constexpr int64_t kGroups = kSplitRiceBlockFrames / kGroup;
+  const auto block = static_cast<size_t>(group / kGroups);
+  if (group < 0 || block >= s.blockOffsets.size() || s.data.size() < kTail) return nullptr;
+  const size_t limit = s.data.size() - kTail, begin = s.blockOffsets[block];
+  const size_t end = block + 1 < s.blockOffsets.size() ? s.blockOffsets[block + 1] : limit;
+  const int groups = static_cast<int>((s.framesInBlock(block) + kGroup - 1) / kGroup), g = static_cast<int>(group % kGroups);
+  const size_t head = 1 + 2 * static_cast<size_t>(groups);
+  if (g >= groups || begin >= end || end > limit || end - begin < head || s.data[begin] != kAdaptiveMode) return nullptr;
+  const uint8_t* const h = s.data.data() + begin + 1 + 2 * g;
+  const size_t at = static_cast<size_t>(h[0]) | static_cast<size_t>(h[1]) << 8;
+  if (at < head || at >= end - begin) return nullptr;
+  room = static_cast<uint32_t>(end - begin - at);
+  return s.data.data() + begin + at;
 }
 
 bool decodeSplitRiceGroup(const SplitRiceStream& s, int64_t group, int32_t* out) {

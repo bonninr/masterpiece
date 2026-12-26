@@ -47,4 +47,24 @@ enum class AdaptiveCode { Plain, Vector, Avx2 };
 size_t adaptiveUnpack(const uint8_t* p, size_t size, int channels, int valueBytes, unsigned char* out,
                       AdaptiveCode code);
 
+// Plays `count` groups, one after another from `p` on, straight into a sum at
+// `level`: unpacked, scaled and added in one pass, with no store between. Each
+// count goes in as float(count) * level: a stereo group's 256 frames as left,
+// right, left, right, a mono one's as 256 numbers, group after group in `sum`.
+// Gives where the next group lies, or null when the bytes before `end` do not
+// hold these: nothing was added then. kAdaptiveTail bytes past `end` have to
+// be readable.
+inline constexpr int kAdaptiveMostGroups = 32;
+const uint8_t* adaptiveAdd(const uint8_t* p, const uint8_t* end, int count, int channels, float level, float* sum,
+                           AdaptiveCode code);
+// The same groups as floats, as they are, a channel each: `l` and `r` take
+// 256 frames a group. Where each group lies goes to `starts`.
+const uint8_t* adaptiveHold(const uint8_t* p, const uint8_t* end, int count, int channels, float* l, float* r,
+                            const uint8_t** starts, AdaptiveCode code);
+
+// A count these groups reach at least, read from their heads alone: the counts
+// they start from, or what their widest run cannot do without. Groups that
+// adaptiveAdd() has played.
+int32_t adaptiveReaches(const uint8_t* p, int count, int channels);
+
 }  // namespace mp
