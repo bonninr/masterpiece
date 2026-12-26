@@ -4690,8 +4690,16 @@ void SampleLibrary::keepMostUsed(Fill& fill, juce::AudioFormatManager& formats) 
       if (fill.damaged.fetch_add(1) == 0) fillFailed_.store(true);
       continue;
     }
+    // Its size was an estimate until now: room for what it really takes.
+    const int64_t takes = r.buf->residentBytes();
+    const auto takesRoom = [&] { return fill.budget <= 0 || fill.used.load() + takes <= fill.budget; };
+    if (!takesRoom() && (!makeRoom(fill, fill.used.load() + takes - fill.budget) || !takesRoom())) {
+      back();
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      continue;
+    }
     const std::lock_guard<std::mutex> lock(fill.file);
-    fill.used.fetch_add(r.buf->residentBytes());
+    fill.used.fetch_add(takes);
     putInPlace(*s.buf, *r.buf);
     fill.held_.push_back(static_cast<uint32_t>(slot));
     fill.left.fetch_sub(1);
