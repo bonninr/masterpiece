@@ -539,6 +539,48 @@ public:
 };
 FuzzLoadingTest g_fuzzLoading;
 
+// A file whose header counts two billion markers or loops: the load reads the
+// ones that are there and goes on.
+class DamagedMarkerCountTest final : public mp::test::Test {
+public:
+  DamagedMarkerCountTest() : Test("functional.load.damaged-marker-count", Category::Functional) {}
+  void run() override {
+    int markers = 0;
+    for (uint32_t seed = 1; markers < 3; ++seed) {
+      MP_CHECK(seed < 40, "organs with marked files");
+      Dice d(seed);
+      Room room(seed);
+      const Organ organ = makeOrgan(room, d);
+      const Settings set(d, organ);
+      const auto root = room.dir.getFullPathName().toStdString();
+      L before;
+      set.apply(before, room, false, false, false);
+      const int loaded = before.loadAll(organ.model, root, set.preload, set.loops).loaded;
+      for (const auto& f : organ.files) {
+        juce::MemoryBlock b;
+        f.loadFileAsData(b);
+        for (size_t i = 12; i + 48 < b.getSize(); ++i) {
+          const bool cue = std::memcmp(b.begin() + i, "cue ", 4) == 0;
+          if (!cue && std::memcmp(b.begin() + i, "smpl", 4) != 0) continue;
+          const uint32_t many = juce::ByteOrder::swapIfBigEndian(uint32_t{0x7fffffff});
+          std::memcpy(b.begin() + i + (cue ? 8 : 36), &many, 4);
+          markers += cue ? 1 : 0;
+          break;
+        }
+        f.replaceWithData(b.getData(), b.getSize());
+      }
+      L l;
+      set.apply(l, room, false, false, false);
+      const auto from = std::chrono::steady_clock::now();
+      const int now = l.loadAll(organ.model, root, set.preload, set.loops).loaded;
+      const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+      MP_CHECK(now == loaded, "every sample loads: " + std::to_string(now) + " of " + std::to_string(loaded));
+      MP_CHECK(took < 20.0, "in no more time than before: " + std::to_string(took) + " s");
+    }
+  }
+};
+DamagedMarkerCountTest g_damagedMarkerCount;
+
 }  // namespace
 
 #endif  // MP_TEST_HAS_AUDIO

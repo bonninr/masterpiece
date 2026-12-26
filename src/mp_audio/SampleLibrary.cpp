@@ -1285,12 +1285,19 @@ void SampleLibrary::pickLoop(const juce::AudioFormatReader& reader,
   }
 }
 
+// How many loops or cue points of a file there are to look at. The count is a
+// number in the file, and a damaged one says up to two billion: there are never
+// more than the entries read from it, which are numbered from 0 on.
+static int countInFile(const juce::StringPairArray& meta, const char* name) {
+  return juce::jlimit(0, juce::jmin(4096, meta.size()), meta.getValue(name, "0").getIntValue());
+}
+
 std::vector<SampleBuffer::LoopSpan> SampleLibrary::usableLoops(
     const juce::AudioFormatReader& reader, bool grandOrgueLoops) {
   using Span = SampleBuffer::LoopSpan;
   std::vector<Span> loops;
   const auto& md = reader.metadataValues;
-  const int declared = md.getValue("NumSampleLoops", "0").getIntValue();
+  const int declared = countInFile(md, "NumSampleLoops");
   if (declared <= 0) return loops;
 
   // Every loop the file declares, before any is chosen. Two kinds are left
@@ -1352,7 +1359,7 @@ std::vector<SampleBuffer::LoopSpan> SampleLibrary::usableLoops(
 
 int64_t SampleLibrary::lastCueInFile(const juce::AudioFormatReader& reader) {
   const auto& meta = reader.metadataValues;
-  const int numCues = meta.getValue("NumCuePoints", "0").getIntValue();
+  const int numCues = countInFile(meta, "NumCuePoints");
   int64_t last = -1;
   for (int i = 0; i < numCues; ++i) {
     const juce::String key = "Cue" + juce::String(i) + "Offset";
@@ -1383,7 +1390,7 @@ int64_t SampleLibrary::releaseCueInFile(const juce::AudioFormatReader& reader,
   // so with a loop to judge against, only cues past its end count; without
   // one, the last cue in the file serves.
   const auto& meta = reader.metadataValues;
-  const int numCues = meta.getValue("NumCuePoints", "0").getIntValue();
+  const int numCues = countInFile(meta, "NumCuePoints");
   if (numCues <= 0) return -1;
 
   int64_t best = -1;
