@@ -3319,12 +3319,38 @@ public:
     playWhileLoading_.store(on);
     writeGlobalFile();
   }
+  // The memory full before all are in: the most wanted stay, and a pipe left
+  // on the disk is read when a key asks for it. Off, the load stops there.
+  bool keepMostUsed() const { return keepMostUsed_.load(); }
+  void setKeepMostUsed(bool on) {
+    keepMostUsed_.store(on);
+    writeGlobalFile();
+  }
   LoadFirst loadFirst() const { return static_cast<LoadFirst>(loadFirst_.load()); }
   void setLoadFirst(LoadFirst first) {
     loadFirst_.store(static_cast<int>(first));
     writeGlobalFile();
   }
+  // The pipes played are counted for Load first; off, nothing is written.
+  bool countPlayed() const { return countPlayed_.load(); }
+  void setCountPlayed(bool on) {
+    countPlayed_.store(on);
+    writeGlobalFile();
+  }
+  // The console glows over the stops whose pipes are in, while others load.
+  bool showLoadedStops() const { return showLoadedStops_.load(); }
+  void setShowLoadedStops(bool on) {
+    showLoadedStops_.store(on);
+    writeGlobalFile();
+  }
+  // How much of each stop is in memory, 0 to 1, by the switch that draws it.
+  // Message thread, while samplesFilling() has some to come.
+  std::unordered_map<Id, float> loadedShareOfStops() const;
+  // The samples still to come are left out: their pipes stay silent.
+  void stopLoadingSamples() { samples_.finishFill(true); }
   SampleLibrary::Filling samplesFilling() const { return samples_.filling(); }
+  SampleLibrary::Filling samplesLeftOnDisk() const { return samples_.leftOnDisk(); }
+  bool samplesOutOfMemory() const { return samples_.fillOutOfMemory(); }
   bool samplesFillFailed() const { return samples_.fillFailed(); }
   void finishLoadingSamples() { samples_.finishFill(false); }
   // What is still to come waits while `on`, for a test.
@@ -4887,6 +4913,9 @@ private:
   int frameButtons_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
   std::atomic<bool> playWhileLoading_{true};
+  std::atomic<bool> keepMostUsed_{true};
+  // Audio blocks begun, for the sample library to give memory back by.
+  std::atomic<uint64_t> blocksBegun_{0};
   std::atomic<int> loadFirst_{static_cast<int>(LoadFirst::LastSession)};
   PlayedPipes played_;  // this organ's record as it was read at the load
   uint32_t playedSaved_ = 0;  // this session's strikes at the last save
@@ -4897,6 +4926,8 @@ private:
   void readPlayedPipes();
   // Samples still on their way in at the last block: the audio thread's own.
   std::atomic<bool> samplesComing_{false};
+  std::atomic<bool> countPlayed_{true};
+  std::atomic<bool> showLoadedStops_{true};
   std::atomic<bool> tuneAtLoad_{true};
   // The pipe each sample is retuned for: the first that plays it as its own.
   struct BakeOwner {

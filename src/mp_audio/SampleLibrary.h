@@ -452,8 +452,8 @@ public:
   // load starting); the old cache, if any, is then left as it was.
   void finishCacheWrite(bool abandon);
 
-  // The organ played while its samples load (from a cache): which come in
-  // first. `tiers` names samples, the most wanted first; those in none come
+  // The organ played while its samples load, from a cache or from their own
+  // files: which come in first. `tiers` names samples, the most wanted first; those in none come
   // last. The load returns once the first `beforePlaying` tiers are in, and
   // the rest follow while the organ plays. A sample a key asks for before
   // its turn goes ahead of them all. The tiers also order a cache as it is
@@ -462,6 +462,9 @@ public:
     bool playWhileLoading = false;
     std::vector<std::vector<Id>> tiers;
     size_t beforePlaying = 1;
+    // The memory full before all are in: the samples in so far stay, and one
+    // still on the disk is read when a key asks for it. Off, the load stops.
+    bool keepMostUsed = false;
   };
   void setLoadOrder(LoadOrder order) { loadOrder_ = std::move(order); }
   // The samples still on their way in, and their bytes; none once all are in.
@@ -470,6 +473,20 @@ public:
     int64_t bytes = 0, bytesTotal = 0;
   };
   Filling filling() const;
+  // With the memory full (LoadOrder::keepMostUsed): the samples left on the
+  // disk, and how much of all the samples' bytes is in memory. None before.
+  Filling leftOnDisk() const;
+  // Whether a sample not in memory may still come: on its way, or on the
+  // disk for a key to ask for.
+  bool mayStillCome() const;
+  // The audio's blocks so far, counted as each begins. Memory is given back
+  // only once two have passed in silence, so no voice reads what goes.
+  void setBlockCount(std::function<uint64_t()> count) { blockCount_ = std::move(count); }
+  // Called in silence, before memory is given back: nothing decoding ahead
+  // may still hold a sample that goes.
+  void setBeforeFree(std::function<void()> drop) { beforeFree_ = std::move(drop); }
+  // The memory ran out with LoadOrder::keepMostUsed off: some pipes are silent.
+  bool fillOutOfMemory() const;
   // How the last such load ended: false when a sample was damaged on the
   // disk, or the memory ran out. The pipes of those samples stay silent.
   bool fillFailed() const { return fillFailed_.load(); }
@@ -667,12 +684,53 @@ private:
   // cache by its index: every sample described, the first ones read.
   struct Fill;
   bool openFill(Store& out, const std::string& index, uint64_t count, uint32_t version, const std::string& path,
-                uint64_t fileBytes, LoadProgress* progress);
-  void runFill(Fill& fill, bool first);
+                uint64_t fileBytes, LoadProgress* progress, bool counted);
+  // The same from the sample files, on an organ's first load: their headers
+  // read first, then the first samples. False when it cannot be played early.
+  bool openFromFiles(Store& out, const std::vector<Id>& wanted,
+                     const std::unordered_map<Id, std::vector<Id>>& sharers, const std::unordered_set<Id>& releaseIds,
+                     const OrganModel& model, int64_t maxFrames, LoopSelection loops, int threads,
+                     const std::function<bool(Id, const SampleRef&, std::filesystem::path&)>& locate,
+                     SampleLoadReport& report, std::mutex& reportMutex, LoadProgress* progress);
+  struct FileJob;
+  // The settings a load reads its files with. Kept with the samples still to
+  // be read: the player may change them for the next load meanwhile.
+  struct Reading {
+    SampleStorage storage = SampleStorage::Int24;
+    bool codeSamples = false, loadMono = false, streamReleases = false, grandOrgueLoops = false;
+    bool bakeHalfRate = false, retunes = false, shelves = false;
+    mp::SplitRiceLevel codingLevel = mp::SplitRiceLevel::Medium;
+    mp::LossyLevel codeLossy = mp::LossyLevel::None;
+    double loadRate = 0.0;
+    int releaseMaxMs = 0, streamHeadPercent = 0;
+    int64_t streamHead = 0;
+  };
+  Reading reading() const {
+    return {storage_, codeSamples_, loadMono_, streamReleases_, grandOrgueLoops_, bakeHalfRate_,
+            static_cast<bool>(bakeRatio_), static_cast<bool>(bakeShelves_), codingLevel(), codeLossy_,
+            loadRate_, releaseMaxMs_, streamHeadPercent_, streamHead_};
+  }
+  bool readFile(const FileJob& job, const Reading& as, const Bake& bake, int64_t maxFrames, LoopSelection loops,
+                juce::AudioFormatManager& formats, std::shared_ptr<SampleBuffer>& out, bool factsOnly,
+                int64_t* bytes) const;
+  bool startFill(const std::shared_ptr<Fill>& fill, const Store& out, LoadProgress* progress, LoadProgress::Phase phase);
+  // `spare`: a thread that works only while nothing sounds.
+  void runFill(Fill& fill, bool first, bool spare = false);
+  // Writes the cache on a thread of its own, each sample once it is in.
+  void startCacheWrite(std::shared_ptr<const Store> written, const std::string& fingerprint);
   LoadOrder loadOrder_;
   // Held as the generations are, for the audio thread's requests.
   std::vector<std::shared_ptr<Fill>> fills_;
   std::atomic<Fill*> fill_{nullptr};
+  // A sample's own file, read and made as this load makes them.
+  bool readJob(const Fill& fill, size_t slot, juce::AudioFormatManager& formats, std::shared_ptr<SampleBuffer>& out) const;
+  // The threads that stay with an organ larger than the memory.
+  void keepMostUsed(Fill& fill, juce::AudioFormatManager& formats);
+  bool makeRoom(Fill& fill, int64_t bytes);
+  std::function<uint64_t()> blockCount_;
+  std::function<void()> beforeFree_;
+  // The samples still on their way, for the cache being written.
+  std::shared_ptr<Fill> cacheFill_;
   std::atomic<bool> fillFailed_{false};
   std::atomic<bool> fillHeld_{false};
 
@@ -718,7 +776,7 @@ private:
                        double targetRate, bool releaseOnly = false,
                        int releaseMaxMs = 0, bool grandOrgueLoops = false,
                        const Bake* bake = nullptr, bool shortRelease = false,
-                       double loopFadeMs = 0.0);
+                       double loopFadeMs = 0.0, bool factsOnly = false);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the

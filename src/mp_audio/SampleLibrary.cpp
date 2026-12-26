@@ -494,6 +494,7 @@ SampleLibrary::~SampleLibrary() {
 void SampleLibrary::finishCacheWrite(bool abandon) {
   if (abandon) cacheStop_.store(true);
   if (cacheThread_.joinable()) cacheThread_.join();
+  cacheFill_.reset();
   cacheStop_.store(false);
 }
 
@@ -799,7 +800,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                              SampleStorage storage, bool loadMono,
                              double targetRate, bool releaseOnly, int releaseMaxMs,
                              bool grandOrgueLoops, const Bake* bake, bool shortRelease,
-                             double loopFadeMs) {
+                             double loopFadeMs, bool factsOnly) {
   int64_t total = static_cast<int64_t>(reader.lengthInSamples);
   // A damaged header can claim more audio than its file holds, gigabytes
   // from a file of kilobytes, and all of it would be allocated before a frame
@@ -902,14 +903,14 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
        (storage == SampleStorage::Int20 && reader.bitsPerSample == 16));
 
   juce::AudioBuffer<float> scratch;
-  if (!wholeCounts) {
+  if (!wholeCounts && !factsOnly) {
     scratch.setSize(fileChannels, static_cast<int>(want));
     if (!reader.read(&scratch, 0, static_cast<int>(want), 0, true, fileChannels > 1))
       return false;
   }
   // A short release plays at its own level to where it has died away, and
   // fades out over the last tenth of a second.
-  if (shortFrom >= 0) {
+  if (shortFrom >= 0 && !factsOnly) {
     const int64_t end = shortFrom + shortReleaseEnd(scratch, shortFrom, want - shortFrom, fileRate);
     if (end < total) {
       want = end;
@@ -921,7 +922,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
       }
     }
   }
-  if (fadeFrom >= 0) {
+  if (fadeFrom >= 0 && !factsOnly) {
     const int64_t n = want - fadeFrom;
     for (int c = 0; c < fileChannels; ++c) {
       float* d = scratch.getWritePointer(c);
@@ -934,7 +935,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // Fold to mono before anything else looks at the buffer, so quantising,
   // interleaving and the byte count all see one channel. The average, not the
   // sum: summing two correlated channels clips.
-  if (loadMono && fileChannels > 1) {
+  if (loadMono && fileChannels > 1 && !factsOnly) {
     for (int c = 1; c < fileChannels; ++c)
       scratch.addFrom(0, 0, scratch, c, 0, static_cast<int>(want));
     scratch.applyGain(0, 0, static_cast<int>(want),
@@ -953,7 +954,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   out.loopEnd = -1;
   out.releaseCue = cueInFile;
   readLoopPoints(reader, out, selection, grandOrgueLoops);
-  if (loopFadeMs > 0.0 && !wholeCounts)
+  if (loopFadeMs > 0.0 && !wholeCounts && !factsOnly)
     alignLoops(scratch, channels, out, loopFadeMs,
                 reader.bitsPerSample > 0 && reader.bitsPerSample <= 16 &&
                     channels == static_cast<int>(reader.numChannels));
@@ -1029,11 +1030,13 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
       int64_t newFrames = 0;
       const auto knots = BakeResampler::knots(want, step, keep, newFrames);
       if (newFrames > 0 && newFrames < std::numeric_limits<int>::max()) {
-        const std::shared_ptr<const BakeResampler> resampler = bakeResamplerFor(step);
-        juce::AudioBuffer<float> converted(channels, static_cast<int>(newFrames));
-        for (int c = 0; c < channels; ++c)
-          resampler->process(scratch.getReadPointer(c), want, knots, converted.getWritePointer(c));
-        scratch = std::move(converted);
+        if (!factsOnly) {
+          const std::shared_ptr<const BakeResampler> resampler = bakeResamplerFor(step);
+          juce::AudioBuffer<float> converted(channels, static_cast<int>(newFrames));
+          for (int c = 0; c < channels; ++c)
+            resampler->process(scratch.getReadPointer(c), want, knots, converted.getWritePointer(c));
+          scratch = std::move(converted);
+        }
         // A marker at the file's end or its start stays there.
         const auto at = [&](int64_t pos) {
           if (pos <= 0) return pos;
@@ -1055,7 +1058,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
         if (bakeRateMoves) out.sampleRate = bakeTo;
       }
     }
-    if (shelving) applyShelves();
+    if (shelving && !factsOnly) applyShelves();
     // The loop's fade, in the frames: each of the last frames before the
     // loop's end becomes the blend a voice makes there of itself and the
     // frame a loop earlier, on the same curve (VoiceEngine's loopFadeOwn),
@@ -1068,7 +1071,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
       const int64_t fade = std::max<int64_t>(
           0, std::min({static_cast<int64_t>(bake->loopFadeMs * 0.001 * out.sampleRate), out.loopStart - 1,
                        len - 1}));
-      for (int c = 0; c < channels && fade > 0; ++c) {
+      for (int c = 0; c < channels && fade > 0 && !factsOnly; ++c) {
         float* d = scratch.getWritePointer(c);
         for (int64_t i = 0; i < fade; ++i) {
           const int64_t p = out.loopEnd - fade + i;
@@ -1084,13 +1087,15 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     const double ratio = out.sampleRate / targetRate;   // source frames per output frame
     const auto newFrames =
         std::max<int64_t>(1, static_cast<int64_t>(std::floor(want / ratio)));
-    juce::AudioBuffer<float> converted(channels, static_cast<int>(newFrames));
-    for (int c = 0; c < channels; ++c) {
-      juce::LagrangeInterpolator interp;
-      interp.process(ratio, scratch.getReadPointer(c),
-                     converted.getWritePointer(c), static_cast<int>(newFrames));
+    if (!factsOnly) {
+      juce::AudioBuffer<float> converted(channels, static_cast<int>(newFrames));
+      for (int c = 0; c < channels; ++c) {
+        juce::LagrangeInterpolator interp;
+        interp.process(ratio, scratch.getReadPointer(c),
+                       converted.getWritePointer(c), static_cast<int>(newFrames));
+      }
+      scratch = std::move(converted);
     }
-    scratch = std::move(converted);
 
     // A loop point that lands a frame out clicks on every wrap, so these
     // move with the audio rather than being recomputed from the metadata.
@@ -1117,6 +1122,9 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     out.numFrames = newFrames;
     out.sampleRate = targetRate;
   }
+
+  // Only what is known without the audio: the rest of a load asks no more.
+  if (factsOnly) return true;
 
   // A 16-bit file changed above goes back to whole 16-bit counts: mixed to
   // mono, shortened with a fade, retuned, filtered or converted in rate. It is
@@ -2204,6 +2212,85 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     progress->beginPhase(LoadProgress::Phase::LoadingSamples,
                          static_cast<int>(wanted.size()));
 
+  // The file a sample is read from. False, and counted in the report, for one
+  // that cannot be read from the disk.
+  auto locate = [&](Id id, const SampleRef& ref, std::filesystem::path& path) {
+    if (ref.encrypted || isEncrypted(ref.fileName)) {
+      // ADR-003: detected and reported, never decoded.
+      std::lock_guard<std::mutex> lock(resultMutex);
+      report.encrypted += readsFor(id);
+      return false;
+    }
+    if (ref.licenceRequired && !licenceConfirmed_) {
+      // ADR-003: plain files, but the publisher asks for its licence first,
+      // and only the player can say they hold it.
+      std::lock_guard<std::mutex> lock(resultMutex);
+      report.licensed += readsFor(id);
+      return false;
+    }
+
+    path = resolveIgnoringCase(
+        resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
+    std::error_code ec;
+    // The format's own standard components (package 1) come with the program
+    // that plays it and with no sample set, so a set that names them finds
+    // them missing, whether the package folder is there or not. Its key,
+    // stop and blower noises are made here instead.
+    if (ref.installationPackageId == 1 && !std::filesystem::exists(path, ec) &&
+        (archive_ == nullptr ||
+         archive_->find(archiveKey(ref.fileName, 1)) == nullptr)) {
+      const juce::File dir = standardNoiseDir_.empty()
+                                 ? mp::dataFolder()
+                                       .getChildFile("Standard noises")
+                                 : juce::File(standardNoiseDir_);
+      const auto made = standardNoiseFor(ref.fileName, dir);
+      if (!made.empty()) {
+        path = made;
+        std::lock_guard<std::mutex> lock(resultMutex);
+        ++report.standIns;
+      }
+    }
+    if (!std::filesystem::exists(path, ec)) {
+      std::lock_guard<std::mutex> lock(resultMutex);
+      if (archive_ != nullptr) {
+        const auto rel = archiveKey(ref.fileName, ref.installationPackageId);
+        if (archive_->find(rel) != nullptr) {
+          fromArchive[OrganArchive::key(rel)].push_back(id);
+          return false;
+        }
+      }
+      report.missing += readsFor(id);
+      ++report.missingFileCount;
+      if (report.missingFiles.size() < 50)
+        report.missingFiles.push_back(ref.fileName);
+      return false;
+    }
+    return true;
+  };
+
+  // Played while it loads: the files' headers first, then the audio of the
+  // first tiers, and the organ opens. Not from a package, which is read from
+  // its first byte to its last.
+  if (loadOrder_.playWhileLoading && archive_ == nullptr) {
+    const SampleLoadReport before = report;
+    if (openFromFiles(*next, wanted, sharers, releaseIds, model, maxFramesPerSample, loopSelection, threads, locate,
+                      report, resultMutex, progress)) {
+      // Never of a load cut short: the cache is the whole organ's.
+      const bool cut = progress != nullptr && (progress->isCancelled() || progress->overBudget.load());
+      const bool keep = cacheMode_ != CacheMode::Off && !cacheDir_.empty() && report.failed == 0 && !cut;
+      std::shared_ptr<const Store> written = next;
+      publish(std::move(next));
+      if (keep) startCacheWrite(std::move(written), fingerprint);
+      return report;
+    }
+    if (progress != nullptr && progress->isCancelled()) return report;
+    report = before;
+    next = std::make_shared<Store>();
+    next->reserve(samplesWanted);
+    if (progress != nullptr)
+      progress->beginPhase(LoadProgress::Phase::LoadingSamples, static_cast<int>(wanted.size()));
+  }
+
   auto worker = [&]() {
     // Each thread needs its own format manager: AudioFormatManager is not
     // documented as thread-safe for concurrent reader creation.
@@ -2227,56 +2314,8 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       const SampleRef& ref = refIt->second;
       if (ref.fileName.empty()) continue;
 
-      if (ref.encrypted || isEncrypted(ref.fileName)) {
-        // ADR-003: detected and reported, never decoded.
-        std::lock_guard<std::mutex> lock(resultMutex);
-        report.encrypted += readsFor(refIt->first);
-        continue;
-      }
-      if (ref.licenceRequired && !licenceConfirmed_) {
-        // ADR-003: plain files, but the publisher asks for its licence first,
-        // and only the player can say they hold it.
-        std::lock_guard<std::mutex> lock(resultMutex);
-        report.licensed += readsFor(refIt->first);
-        continue;
-      }
-
-      auto path = resolveIgnoringCase(
-          resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
-      std::error_code ec;
-      // The format's own standard components (package 1) come with the program
-      // that plays it and with no sample set, so a set that names them finds
-      // them missing, whether the package folder is there or not. Its key,
-      // stop and blower noises are made here instead.
-      if (ref.installationPackageId == 1 && !std::filesystem::exists(path, ec) &&
-          (archive_ == nullptr ||
-           archive_->find(archiveKey(ref.fileName, 1)) == nullptr)) {
-        const juce::File dir = standardNoiseDir_.empty()
-                                   ? mp::dataFolder()
-                                         .getChildFile("Standard noises")
-                                   : juce::File(standardNoiseDir_);
-        const auto made = standardNoiseFor(ref.fileName, dir);
-        if (!made.empty()) {
-          path = made;
-          std::lock_guard<std::mutex> lock(resultMutex);
-          ++report.standIns;
-        }
-      }
-      if (!std::filesystem::exists(path, ec)) {
-        std::lock_guard<std::mutex> lock(resultMutex);
-        if (archive_ != nullptr) {
-          const auto rel = archiveKey(ref.fileName, ref.installationPackageId);
-          if (archive_->find(rel) != nullptr) {
-            fromArchive[OrganArchive::key(rel)].push_back(refIt->first);
-            continue;
-          }
-        }
-        report.missing += readsFor(refIt->first);
-        ++report.missingFileCount;
-        if (report.missingFiles.size() < 50)
-          report.missingFiles.push_back(ref.fileName);
-        continue;
-      }
+      std::filesystem::path path;
+      if (!locate(refIt->first, ref, path)) continue;
 
       std::unique_ptr<juce::AudioFormatReader> reader(
           formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
@@ -2579,48 +2618,53 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   }
   std::shared_ptr<const Store> written = next;
   publish(std::move(next));
-  if (keep) {
-    // After publishing, on a thread of its own: the organ plays while the
-    // disk works. The buffers are shared and no longer change, so reading
-    // them here while notes play is safe.
-    cacheWriting_.store(true);
-    cacheThread_ = std::thread([this, written, fingerprint, path = cachePath()] {
-      if (cacheWhilePlaying_) runInTheBackground();
-      const auto started = std::chrono::steady_clock::now();
-      bool saved = false;
-      try {
-        saved = writeCache(*written, fingerprint, path);
-      } catch (...) {
-        // An exception leaving this thread would end the program; the cache
-        // is only a shortcut for the next load.
-        std::error_code removeError;
-        std::filesystem::remove(mp::pathOf(path + ".part"), removeError);
-      }
-      const double seconds =
-          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-      // Said when it ends: whether the next load reads the cache depends on
-      // it, and a write cut short by quitting is otherwise invisible.
-      std::error_code sizeError;
-      const auto bytes = std::filesystem::file_size(mp::pathOf(path), sizeError);
-      if (saved) {
-        juce::Logger::writeToLog("cache: saved " +
-                                 juce::String(sizeError ? 0.0 : bytes / 1048576.0, 1) +
-                                 " MB in " + juce::String(seconds, 1) + " s");
-        noteCacheEvent("saved " + std::to_string(sizeError ? 0 : bytes / 1048576) + " MB", path);
-      } else if (cacheStop_.load()) {
-        juce::Logger::writeToLog("cache: write stopped after " + juce::String(seconds, 1) +
-                                 " s, for another load or at quit; that organ's next load"
-                                 " reads the samples again");
-        noteCacheEvent("write stopped, for another load or at quit", path);
-      } else {
-        juce::Logger::writeToLog("cache: not saved to " + juce::String(path) +
-                                 "; the next load reads the samples again");
-        noteCacheEvent("not saved", path);
-      }
-      cacheWriting_.store(false);
-    });
-  }
+  if (keep) startCacheWrite(std::move(written), fingerprint);
   return report;
+}
+
+void SampleLibrary::startCacheWrite(std::shared_ptr<const Store> written, const std::string& fingerprint) {
+  // After publishing, on a thread of its own: the organ plays while the
+  // disk works. The buffers are shared and no longer change, so reading
+  // them here while notes play is safe.
+  cacheWriting_.store(true);
+  cacheFill_.reset();
+  for (const auto& fill : fills_)
+    if (fill.get() == fill_.load(std::memory_order_acquire)) cacheFill_ = fill;
+  cacheThread_ = std::thread([this, written, fingerprint, path = cachePath()] {
+    if (cacheWhilePlaying_) runInTheBackground();
+    const auto started = std::chrono::steady_clock::now();
+    bool saved = false;
+    try {
+      saved = writeCache(*written, fingerprint, path);
+    } catch (...) {
+      // An exception leaving this thread would end the program; the cache
+      // is only a shortcut for the next load.
+      std::error_code removeError;
+      std::filesystem::remove(mp::pathOf(path + ".part"), removeError);
+    }
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    // Said when it ends: whether the next load reads the cache depends on
+    // it, and a write cut short by quitting is otherwise invisible.
+    std::error_code sizeError;
+    const auto bytes = std::filesystem::file_size(mp::pathOf(path), sizeError);
+    if (saved) {
+      juce::Logger::writeToLog("cache: saved " +
+                               juce::String(sizeError ? 0.0 : bytes / 1048576.0, 1) +
+                               " MB in " + juce::String(seconds, 1) + " s");
+      noteCacheEvent("saved " + std::to_string(sizeError ? 0 : bytes / 1048576) + " MB", path);
+    } else if (cacheStop_.load()) {
+      juce::Logger::writeToLog("cache: write stopped after " + juce::String(seconds, 1) +
+                               " s, for another load or at quit; that organ's next load"
+                               " reads the samples again");
+      noteCacheEvent("write stopped, for another load or at quit", path);
+    } else {
+      juce::Logger::writeToLog("cache: not saved to " + juce::String(path) +
+                               "; the next load reads the samples again");
+      noteCacheEvent("not saved", path);
+    }
+    cacheWriting_.store(false);
+  });
 }
 
 namespace {
@@ -3597,6 +3641,125 @@ std::string SampleLibrary::cachePath() const {
   return mp::utf8Of(dir / name);
 }
 
+// ------------------------------------------- playing while the rest loads
+//
+// The organ opened by its cache's index: every sample described, its frames
+// not read yet. A few threads bring the frames in, the most wanted first,
+// one of them at the file at a time; each sample's frames are put in place
+// and then said to be there, and from then on it is like any other. A key
+// that finds its pipe's sample on the way asks for it, and the next thread
+// at the file reads that one first.
+constexpr std::chrono::seconds kLongestBeforePlaying{4};
+
+// What the reading of one sample file needs, kept apart from the organ's
+// model, which goes on changing while the files come in.
+struct SampleLibrary::FileJob {
+  std::string path;
+  bool releaseOnly = false;
+  bool mono = false;       // held in mono (heldMono)
+  bool shortOne = false;   // a release cut to the short length
+  double alignFadeMs = 0;  // the fade its loops are lined up for (alignLoops)
+  double ratio = -1.0;  // the retuning asked for its note, and the rest of its Bake
+  double loopFadeMs = 0.0;
+  std::vector<std::array<double, 3>> shelves;
+};
+
+struct SampleLibrary::Fill {
+  struct Slot {
+    Id id = 0;
+    int64_t at = 0;
+    int64_t bytes = 0;
+    std::shared_ptr<SampleBuffer> buf;
+    bool taken = false;  // `file` held
+  };
+  std::vector<Slot> slots;
+  std::vector<uint32_t> order;  // the slots as they are read
+  size_t next = 0;              // `file` held
+  size_t first = 0;             // how many come in before the organ is played
+
+  // The samples keys asked for, in a ring: each waits in it once at most, so
+  // it has a place for every one and never fills. 0 is a place not written.
+  std::unique_ptr<std::atomic<bool>[]> wanted;
+  std::unique_ptr<std::atomic<uint32_t>[]> asked;
+  std::atomic<size_t> askedCount{0};
+  size_t askedTaken = 0;  // `file` held
+  // Any thread, the audio's own: no lock, no memory.
+  void ask(uint32_t slot) {
+    if (slot >= slots.size() || wanted[slot].exchange(true, std::memory_order_relaxed)) return;
+    asked[askedCount.fetch_add(1, std::memory_order_acq_rel) % slots.size()].store(slot + 1, std::memory_order_release);
+  }
+
+  // Read from the sample files, not from a cache.
+  std::vector<FileJob> jobs;  // by slot; none for a cache
+  bool fromFiles() const { return !jobs.empty(); }
+  int64_t maxFrames = 0;
+  LoopSelection loops = LoopSelection::Longest;
+  Reading as;
+  double bakeRate = 0.0;
+  // The memory the samples may take, as the load counts it (LoadProgress).
+  int64_t budget = 0, reserve = 0;
+  std::atomic<int64_t> used{0};
+  std::function<int64_t()> freeMemory;
+  // The memory counted sample by sample: always from the files, and from a
+  // cache that is larger than the memory.
+  bool counted = false;
+  bool keepMost = false;          // LoadOrder::keepMostUsed
+  std::atomic<bool> keeper{false};  // a thread has stayed for it
+  std::atomic<int> working{0};      // the threads still reading ahead of the keys
+  // The load's own, while its first samples come in from the files.
+  LoadProgress* progress = nullptr;
+  bool cut = false;  // cancelled or refused there: what is in is all there is
+  std::atomic<bool> full{false};  // and the memory is: only what keys ask for is read
+  // What a full memory holds: the least used in front, the last one a key
+  // asked for at the back. `file` held.
+  std::deque<uint32_t> held_;
+  // Kept free for the samples keys ask for.
+  int64_t aside() const {
+    if (budget <= 0) return int64_t{256} << 20;
+    return std::min(budget / 4, std::clamp<int64_t>(budget / 20, int64_t{16} << 20, int64_t{512} << 20));
+  }
+  // Whether `bytes` more leave `spare` of what the samples may take.
+  bool fits(int64_t bytes, int64_t spare) const {
+    if (budget > 0 && used.load() + bytes + spare > budget) return false;
+    const int64_t free = freeMemory ? freeMemory() : -1;
+    return free < 0 || free >= reserve + bytes + spare;
+  }
+
+  std::mutex file;
+  std::ifstream is;
+  std::string path;
+  uint32_t version = 0;
+  uint64_t fileBytes = 0;
+  std::atomic<bool> stop{false};
+  std::atomic<bool> held{false};  // the first samples, with the load itself
+  std::atomic<size_t> left{0};
+  std::atomic<int64_t> bytesLeft{0};
+  int64_t bytesTotal = 0;
+  std::atomic<size_t> firstLeft{0};
+  std::atomic<int> damaged{0};
+  std::atomic<bool> memoryOut{false};
+  std::vector<std::thread> threads;
+  std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+
+  // The slot to read next, or -1 when each has a thread. `file` held.
+  int64_t take(bool firstOnly) {
+    while (!firstOnly && askedTaken < askedCount.load(std::memory_order_acquire)) {
+      const uint32_t s = asked[askedTaken % slots.size()].exchange(0, std::memory_order_acq_rel);
+      if (s == 0) break;  // being written this moment
+      ++askedTaken;
+      // Out of the ring: it may be asked for again. Only here, so a sample
+      // is in the ring once at most.
+      wanted[s - 1].store(false, std::memory_order_relaxed);
+      if (!slots[s - 1].taken) return s - 1;
+    }
+    if (full.load(std::memory_order_relaxed)) return -1;
+    const size_t end = firstOnly ? first : order.size();
+    for (; next < end; ++next)
+      if (!slots[order[next]].taken) return order[next++];
+    return -1;
+  }
+};
+
 bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprint,
                                const std::string& path) const {
   if (path.empty()) return false;
@@ -3613,11 +3776,7 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
   for (const auto& [id, buf] : store) {
     (void)id;
     if (buf == nullptr || !counted.insert(buf.get()).second) continue;
-    total += static_cast<int64_t>(buf->pcm24.size() * sizeof(Pcm24) +
-                                  buf->pcm16.size() * sizeof(int16_t) +
-                                  buf->pcm20.size() * sizeof(Pcm20) +
-                                  buf->frames.size() * sizeof(float) +
-                                  (buf->coded != nullptr ? buf->coded->bytes() : 0));
+    total += buf->residentBytes();
   }
   cacheTotal_ = total;
 
@@ -3659,6 +3818,7 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
   // Written beside and moved into place, so an interrupted write leaves the
   // old cache rather than a half one that passes its own length checks.
   const std::string tmp = path + ".part";
+  bool cut = false;  // the load ended without a sample
   // A write that fails, on a full disk most often, takes its part file with
   // it: left behind, it kept the disk full and the settings unsaved (#519).
   // The disk is full when the system says so, or when it has under 64 MB:
@@ -3672,7 +3832,7 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
     const auto space = std::filesystem::space(dir, spaceError);
     std::error_code removeError;
     std::filesystem::remove(mp::pathOf(tmp), removeError);
-    if (cacheStop_.load()) return false;
+    if (cacheStop_.load() || cut) return false;
     bool full = why == std::errc::no_space_on_device;
 #ifdef EDQUOT
     full = full || why == std::error_condition(EDQUOT, std::generic_category());
@@ -3695,10 +3855,15 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
     // A library that retunes nothing writes the layout it always wrote, so
     // the caches there are stay good; one that does adds each sample's ratio.
     // So does one with a loop's fade in some sample's frames (alignLoops).
-    bool shelves = false, faded = false;
+    // While samples are still on their way in, whether one will hold shelves or
+    // a fade is not known yet: the layout with room for them serves either way.
+    const bool coming = cacheFill_ != nullptr && cacheFill_->left.load() > 0;
+    bool shelves = coming && bakeShelves_ != nullptr;
+    bool faded = coming && loopFadeMs_ != nullptr;
     for (const auto& [id, buf] : store) {
-      shelves = shelves || (buf != nullptr && buf->shelfBaked);
-      faded = faded || (buf != nullptr && buf->loopFadeBaked > 0);
+      if (buf == nullptr || !buf->here()) continue;
+      shelves = shelves || buf->shelfBaked;
+      faded = faded || buf->loopFadeBaked > 0;
     }
     const uint32_t version = shelves ? kCacheVersionShelves : bakes() || faded ? kCacheVersionBaked : kCacheVersion;
     putPod(os, version);
@@ -3712,6 +3877,9 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
     std::unordered_map<const SampleBuffer*, Id> writtenAs;
     std::vector<std::pair<Id, Id>> sharing;
     std::vector<IndexEntry> index;
+    std::vector<std::shared_ptr<SampleBuffer>> read;  // here, for the cache alone
+    juce::AudioFormatManager formats;
+    registerSampleFormats(formats);
     index.reserve(store.size());
     // In the order a load wants them, so a disk reads straight on.
     std::vector<const Store::value_type*> inOrder;
@@ -3736,17 +3904,31 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       // the sound at all.
       while (cacheWhilePlaying_ && cacheBusy_ && cacheBusy_() && !cacheStop_.load())
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-      if (cacheStop_.load()) break;
+      // One still on its way in is written as it arrives. The load that ends
+      // without it leaves no cache.
+      // With the memory full, one that stays on the disk is read here, for the
+      // cache alone, and let go once it is written.
+      std::shared_ptr<SampleBuffer> aside;
+      while (!buf->here() && aside == nullptr && !cacheStop_.load() && !cut) {
+        const Fill* const fill = cacheFill_.get();
+        cut = fill == nullptr || fill->stop.load() || fill->damaged.load() > 0;
+        if (!cut && fill->full.load() && fill->fromFiles())
+          cut = !readJob(*fill, buf->coming, formats, aside);
+        else
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      if (cacheStop_.load() || cut) break;
+      const SampleBuffer* const from = aside != nullptr ? aside.get() : buf.get();
       const int64_t at = static_cast<int64_t>(os.tellp());
       putPod<uint32_t>(os, static_cast<uint32_t>(id));
-      putFacts(os, *buf, version);
+      putFacts(os, *from, version);
 
       const char* data = nullptr;
       uint64_t bytes = 0;
-      if (buf->coded != nullptr) {
+      if (from->coded != nullptr) {
         // The width it was coded at and where each block starts, then the
         // blocks themselves as the data.
-        const SplitRiceStream& c = *buf->coded;
+        const SplitRiceStream& c = *from->coded;
         putPod<uint8_t>(os, static_cast<uint8_t>(c.bitDepth));
         putPod<uint64_t>(os, static_cast<uint64_t>(c.blockOffsets.size()));
         for (const uint32_t o : c.blockOffsets) putPod<uint32_t>(os, o);
@@ -3757,18 +3939,18 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
         }
         data = reinterpret_cast<const char*>(c.data.data());
         bytes = c.data.size();
-      } else if (!buf->pcm24.empty()) {
-        data = reinterpret_cast<const char*>(buf->pcm24.data());
-        bytes = buf->pcm24.size() * sizeof(Pcm24);
-      } else if (!buf->pcm16.empty()) {
-        data = reinterpret_cast<const char*>(buf->pcm16.data());
-        bytes = buf->pcm16.size() * sizeof(int16_t);
-      } else if (!buf->pcm20.empty()) {
-        data = reinterpret_cast<const char*>(buf->pcm20.data());
-        bytes = buf->pcm20.size() * sizeof(Pcm20);
+      } else if (!from->pcm24.empty()) {
+        data = reinterpret_cast<const char*>(from->pcm24.data());
+        bytes = from->pcm24.size() * sizeof(Pcm24);
+      } else if (!from->pcm16.empty()) {
+        data = reinterpret_cast<const char*>(from->pcm16.data());
+        bytes = from->pcm16.size() * sizeof(int16_t);
+      } else if (!from->pcm20.empty()) {
+        data = reinterpret_cast<const char*>(from->pcm20.data());
+        bytes = from->pcm20.size() * sizeof(Pcm20);
       } else {
-        data = reinterpret_cast<const char*>(buf->frames.data());
-        bytes = buf->frames.size() * sizeof(float);
+        data = reinterpret_cast<const char*>(from->frames.data());
+        bytes = from->frames.size() * sizeof(float);
       }
       putPod<uint64_t>(os, bytes);
       if (bytes) os.write(data, static_cast<std::streamsize>(bytes));
@@ -3776,21 +3958,40 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       done += static_cast<int64_t>(bytes);
       cacheDone_ = done;
 
-      putTail(os, *buf);
-      index.push_back({id, at, 0, bytes, buf.get()});
+      putTail(os, *from);
+      if (aside != nullptr) {
+        // The index asks at the end what it was, not for its sound.
+        if (aside->coded != nullptr) {
+          auto small = std::make_shared<SplitRiceStream>();
+          small->bitDepth = aside->coded->bitDepth;
+          if (!aside->coded->shifts.empty()) small->shifts.assign(1, aside->coded->shifts.front());
+          aside->coded = std::move(small);
+        }
+        const auto shorten = [](auto& v) {
+          if (v.empty()) return;
+          std::remove_reference_t<decltype(v)> one(v.begin(), v.begin() + 1);
+          v.swap(one);
+        };
+        shorten(aside->pcm16);
+        shorten(aside->pcm24);
+        shorten(aside->pcm20);
+        shorten(aside->frames);
+        read.push_back(aside);
+      }
+      index.push_back({id, at, 0, bytes, from});
       if (!os) break;
     }
     for (const auto& [id, sharedWith] : sharing) {
-      if (cacheStop_.load() || !os) break;
+      if (cacheStop_.load() || cut || !os) break;
       putPod<uint32_t>(os, static_cast<uint32_t>(id));
       putPod<int64_t>(os, -1);
       putPod<uint32_t>(os, static_cast<uint32_t>(sharedWith));
       index.push_back({id, -1, sharedWith, 0, nullptr});
     }
-    if (!cacheStop_.load() && os) putIndex(os, index, version);
+    if (!cacheStop_.load() && !cut && os) putIndex(os, index, version);
     // The last bytes leave the stream's buffer here: a disk that fills on
     // them fails the write as surely as one that fills halfway.
-    bool written = !cacheStop_.load() && static_cast<bool>(os);
+    bool written = !cacheStop_.load() && !cut && static_cast<bool>(os);
     if (written) {
       cacheWritten_ = static_cast<int64_t>(os.tellp());
       os.flush();
@@ -3845,7 +4046,13 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   // are read from their files, so the load keeps what fits.
   std::error_code sizeError;
   const auto cacheBytes = std::filesystem::file_size(mp::pathOf(path), sizeError);
-  if (!sizeError && progress != nullptr) {
+  // With the most used samples kept, it is opened all the same, and read
+  // until the memory is full.
+  const int64_t ceiling = progress != nullptr ? progress->budgetBytes.load(std::memory_order_relaxed) : 0;
+  const bool larger = !sizeError && progress != nullptr && loadOrder_.playWhileLoading && loadOrder_.keepMostUsed &&
+                      ((ceiling > 0 && progress->usedBytes.load(std::memory_order_relaxed) + static_cast<int64_t>(cacheBytes) > ceiling) ||
+                       !progress->fitsFree(static_cast<int64_t>(cacheBytes)));
+  if (!sizeError && progress != nullptr && !larger) {
     if (!progress->chargeCeiling(static_cast<int64_t>(cacheBytes)))
       return passedOver(path + " holds " + std::to_string(cacheBytes / 1048576) +
                         " MB, more than the memory ceiling allows");
@@ -3865,11 +4072,13 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     const std::string block = indexBlock(is, static_cast<uint64_t>(cacheBytes));
     indexed = !block.empty();
     if (indexed && loadOrder_.playWhileLoading &&
-        openFill(out, block, count, version, path, static_cast<uint64_t>(cacheBytes), progress)) {
+        openFill(out, block, count, version, path, static_cast<uint64_t>(cacheBytes), progress, larger)) {
       cacheRead_ = static_cast<int64_t>(cacheBytes);
       return true;
     }
     if (progress != nullptr && progress->isCancelled()) return false;
+    if (larger)
+      return passedOver(path + " holds " + std::to_string(cacheBytes / 1048576) + " MB, more than the memory, and cannot be read in part");
     out.clear();
     is.clear();
     is.seekg(first);
@@ -3983,74 +4192,8 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   return true;
 }
 
-// ------------------------------------------- playing while the rest loads
-//
-// The organ opened by its cache's index: every sample described, its frames
-// not read yet. A few threads bring the frames in, the most wanted first,
-// one of them at the file at a time; each sample's frames are put in place
-// and then said to be there, and from then on it is like any other. A key
-// that finds its pipe's sample on the way asks for it, and the next thread
-// at the file reads that one first.
-constexpr std::chrono::seconds kLongestBeforePlaying{4};
-
-struct SampleLibrary::Fill {
-  struct Slot {
-    Id id = 0;
-    int64_t at = 0;
-    int64_t bytes = 0;
-    std::shared_ptr<SampleBuffer> buf;
-    bool taken = false;  // `file` held
-  };
-  std::vector<Slot> slots;
-  std::vector<uint32_t> order;  // the slots as they are read
-  size_t next = 0;              // `file` held
-  size_t first = 0;             // how many come in before the organ is played
-
-  // The samples keys asked for: each once at most, so the list has a place
-  // for every one and never fills. 0 is a place not written yet.
-  std::unique_ptr<std::atomic<bool>[]> wanted;
-  std::unique_ptr<std::atomic<uint32_t>[]> asked;
-  std::atomic<size_t> askedCount{0};
-  size_t askedTaken = 0;  // `file` held
-  // Any thread, the audio's own: no lock, no memory.
-  void ask(uint32_t slot) {
-    if (slot >= slots.size() || wanted[slot].exchange(true, std::memory_order_relaxed)) return;
-    asked[askedCount.fetch_add(1, std::memory_order_relaxed)].store(slot + 1, std::memory_order_release);
-  }
-
-  std::mutex file;
-  std::ifstream is;
-  std::string path;
-  uint32_t version = 0;
-  uint64_t fileBytes = 0;
-  std::atomic<bool> stop{false};
-  std::atomic<bool> held{false};  // the first samples, with the load itself
-  std::atomic<size_t> left{0};
-  std::atomic<int64_t> bytesLeft{0};
-  int64_t bytesTotal = 0;
-  std::atomic<size_t> firstLeft{0};
-  std::atomic<int> damaged{0};
-  std::atomic<bool> memoryOut{false};
-  std::vector<std::thread> threads;
-  std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
-
-  // The slot to read next, or -1 when each has a thread. `file` held.
-  int64_t take(bool firstOnly) {
-    while (!firstOnly && askedTaken < askedCount.load(std::memory_order_acquire)) {
-      const uint32_t s = asked[askedTaken].load(std::memory_order_acquire);
-      if (s == 0) break;  // being written this moment
-      ++askedTaken;
-      if (!slots[s - 1].taken) return s - 1;
-    }
-    const size_t end = firstOnly ? first : order.size();
-    for (; next < end; ++next)
-      if (!slots[order[next]].taken) return order[next++];
-    return -1;
-  }
-};
-
 bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t count, uint32_t version,
-                             const std::string& path, uint64_t fileBytes, LoadProgress* progress) {
+                             const std::string& path, uint64_t fileBytes, LoadProgress* progress, bool counted) {
   std::istringstream is(index, std::ios::binary);
   uint32_t indexVersion = 0;
   uint64_t entries = 0;
@@ -4059,6 +4202,13 @@ bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t coun
   const auto fill = std::make_shared<Fill>();
   fill->path = path;
   fill->version = version;
+  fill->counted = counted;
+  if (counted) {
+    fill->budget = progress->budgetBytes.load(std::memory_order_relaxed);
+    fill->used.store(progress->usedBytes.load(std::memory_order_relaxed));
+    fill->reserve = progress->reserveBytes;
+    fill->freeMemory = progress->freeMemory;
+  }
   fill->fileBytes = fileBytes;
   fill->slots.reserve(static_cast<size_t>(count));
   std::vector<std::pair<Id, Id>> sharing;
@@ -4097,6 +4247,186 @@ bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t coun
     out.emplace(id, std::move(buf));
   }
 
+  fill->is.open(mp::pathOf(path), std::ios::binary);
+  if (!fill->is) return false;
+  return startFill(fill, out, progress, LoadProgress::Phase::ReadingCache);
+}
+
+bool SampleLibrary::openFromFiles(Store& out, const std::vector<Id>& wanted,
+                                  const std::unordered_map<Id, std::vector<Id>>& sharers,
+                                  const std::unordered_set<Id>& releaseIds, const OrganModel& model,
+                                  int64_t maxFrames, LoopSelection loops, int threads,
+                                  const std::function<bool(Id, const SampleRef&, std::filesystem::path&)>& locate,
+                                  SampleLoadReport& report, std::mutex& reportMutex, LoadProgress* progress) {
+  const auto fill = std::make_shared<Fill>();
+  fill->maxFrames = maxFrames;
+  fill->loops = loops;
+  fill->as = reading();
+  if (progress != nullptr) {
+    fill->budget = progress->budgetBytes.load(std::memory_order_relaxed);
+    fill->used.store(progress->usedBytes.load(std::memory_order_relaxed));
+    fill->reserve = progress->reserveBytes;
+    fill->freeMemory = progress->freeMemory;
+    progress->beginPhase(LoadProgress::Phase::FindingSamples, static_cast<int>(wanted.size()));
+  }
+  // Every file's header: how long it is, its loops, its release marker and
+  // its note, which the rest of the load and the voices ask for first.
+  struct Found {
+    std::shared_ptr<SampleBuffer> buf;
+    FileJob job;
+    int64_t bytes = 0;
+  };
+  std::vector<Found> found(wanted.size());
+  std::atomic<size_t> cursor{0};
+  const auto readHeaders = [&] {
+    juce::AudioFormatManager formats;
+    registerSampleFormats(formats);
+    for (;;) {
+      if (progress != nullptr) {
+        progress->waitWhileHeld();
+        if (progress->isCancelled()) return;
+      }
+      const size_t i = cursor.fetch_add(1, std::memory_order_relaxed);
+      if (i >= wanted.size()) return;
+      if (progress != nullptr) progress->done.store(static_cast<int>(i), std::memory_order_relaxed);
+      const Id id = wanted[i];
+      const auto it = model.samples.find(id);
+      if (it == model.samples.end() || it->second.fileName.empty()) continue;
+      std::filesystem::path path;
+      if (!locate(id, it->second, path)) continue;
+      Found f;
+      bool ok = false;
+      try {
+        f.job.path = mp::utf8Of(path);
+        f.job.releaseOnly = releaseIds.count(id) != 0;
+        f.job.mono = heldMono(id);
+        f.job.shortOne = shortSamples_.count(id) != 0;
+        f.job.alignFadeMs = loopFadeMs_ ? loopFadeMs_(id) : 0.0;
+        // The retuning is asked now, once: its answer changes as the player
+        // changes the tuning.
+        Bake one;
+        if (const Bake* const bake = bakeFor(id, one); bake != nullptr) {
+          Bake kept = *bake;
+          f.job.loopFadeMs = bake->loopFadeMs;
+          if (bake->ratio) kept.ratio = [&](double note) { return f.job.ratio = bake->ratio(note); };
+          if (bake->shelves) kept.shelves = [&](double note) { return f.job.shelves = bake->shelves(note); };
+          ok = readFile(f.job, fill->as, kept, maxFrames, loops, formats, f.buf, true, &f.bytes);
+        } else {
+          ok = readFile(f.job, fill->as, {}, maxFrames, loops, formats, f.buf, true, &f.bytes);
+        }
+      } catch (const std::bad_alloc&) {
+        return;
+      } catch (...) {
+        ok = false;
+      }
+      if (ok) {
+        found[i] = std::move(f);
+        continue;
+      }
+      const auto others = sharers.find(id);
+      const int reads = 1 + (others == sharers.end() ? 0 : static_cast<int>(others->second.size()));
+      const std::lock_guard<std::mutex> lock(reportMutex);
+      if (isOtherCompressedWav(path)) {
+        report.otherCompressed += reads;
+        continue;
+      }
+      report.failed += reads;
+      if (report.failedFiles.size() < 50) {
+        report.failedFiles.push_back(it->second.fileName);
+        report.failedWhy[it->second.fileName] = whyUnreadable(path);
+      }
+    }
+  };
+  const auto began = std::chrono::steady_clock::now();
+  if (threads <= 1 || wanted.size() < 32) {
+    readHeaders();
+  } else {
+    std::vector<std::thread> pool;
+    for (int t = 0; t < threads; ++t) pool.emplace_back(readHeaders);
+    for (auto& t : pool) t.join();
+  }
+  if (progress != nullptr && progress->isCancelled()) return false;
+
+  if (bakeRatio_) fill->bakeRate = bakeRate_;
+  for (size_t i = 0; i < wanted.size(); ++i) {
+    Found& f = found[i];
+    if (f.buf == nullptr) continue;
+    f.buf->coming = static_cast<uint32_t>(fill->slots.size());
+    f.buf->comingBytes = f.bytes;
+    f.buf->comingCoded = codeSamples_ && storage_ != SampleStorage::Float32 && f.buf->numChannels <= kSplitRiceMaxChannels;
+    f.buf->emptyRelease = f.buf->releaseHoldsNothing() ? 1 : 0;
+    f.buf->arrival.here.store(false, std::memory_order_relaxed);
+    fill->bytesTotal += f.bytes;
+    // `at` keeps the files in the order the organ names them.
+    fill->slots.push_back({wanted[i], static_cast<int64_t>(i), f.bytes, f.buf});
+    fill->jobs.push_back(std::move(f.job));
+    if (const auto it = sharers.find(wanted[i]); it != sharers.end())
+      for (const Id other : it->second) out[other] = f.buf;
+    out[wanted[i]] = std::move(f.buf);
+  }
+  if (fill->slots.empty()) return false;
+  // Stop loading, and it does not fit: the whole load reads it, up to the
+  // limit, and says what did not fit.
+  if (!loadOrder_.keepMostUsed && progress != nullptr &&
+      ((fill->budget > 0 && fill->used.load() + fill->bytesTotal > fill->budget) || !progress->fitsFree(fill->bytesTotal)))
+    return false;
+  juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(fill->slots.size())) + " sample files described in " +
+                           juce::String(std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(), 2) +
+                           " s");
+  fill->began = std::chrono::steady_clock::now();
+  if (!startFill(fill, out, progress, LoadProgress::Phase::LoadingSamples)) return false;
+  if (fill->cut) {
+    for (auto it = out.begin(); it != out.end();)
+      if (it->second->here()) ++it;
+      else it = out.erase(it);
+  }
+  report.loaded = static_cast<int>(out.size());
+  return true;
+}
+
+bool SampleLibrary::readFile(const FileJob& job, const Reading& as, const Bake& bake, int64_t maxFrames, LoopSelection loops,
+                             juce::AudioFormatManager& formats, std::shared_ptr<SampleBuffer>& out, bool factsOnly, int64_t* bytes) const {
+  std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(juce::File(juce::String::fromUTF8(job.path.c_str()))));
+  if (reader == nullptr) return false;
+  auto buffer = std::make_shared<SampleBuffer>();
+  const bool stream = as.streamReleases && job.releaseOnly && as.releaseMaxMs == 0 && !job.shortOne;
+  const int64_t head =
+      stream ? std::max(as.streamHead, static_cast<int64_t>(reader->lengthInSamples) * as.streamHeadPercent / 100)
+      : job.releaseOnly ? 0
+                        : maxFrames;
+  const bool retunes = bake.ratio != nullptr || bake.shelves != nullptr;
+  if (!readInto(*reader, *buffer, head, loops, as.storage, job.mono, as.loadRate, job.releaseOnly, as.releaseMaxMs,
+                as.grandOrgueLoops, retunes ? &bake : nullptr, job.shortOne, job.alignFadeMs, factsOnly))
+    return false;
+  if (bytes != nullptr) {
+    SampleShape shape;
+    shape.frames = static_cast<int64_t>(reader->lengthInSamples);
+    shape.channels = static_cast<int>(reader->numChannels);
+    shape.rate = reader->sampleRate;
+    shape.bits = static_cast<int>(reader->bitsPerSample);
+    shape.releaseOnly = job.releaseOnly;
+    shape.keptBy = job.shortOne ? kKeptByBoth : kKeptAlways;
+    *bytes = residentBytes(shape, job.mono);
+  }
+  if (stream) {
+    const double srcRate = reader->sampleRate > 0.0 ? reader->sampleRate : buffer->sampleRate;
+    const double dstRate = buffer->sampleRate;
+    const auto total = static_cast<int64_t>(
+        std::llround(static_cast<double>(reader->lengthInSamples) * (srcRate > 0.0 ? dstRate / srcRate : 1.0)));
+    if (total > buffer->numFrames) attachTail(*buffer, job.path, total, srcRate, dstRate);
+  }
+  if (!factsOnly) {
+    reader.reset();
+    if (!stream) dropFromFileCache(job.path);
+    narrowSampleBuffer(*buffer);
+    if (as.codeSamples) codeSampleBuffer(*buffer, as.codingLevel, as.codeLossy);
+  }
+  out = std::move(buffer);
+  return true;
+}
+
+bool SampleLibrary::startFill(const std::shared_ptr<Fill>& fill, const Store& out, LoadProgress* progress,
+                              LoadProgress::Phase phase) {
   // The order: by tier, and within one as the file has them.
   const size_t slots = fill->slots.size();
   constexpr uint32_t kUnnamed = std::numeric_limits<uint32_t>::max();
@@ -4122,10 +4452,13 @@ bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t coun
   fill->left.store(slots);
   fill->bytesLeft.store(fill->bytesTotal);
   fill->firstLeft.store(fill->first);
-  fill->is.open(mp::pathOf(path), std::ios::binary);
-  if (!fill->is) return false;
+  fill->keepMost = loadOrder_.keepMostUsed;
+  fill->counted = fill->counted || fill->fromFiles();
 
-  if (progress != nullptr) progress->beginPhase(LoadProgress::Phase::ReadingCache, static_cast<int>(fill->first));
+  if (progress != nullptr) progress->beginPhase(phase, static_cast<int>(fill->first));
+  // From the files, a load cancelled or refused memory keeps what it read.
+  fill->progress = fill->fromFiles() ? progress : nullptr;
+  bool refused = false;
   const int cores = static_cast<int>(std::thread::hardware_concurrency());
   {
     std::vector<std::thread> pool;
@@ -4134,6 +4467,11 @@ bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t coun
     const auto work = [&] {
       try {
         runFill(*fill, true);
+      } catch (const std::bad_alloc&) {
+        const std::lock_guard<std::mutex> lock(threwMutex);
+        if (fill->fromFiles()) refused = true;
+        else if (threw == nullptr) threw = std::current_exception();
+        fill->stop.store(true);
       } catch (...) {
         const std::lock_guard<std::mutex> lock(threwMutex);
         if (threw == nullptr) threw = std::current_exception();
@@ -4143,7 +4481,7 @@ bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t coun
     const int threads = loadThreads_ > 0 ? std::min(loadThreads_, 8) : std::clamp(cores, 1, 8);
     for (int t = 0; t < threads; ++t) pool.emplace_back(work);
     // The window counts them, and Cancel is heard, from here.
-    while (fill->firstLeft.load() > 0 && !fill->stop.load()) {
+    while (fill->firstLeft.load() > 0 && !fill->stop.load() && !fill->full.load()) {
       if (progress != nullptr) {
         progress->done.store(static_cast<int>(fill->first - fill->firstLeft.load()), std::memory_order_relaxed);
         fill->held.store(progress->held.load());
@@ -4163,22 +4501,33 @@ bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t coun
     for (auto& t : pool) t.join();
     if (threw != nullptr) std::rethrow_exception(threw);
   }
-  if (fill->stop.load() || fill->damaged.load() > 0) return false;
+  fill->progress = nullptr;
+  if (refused && progress != nullptr) progress->memoryRefused();
+  if (fill->fromFiles() && (refused || (progress != nullptr && progress->isCancelled()))) {
+    fill->cut = true;
+    return true;
+  }
+  if (fill->stop.load() || (!fill->fromFiles() && fill->damaged.load() > 0)) return false;
 
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fill->began).count();
-  juce::Logger::writeToLog("cache: " + juce::String(static_cast<int>(fill->first)) + " of " +
+  juce::Logger::writeToLog(juce::String(fill->fromFiles() ? "load: " : "cache: ") + juce::String(static_cast<int>(fill->first)) + " of " +
                            juce::String(static_cast<int>(slots)) + " samples in after " + juce::String(seconds, 2) +
                            " s; the rest follow while the organ plays");
-  fillFailed_.store(false);
+  fillFailed_.store(fill->damaged.load() > 0);
   fills_.push_back(fill);
   fill_.store(fill.get(), std::memory_order_release);
   // Two threads: one at the file while the other checks and copies. More of
   // them would take the processor from the voices.
+  // From the files, where compressing takes the time, all but one processor
+  // while nothing sounds, and those same two while something does.
+  const int few = cores > 2 ? 2 : 1;
+  const int most = fill->fromFiles() ? std::max(few, cores - 1) : few;
   if (fill->left.load() > 0)
-    for (int t = 0; t < (cores > 2 ? 2 : 1); ++t)
-      fill->threads.emplace_back([this, f = fill.get()] {
+    for (int t = 0; t < most; ++t)
+      fill->threads.emplace_back([this, f = fill.get(), spare = t >= few] {
+        if (spare) runInTheBackground();
         try {
-          runFill(*f, false);
+          runFill(*f, false, spare);
         } catch (...) {
           // Memory refused, most of all. What is in stays, and is played.
           f->memoryOut.store(true);
@@ -4189,40 +4538,252 @@ bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t coun
   return true;
 }
 
-void SampleLibrary::runFill(Fill& fill, bool firstOnly) {
+namespace {
+// The cache's index says exactly what its records hold. A file's header does
+// not: where a short release has died away, and where a loop joins best, are
+// heard in the audio, so what the full read found takes its place.
+bool sameShape(const SampleBuffer& a, const SampleBuffer& b, bool fromFiles) {
+  if (fromFiles) return a.numFrames > 0 && a.numChannels == b.numChannels;
+  return a.numFrames == b.numFrames && a.numChannels == b.numChannels && a.loopStart == b.loopStart && a.loopEnd == b.loopEnd;
+}
+void putInPlace(SampleBuffer& into, SampleBuffer& from) {
+  // Only what differs is written, all of it before `here` is set.
+  const auto put = [](auto& to, const auto& value) {
+    if (to != value) to = value;
+  };
+  put(into.numFrames, from.numFrames);
+  put(into.loopStart, from.loopStart);
+  put(into.loopEnd, from.loopEnd);
+  put(into.releaseCue, from.releaseCue);
+  put(into.loopFadeBaked, from.loopFadeBaked);
+  if (!std::equal(into.allLoops.begin(), into.allLoops.end(), from.allLoops.begin(), from.allLoops.end(),
+                  [](const auto& a, const auto& b) { return a.start == b.start && a.end == b.end; }))
+    into.allLoops = from.allLoops;
+  into.pcmScale = from.pcmScale;
+  into.shelfBaked = from.shelfBaked;
+  into.pcm16 = std::move(from.pcm16);
+  into.pcm24 = std::move(from.pcm24);
+  into.pcm20 = std::move(from.pcm20);
+  into.frames = std::move(from.frames);
+  into.coded = std::move(from.coded);
+  into.arrival.here.store(true, std::memory_order_release);
+}
+}  // namespace
+
+bool SampleLibrary::readJob(const Fill& fill, size_t slot, juce::AudioFormatManager& formats,
+                            std::shared_ptr<SampleBuffer>& out) const {
+  const FileJob& job = fill.jobs[slot];
+  Bake bake;
+  bake.rate = fill.bakeRate;
+  bake.keepHalfRate = fill.as.bakeHalfRate;
+  bake.loopFadeMs = job.loopFadeMs;
+  if (fill.as.retunes) bake.ratio = [&job](double) { return job.ratio; };
+  if (fill.as.shelves) bake.shelves = [&job](double) { return job.shelves; };
+  return readFile(job, fill.as, bake, fill.maxFrames, fill.loops, formats, out, false, nullptr);
+}
+
+// The least used samples let go, until `bytes` more fit. Only in silence:
+// each is first said not to be here, two blocks of audio pass, and if no
+// voice sounds by then none reads it and its memory goes. A voice that
+// started meanwhile keeps them all.
+bool SampleLibrary::makeRoom(Fill& fill, int64_t bytes) {
+  if (cacheWriting_.load() || (cacheBusy_ && cacheBusy_())) return false;
+  std::vector<uint32_t> going;
+  int64_t freed = 0;
+  {
+    const std::lock_guard<std::mutex> lock(fill.file);
+    while (!fill.held_.empty() && freed < bytes) {
+      const uint32_t slot = fill.held_.front();
+      SampleBuffer& buf = *fill.slots[slot].buf;
+      const int64_t size = buf.residentBytes();
+      buf.comingBytes = size;
+      buf.comingCoded = buf.coded != nullptr;
+      fill.held_.pop_front();
+      buf.arrival.here.store(false);
+      going.push_back(slot);
+      freed += size;
+    }
+  }
+  if (going.empty()) return false;
+  const uint64_t from = blockCount_ ? blockCount_() : 0;
+  bool quiet = false;
+  for (int waited = 0; waited < 200 && !fill.stop.load(); ++waited) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (cacheBusy_ && cacheBusy_()) break;
+    if (blockCount_ ? blockCount_() >= from + 3 : waited >= 5) {
+      quiet = !(cacheBusy_ && cacheBusy_());
+      break;
+    }
+  }
+  // A cache write that began meanwhile may be reading one of them.
+  quiet = quiet && !cacheWriting_.load();
+  if (quiet && beforeFree_) beforeFree_();
+  const std::lock_guard<std::mutex> lock(fill.file);
+  if (!quiet) {
+    for (auto it = going.rbegin(); it != going.rend(); ++it) {
+      fill.slots[*it].buf->arrival.here.store(true, std::memory_order_release);
+      fill.held_.push_front(*it);
+    }
+    return false;
+  }
+  for (const uint32_t slot : going) {
+    SampleBuffer& buf = *fill.slots[slot].buf;
+    decltype(buf.pcm16)().swap(buf.pcm16);
+    decltype(buf.pcm24)().swap(buf.pcm24);
+    decltype(buf.pcm20)().swap(buf.pcm20);
+    decltype(buf.frames)().swap(buf.frames);
+    buf.coded.reset();
+    fill.slots[slot].taken = false;
+    fill.left.fetch_add(1);
+    fill.bytesLeft.fetch_add(fill.slots[slot].bytes);
+  }
+  fill.used.fetch_sub(freed);
+  return true;
+}
+
+void SampleLibrary::keepMostUsed(Fill& fill, juce::AudioFormatManager& formats) {
+  std::unique_ptr<char[]> shared;
+  CacheRecord r;
+  const auto room = [](int64_t) { return true; };
+  while (!fill.stop.load()) {
+    int64_t slot = -1;
+    if (!fillHeld_.load()) {
+      const std::lock_guard<std::mutex> lock(fill.file);
+      slot = fill.take(false);
+      if (slot >= 0) fill.slots[static_cast<size_t>(slot)].taken = true;
+    }
+    if (slot < 0) {
+      // Nothing asked for: the room kept for such samples made good again.
+      // The budget only: what the system says is free need not rise as
+      // memory is given back, and everything would go.
+      if (fill.budget > 0 && fill.used.load() + fill.aside() / 2 > fill.budget) makeRoom(fill, fill.aside() / 2);
+      std::this_thread::sleep_for(std::chrono::milliseconds(4));
+      continue;
+    }
+    Fill::Slot& s = fill.slots[static_cast<size_t>(slot)];
+    const auto back = [&] {
+      const std::lock_guard<std::mutex> lock(fill.file);
+      s.taken = false;
+    };
+    const auto within = [&] { return fill.budget <= 0 || fill.used.load() + s.bytes <= fill.budget; };
+    if (!fill.fits(s.bytes, 0) && (!makeRoom(fill, s.bytes + fill.aside() / 2) || !within())) {
+      // Asked for again as long as its key is down.
+      back();
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      continue;
+    }
+    bool read = false;
+    r = CacheRecord{};
+    if (fill.fromFiles()) {
+      read = readJob(fill, static_cast<size_t>(slot), formats, r.buf);
+    } else {
+      {
+        const std::lock_guard<std::mutex> lock(fill.file);
+        fill.is.clear();
+        fill.is.seekg(static_cast<std::streamoff>(s.at));
+        read = readRecord(fill.is, fill.version, fill.fileBytes, r, shared, room) && r.id == s.id && r.buf != nullptr;
+      }
+      read = read && keepRecord(r) && r.buf->pcmScale == s.buf->pcmScale;
+    }
+    if (!read || !sameShape(*r.buf, *s.buf, fill.fromFiles())) {
+      // Left taken: a damaged sample is not read over and over.
+      if (fill.damaged.fetch_add(1) == 0) fillFailed_.store(true);
+      continue;
+    }
+    const std::lock_guard<std::mutex> lock(fill.file);
+    fill.used.fetch_add(r.buf->residentBytes());
+    putInPlace(*s.buf, *r.buf);
+    fill.held_.push_back(static_cast<uint32_t>(slot));
+    fill.left.fetch_sub(1);
+    fill.bytesLeft.fetch_sub(s.bytes);
+  }
+}
+
+void SampleLibrary::runFill(Fill& fill, bool firstOnly, bool spare) {
+  juce::AudioFormatManager formats;
+  if (fill.fromFiles()) registerSampleFormats(formats);
   std::unique_ptr<char[]> shared;
   CacheRecord r;
   const auto room = [](int64_t) { return true; };  // the whole cache was asked for before it was opened
+  // Counted while it reads ahead of the keys, for the keeper to wait for.
+  struct Working {
+    std::atomic<int>* count;
+    void done() {
+      if (count != nullptr) count->fetch_sub(1);
+      count = nullptr;
+    }
+    ~Working() { done(); }
+  } working{firstOnly ? nullptr : &fill.working};
+  if (!firstOnly) fill.working.fetch_add(1);
   for (;;) {
-    while ((firstOnly ? fill.held.load() : fillHeld_.load()) && !fill.stop.load())
+    while ((firstOnly ? fill.held.load() : fillHeld_.load()) && !fill.stop.load() && !fill.full.load())
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    while (spare && cacheBusy_ && cacheBusy_() && !fill.stop.load() && !fill.full.load() && fill.left.load() > 0)
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (firstOnly && fill.progress != nullptr && fill.progress->isCancelled()) fill.stop.store(true);
     if (fill.stop.load()) return;
     int64_t slot = -1;
     bool read = false;
     {
       const std::lock_guard<std::mutex> lock(fill.file);
+      if (!firstOnly && fill.full.load()) break;
       slot = fill.take(firstOnly);
       if (slot < 0) return;
       Fill::Slot& s = fill.slots[static_cast<size_t>(slot)];
       s.taken = true;
-      fill.is.clear();
-      if (static_cast<int64_t>(fill.is.tellg()) != s.at) fill.is.seekg(static_cast<std::streamoff>(s.at));
-      read = readRecord(fill.is, fill.version, fill.fileBytes, r, shared, room) && r.id == s.id && r.buf != nullptr;
+      if (!fill.fromFiles()) {
+        fill.is.clear();
+        if (static_cast<int64_t>(fill.is.tellg()) != s.at) fill.is.seekg(static_cast<std::streamoff>(s.at));
+        read = readRecord(fill.is, fill.version, fill.fileBytes, r, shared, room) && r.id == s.id && r.buf != nullptr;
+      }
     }
     Fill::Slot& s = fill.slots[static_cast<size_t>(slot)];
     SampleBuffer& into = *s.buf;
-    if (read && keepRecord(r) && r.buf->numFrames == into.numFrames && r.buf->numChannels == into.numChannels &&
-        r.buf->pcmScale == into.pcmScale) {
-      into.pcm16 = std::move(r.buf->pcm16);
-      into.pcm24 = std::move(r.buf->pcm24);
-      into.pcm20 = std::move(r.buf->pcm20);
-      into.frames = std::move(r.buf->frames);
-      into.coded = std::move(r.buf->coded);
-      into.arrival.here.store(true, std::memory_order_release);
+    if (fill.fromFiles()) {
+      r = CacheRecord{};
+      // A file that throws costs its own sample; refused memory, the load.
+      try {
+        read = readJob(fill, static_cast<size_t>(slot), formats, r.buf);
+      } catch (const std::bad_alloc&) {
+        throw;
+      } catch (...) {
+        read = false;
+      }
+    } else {
+      read = read && keepRecord(r) && r.buf->pcmScale == into.pcmScale;
+    }
+    if (read && fill.counted) {
+      const int64_t bytes = r.buf->residentBytes();
+      bool fitted;
+      {
+        // Asked and charged together, or threads pass the budget between them.
+        const std::lock_guard<std::mutex> lock(fill.file);
+        fitted = fill.fits(bytes, fill.keepMost ? fill.aside() : 0);
+        if (fitted) fill.used.fetch_add(bytes);
+      }
+      if (!fitted) {
+        const bool first = !(fill.keepMost ? fill.full : fill.memoryOut).exchange(true);
+        if (first)
+          juce::Logger::writeToLog("load: the memory is full; " + juce::String(static_cast<int>(fill.left.load())) +
+                                   (fill.keepMost ? " samples stay on the disk until a key asks for one" : " samples stay out"));
+        if (!fill.keepMost) {
+          fill.stop.store(true);
+          return;
+        }
+        // Back in its place, for a key to ask for.
+        const std::lock_guard<std::mutex> lock(fill.file);
+        s.taken = false;
+        break;
+      }
+    }
+    if (read && sameShape(*r.buf, into, fill.fromFiles())) {
+      putInPlace(into, *r.buf);
     } else {
       fill.damaged.fetch_add(1);
-      juce::Logger::writeToLog("cache: sample " + juce::String(static_cast<int>(s.id)) + " is damaged on the disk");
-      if (firstOnly) {
+      juce::Logger::writeToLog(fill.fromFiles()
+                                   ? "load: could not be read: " + juce::String::fromUTF8(fill.jobs[static_cast<size_t>(slot)].path.c_str())
+                                   : "cache: sample " + juce::String(static_cast<int>(s.id)) + " is damaged on the disk");
+      if (firstOnly && !fill.fromFiles()) {
         fill.stop.store(true);
         return;
       }
@@ -4233,6 +4794,11 @@ void SampleLibrary::runFill(Fill& fill, bool firstOnly) {
     // The last one: the file is done with. A damaged one goes, and the next
     // load reads the samples and writes it again.
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fill.began).count();
+    if (fill.fromFiles()) {
+      juce::Logger::writeToLog("load: all " + juce::String(static_cast<int>(fill.slots.size())) + " samples in after " +
+                               juce::String(seconds, 1) + " s");
+      return;
+    }
     {
       const std::lock_guard<std::mutex> lock(fill.file);
       fill.is.close();
@@ -4250,12 +4816,30 @@ void SampleLibrary::runFill(Fill& fill, bool firstOnly) {
     }
     return;
   }
+  // The memory is full. The load's own threads, and all but one of those that
+  // follow it, are done; that one brings in what keys ask for.
+  working.done();
+  if (firstOnly) return;
+  // One that works only in silence stays only if the others are gone.
+  while (spare && !fill.keeper.load() && fill.working.load() > 0 && !fill.stop.load())
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  if (fill.keeper.exchange(true)) return;
+  while (fill.working.load() > 0 && !fill.stop.load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  if (fill.stop.load()) return;
+  {
+    // The samples in memory, the least used in front.
+    const std::lock_guard<std::mutex> lock(fill.file);
+    fill.held_.clear();
+    for (auto it = fill.order.rbegin(); it != fill.order.rend(); ++it)
+      if (fill.slots[*it].buf->here()) fill.held_.push_back(*it);
+  }
+  keepMostUsed(fill, formats);
 }
 
 SampleLibrary::Filling SampleLibrary::filling() const {
   Filling now;
   const Fill* const fill = fill_.load(std::memory_order_acquire);
-  if (fill == nullptr || fill->stop.load()) return now;
+  if (fill == nullptr || fill->stop.load() || fill->full.load()) return now;
   now.samples = static_cast<int>(fill->left.load());
   now.samplesTotal = static_cast<int>(fill->slots.size());
   now.bytes = fill->bytesLeft.load();
@@ -4263,10 +4847,36 @@ SampleLibrary::Filling SampleLibrary::filling() const {
   return now;
 }
 
+SampleLibrary::Filling SampleLibrary::leftOnDisk() const {
+  Filling now;
+  const Fill* const fill = fill_.load(std::memory_order_acquire);
+  if (fill == nullptr || fill->stop.load() || !fill->full.load()) return now;
+  now.samples = static_cast<int>(fill->left.load());
+  now.samplesTotal = static_cast<int>(fill->slots.size());
+  now.bytes = fill->bytesLeft.load();
+  now.bytesTotal = fill->bytesTotal;
+  return now;
+}
+
+bool SampleLibrary::fillOutOfMemory() const {
+  const Fill* const fill = fill_.load(std::memory_order_acquire);
+  return fill != nullptr && fill->memoryOut.load();
+}
+
+bool SampleLibrary::mayStillCome() const {
+  const Fill* const fill = fill_.load(std::memory_order_acquire);
+  return fill != nullptr && !fill->stop.load() && (fill->full.load() || fill->left.load() > 0);
+}
+
 void SampleLibrary::finishFill(bool abandon) {
   Fill* const fill = fill_.load(std::memory_order_acquire);
   if (fill == nullptr) return;
   if (abandon) fill->stop.store(true);
+  // With the memory full, what is in is all that comes without a key.
+  while (!abandon && fill->keepMost && fill->left.load() > 0 && !fill->stop.load()) {
+    if (fill->keeper.load()) return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
   for (auto& t : fill->threads)
     if (t.joinable()) t.join();
 }
@@ -4299,7 +4909,7 @@ size_t SampleLibrary::shelvedCount() const {
   size_t n = 0;
   for (const auto& [id, buf] : *store) {
     (void)id;
-    if (buf->shelfBaked) ++n;
+    if (buf->here() && buf->shelfBaked) ++n;
   }
   return n;
 }
@@ -4408,7 +5018,12 @@ int64_t SampleLibrary::residentBytes() const {
 }
 
 void SampleLibrary::clear() {
+  // A cache still waiting for samples cannot be finished, and it reads the
+  // files with settings the next load is about to change.
+  const Fill* const fill = fill_.load(std::memory_order_acquire);
+  const bool part = fill != nullptr && fill->left.load() > 0;
   finishFill(true);
+  if (part) finishCacheWrite(true);
   fill_.store(nullptr, std::memory_order_release);
   publish(std::make_shared<const Store>());
   retireOldGenerations();

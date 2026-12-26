@@ -15,6 +15,8 @@ constexpr size_t kGhosts = 1u << 15;
 }  // namespace
 
 void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
+  // Not while dropWants() is at the marks this frees.
+  const std::lock_guard<std::mutex> hold(aheadLock_);
   count_.store(0, std::memory_order_release);
   generation_.fetch_add(1, std::memory_order_acq_rel);
   wantTail_.store(wantHead_.load(std::memory_order_acquire), std::memory_order_release);

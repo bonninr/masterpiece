@@ -189,7 +189,8 @@ public:
     lib.setLoadOrder(order);
     lib.holdFill(true);  // the first tier comes in, the rest waits for the test
     const int n = lib.loadAll(model, room.dir.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest).loaded;
-    lib.finishCacheWrite(false);
+    // A load that opened early writes its cache as the samples held back come.
+    if (lib.filling().samples == 0) lib.finishCacheWrite(false);
     return n;
   }
 
@@ -288,15 +289,316 @@ public:
       MP_CHECK(early.fillFailed() && silent == 1, "one sample is missing, and said: " + std::to_string(silent));
       MP_CHECK(!caches[0].existsAsFile(), "the cache is removed");
       L again;
-      MP_CHECK(load(again, room, model, true) == kFiles + 1 && again.filling().samples == 0 && again.provider()(1) != nullptr,
-               "the next load reads the files");
+      MP_CHECK(load(again, room, model, true) == kFiles + 1 && again.cacheBytesRead() == 0, "the next load reads the files");
+      again.holdFill(false);
+      again.finishFill(false);
+      again.finishCacheWrite(false);
+      MP_CHECK(again.filling().samples == 0 && !again.fillFailed() && again.provider()(1) != nullptr, "all of them");
+      MP_CHECK(caches[0].existsAsFile(), "and writes the cache again");
     }
   }
 };
 static PlayWhileLoadingTest g_playWhileLoading;
 
+// The first load of an organ, with no cache yet: it opens after the files'
+// headers and its first samples, and the cache is written as the rest come.
+class PlayOnFirstLoadTest final : public mp::test::Test {
+public:
+  PlayOnFirstLoadTest() : Test("functional.load.play-on-first-load", Category::Functional) {}
+  using L = mp::SampleLibrary;
+  static constexpr int kFiles = 40;
+
+  static bool sameSound(const mp::SampleBuffer* a, const mp::SampleBuffer* b) {
+    return a != nullptr && b != nullptr && a->numFrames == b->numFrames && a->numChannels == b->numChannels &&
+           a->pcmScale == b->pcmScale && a->sampleRate == b->sampleRate && a->bakedRatio == b->bakedRatio &&
+           a->loopFadeBaked == b->loopFadeBaked && a->shelfBaked == b->shelfBaked && sameBytes(a->pcm16, b->pcm16) &&
+           sameBytes(a->pcm24, b->pcm24) && sameBytes(a->pcm20, b->pcm20) && sameBytes(a->frames, b->frames) &&
+           (a->coded == nullptr) == (b->coded == nullptr) && (a->coded == nullptr || sameBytes(a->coded->data, b->coded->data));
+  }
+
+  void run() override {
+    Room room;
+    mp::OrganModel model;
+    for (int i = 1; i <= kFiles; ++i) {
+      const auto name = "s" + std::to_string(i) + ".wav";
+      writeLoop(room.dir.getChildFile(name), 100.0 + 7.0 * i, 6000 + 500 * i, i % 3 == 0 ? 16 : 24);
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = name;
+      model.samples[i] = ref;
+    }
+    mp::SampleRef shared;
+    shared.sampleId = 100;
+    shared.fileName = "s7.wav";
+    model.samples[100] = shared;
+    mp::SampleRef missing;
+    missing.sampleId = 101;
+    missing.fileName = "none.wav";
+
+    const std::pair<const char*, std::function<void(L&)>> forms[] = {
+        {"as recorded", [](L&) {}},
+        {"16-bit", [](L& l) { l.setStorage(mp::SampleStorage::Int16); }},
+        {"mono at 44.1 kHz", [](L& l) { l.setLoadMono(true); l.setLoadSampleRate(44100.0); }},
+        {"32-bit float", [](L& l) { l.setStorage(mp::SampleStorage::Float32); }},
+        {"coded", [](L& l) { l.setCodeSamples(true); }},
+        {"retuned", [](L& l) { l.setBake(48000.0, [](mp::Id id, double) { return 1.0 + 0.0005 * static_cast<double>(id); }, "t"); }},
+    };
+    for (const auto& [name, form] : forms) {
+      const std::string n(name);
+      room.dir.getChildFile("cache").deleteRecursively();
+      const auto open = [&](L& l, bool early, bool cache) {
+        l.setCacheDir(room.dir.getChildFile("cache").getFullPathName().toStdString());
+        l.setCacheMode(cache ? L::CacheMode::PerOrgan : L::CacheMode::Off);
+        l.setCacheIdentity("Early-2", "definition 01|100");
+        L::LoadOrder order;
+        order.playWhileLoading = early;
+        order.tiers = {{31, 32}, {5}};
+        l.setLoadOrder(order);
+        form(l);
+        l.holdFill(early);
+        return l.loadAll(model, room.dir.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest).loaded;
+      };
+      L whole, early;
+      MP_CHECK(open(whole, false, false) == kFiles + 1, n + ": the files load");
+      MP_CHECK(open(early, true, true) == kFiles + 1, n + ": the first load opens early");
+      MP_CHECK(early.filling().samples == kFiles - 2, n + ": two samples are in: " + std::to_string(early.filling().samples) + " to come");
+      MP_CHECK(early.provider()(31) != nullptr && early.provider()(5) == nullptr, n + ": those of the first tier");
+      for (int i = 1; i <= kFiles; ++i) {
+        const auto *a = whole.describe(i), *b = early.describe(i);
+        MP_CHECK(a != nullptr && b != nullptr && a->numFrames == b->numFrames && a->numChannels == b->numChannels &&
+                     a->loopStart == b->loopStart && a->loopEnd == b->loopEnd && a->releaseCue == b->releaseCue &&
+                     a->sampleRate == b->sampleRate && a->fileMidiNote == b->fileMidiNote && a->bakedRatio == b->bakedRatio,
+                 n + ": sample " + std::to_string(i) + " is described by its header");
+      }
+      early.holdFill(false);
+      early.finishFill(false);
+      early.finishCacheWrite(false);
+      MP_CHECK(early.filling().samples == 0 && !early.fillFailed(), n + ": the rest comes in");
+      for (int i = 1; i <= kFiles; ++i)
+        MP_CHECK(sameSound(whole.provider()(i), early.provider()(i)), n + ": sample " + std::to_string(i) + " is as a whole load has it");
+      MP_CHECK(early.provider()(100) == early.provider()(7), n + ": two samples of one file, one buffer");
+      // The cache written meanwhile is a whole one.
+      L again;
+      MP_CHECK(open(again, false, true) == kFiles + 1 && again.cacheBytesRead() > 0, n + ": the next load reads the cache");
+      for (int i = 1; i <= kFiles; ++i)
+        MP_CHECK(sameSound(whole.provider()(i), again.provider()(i)), n + ": and sample " + std::to_string(i) + " is the same");
+    }
+
+    // Left half way, for another organ: no cache stays, and nothing hangs.
+    room.dir.getChildFile("cache").deleteRecursively();
+    {
+      L l;
+      l.setCacheDir(room.dir.getChildFile("cache").getFullPathName().toStdString());
+      l.setCacheMode(L::CacheMode::PerOrgan);
+      L::LoadOrder order;
+      order.playWhileLoading = true;
+      order.tiers = {{31}};
+      l.setLoadOrder(order);
+      l.holdFill(true);
+      model.samples[101] = missing;
+      const auto report = l.loadAll(model, room.dir.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest);
+      MP_CHECK(report.loaded == kFiles + 1 && report.missing == 1, "a missing file is counted before the organ opens");
+    }
+    MP_CHECK(room.dir.getChildFile("cache").findChildFiles(juce::File::findFiles, false, "*.mpcache*").isEmpty(), "an organ left half way leaves no cache");
+  }
+};
+static PlayOnFirstLoadTest g_playOnFirstLoad;
+
+// The memory full before all are in: the most wanted stay, the others are read
+// as keys ask for them, within the budget and only let go in silence. From the
+// sample files and from a cache larger than the memory.
+class MemoryFullTest final : public mp::test::Test {
+public:
+  MemoryFullTest() : Test("functional.load.memory-full", Category::Functional) {}
+  using L = mp::SampleLibrary;
+  static constexpr int kFiles = 40;
+
+  static void setUp(L& l, const Room& room, bool early, bool cache) {
+    l.setCacheDir(room.dir.getChildFile("cache").getFullPathName().toStdString());
+    l.setCacheMode(cache ? L::CacheMode::PerOrgan : L::CacheMode::Off);
+    l.setCacheIdentity("Full-1", "definition 01|100");
+    L::LoadOrder order;
+    order.playWhileLoading = early;
+    order.tiers = {{31, 32}, {5}};
+    order.keepMostUsed = true;
+    l.setLoadOrder(order);
+  }
+  // The bytes of the samples in memory now.
+  static int64_t inMemory(const L& l) {
+    int64_t n = 0;
+    for (int i = 1; i <= kFiles; ++i)
+      if (const auto* b = l.describe(i); b != nullptr && b->here()) n += b->residentBytes();
+    return n;
+  }
+  static const mp::SampleBuffer* ask(const L& l, int id) {
+    const auto provide = l.provider();
+    for (int i = 0; i < 2000; ++i) {
+      if (const auto* b = provide(id)) return b;
+      juce::Thread::sleep(2);
+    }
+    return nullptr;
+  }
+
+  void run() override {
+    Room room;
+    mp::OrganModel model;
+    for (int i = 1; i <= kFiles; ++i) {
+      const auto name = "s" + std::to_string(i) + ".wav";
+      writeLoop(room.dir.getChildFile(name), 100.0 + 7.0 * i, 6000 + 500 * i, i % 3 == 0 ? 16 : 24);
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = name;
+      model.samples[i] = ref;
+    }
+    const auto root = room.dir.getFullPathName().toStdString();
+    const auto cacheFile = [&] {
+      const auto found = room.dir.getChildFile("cache").findChildFiles(juce::File::findFiles, false, "*.mpcache");
+      return found.size() == 1 ? found[0] : juce::File();
+    };
+
+    const std::pair<const char*, std::function<void(L&)>> forms[] = {
+        {"as recorded", [](L&) {}},
+        {"coded", [](L& l) { l.setCodeSamples(true); }},
+    };
+    for (const auto& [name, form] : forms) {
+      const std::string n(name);
+      room.dir.getChildFile("cache").deleteRecursively();
+      L whole;
+      setUp(whole, room, false, true);
+      form(whole);
+      MP_CHECK(whole.loadAll(model, root, 0, mp::LoopSelection::Longest).loaded == kFiles, n + ": the files load");
+      whole.finishCacheWrite(false);
+      const auto wholeSize = cacheFile().getSize();
+      const int64_t all = whole.residentBytes(), budget = all / 2;
+      MP_CHECK(wholeSize > 0, n + ": and leave a cache");
+      room.dir.getChildFile("cache").deleteRecursively();
+
+      for (const bool fromCache : {false, true}) {
+        const std::string what = n + (fromCache ? ", from a cache" : ", from the files");
+        std::atomic<bool> busy{false};
+        mp::LoadProgress progress;
+        progress.resetBudget(budget);
+        L l;
+        setUp(l, room, true, true);
+        form(l);
+        l.setCacheBusy([&busy] { return busy.load(); });
+        const auto report = l.loadAll(model, root, 0, mp::LoopSelection::Longest, &progress);
+        MP_CHECK(report.loaded == kFiles && !progress.overBudget.load(), what + ": the organ opens whole");
+        MP_CHECK((l.cacheBytesRead() > 0) == fromCache, what + ": read from there");
+        l.finishFill(false);
+        l.finishCacheWrite(false);
+        const auto left = l.leftOnDisk();
+        MP_CHECK(left.samples > 0 && left.samples < kFiles && left.bytes > 0 && left.bytes < left.bytesTotal,
+                 what + ": some stay on the disk: " + std::to_string(left.samples));
+        MP_CHECK(l.filling().samples == 0 && l.mayStillCome() && !l.fillFailed() && !l.fillOutOfMemory(),
+                 what + ": nothing more comes unasked");
+        MP_CHECK(l.describe(31)->here() && l.describe(32)->here() && l.describe(5)->here(), what + ": the most wanted stay");
+        MP_CHECK(inMemory(l) <= budget, what + ": within the budget");
+        MP_CHECK(cacheFile().getSize() == wholeSize, what + ": the cache holds the whole organ");
+
+        // Every sample, asked for one after another: each comes in as a whole
+        // load has it, and others make way.
+        for (int round = 0; round < 2; ++round)
+          for (int i = 1; i <= kFiles; ++i) {
+            const auto* got = ask(l, i);
+            MP_CHECK(got != nullptr, what + ": sample " + std::to_string(i) + " comes when asked");
+            MP_CHECK(PlayOnFirstLoadTest::sameSound(whole.provider()(i), got), what + ": and sounds as it should: " + std::to_string(i));
+            MP_CHECK(inMemory(l) <= budget, what + ": still within the budget: " + std::to_string(inMemory(l)));
+          }
+
+        // While something sounds, nothing is let go.
+        busy.store(true);
+        juce::Thread::sleep(100);
+        std::vector<int> held;
+        for (int i = 1; i <= kFiles; ++i)
+          if (l.describe(i)->here()) held.push_back(i);
+        for (int k = 0; k < 100; ++k) {
+          for (int i = 1; i <= kFiles; ++i) (void)l.provider()(i);
+          juce::Thread::sleep(2);
+        }
+        for (const int i : held) MP_CHECK(l.describe(i)->here(), what + ": sample " + std::to_string(i) + " is kept while something sounds");
+        MP_CHECK(inMemory(l) <= budget, what + ": and the budget holds");
+        busy.store(false);
+        for (int i = 1; i <= kFiles; ++i) MP_CHECK(ask(l, i) != nullptr, what + ": in silence they come again");
+        MP_CHECK(cacheFile().getSize() == wholeSize, what + ": the cache is as it was");
+
+        if (!fromCache) {
+          // The cache written beside it reads back as the whole organ.
+          L again;
+          setUp(again, room, false, true);
+          form(again);
+          MP_CHECK(again.loadAll(model, root, 0, mp::LoopSelection::Longest).loaded == kFiles && again.cacheBytesRead() > 0,
+                   what + ": the next load reads the cache");
+          for (int i = 1; i <= kFiles; ++i)
+            MP_CHECK(PlayOnFirstLoadTest::sameSound(whole.provider()(i), again.provider()(i)),
+                     what + ": and sample " + std::to_string(i) + " is whole in it");
+        }
+      }
+    }
+
+    // Stop loading: it stops at the limit as a whole load does, with no cache.
+    room.dir.getChildFile("cache").deleteRecursively();
+    {
+      mp::LoadProgress progress;
+      progress.resetBudget(400000);
+      L l;
+      setUp(l, room, true, true);
+      L::LoadOrder order;
+      order.playWhileLoading = true;
+      l.setLoadOrder(order);
+      const auto report = l.loadAll(model, root, 0, mp::LoopSelection::Longest, &progress);
+      l.finishCacheWrite(false);
+      MP_CHECK(report.loaded > 0 && report.loaded < kFiles && progress.overBudget.load(),
+               "stop loading: part of it, and said: " + std::to_string(report.loaded));
+      MP_CHECK(cacheFile() == juce::File(), "stop loading: no cache of a part");
+    }
+    // Cancelled while the first samples come in: what is in stays and sounds.
+    {
+      mp::LoadProgress progress;
+      progress.resetBudget(int64_t{1} << 30);
+      std::atomic<int> asked{0};
+      progress.freeMemory = [&] {
+        if (++asked == 3) progress.cancelled.store(true);
+        return int64_t{1} << 40;
+      };
+      L l;
+      setUp(l, room, true, true);
+      L::LoadOrder order;
+      order.playWhileLoading = true;
+      order.keepMostUsed = true;
+      order.tiers.resize(1);
+      for (int i = 1; i <= kFiles; ++i) order.tiers[0].push_back(i);
+      l.setLoadOrder(order);
+      const auto report = l.loadAll(model, root, 0, mp::LoopSelection::Longest, &progress);
+      l.finishCacheWrite(false);
+      int sounding = 0;
+      for (int i = 1; i <= kFiles; ++i) sounding += l.provider()(i) != nullptr ? 1 : 0;
+      MP_CHECK(report.loaded > 0 && report.loaded < kFiles && sounding == report.loaded,
+               "cancelled: what was read is kept: " + std::to_string(report.loaded) + ", " + std::to_string(sounding));
+      MP_CHECK(cacheFile() == juce::File(), "cancelled: no cache of a part");
+    }
+
+    // Closed at any point: nothing hangs.
+    room.dir.getChildFile("cache").deleteRecursively();
+    for (int k = 0; k < 24; ++k) {
+      std::atomic<bool> busy{k % 3 == 0};
+      mp::LoadProgress progress;
+      progress.resetBudget(400000);
+      L l;
+      setUp(l, room, true, k % 2 == 0);
+      l.setCacheBusy([&busy] { return busy.load(); });
+      l.loadAll(model, root, 0, mp::LoopSelection::Longest, &progress);
+      juce::Thread::sleep(k);
+      for (int i = 1; i <= kFiles; i += 3) (void)l.provider()(i);
+      juce::Thread::sleep(k / 2);
+      if (k % 4 == 1) l.clear();
+    }
+  }
+};
+static MemoryFullTest g_memoryFull;
+
 // Eight pipes of one stop, a file each.
-juce::File writeEight(const juce::File& root) {
+juce::File writeEight(const juce::File& root, int frames = 48000) {
   const auto defs = root.getChildFile("OrganDefinitions");
   const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
   defs.createDirectory();
@@ -304,7 +606,7 @@ juce::File writeEight(const juce::File& root) {
   juce::String samples, pipes, layers, attacks;
   for (int i = 0; i < 8; ++i) {
     const juce::String file = "p" + juce::String(i) + ".wav";
-    writeLoop(pkg.getChildFile(file), 220.0 + 20.0 * i, 48000, 24);
+    writeLoop(pkg.getChildFile(file), 220.0 + 20.0 * i, frames, 24);
     samples << "<Sample><SampleID>" << 101 + i << "</SampleID><InstallationPackageID>1</InstallationPackageID><SampleFilename>" << file
             << "</SampleFilename></Sample>";
     pipes << "<Pipe_SoundEngine01><PipeID>" << 301 + i << "</PipeID><RankID>201</RankID><NormalMIDINoteNumber>" << 36 + i
@@ -419,6 +721,66 @@ public:
   }
 };
 static KeyBeforeItsPipeTest g_keyBeforeItsPipe;
+
+// The whole program with a memory that holds part of the organ: a key on a
+// pipe left on the disk sounds, at the first load and from the cache.
+class KeyOnDiskTest final : public mp::test::Test {
+public:
+  KeyOnDiskTest() : Test("functional.load.key-on-disk", Category::Functional) {}
+
+  void run() override {
+    Room room;
+    const juce::File odf = writeEight(room.dir, 480000);
+    for (const bool fromCache : {false, true}) {
+      const std::string what = fromCache ? "from the cache" : "from the files";
+      mp::MasterpieceProcessor p;
+      p.setCacheDirectory(room.dir.getChildFile("cache"));
+      p.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      p.prepareToPlay(48000.0, 256);
+      // Room for the voices, and for some of the eight pipes of 1.4 MB.
+      const int64_t voices = p.voicePoolBytes(p.voicePool(), mp::MasterpieceProcessor::kShortestRingSeconds);
+      p.overrideMemoryLimitMB(static_cast<int>(voices / (1024 * 1024)) + 6);
+      MP_CHECK(p.loadOrgan(odf, 0, false).ok, what + ": the organ opens");
+      p.setStopEngaged(901, true);
+      p.finishLoadingSamples();
+      while (p.cacheWriting()) juce::Thread::sleep(5);
+      const auto left = p.samplesLeftOnDisk();
+      MP_CHECK(left.samples > 0 && left.samples < 8, what + ": part of it is on the disk: " + std::to_string(left.samples));
+      MP_CHECK((p.sampleLibrary().cacheBytesRead() > 0) == fromCache, what + ": read from there");
+      int played = 0;
+      for (int i = 0; i < 8 && played < 3; ++i) {
+        if (p.sampleLibrary().describe(101 + i)->here()) continue;
+        ++played;
+        block(p, {juce::MidiMessage::noteOn(1, 36 + i, 0.8f)});
+        float loudest = 0.0f;
+        for (int b = 0; b < 2000 && loudest < 0.01f; ++b) {
+          loudest = std::max(loudest, block(p));
+          juce::Thread::sleep(1);
+        }
+        MP_CHECK(loudest > 0.01f, what + ": key " + std::to_string(36 + i) + " sounds once its pipe is read");
+        block(p, {juce::MidiMessage::noteOff(1, 36 + i)});
+        for (int b = 0; b < 600; ++b) block(p);
+        MP_CHECK(block(p) < 0.0001f, what + ": and stops with its key");
+      }
+      MP_CHECK(played > 0, what + ": a pipe on the disk was played");
+      // A bounce with a key on the disk ends.
+      p.setNonRealtime(true);
+      for (int i = 0; i < 8; ++i) block(p, {juce::MidiMessage::noteOn(1, 36 + i, 0.8f)});
+      for (int b = 0; b < 200; ++b) block(p);
+      p.setNonRealtime(false);
+    }
+  }
+
+  static float block(mp::MasterpieceProcessor& p, std::initializer_list<juce::MidiMessage> messages = {}) {
+    juce::MidiBuffer midi;
+    for (const auto& m : messages) midi.addEvent(m, 0);
+    juce::AudioBuffer<float> buf(2, 256);
+    buf.clear();
+    p.processBlock(buf, midi);
+    return buf.getMagnitude(0, 256);
+  }
+};
+static KeyOnDiskTest g_keyOnDisk;
 
 // How soon a real organ opens from its cache, run by hand: MP_PROBE_ODF names
 // the definition. A first load writes the cache, packed with Adaptive, and a

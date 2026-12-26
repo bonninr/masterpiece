@@ -219,6 +219,9 @@ struct alignas(64) SampleBuffer {
   uint32_t coming = 0;       // its place among the samples on their way in
   int64_t comingBytes = 0;   // what its frames will take
   bool comingCoded = false;  // and whether they are coded
+  // releaseHoldsNothing as the file's header answers it, asked while the
+  // sample may be on its way in; -1 when read whole.
+  int emptyRelease = -1;
   // Where the release begins inside THIS file, in frames; -1 when the file
   // holds no such marker. Some sets ship one recording per pipe holding the
   // attack, the sustain loop AND the release, and mark the release with a cue
@@ -305,6 +308,7 @@ struct alignas(64) SampleBuffer {
   // recorded release and holds all of it: Sonus Paradisi's separate release
   // files are that, and 0.7.6 left all 3847 of Friesach's out (#218).
   bool releaseHoldsNothing() const {
+    if (emptyRelease >= 0) return emptyRelease != 0;
     return releaseCue <= 0 && loopEnd > 0 && loopEnd >= totalFrames();
   }
   // A coded sample decodes the frame here, which allocates: off the audio
@@ -705,6 +709,9 @@ public:
   void setSampleProvider(SampleProvider provider) { provider_ = std::move(provider); }
   void setControlReader(ControlReader reader) { controlReader_ = std::move(reader); }
   void reset();
+  // Forgets the blocks asked to be decoded ahead, before samples are freed.
+  // Any thread but the audio's.
+  void dropWants() { blockCache_.dropWants(); }
   // The engine at rest: the render workers and the streaming thread stopped
   // and joined, every voice silent. For a device that is about to change, so
   // nothing is half way through a block when prepare() rebuilds the pools

@@ -142,6 +142,9 @@ MasterpieceProcessor::MasterpieceProcessor()
   (void)tails;
   // A cache written while the organ plays waits for silence.
   samples_.setCacheBusy([this] { return soundingVoices_.load(std::memory_order_relaxed) > 0; });
+  // Memory given back with the organ playing (LoadOrder::keepMostUsed).
+  samples_.setBlockCount([this] { return blocksBegun_.load(); });
+  samples_.setBeforeFree([this] { voices_.dropWants(); });
   clockKeeper_.log = [](const std::string& line) { juce::Logger::writeToLog(juce::String(line)); };
   blockHints_.log = clockKeeper_.log;
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
@@ -5284,7 +5287,10 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (frameButtons_ != 0) text << "framebuttons " << frameButtons_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
   if (!playWhileLoading_.load()) text << "playwhileloading 0\n";
+  if (!keepMostUsed_.load()) text << "whenmemoryfull 0\n";
   if (loadFirst() != LoadFirst::LastSession) text << "loadfirst " << loadFirst_.load() << "\n";
+  if (!countPlayed_.load()) text << "countplayed 0\n";
+  if (!showLoadedStops_.load()) text << "showloadedstops 0\n";
   if (!tuneAtLoad_.load()) text << "tuneatload 0\n";
   text << "samplecache " << static_cast<int>(cacheMode_) << "\n";
   if (setOffAfterStore_.load()) text << "setoffafterstore 1\n";
@@ -5743,8 +5749,14 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       cacheWhilePlaying_.store(val.getIntValue() != 0);
     } else if (key == "playwhileloading") {
       playWhileLoading_.store(val.getIntValue() != 0);
+    } else if (key == "whenmemoryfull") {
+      keepMostUsed_.store(val.getIntValue() != 0);
     } else if (key == "loadfirst") {
       loadFirst_.store(juce::jlimit(1, 4, val.getIntValue()));
+    } else if (key == "countplayed") {
+      countPlayed_.store(val.getIntValue() != 0);
+    } else if (key == "showloadedstops") {
+      showLoadedStops_.store(val.getIntValue() != 0);
     } else if (key == "tuneatload") {
       tuneAtLoad_.store(val.getIntValue() != 0);
     } else if (key == "samplecache" || key == "cache") {
@@ -8655,7 +8667,7 @@ void MasterpieceProcessor::readPlayedPipes() {
 }
 
 void MasterpieceProcessor::savePlayedPipes(bool now) {
-  if (savesHeld() || loadedOdf_ == juce::File() || (organLoading() && !now)) return;
+  if (!countPlayed_.load() || savesHeld() || loadedOdf_ == juce::File() || (organLoading() && !now)) return;
   const double ms = juce::Time::getMillisecondCounterHiRes();
   if (!now && playedSavedMs_ > 0.0 && ms - playedSavedMs_ < 60000.0) return;
   playedSavedMs_ = ms;
@@ -11576,6 +11588,39 @@ Id MasterpieceProcessor::playerSwitchFor(Id switchId) const {
   return it == playerSwitch_.end() ? switchId : it->second;
 }
 
+std::unordered_map<Id, float> MasterpieceProcessor::loadedShareOfStops() const {
+  std::unordered_map<Id, float> shares;
+  std::unordered_map<Id, std::pair<int, int>> ofRank;  // in, and all
+  const auto count = [&](Id rankId) {
+    const auto [it, isNew] = ofRank.try_emplace(rankId, 0, 0);
+    if (!isNew) return it->second;
+    const auto rank = model_.ranks.find(rankId);
+    if (rank == model_.ranks.end()) return it->second;
+    for (const Pipe& pipe : rank->second.pipes)
+      for (const PipeLayer& layer : pipe.layers)
+        for (const AttackSample& a : layer.attacks)
+          if (const SampleBuffer* buf = samples_.describe(a.sample.sampleId)) {
+            ++it->second.second;
+            it->second.first += buf->here() ? 1 : 0;
+          }
+    return it->second;
+  };
+  for (const auto& [stopId, stop] : model_.stops) {
+    const Id knob = stopKnobFor(stopId);
+    if (knob == 0) continue;
+    int in = 0, all = 0;
+    const auto add = [&](Id rankId) {
+      const auto n = count(rankId);
+      in += n.first;
+      all += n.second;
+    };
+    for (const StopRankEntry& e : stop.ranks) add(e.rankId);
+    for (const Id rankId : stop.palletRanks) add(rankId);
+    if (all > 0) shares[knob] = static_cast<float>(in) / static_cast<float>(all);
+  }
+  return shares;
+}
+
 Id MasterpieceProcessor::stopKnobFor(Id stopId) const {
   if (const auto knob = stopKnob_.find(stopId); knob != stopKnob_.end()) return knob->second;
   const auto s = model_.stops.find(stopId);
@@ -13568,6 +13613,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   if (!loading) voices_.alertWorkers();
   buffer.clear();
   ++blockSerial_;
+  blocksBegun_.fetch_add(1);
   // A bounce faster than real time (#1466): streamed samples waited for,
   // and the block's time no measure of the computer keeping up.
   const bool offline = isNonRealtime();
@@ -13576,7 +13622,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // last is in and no key waits for one, a start asks nothing more.
   if (!loading && samplesComing_.load(std::memory_order_relaxed)) {
     if (offline) samples_.finishFill(false);
-    if (samples_.filling().samples == 0 && voices_.awaitedCount() == 0) {
+    if (!samples_.mayStillCome() && voices_.awaitedCount() == 0) {
       samplesComing_.store(false, std::memory_order_relaxed);
       voices_.setFilling(false);
     }
@@ -15517,7 +15563,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     }
     // The order the samples come in, and are written to a new cache in.
     if (!graphicsOnly)
-      samples_.setLoadOrder({playWhileLoading_.load(), loadingTiers(model_, loadFirst(), played_), 1});
+      samples_.setLoadOrder({playWhileLoading_.load(), loadingTiers(model_, loadFirst(), played_), 1, keepMostUsed_.load()});
     samples_.setMonoRanks(monoRanks_);
     samples_.setMoreMonoRanks(monoPedal_ ? pedalAndNoiseRanks(model_) : std::set<Id>{});
     if (!result.encryptedRefused)
@@ -15645,9 +15691,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   voices_.setSampleProvider(samples_.provider());
   voices_.setSampleArriving([this](Id id) {
     const SampleBuffer* buf = samples_.describe(id);
-    return buf != nullptr && !buf->here() && samples_.filling().samples > 0;
+    return buf != nullptr && !buf->here() && samples_.mayStillCome();
   });
-  samplesComing_.store(samples_.filling().samples > 0);
+  samplesComing_.store(samples_.mayStillCome());
   voices_.setFilling(samplesComing_.load());
   if (!graphicsOnly) phases.mark("voices");
   loadProgress_.beginStep(LoadProgress::Step::Releases);
@@ -15678,7 +15724,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // unless the player chose to have it written while the organ plays. The
   // engine is still suspended: nothing sounds, and nothing competes with the
   // write. The load window shows its progress, and can skip it.
-  if (!graphicsOnly && !cacheWhilePlaying_.load() && samples_.cacheWriting()) {
+  // Not while samples are still on their way in: the organ is played already,
+  // and the cache takes each one as it comes.
+  if (!graphicsOnly && !cacheWhilePlaying_.load() && !samplesComing_.load() && samples_.cacheWriting()) {
     loadProgress_.beginPhase(LoadProgress::Phase::SavingCache);
     while (samples_.cacheWriting()) {
       if (skipCacheSave_.load()) {
