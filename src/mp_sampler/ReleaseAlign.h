@@ -50,7 +50,6 @@ inline double summed(int channels, Read& read, double pos) {
   return a + (c - a) * t;
 }
 
-constexpr int kHarmonics = 3;
 // At most this many reads a period; a low pipe is read with a stride.
 constexpr int kPerPeriod = 64;
 // The share of a window's energy the three harmonics must hold for the pitch
@@ -62,14 +61,9 @@ constexpr double kSilentAttack = 1e-6;
 // The most reads of two periods: a stride of one up to 128 frames a period.
 constexpr int kMostReads = 2 * 2 * kPerPeriod;
 
-// One side in the pitch's own terms: a DFT bin for each harmonic, and the
-// energy of what was read.
-struct Bins {
-  double re[kHarmonics] = {}, im[kHarmonics] = {};
-  double energy = 0.0;
-};
-// The bins of `n` reads of each side, `step` radians of the fundamental apart.
-void bins(const float* attack, const float* release, int n, double step, Bins& a, Bins& r);
+Turn turnOf(double step);
+// The bins of `n` reads of one side.
+void bins(const float* side, int n, const Turn& turn, Bins& out);
 // The share of a period, 0 to 1, by which the release's start best meets the
 // attack: the largest sum over the harmonics of |A||R| cos(arg A - arg R - h t).
 double bestStart(const Bins& a, const Bins& r);
@@ -181,7 +175,7 @@ inline ReleaseAlignment alignReleaseWith(const SampleBuffer& attack, ReadAttack&
                                          const releasealign::Unpacked& attackHeld = {},
                                          const releasealign::Unpacked& releaseHeld = {}) {
   using namespace releasealign;
-  ReleaseAlignment none;
+  const ReleaseAlignment none;
   const double P = periodFrames;
   if (!(P >= 4.0) || P > 16384.0 || !(attackStep > 0.0) || !std::isfinite(attackStep))
     return none;
@@ -200,14 +194,21 @@ inline ReleaseAlignment alignReleaseWith(const SampleBuffer& attack, ReadAttack&
   Path pa{attackPos, attackStep * stride, static_cast<double>(loopEnd), loops ? static_cast<double>(loopEnd - loopStart) : 0.0};
   Path pr{releaseStart, static_cast<double>(stride)};
   float a[kMostReads], r[kMostReads];
+  Bins A, R;
+  Turn turn;
   const auto through = [n](int channels, auto& read, Path path, float* out) {
     path.wrap();
     for (int k = 0; k < n; ++k, path.go()) out[k] = static_cast<float>(summed(channels, read, path.pos));
   };
   if (!sumsOf(attack, attackHeld, pa, n, a)) through(attack.numChannels, readAttack, pa, a);
-  if (!sumsOf(release, releaseHeld, pr, n, r)) through(release.numChannels, readRelease, pr, r);
-  Bins A, R;
-  bins(a, r, n, 2.0 * 3.14159265358979323846 * stride / P, A, R);
+  // The release's side is the same each time it is let go from here.
+  if (!release.releaseStart.knows(releaseStart, P, R, turn)) {
+    if (!sumsOf(release, releaseHeld, pr, n, r)) through(release.numChannels, readRelease, pr, r);
+    turn = turnOf(2.0 * 3.14159265358979323846 * stride / P);
+    bins(r, n, turn, R);
+    release.releaseStart.keep(releaseStart, P, R, turn);
+  }
+  bins(a, n, turn, A);
   if (!(R.energy > 0.0) || A.energy < R.energy * kSilentAttack) return none;
   double aHarm = 0.0, rHarm = 0.0;
   for (int h = 0; h < kHarmonics; ++h) {

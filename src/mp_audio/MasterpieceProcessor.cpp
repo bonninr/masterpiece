@@ -8594,11 +8594,11 @@ void MasterpieceProcessor::makeChordRoom() {
 // Each of the chord's parts on whichever render thread is free. A thread more
 // for every so many pipes, of those that are up: a few pipes are done sooner
 // than a thread wakes.
-void MasterpieceProcessor::shareChord(Chord& chord, void (*part)(void*, int)) {
+void MasterpieceProcessor::shareChord(Chord& chord, void (*part)(void*, int), int before) {
   constexpr size_t kPipesAThread = 24;
   if (chord.count >= 4 * kPipesAThread) wakeForBlockStarts();
   const bool up = startsWokenAt_ == blockSerial_ || isNonRealtime();
-  voices_.runTasks(static_cast<int>((chord.count + kPartPipes - 1) / kPartPipes), part, &chord,
+  voices_.runTasks(before + static_cast<int>((chord.count + kPartPipes - 1) / kPartPipes), part, &chord,
                    up ? static_cast<int>(chord.count / kPipesAThread) : 0);
 }
 
@@ -8625,7 +8625,8 @@ void MasterpieceProcessor::fetchPart(const Chord& chord, size_t first, size_t la
 
 // A chord's pipes started (VoiceEngine::chordsTogether): which voices they
 // are, then the audio thread gives each its slot in the pipes' order, then
-// the voices are written.
+// the voices are written, while one thread chains the pipes held and another
+// notes which sound.
 void MasterpieceProcessor::startPipes(Chord& chord) {
   shareChord(chord, [](void* ctx, int part) {
     const Chord& c = *static_cast<const Chord*>(ctx);
@@ -8667,7 +8668,6 @@ void MasterpieceProcessor::startPipes(Chord& chord) {
   chord.eachVoices([&](size_t k, ChordVoice* v, int voices) {
     const NetworkPipe& who = chord.pipe(k);
     const uint64_t noteId = networkNoteId(who.rank, who.id);
-    eventSounding_.insert(noteId);
     if (voices < 0) left = true;
     for (; voices > 0; --voices, ++v) {
       v->seeds = drawSeeds(v->wanted);
@@ -8679,17 +8679,32 @@ void MasterpieceProcessor::startPipes(Chord& chord) {
     }
   });
 
-  shareChord(chord, [](void* ctx, int part) {
-    const Chord& c = *static_cast<const Chord*>(ctx);
-    auto& p = *c.owner;
-    c.eachVoices(static_cast<size_t>(part), [&](size_t, const ChordVoice* v, int voices) {
-      for (; voices > 0; --voices, ++v)
-        if (v->slot >= 0) {
-          p.describeChordVoice(*v, p.voices_.chordStart(v->slot));
-          p.voices_.writeChordStart(v->slot, *v->sample, networkNoteId(v->rank, v->pipe->pipeId));
+  constexpr int kLists = 2;
+  shareChord(
+      chord,
+      [](void* ctx, int task) {
+        const Chord& c = *static_cast<const Chord*>(ctx);
+        auto& p = *c.owner;
+        if (task == 0) {
+          c.eachVoices([&](size_t k, const ChordVoice* v, int voices) {
+            for (; voices > 0; --voices, ++v)
+              if (v->slot >= 0) p.voices_.chainStart(c.pipe(k).id, v->slot);
+          });
+          return;
         }
-    });
-  });
+        if (task == 1) {
+          for (size_t k = 0; k < c.count; ++k) p.eventSounding_.insert(networkNoteId(c.pipe(k).rank, c.pipe(k).id));
+          return;
+        }
+        c.eachVoices(static_cast<size_t>(task - kLists), [&](size_t, const ChordVoice* v, int voices) {
+          for (; voices > 0; --voices, ++v)
+            if (v->slot >= 0) {
+              p.describeChordVoice(*v, p.voices_.chordStart(v->slot));
+              p.voices_.writeChordStart(v->slot, *v->sample, networkNoteId(v->rank, v->pipe->pipeId));
+            }
+        });
+      },
+      kLists);
 
   // Those the pool had no slot for without a look at its voices, a pipe two
   // ranks sound, and the pipes with something of their own to see to.
@@ -8714,7 +8729,7 @@ void MasterpieceProcessor::describeChordVoice(const ChordVoice& v, VoiceStart& v
 }
 
 // A chord's pipes let go: each voice into its release, then the lists follow
-// in the pipes' order.
+// in the pipes' order, each on a thread of its own.
 void MasterpieceProcessor::stopPipes(Chord& chord) {
   shareChord(chord, [](void* ctx, int part) {
     const Chord& c = *static_cast<const Chord*>(ctx);
@@ -8738,6 +8753,30 @@ void MasterpieceProcessor::stopPipes(Chord& chord) {
       if (n > 0) slot += n;
     }
   });
+  // Where no pipe has to go alone, each list is one thread's for the whole
+  // chord.
+  const auto last = chordCounts_.begin() + static_cast<ptrdiff_t>(chord.count);
+  if (std::find(chordCounts_.begin(), last, kAlone) == last) {
+    constexpr size_t kPipesAThread = 64;
+    voices_.runTasks(
+        VoiceEngine::kReleaseLists + 1,
+        [](void* ctx, int list) {
+          const Chord& c = *static_cast<const Chord*>(ctx);
+          auto& p = *c.owner;
+          if (list == VoiceEngine::kReleaseLists) {
+            for (size_t k = 0; k < c.count; ++k) p.eventSounding_.erase(networkNoteId(c.pipe(k).rank, c.pipe(k).id));
+            return;
+          }
+          const int32_t* slots = nullptr;
+          for (size_t k = 0; k < c.count; ++k) {
+            if (k % kPartPipes == 0) slots = p.chordSlots_.data() + k / kPartPipes * kPartVoices;
+            p.voices_.takeRelease(c.pipe(k).id, slots, p.chordCounts_[k], list);
+            slots += p.chordCounts_[k];
+          }
+        },
+        &chord, startsWokenAt_ == blockSerial_ || isNonRealtime() ? static_cast<int>(chord.count / kPipesAThread) : 0);
+    return;
+  }
   const int32_t* slots = nullptr;
   for (size_t k = 0; k < chord.count; ++k) {
     if (k % kPartPipes == 0) slots = chordSlots_.data() + k / kPartPipes * kPartVoices;
@@ -8750,7 +8789,7 @@ void MasterpieceProcessor::stopPipes(Chord& chord) {
       voices_.noteOffPipe(noteId, who.id, rel);
       continue;
     }
-    voices_.takeRelease(who.id, slots, chordCounts_[k]);
+    for (int list = 0; list < VoiceEngine::kReleaseLists; ++list) voices_.takeRelease(who.id, slots, chordCounts_[k], list);
     slots += chordCounts_[k];
   }
 }

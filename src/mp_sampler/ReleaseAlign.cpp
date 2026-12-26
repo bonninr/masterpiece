@@ -79,29 +79,30 @@ inline F4 loadUpTo(const float* x, int k, int n) {
 
 }  // namespace
 
-void bins(const float* a, const float* r, int n, double step, Bins& attack, Bins& release) {
-  // The fundamental's phasor at four reads in a row, and what turns it by four.
-  float c0[4], s0[4];
+Turn turnOf(double step) {
+  Turn t;
   for (int i = 0; i < 4; ++i) {
-    c0[i] = static_cast<float>(std::cos(step * i));
-    s0[i] = static_cast<float>(std::sin(step * i));
+    t.c[i] = static_cast<float>(std::cos(step * i));
+    t.s[i] = static_cast<float>(std::sin(step * i));
   }
-  const F4 cs = all(static_cast<float>(std::cos(4.0 * step))), sn = all(static_cast<float>(std::sin(4.0 * step)));
+  t.cs = static_cast<float>(std::cos(4.0 * step));
+  t.sn = static_cast<float>(std::sin(4.0 * step));
+  return t;
+}
+
+void bins(const float* side, int n, const Turn& turn, Bins& out) {
+  const F4 cs = all(turn.cs), sn = all(turn.sn);
   const F4 zero = all(0.0f);
-  F4 c1 = load(c0), s1 = load(s0);
-  F4 aRe[kHarmonics] = {zero, zero, zero}, aIm[kHarmonics] = {zero, zero, zero};
-  F4 rRe[kHarmonics] = {zero, zero, zero}, rIm[kHarmonics] = {zero, zero, zero};
-  F4 aE = zero, rE = zero;
+  F4 c1 = load(turn.c), s1 = load(turn.s);
+  F4 re[kHarmonics] = {zero, zero, zero}, im[kHarmonics] = {zero, zero, zero};
+  F4 energy = zero;
   for (int k = 0; k < n; k += 4) {
-    const F4 x = loadUpTo(a, k, n), y = loadUpTo(r, k, n);
-    aE = add(aE, mul(x, x));
-    rE = add(rE, mul(y, y));
+    const F4 x = loadUpTo(side, k, n);
+    energy = add(energy, mul(x, x));
     F4 c = c1, s = s1;  // harmonic h's phasor, as a power of the fundamental's
     for (int h = 0; h < kHarmonics; ++h) {
-      aRe[h] = add(aRe[h], mul(x, c));
-      aIm[h] = sub(aIm[h], mul(x, s));
-      rRe[h] = add(rRe[h], mul(y, c));
-      rIm[h] = sub(rIm[h], mul(y, s));
+      re[h] = add(re[h], mul(x, c));
+      im[h] = sub(im[h], mul(x, s));
       const F4 next = sub(mul(c, c1), mul(s, s1));
       s = add(mul(c, s1), mul(s, c1));
       c = next;
@@ -111,15 +112,11 @@ void bins(const float* a, const float* r, int n, double step, Bins& attack, Bins
     c1 = next;
   }
   for (int h = 0; h < kHarmonics; ++h) {
-    attack.re[h] = total(aRe[h]);
-    attack.im[h] = total(aIm[h]);
-    release.re[h] = total(rRe[h]);
-    release.im[h] = total(rIm[h]);
+    out.re[h] = total(re[h]);
+    out.im[h] = total(im[h]);
   }
-  attack.energy = total(aE);
-  release.energy = total(rE);
+  out.energy = total(energy);
 }
-
 double bestStart(const Bins& a, const Bins& r) {
   // |A||R| cos(arg A - arg R - t) is Re(A conj R) cos t + Im(A conj R) sin t.
   float x[kHarmonics], y[kHarmonics];

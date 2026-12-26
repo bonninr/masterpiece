@@ -2,7 +2,7 @@ add_library(mp_sampler STATIC
   StreamingEngine.h StreamingEngine.cpp
   DiskProbe.h DiskProbe.cpp
   VoiceEngine.h VoiceEngine.cpp
-  ReleaseAlign.h ReleaseAlign.cpp
+  ReleaseAlign.h ReleaseAlign.cpp ReleaseStart.h
   SimdRun.h SimdRun.cpp
   SampleCodec.h SampleCodec.cpp
   SampleCodecBuiltins.h SampleCodecBuiltins.cpp

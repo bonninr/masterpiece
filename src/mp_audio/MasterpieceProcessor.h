@@ -5086,7 +5086,9 @@ private:
   void makeChordRoom();
   void startPipes(Chord& chord);
   void stopPipes(Chord& chord);
-  void shareChord(Chord& chord, void (*part)(void*, int));
+  // `before`: the tasks of `part` that come before those of the chord's parts,
+  // each one thread's for the whole chord.
+  void shareChord(Chord& chord, void (*part)(void*, int), int before = 0);
   void fetchPart(const Chord& chord, size_t first, size_t last) const;
   void describeChordVoice(const ChordVoice& v, VoiceStart& vs) const;
 

@@ -310,6 +310,7 @@ struct Playing {
   bool pauses = false;    // now and then a block of tails kept back
   int bits = 16;          // how its samples are held
   bool runs = true;       // tails read straight into a sum where they can be
+  size_t walk = 0;        // the slots a thread takes of the pass over the pool, 0 the engine's own number
 };
 
 struct Played {
@@ -317,6 +318,7 @@ struct Played {
   std::vector<int> voices;              // after each block
   int64_t ahead = 0;
   uint64_t inRuns = 0;
+  uint64_t walks = 0;     // passes over the pool on several threads
   bool glances = true;
   int most = 0;
 };
@@ -329,6 +331,7 @@ Played play(const Playing& p, bool ahead) {
   engine.setCodedWindows(true);
   engine.setTailStretches(ahead);
   engine.setTailRuns(p.runs);
+  if (p.walk > 0) engine.setWalkSlots(p.walk);
   const int largest = *std::max_element(p.blocks.begin(), p.blocks.end());
   engine.prepare(kRate, p.voices, 2, p.maxBlock > 0 ? p.maxBlock : largest);
   engine.setSimd(true);
@@ -420,6 +423,7 @@ Played play(const Playing& p, bool ahead) {
   }
   r.ahead = engine.framesAhead();
   r.inRuns = engine.framesInRuns();
+  r.walks = engine.sharedWalks();
   return r;
 }
 
@@ -466,6 +470,24 @@ public:
                          " threads" + (boxes ? ", shades moving" : ""),
                   boxes ? 4.0e-4 : 3.0e-6);
         }
+    // The pass over the pool on several threads: the same voices, and the same
+    // work ahead, as on one.
+    for (const Into into : {Into::Buses, Into::Pairs, Into::Every}) {
+      Playing p;
+      p.into = into;
+      p.threads = 4;
+      const Played one = play(p, true);
+      for (const size_t slots : {size_t{8}, size_t{37}}) {
+        p.walk = slots;
+        const Played shared = play(p, true);
+        const std::string what = std::string(intoNames[static_cast<int>(into)]) + ", " + std::to_string(slots) + " slots a thread";
+        MP_CHECK(one.walks == 0 && shared.walks > 100, what + ": the pass was shared " + std::to_string(shared.walks) + " times");
+        MP_CHECK(shared.voices == one.voices, what + ": the voices counted are the same in every block");
+        MP_CHECK(shared.ahead == one.ahead && shared.inRuns == one.inRuns, what + ": and so is the work ahead");
+        MP_CHECK(shared.glances, what + ": the glances are true");
+        MP_CHECK(apart(one, shared) < 3.0e-6, what + ": and the sound, apart " + std::to_string(apart(one, shared)));
+      }
+    }
     // Every size of block, and sizes that change.
     for (const std::vector<int>& blocks :
          {std::vector<int>{64}, {128}, {512}, {1024}, {2048}, {4096}, {256, 64, 37, 512, 255, 1024, 480}}) {

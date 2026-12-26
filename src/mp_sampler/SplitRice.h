@@ -128,22 +128,23 @@ uint64_t newSplitRiceSerial();
 
 // One sample, coded.
 struct SplitRiceStream {
+  // What a voice asks of it in every block, in one cache line.
   uint64_t serial = newSplitRiceSerial();
-  // The blocks one after another, then 16 zero bytes.
-  std::vector<uint8_t> data;
-  // Where each block starts in `data`.
-  std::vector<uint32_t> blockOffsets;
-  uint64_t numFrames = 0;
   int channels = 0;
   int bitDepth = 0;
-  // A lossy stream (#1477): per kSplitRiceShiftFrames frames, the bits the
-  // coded values were shifted down by; the decoder shifts them back up.
-  // Empty for a lossless stream, which decodes as it always has.
-  std::vector<uint8_t> shifts;
+  uint64_t numFrames = 0;
   // Packed adaptively. Read here for every voice in every block: its first
   // block says so too, but that is seldom in the processor's cache. Set by
   // the encoder, and by splitRiceMark() on a stream filled from a file.
   bool adaptive = false;
+  // The blocks one after another, then 16 zero bytes.
+  std::vector<uint8_t> data;
+  // Where each block starts in `data`.
+  std::vector<uint32_t> blockOffsets;
+  // A lossy stream (#1477): per kSplitRiceShiftFrames frames, the bits the
+  // coded values were shifted down by; the decoder shifts them back up.
+  // Empty for a lossless stream, which decodes as it always has.
+  std::vector<uint8_t> shifts;
 
   size_t blockCount() const { return blockOffsets.size(); }
   // The frames in a block: all of them but the last are full.

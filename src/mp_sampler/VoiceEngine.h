@@ -21,6 +21,8 @@
 #include "DecodedWindow.h"
 #include "ZeroPages.h"
 #include "TailsAhead.h"
+#include "TouchPages.h"
+#include "ReleaseStart.h"
 #include "NoiseFloor.h"
 #include "Spread.h"
 
@@ -164,21 +166,34 @@ struct SampleTail {
 // it: b0, b1, b2, a1, a2 for `sampleRate`. Used to filter a sample at load.
 void layerShelfFigures(double sampleRate, double kHz, double widthPct, double db, float out[5]);
 
-struct SampleBuffer {
-  std::vector<float> frames;   // Float32 storage
-  std::vector<int16_t> pcm16;  // Int16 storage
-  std::vector<Pcm24> pcm24;    // Int24 storage
-  std::vector<Pcm20> pcm20;    // Int20 storage: packed, two and a half bytes a sample
+struct alignas(64) SampleBuffer {
+  // What a voice asks of it in every block comes first, in two cache lines: a
+  // full organ sounds from thousands of these, and each line is a wait for
+  // memory (VoiceEngine::prefetchSample).
+  int64_t numFrames = 0;
+  int numChannels = 1;
   // What an int16 count is worth as a float. Carries both the 1/32767 and the
   // per-file peak, so a sample that peaked at -20 dBFS still uses every bit.
   float pcmScale = 1.0f;
-  int numChannels = 1;
+  // The rest of the file, when only the head is resident. Null means what is
+  // here is all there is, which is what every preloaded sample looks like.
+  std::shared_ptr<const SampleTail> tail;
+  // The resident frames held split Rice coded (#447), in place of pcm16 or
+  // pcm24: the same counts, at the same pcmScale, a third of the bytes. A
+  // voice reads them through its windows (DecodedWindow.h). Null for a
+  // sample held as plain counts.
+  std::shared_ptr<const SplitRiceStream> coded;
   double sampleRate = 48000.0;
   // The tuning resampled into the frames at load (BakeResampler.h): they
   // sound this many times higher than the file did, a frame for a frame. A
   // voice divides the ratio it wants by it, and one that wants exactly this
   // plays its frames with no interpolation. 1 for a sample held as recorded.
   double bakedRatio = 1.0;
+  // The frames themselves, in one of these: the second line, but for the last.
+  std::vector<int16_t> pcm16;  // Int16 storage
+  std::vector<Pcm24> pcm24;    // Int24 storage
+  std::vector<Pcm20> pcm20;    // Int20 storage: packed, two and a half bytes a sample
+  std::vector<float> frames;   // Float32 storage
   // The loop's fade written into the frames at load, this many frames before
   // the loop's end: each is the blend of itself and the frame a loop earlier
   // that a voice makes while it plays. A voice on the buffer's own loop then
@@ -187,7 +202,6 @@ struct SampleBuffer {
   // The pipe's own voicing shelf and harmonic level, filtered into the frames
   // at load: a voice on this buffer runs neither, only the player's shelves.
   bool shelfBaked = false;
-  int64_t numFrames = 0;
   // Where the release begins inside THIS file, in frames; -1 when the file
   // holds no such marker. Some sets ship one recording per pipe holding the
   // attack, the sustain loop AND the release, and mark the release with a cue
@@ -221,14 +235,8 @@ struct SampleBuffer {
   double tailSrcRate = 0.0;
   double tailDstRate = 0.0;
 
-  // The rest of the file, when only the head is resident. Null means what is
-  // here is all there is, which is what every preloaded sample looks like.
-  std::shared_ptr<const SampleTail> tail;
-  // The resident frames held split Rice coded (#447), in place of pcm16 or
-  // pcm24: the same counts, at the same pcmScale, a third of the bytes. A
-  // voice reads them through its windows (DecodedWindow.h). Null for a
-  // sample held as plain counts.
-  std::shared_ptr<const SplitRiceStream> coded;
+  // For a release: what the match with its attack needs of it, once known.
+  mutable KnownStart releaseStart;
   // Length of the WHOLE file. Equal to numFrames when nothing is streamed.
   int64_t totalFrames() const {
     return tail ? tail->totalFrames : numFrames;
@@ -703,6 +711,10 @@ public:
   // kJoins: the pipe has just started for another rank, which it holds too.
   static constexpr int kReadsVoices = -2, kJoins = -3;
   int takeStart(Id pipeId, const PipeLayer& layer, uint64_t noteId, int bus, int mixBus);
+  // What takeStart() leaves for after it: the pipe's place among the held
+  // ones. One thread for all of a chord, in the pipes' order, while the
+  // others write the voices.
+  void chainStart(Id pipeId, int slot);
   // Any thread, each slot on one: the start is made in place, then the voice.
   VoiceStart& chordStart(int slot) { return pendingStart_[static_cast<size_t>(slot)].start; }
   void writeChordStart(int slot, const SampleBuffer& buf, uint64_t noteId) {
@@ -714,8 +726,10 @@ public:
   // stood in the list still comes as its complement. -1, and nothing done,
   // when noteOffPipe() has to see to it.
   int writeChordRelease(uint64_t noteId, Id pipeId, const NoteRelease& release, int32_t* slots, int room);
-  // Audio thread, in the pipes' order: the lists follow.
-  void takeRelease(Id pipeId, const int32_t* slots, int count);
+  // Then the lists follow, in the pipes' order: one thread for each of them,
+  // or the audio thread for all.
+  static constexpr int kReleaseLists = 4;
+  void takeRelease(Id pipeId, const int32_t* slots, int count, int list);
 
   // The vector unit the straight runs use, found when the engine is prepared
   // (see SimdRun.h). Off renders every frame on the per-frame path, which is
@@ -968,10 +982,14 @@ private:
       }
       return;
     }
+    placeHeld(slot);
+    linkHeldPipe(slot, pipeId);
+  }
+  static constexpr Id kNoPipe = static_cast<Id>(-1);
+  void placeHeld(size_t slot) {
     heldAt_[slot] = static_cast<int32_t>(heldSlots_.size());
     heldSlots_.push_back(static_cast<int32_t>(slot));
     heldAir_.push_back(HeldAir{});
-    linkHeldPipe(slot, pipeId);
   }
   void dropHeldAt(size_t i) {
     const int32_t slot = heldSlots_[i], last = heldSlots_.back();
@@ -1088,6 +1106,11 @@ public:
   // Whether the next prepare() lets tails at their recorded pitch be read
   // straight into a sum (TailRun), and the frames read so, for tests.
   void setTailRuns(bool on) { tailRuns_ = on; }
+  // The slots each thread takes at a time of the pass over the pool, from the
+  // next prepare() on; 0 leaves it to one thread. And how often it was shared,
+  // for tests.
+  void setWalkSlots(size_t slots) { walkSlots_ = slots > 0 ? slots : kNoWalk; }
+  uint64_t sharedWalks() const { return sharedWalks_; }
   uint64_t framesInRuns() const { return runFrames_.load(std::memory_order_relaxed); }
   // How many buses renderBuses() is given, so each thread has room for a
   // share of every one. Off the audio thread; restarts the threads.
@@ -1684,7 +1707,9 @@ private:
     uint8_t ring = 0;
     bool twice = false;  // its crossfade still sounds: two samples a frame
     bool again = false;  // it has gone ahead before: its run is its own
-    double cost() const { return AheadPlan::kVisit + static_cast<double>(to - from) * (twice ? 2.0 : 1.0); }
+    double cost() const {
+      return AheadPlan::kVisit + static_cast<double>(to - from) * (twice ? AheadPlan::kFadeFrame : 1.0);
+    }
   };
   // Where a run of them goes: a plane a channel from the block's start on, and
   // two for the wind's tilt, clear up to `end`.
@@ -1728,6 +1753,66 @@ private:
   std::vector<TailVisit> due_, visits_;
   static constexpr int kWaits = 5;
   std::array<std::vector<TailVisit>, kWaits> waiting_;
+  // Where the pass over the pool puts a tail: with the block's own voices, or
+  // nowhere, done far enough; with those due, or those waiting, in kWaits
+  // steps. NoStretch: its bus has none to go to yet.
+  enum class TailPlace : uint8_t { NotAhead, Done, NoStretch, Due, Waiting };
+  TailPlace placeTail(size_t slot, const Glance& g, int list, int numFrames, TailVisit& t) const;
+  // The pass over the pool (renderPool): what it is made for, and what it finds.
+  struct WalkFor {
+    int numBuses, numFrames, mixBus, mixBuses, perPair;
+    bool every, tails;
+  };
+  struct WalkCount {
+    int active = 0, crossfading = 0, ringingOn = 0;
+    size_t firstFree = 0, lastActive = 0, listed = 0, twice = 0;
+    void add(const WalkCount& o, size_t none) {
+      active += o.active;
+      crossfading += o.crossfading;
+      ringingOn += o.ringingOn;
+      if (firstFree == none) firstFree = o.firstFree;
+      lastActive = std::max(lastActive, o.lastActive);
+      listed += o.listed;
+      twice += o.twice;
+    }
+  };
+  // One stretch of it, by whichever thread takes it.
+  size_t walkSlots_ = featureOn("walk-shared", true) ? 2048 : kNoWalk;
+  static constexpr size_t kNoWalk = size_t{1} << 40;
+  uint64_t sharedWalks_ = 0;
+  struct WalkPart {
+    struct Listed {
+      uint32_t slot;
+      int32_t list;
+    };
+    std::vector<Listed> voices;
+    std::vector<TailVisit> due;
+    std::array<std::vector<TailVisit>, kWaits> waiting;
+    WalkCount found;
+    bool lacksStretch = false;
+    void makeRoom(size_t slots, bool tails) {
+      voices.reserve(slots);
+      touchReserved(voices);
+      if (!tails) return;
+      due.reserve(slots);
+      touchReserved(due);
+      for (auto& w : waiting) {
+        w.reserve(slots);
+        touchReserved(w);
+      }
+    }
+    void clear() {
+      voices.clear();
+      due.clear();
+      for (auto& w : waiting) w.clear();
+      found = WalkCount{};
+      lacksStretch = false;
+    }
+  };
+  std::vector<WalkPart> walkParts_;
+  template <typename Place, typename Tail>
+  void walkSlots(size_t from, size_t to, const WalkFor& how, WalkCount& found, Place&& place, Tail&& tail);
+  bool walkShared(const WalkFor& how, WalkCount& found);
   std::vector<int16_t> ringOf_;    // by list, the stretch its tails go into, -1 for none yet
   std::vector<int16_t> listOf_;    // by stretch, the list this call plays it with, -1 for none
   std::vector<uint8_t> tailsPlayed_;  // by list, whether a stretch sounded in it
@@ -1839,6 +1924,11 @@ private:
   std::vector<uint32_t> releasedTag_;
   uint32_t releasedSerial_ = 0;
   void queueReleased(size_t slot);
+  // The free slots from freeHint_ on, found so many at a time (allocateVoice).
+  static constexpr size_t kFreeFound = 64;
+  std::array<uint32_t, kFreeFound> freeSlots_{};
+  size_t freeTaken_ = 0, freeFound_ = 0, freeGoesOn_ = 0;
+  void findFree();
   std::vector<uint32_t> stealList_;
   size_t stealNext_ = 0;
   int stealStage_ = 0;
