@@ -84,6 +84,7 @@ public:
   void holdOff(std::unordered_set<Id> switches) override;
   bool engaged(Id switchId) const override;
   const std::unordered_set<Id>& engagedSwitches() const override { return engagedSet_; }
+  bool takeMoved(std::vector<Id>& moved) override;
   const std::vector<std::pair<Id, bool>>& lastChanges() const override { return changes_; }
   size_t linkageCount() const override { return wires_.size(); }
   bool lastChangeRanAway() const override { return ranAway_; }
@@ -268,6 +269,10 @@ private:
   Csr linksByCondition_, inputsBySwitch_;
   std::vector<uint8_t> soundSwitch_;
   std::unordered_set<Id> engagedSet_;
+  // The switches moved since takeMoved() was last asked; allMoved_ when they
+  // no longer say it all.
+  std::vector<int32_t> moved_;
+  bool allMoved_ = true;
   std::vector<std::pair<Id, bool>> changes_;
 
   // Controls.
@@ -314,11 +319,14 @@ private:
   std::vector<StopRankRef> stopRanks_;
   Csr stopRanksByDivision_;
   std::vector<int32_t> rankPipeAt_;           // rank * 128 + note -> pipe, -1
-  std::vector<Id> pipeRank_, pipeId_;
-  std::vector<const Pipe*> pipePtr_;
+  // Who a pipe is, read when it moves. What every pipe reached is asked --
+  // whether it has a pallet, the ways it is reached now and in this settle --
+  // is apart, two bytes a pipe, so a whole organ of it stays in the cache.
+  std::vector<NetworkPipe> pipes_;
   std::vector<uint8_t> pipeHasPallet_;
   std::vector<uint16_t> pipeOn_, pipeNext_;
   std::vector<int32_t> onList_, nextList_;    // pipes speaking; reached this settle
+  std::vector<int32_t> movedList_;            // those it stops, then those it starts
   std::vector<int32_t> palletSwitches_;       // switches that are some pipe's pallet
   Csr pipesByPallet_;                         // indexed by switch slot
 };

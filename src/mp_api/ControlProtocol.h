@@ -174,7 +174,7 @@ constexpr ProgramPropInfo kProgram[] = {
   {ProgramProp::Setter, "setter", 0, 1, true, "While 1"},
   {ProgramProp::EqOn, "eqOn", 0, 1, true, "The voicing EQ"},
   {ProgramProp::EqPreset, "eqPreset", -1, 2097151, true, "Index into eqpresets"},
-  {ProgramProp::Polyphony, "polyphony", 64, 65536, true, "The polyphony limit"},
+  {ProgramProp::Polyphony, "polyphony", 64, 262144, true, "The polyphony limit"},
   {ProgramProp::SoundingVoices, "soundingVoices", 0, 2097151, false, ""},
   {ProgramProp::LateBlocks, "lateBlocks", 0, 2097151, false, "Since the program started"},
   {ProgramProp::RealtimeThreads, "realtimeThreads", 0, 1, true, ""},

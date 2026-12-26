@@ -129,7 +129,8 @@ public:
                  mp::compressSetting(mp::SplitRiceLevel::Light) == 2 &&
                  mp::compressSetting(mp::SplitRiceLevel::High) == 3 &&
                  mp::compressSetting(mp::SplitRiceLevel::Max) == 4 &&
-                 mp::compressSetting(mp::SplitRiceLevel::UltraLight) == 5,
+                 mp::compressSetting(mp::SplitRiceLevel::UltraLight) == 5 &&
+                 mp::compressSetting(mp::SplitRiceLevel::Adaptive) == 8,
              "the lossless levels keep their numbers");
     MP_CHECK(mp::compressSetting(mp::kLossyCodecLevel, mp::LossyLevel::Light) == 6 &&
                  mp::compressSetting(mp::kLossyCodecLevel, mp::LossyLevel::Max) == 7,
@@ -137,17 +138,19 @@ public:
     for (int n = 0; n <= 7; ++n) {
       const auto level = mp::levelFromCompressSetting(n);
       const auto lossy = mp::lossyFromCompressSetting(n);
-      if (n >= 1) MP_CHECK(mp::compressSetting(level, lossy) == n, "setting " + std::to_string(n) + " comes back");
+      // 5, the Light of 0.11, comes back as 8, adaptive.
+      if (n >= 1)
+        MP_CHECK(mp::compressSetting(level, lossy) == (n == 5 ? 8 : n), "setting " + std::to_string(n) + " comes back");
       MP_CHECK((lossy != mp::LossyLevel::None) == (n >= 6), "only 6 and 7 are lossy");
     }
     // The presets in the list: the three lossless ones as they were, the two
     // lossy ones after them.
-    MP_CHECK(static_cast<int>(mp::CompressPreset::Light) == 0 && static_cast<int>(mp::CompressPreset::Medium) == 1 &&
+    MP_CHECK(static_cast<int>(mp::CompressPreset::Adaptive) == 0 && static_cast<int>(mp::CompressPreset::Medium) == 1 &&
                  static_cast<int>(mp::CompressPreset::Maximum) == 2 &&
                  static_cast<int>(mp::CompressPreset::LossyLight) == 3 &&
                  static_cast<int>(mp::CompressPreset::LossyMax) == 4,
              "the presets keep their order");
-    for (const auto p : {mp::CompressPreset::Light, mp::CompressPreset::Medium, mp::CompressPreset::Maximum,
+    for (const auto p : {mp::CompressPreset::Adaptive, mp::CompressPreset::Medium, mp::CompressPreset::Maximum,
                          mp::CompressPreset::LossyLight, mp::CompressPreset::LossyMax})
       MP_CHECK(mp::compressPreset(mp::presetLevel(p), mp::presetLossy(p)) == p, "every preset comes back");
   }

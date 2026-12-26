@@ -104,6 +104,7 @@
 // JUCE-free, like the rest of mp_sampler.
 #pragma once
 
+#include "AdaptivePack.h"
 #include "SampleCodec.h"
 
 #include <cstddef>
@@ -127,14 +128,19 @@ uint64_t newSplitRiceSerial();
 
 // One sample, coded.
 struct SplitRiceStream {
+  // What a voice asks of it in every block, in one cache line.
   uint64_t serial = newSplitRiceSerial();
+  int channels = 0;
+  int bitDepth = 0;
+  uint64_t numFrames = 0;
+  // Packed adaptively. Read here for every voice in every block: its first
+  // block says so too, but that is seldom in the processor's cache. Set by
+  // the encoder, and by splitRiceMark() on a stream filled from a file.
+  bool adaptive = false;
   // The blocks one after another, then 16 zero bytes.
   std::vector<uint8_t> data;
   // Where each block starts in `data`.
   std::vector<uint32_t> blockOffsets;
-  uint64_t numFrames = 0;
-  int channels = 0;
-  int bitDepth = 0;
   // A lossy stream (#1477): per kSplitRiceShiftFrames frames, the bits the
   // coded values were shifted down by; the decoder shifts them back up.
   // Empty for a lossless stream, which decodes as it always has.
@@ -166,7 +172,8 @@ struct SplitRiceScratch {
 // about 2x; Medium codes every block split Rice;
 // High adds the cycle stage where it pays; Max adds the linear predictor.
 // High and Max code samples of 16 bits or fewer; wider ones are coded
-// Medium.
+// Medium. Adaptive holds groups of 256 frames, each unpacked on its own as
+// a voice reads it (AdaptivePack.h).
 // How decoded values lie for a voice to read (#1343): as wide as the sample
 // and no wider, so a coded sample reads the bytes a plain one does. 16-bit
 // counts, 24-bit counts in three bytes, or floats for the tests.
@@ -174,10 +181,10 @@ enum class ValueForm : uint8_t { I16 = 2, I24 = 3, F32 = 4 };
 inline size_t valueBytes(ValueForm f) { return static_cast<size_t>(f); }
 inline ValueForm valueFormFor(int bitDepth) { return bitDepth <= 16 ? ValueForm::I16 : ValueForm::I24; }
 
-enum class SplitRiceLevel : uint8_t { UltraLight, Light, Medium, High, Max };
+enum class SplitRiceLevel : uint8_t { UltraLight, Light, Medium, High, Max, Adaptive };
 
 // The level's name in settings and on the command line: "ultra-light",
-// "light", "medium", "high", "max".
+// "light", "medium", "high", "max", "adaptive".
 const char* splitRiceLevelName(SplitRiceLevel level);
 // The level a name gives; false for a name that is none of them.
 bool splitRiceLevelFromName(const char* name, SplitRiceLevel& level);
@@ -217,6 +224,9 @@ struct SplitRiceGroupCursor {
 // Whether the stream's blocks are coded in such groups: stereo, ultra light,
 // lossless.
 bool splitRiceHasGroups(const SplitRiceStream& stream);
+// Sets what a stream says of itself, from its blocks.
+void splitRiceMark(SplitRiceStream& stream);
+inline bool splitRiceIsAdaptive(const SplitRiceStream& stream) { return stream.adaptive; }
 // Decodes `count` groups from `group`, all of one block, into a voice's
 // storage, exactly as decodeSplitRiceBlockInto() gives those frames. How many
 // frames came in `frames`: fewer than the groups hold at the sample's end.
@@ -224,6 +234,17 @@ bool splitRiceHasGroups(const SplitRiceStream& stream);
 bool decodeSplitRiceGroups(const SplitRiceStream& stream, int64_t group, int count, ValueForm form,
                            unsigned char* out, SplitRiceScratch& scratch, SplitRiceGroupCursor& cursor,
                            int* frames);
+
+// One group of an adaptive stream, as counts: kSplitRiceGroupFrames *
+// channels values, whatever lies past the sample's end among them.
+bool decodeSplitRiceGroup(const SplitRiceStream& stream, int64_t group, int32_t* out);
+
+// Where group `group` of an adaptive stream lies, counted from the sample's
+// start, and in `room` the bytes from there to the end of its block: what
+// adaptiveAdd() reads. Null where there is none.
+const uint8_t* splitRiceGroupAt(const SplitRiceStream& stream, int64_t group, uint32_t& room);
+// The code adaptive groups are unpacked with on this machine.
+AdaptiveCode splitRiceAdaptiveCode();
 
 // Decodes `count` frames from `firstFrame`, the blocks that hold them only.
 bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, uint64_t count,

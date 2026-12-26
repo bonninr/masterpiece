@@ -257,11 +257,12 @@ four times a second. The engine counts only while the window shows.
 **Window > Performance check** measures how many voices the loaded organ plays
 on this computer. It draws every stop and coupler, with the couplers, ventils
 and stop gates the organ's Tutti draws, and strikes a chord again and again,
-one key larger each time, until an audio block comes late. It measures the
-player's settings first, then each engine option turned the other way, then
-the best combination. A run that comes late with a small chord draws the stops
-one at a time. The whole check takes at most ten minutes. Turn the volume down
-first: the check plays the organ aloud.
+one key larger each time, until an audio block comes late. A computer that
+plays every key gets the chord struck sooner each time, so more releases sound
+at once. It measures the player's settings first, then each engine option
+turned the other way, then the best combination. A run that comes late with a
+small chord draws the stops one at a time. The whole check takes at most ten
+minutes. Turn the volume down first: the check plays the organ aloud.
 
 | Control | What it does |
 |---|---|

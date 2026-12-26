@@ -59,6 +59,10 @@ struct BenchOrganOptions {
   int stopsPerManual = 12;
   int threads = 0;  // 0: every core
 };
+// The bench organ for a computer: with 8 processor threads and 8 GB or more,
+// 32 stops a manual, about 400 MB. The 24 stops of the small one end at about
+// 10,000 voices with every key down, before a fast processor is late.
+BenchOrganOptions benchOrganFor(int processorThreads, int memoryMb);
 inline constexpr const char* kBenchStem = "PerformanceBench";
 // Writes <folder>/PerformanceBench.organ and <folder>/PerformanceBench/, or
 // keeps them when they are there already, whole.

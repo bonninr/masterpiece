@@ -64,4 +64,47 @@ public:
 };
 static DecodeAheadForgetsTest g_decodeAheadForgets;
 
+// The cache grows when it gives up a loop's blocks before the loop comes round
+// to them, with no block decoded twice yet. Blocks played once, and loops of
+// notes let go long ago, make it no larger.
+class CacheGrowsForLoopsTest final : public mp::test::Test {
+public:
+  CacheGrowsForLoopsTest() : Test("functional.codec.cache-grows-for-loops", Category::Functional) {}
+
+  void run() override {
+    constexpr size_t kChunk = mp::DecodedBlockCache::kChunkBytes;
+    const int room = static_cast<int>(kChunk / mp::kWindowBytes);
+    const int blocks = room + 64;  // more than a cache of one chunk holds
+    const auto frames = static_cast<size_t>(blocks) * mp::kSplitRiceBlockFrames;
+    std::vector<int32_t> s(frames);
+    for (size_t i = 0; i < frames; ++i) s[i] = static_cast<int32_t>((i * 37) % 101) - 50;
+    mp::SplitRiceStream coded;
+    MP_CHECK(mp::encodeSplitRice(s.data(), frames, 1, 16, coded), "a long sample codes");
+
+    enum class Played { Once, LoopHeld, LoopLongAgo };
+    for (const auto played : {Played::Once, Played::LoopHeld, Played::LoopLongAgo}) {
+      mp::DecodedBlockCache cache;
+      cache.reset(kChunk, 4 * kChunk);
+      mp::DecodeScratch sc;
+      sc.cache = &cache;
+      const size_t before = cache.blockCount();
+      for (int b = 0; b < blocks; ++b) {
+        // The loop comes round in a minute; the note let go, two minutes back.
+        if (b == room && played == Played::LoopLongAgo) cache.advance(int64_t{120} * 48000);
+        mp::CachedBlock* const c = cache.acquire(coded, b, sc);
+        MP_CHECK(c != nullptr, "every block decodes");
+        if (c == nullptr) return;
+        if (played != Played::Once) cache.readInLoop(*c, int64_t{60} * 48000);
+        mp::DecodedBlockCache::release(c);
+      }
+      MP_CHECK(cache.refaults() == 0, "no block was decoded twice");
+      const bool grew = cache.watch(&sc);
+      MP_CHECK(grew == (played == Played::LoopHeld), "only a loop still to come round makes the cache grow");
+      MP_CHECK((cache.blockCount() > before) == grew, "and it holds more blocks then");
+      MP_CHECK(!cache.watch(&sc), "once for what was given up");
+    }
+  }
+};
+static CacheGrowsForLoopsTest g_cacheGrowsForLoops;
+
 #endif

@@ -25,6 +25,7 @@
 #endif
 #include <windows.h>
 #else
+#include <sched.h>
 #include <sys/mman.h>
 #include <time.h>
 #endif
@@ -74,8 +75,6 @@ inline void fetchLine(const char* p) {
   (void)p;
 #endif
 }
-// Voices fetched ahead of the audio thread's own passes over the pool.
-constexpr size_t kScanAhead = 24;
 }  // namespace
 
 namespace {
@@ -204,6 +203,8 @@ constexpr int kTremChunk = 256;
 // this many after it: room for a straight run to start, and when that runs
 // past the window's end, the window moves on to the next block.
 constexpr int64_t kHoldAhead = kWindowMargin - 2;
+// The same for a voice that reads from eight frames, which start two earlier.
+constexpr int64_t kHoldAheadEight = kHoldAhead - 2;
 // Render threads with a decoding scratch of their own: the audio thread and
 // its workers. The list has this many places from prepare() on, filled as
 // workers are made, so making them never moves a scratch in use.
@@ -243,6 +244,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
     speakingPrev_.assign(voices_.size(), -1);
   }
   heldSlots_.clear();
+  heldAir_.clear();
   heldSlots_.reserve(voices_.size());
   heldAt_.assign(voices_.size(), -1);
   heldPipeHead_.assign(speakingHead_.size(), -1);
@@ -250,6 +252,9 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   heldPipePrev_.assign(voices_.size(), -1);
   heldPipe_.assign(voices_.size(), 0);
   heldKey_.assign(voices_.size(), kHeldByAny);
+  glances_.assign(voices_.size(), Glance{});
+  heldAir_.reserve(voices_.size());
+  airWalk_.assign(voices_.size(), RandomWalkState{});
   heldPipeScratch_.clear();
   heldPipeScratch_.reserve(voices_.size());
   releasedQueue_.clear();
@@ -263,7 +268,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   // The setup a voice's first render finishes: a slot's start and release.
   pendingStart_.assign(voices_.size(), PendingStart{});
   pendingRelease_.assign(voices_.size(), NoteRelease{});
-  pendingChosen_.assign(voices_.size(), -1);
+  pendingChosen_.assign(voices_.size(), kChooseHere);
   lateCrossfades_.store(0, std::memory_order_relaxed);
   jobList_.clear();
   jobList_.reserve(voices_.size());
@@ -292,6 +297,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
       static_cast<size_t>(std::max(1.0, streamSeconds_ * sampleRate_));
   streams_.clear();
   streams_.reserve(voices_.size());
+  ringsMade_ = streamRings_;
   for (size_t i = 0; i < voices_.size(); ++i) {
     auto st = std::make_unique<VoiceStream>();
     // Stereo worst case; a mono sample simply uses half of it.
@@ -344,14 +350,22 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   // system is written once here, so the audio thread's first use of it is no
   // page fault.
   touchReserved(heldSlots_);
+  touchReserved(heldAir_);
   touchReserved(heldPipeScratch_);
   touchReserved(releasedQueue_);
   touchReserved(jobList_);
   for (auto& list : busLists_) touchReserved(list);
   touchReserved(stealList_);
   // The windows of the first slots only: the pool fills from slot 0 up, and
-  // the rest stay lazy pages that cost nothing until a voice uses them.
+  // the rest stay lazy pages that cost nothing until voices come near them
+  // (touchWindows).
   touchPages(windowBytes_.data(), std::min<size_t>(windowBytes_.size(), size_t{512} * 2 * kWindowBytes));
+  windowSlotsAhead_ = windows_.empty() || !featureOn("windows-ahead", true)
+                          ? 0
+                          : std::clamp<size_t>(voices_.size() / 4, 512, 4096);
+  windowSlotsTouched_ = std::min<size_t>(windows_.size() / 2, 512);
+  windowSlotsWanted_.store(std::min(windowSlotsAhead_, windows_.size() / 2), std::memory_order_relaxed);
+  touchWindows();
 
   tiltScratch_.clear();
   tiltScratch_.resize(kMaxDecodeThreads);
@@ -359,6 +373,8 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   tiltState_.fill(0.0f);
   tiltSeen_.fill(0);
   tiltMode_ = TiltMode::Off;
+  stretchesMade_ = tailStretches_;
+  makeTails();
   startStreamer();
 }
 
@@ -375,6 +391,8 @@ void VoiceEngine::makeDecodeScratch(size_t threads) {
     if (decodeScratch_[t] == nullptr) {
       decodeScratch_[t] = std::make_unique<DecodeScratch>();
       decodeScratch_[t]->cache = &blockCache_;
+      decodeScratch_[t]->shareWindows = featureOn("shared-windows", true);
+      decodeScratch_[t]->shareBlocks = featureOn("shared-blocks", true);
     }
 }
 
@@ -390,6 +408,7 @@ void VoiceEngine::applyGroupReads() {
   for (auto& s : decodeScratch_)
     if (s != nullptr) {
       s->groupReads = on;
+      s->adaptiveReads = groupReads_ < 0 && lastThreads_ >= static_cast<int>(kAdaptiveReadThreads) && featureOn("adaptive-pieces", true);
       s->groupTails = groupTails_;
     }
 }
@@ -420,17 +439,22 @@ void VoiceEngine::beginTilt(TiltMode mode, int stride, int numFrames, int buses)
   tiltBuses_ = buses;
 }
 
-int VoiceEngine::tiltGroupFor(const Voice& v, int thread, int framesNeeded) {
-  if (tiltMode_ == TiltMode::Off || thread < 0 || static_cast<size_t>(thread) >= tiltScratch_.size() ||
-      tiltScratch_[static_cast<size_t>(thread)] == nullptr || framesNeeded > tiltFrames_ || v.busIndex < 0 ||
-      v.busIndex >= tiltStride_)
-    return -1;
+int VoiceEngine::tiltGroupOf(const Voice& v) const {
+  if (tiltMode_ == TiltMode::Off || v.busIndex < 0 || v.busIndex >= tiltStride_) return -1;
   // Each mix pair's buses are groups of their own in every mode, so a pair's
   // filter memory is never another pair's, even when render() or a flat
   // renderBuses() takes the pairs one after the other in the same block.
   if (v.mixBus < 0) return -1;
   const int g = v.busIndex + v.mixBus * tiltStride_;
-  if (g >= kTiltGroups || (tiltMode_ == TiltMode::Paired && g >= tiltBuses_)) return -1;
+  return g >= kTiltGroups || (tiltMode_ == TiltMode::Paired && g >= tiltBuses_) ? -1 : g;
+}
+
+int VoiceEngine::tiltGroupFor(const Voice& v, int thread, int framesNeeded) {
+  if (thread < 0 || static_cast<size_t>(thread) >= tiltScratch_.size() ||
+      tiltScratch_[static_cast<size_t>(thread)] == nullptr || framesNeeded > tiltFrames_)
+    return -1;
+  const int g = tiltGroupOf(v);
+  if (g < 0) return -1;
   TiltScratch& ts = *tiltScratch_[static_cast<size_t>(thread)];
   if (ts.touched[static_cast<size_t>(g)] == 0) {
     ts.touched[static_cast<size_t>(g)] = 1;
@@ -466,7 +490,10 @@ void VoiceEngine::flushTilt(float* const* out, float* const* const* busOut, int 
           for (int i = 0; i < numFrames; ++i) dst[i] += src[i];
         }
     }
-    if (first < 0) continue;
+    // Its last pipes went into a stretch: what the filter holds of them dies
+    // away here.
+    const bool left = first < 0 && aheadNow_ && tiltSeen_[static_cast<size_t>(g)] + 1 == blockCounter_;
+    if (first < 0 && !left) continue;
     float* const* dest = out;
     if (tiltMode_ != TiltMode::Single) {
       // Flat: one pair's buses, each pair's group into its bus.
@@ -475,6 +502,16 @@ void VoiceEngine::flushTilt(float* const* out, float* const* const* busOut, int 
       dest = busOut[bus];
     }
     if (dest == nullptr) continue;
+    if (left) {
+      for (int c = 0; c < channels; ++c) {
+        float lp = tiltState_[static_cast<size_t>(g * 4 + c)];
+        for (int i = 0; i < numFrames && std::fabs(lp) > 1.0e-9f; ++i) {
+          lp -= a * lp;
+          dest[c][i] -= lp;
+        }
+      }
+      continue;
+    }
     // A group silent for a block starts again from a silent filter: its
     // pipes are gone, and what the old state held decays within a few
     // samples anyway.
@@ -675,11 +712,10 @@ int64_t VoiceEngine::poolBytes(int voices, double sampleRate, double streamSecon
 
 void VoiceEngine::armStream(size_t voiceIndex, const SampleBuffer& buf,
                             int64_t fromFrame) {
-  if (voiceIndex >= streams_.size()) return;
-  VoiceStream& st = *streams_[voiceIndex];
   // A pool prepared without rings has nowhere to put a tail: the voice plays
   // what is resident and goes quiet at its end.
-  if (st.ring.empty()) return;
+  if (!ringsMade_ || voiceIndex >= streams_.size()) return;
+  VoiceStream& st = *streams_[voiceIndex];
   // Disarm, then a new generation, and only then change the slot. A fill
   // still in flight for the previous voice fails to publish. A streamer that
   // reads the new generation also reads the slot disarmed until it is armed
@@ -705,7 +741,7 @@ void VoiceEngine::armStream(size_t voiceIndex, const SampleBuffer& buf,
 }
 
 void VoiceEngine::disarmStream(size_t voiceIndex) {
-  if (voiceIndex >= streams_.size()) return;
+  if (!ringsMade_ || voiceIndex >= streams_.size()) return;  // none was ever armed
   VoiceStream& st = *streams_[voiceIndex];
   if (!st.armed.exchange(false, std::memory_order_acq_rel)) return;
   st.nextGeneration();
@@ -781,6 +817,13 @@ void VoiceEngine::publishReadPosition(size_t voiceIndex, const Voice& v) {
     st.readFrom.store(at, std::memory_order_release);
 }
 
+void VoiceEngine::touchWindows() {
+  const size_t to = windowSlotsWanted_.load(std::memory_order_relaxed);
+  for (; windowSlotsTouched_ < to; ++windowSlotsTouched_)
+    for (size_t w = 0; w < 2; ++w)
+      touchSharedPages(windowBytes_.data() + (windowSlotsTouched_ * 2 + w) * kWindowBytes, kWindowHead);
+}
+
 void VoiceEngine::streamerLoop() {
   // The voices with room in their rings, and how much each has read ahead of
   // where it plays. Kept between passes so a pass does not allocate.
@@ -816,7 +859,8 @@ void VoiceEngine::streamerLoop() {
     // The decoded blocks' watchdog: a chunk more when the cache is too small
     // for what plays. Every pass, streaming or not: an organ loaded whole
     // streams nothing, and its coded samples need the cache all the same.
-    blockCache_.watch();
+    touchWindows();
+    blockCache_.watch(&aheadScratch_);
     blockCache_.decodeAhead(aheadScratch_);
     // Cleared before the pass looks at the voices: one armed from here on
     // sets it again and is seen by the next pass.
@@ -928,9 +972,12 @@ void VoiceEngine::reset() {
   blockCache_.dropWants();
   for (size_t i = 0; i < voices_.size(); ++i) disarmStream(i);
   for (auto& v : voices_) v = Voice{};
+  std::fill(glances_.begin(), glances_.end(), Glance{});
+  forgetTails();
   for (auto& s : speaking_) s = SpeakingPipe{};
   clearSpeakingIndex();
   heldSlots_.clear();
+  heldAir_.clear();
   std::fill(heldAt_.begin(), heldAt_.end(), -1);
   std::fill(heldPipeHead_.begin(), heldPipeHead_.end(), -1);
   std::fill(heldPipeNext_.begin(), heldPipeNext_.end(), -1);
@@ -953,7 +1000,26 @@ int VoiceEngine::activeVoiceCount() const {
   return n;
 }
 
-int VoiceEngine::allocateVoice() {
+// The next free slots, from the hint on and round the pool once. Each look
+// writes the slot down and counts it if it is free: one in seven is, in no
+// order a processor could guess, and a wrong guess costs more than the look.
+void VoiceEngine::findFree() {
+  const size_t n = voices_.size();
+  size_t found = 0;
+  const auto look = [&](size_t from, size_t to) {
+    for (size_t i = from; i < to && found < kFreeFound; ++i) {
+      freeSlots_[found] = static_cast<uint32_t>(i);
+      found += (glances_[i].flags & Glance::kActive) == 0 ? 1 : 0;
+    }
+  };
+  look(freeHint_, n);
+  look(0, std::min(freeHint_, n));
+  freeTaken_ = 0;
+  freeFound_ = found;
+  freeGoesOn_ = freeHint_;
+}
+
+int VoiceEngine::allocateVoice(bool readVoices) {
   // 1. A free slot is always best, while the player's limit leaves one.
   //    Every slot below the hint was in use when render() last looked, so the
   //    search starts there: a chord of six hundred pipes used to walk the
@@ -962,11 +1028,16 @@ int VoiceEngine::allocateVoice() {
                                    : static_cast<int>(voices_.size());
   if (liveCount_ < limit) {
     const size_t n = voices_.size();
-    for (size_t k = 0; k < n; ++k) {
-      const size_t i = freeHint_ + k < n ? freeHint_ + k : freeHint_ + k - n;
-      if (voices_[i].active()) continue;
-      freeHint_ = i + 1 < n ? i + 1 : 0;
+    // Twice: what was found before may have been taken since.
+    for (int look = 0; look < 2; ++look) {
+      if (look > 0 || freeHint_ != freeGoesOn_ || freeTaken_ == freeFound_) findFree();
+      if (freeTaken_ == freeFound_) break;
+      const size_t i = freeSlots_[freeTaken_];
+      if ((glances_[i].flags & Glance::kActive) != 0) continue;
+      ++freeTaken_;
+      freeHint_ = freeGoesOn_ = i + 1 < n ? i + 1 : 0;
       ++liveCount_;
+      ++startsNow_;
       if (i + 1 > scanEnd_) scanEnd_ = i + 1;
       return static_cast<int>(i);
     }
@@ -989,11 +1060,13 @@ int VoiceEngine::allocateVoice() {
   // ring. A slot that went quiet or was taken since carries another tag.
   while (releasedHead_ < releasedQueue_.size()) {
     const ReleasedSlot e = releasedQueue_[releasedHead_++];
-    if (voices_[e.slot].phase != VoicePhase::Release || releasedTag_[e.slot] != e.tag) continue;
+    if ((glances_[e.slot].flags & Glance::kRelease) == 0 || releasedTag_[e.slot] != e.tag) continue;
     releasedTag_[e.slot] = 0;
     ++stats_.stolenVoices;
+    ++startsNow_;
     return static_cast<int>(e.slot);
   }
+  if (!readVoices) return kReadsVoices;
   for (;;) {
     if (stealStage_ == 2 && stealBlock_ == blockCounter_) {
       while (stealNext_ < stealList_.size()) {
@@ -1003,6 +1076,7 @@ int VoiceEngine::allocateVoice() {
         // from the list is a new voice now.
         if (!v.active() || v.startedAtBlock == blockCounter_) continue;
         ++stats_.stolenVoices;
+        ++startsNow_;
         return static_cast<int>(i);
       }
       return -1;
@@ -1027,6 +1101,7 @@ int VoiceEngine::allocateVoice() {
 }
 
 void VoiceEngine::queueReleased(size_t slot) {
+  ++releasesNow_;
   if (releasedTag_.empty()) return;
   // Full: the entries already taken or gone stale leave, in order. At most
   // one entry a slot is live, so half the room is always free after.
@@ -1034,7 +1109,7 @@ void VoiceEngine::queueReleased(size_t slot) {
     size_t keep = 0;
     for (size_t i = releasedHead_; i < releasedQueue_.size(); ++i) {
       const ReleasedSlot e = releasedQueue_[i];
-      if (voices_[e.slot].phase == VoicePhase::Release && releasedTag_[e.slot] == e.tag)
+      if ((glances_[e.slot].flags & Glance::kRelease) != 0 && releasedTag_[e.slot] == e.tag)
         releasedQueue_[keep++] = e;
     }
     releasedQueue_.resize(keep);
@@ -1082,33 +1157,59 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     return -1;
   }
 
-  const int slot = allocateVoice();
-  if (slot < 0) {
+  const int taken = allocateVoice();
+  if (taken < 0) {
     ++stats_.startsDropped;
     return -1;
   }
+  const auto slot = static_cast<size_t>(taken);
+  // The free slots mostly lie in a row, and a start writes all of one: the
+  // slot after the next is on its way while this one is written.
+  if (const size_t ahead = slot + 2; ahead < voices_.size()) {
+    prefetchLines(&voices_[ahead], sizeof(Voice));
+    if (ahead < pendingStart_.size()) prefetchLines(&pendingStart_[ahead], sizeof(PendingStart));
+  }
+  listStart(slot, start.pipe->pipeId, start.joinSpeaking && !start.oneShot ? start.layer : nullptr, noteId);
+  // A held release copies the voice as it started, so its setup is not left
+  // for later.
+  const bool now = !lazyStarts_ || start.layer->independentRelease || pendingStart_.size() != voices_.size();
+  if (!now) pendingStart_[slot].start = start;
+  writeStart(slot, start, *buf, noteId, now);
+  if (start.layer->independentRelease) holdRelease(voices_[slot], noteId);
+  return taken;
+}
 
+// A start's place among the others: the audio thread's part of it.
+void VoiceEngine::listStart(size_t slot, Id pipeId, const PipeLayer* speaking, uint64_t noteId) {
+  addHeld(slot, pipeId);
+  heldKey_[slot] = noteId;
+  setSpeaking(slot, speaking != nullptr ? SpeakingPipe{pipeId, speaking} : SpeakingPipe{});
+}
+
+// The voice in the slot it was given. Everything here is that slot's own, so
+// any render thread may write it while the audio thread waits.
+void VoiceEngine::writeStart(size_t slot, const VoiceStart& start, const SampleBuffer& buf, uint64_t noteId,
+                             bool now) {
   // What the audio thread's other work reads before this voice's first
-  // render: its place in the indexes, its phase, routing, wind draw, steal
-  // order and whether it is struck. The rest is finishStart's.
-  Voice& v = voices_[static_cast<size_t>(slot)];
+  // render: its phase, routing, wind draw, steal order and whether it is
+  // struck. The rest is finishStart's.
+  const AttackSample& attack = start.layer->attacks[static_cast<size_t>(start.attackIndex)];
+  Voice& v = voices_[slot];
   v = Voice{};
   v.phase = VoicePhase::Attack;
-  v.buffer = buf;
+  v.buffer = &buf;
   v.pipeId = start.pipe->pipeId;
-  addHeld(static_cast<size_t>(slot));  // after pipeId: the held chain files it by pipe
   v.sampleId = attack.sample.sampleId;
   v.noteId = noteId;
-  heldKey_[static_cast<size_t>(slot)] = noteId;
   v.attackId = start.attackId != 0 ? start.attackId : attack.id;
   v.attackIndex = start.attackIndex;
   v.attackVelocity = start.velocity;
   v.gain = start.gain;
   v.layer = start.layer;
+  v.releaseAsksControl = start.layer->releaseSelectControlId != 0;
   v.busIndex = start.busIndex;
   v.mixBus = start.mixBus;
   v.windIndex = start.windIndex;
-  v.windFlow = start.windFlowKgPerSec;
   v.windAmpDepth = start.windAmpDepth;
   v.windPitchDepth = start.windPitchDepth;
   v.releaseTailMs = start.releaseTailMs;
@@ -1121,10 +1222,11 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   }
   // The air draw's drift is stepped when the wind's demand is gathered, which
   // comes before the voice's first render.
-  if (start.windIndex >= 0 && start.windFlowRandom.active())
-    v.flowWalk.start(start.windFlowRandom, start.windRandomSeed);
-  else
-    v.flowWalk.stop();
+  HeldAir& air = heldAir_[static_cast<size_t>(heldAt_[slot])];
+  air.windIndex = start.windIndex;
+  air.flow = start.windFlowKgPerSec;
+  air.drifts = start.windIndex >= 0 && start.windFlowRandom.active();
+  if (air.drifts) airWalk_[slot].start(start.windFlowRandom, start.windRandomSeed);
   v.voicingGain = v.voicingTarget = start.voicingGain;
   v.startedAtBlock = blockCounter_;
   v.startedAtFrame = framesRendered_;
@@ -1136,11 +1238,11 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   // A percussive pipe is struck: its file's loop is not used, as GrandOrgue
   // leaves it unread.
   const bool once = start.oneShot || start.layer->percussive;
-  v.loopStart = once ? -1 : buf->loopStart;
-  v.loopEnd = once ? -1 : buf->loopEnd;
+  v.loopStart = once ? -1 : buf.loopStart;
+  v.loopEnd = once ? -1 : buf.loopEnd;
   if (!once && start.loopStartOverride >= 0 &&
       start.loopEndOverride > start.loopStartOverride &&
-      start.loopEndOverride <= buf->numFrames) {
+      start.loopEndOverride <= buf.numFrames) {
     v.loopStart = start.loopStartOverride;
     v.loopEnd = start.loopEndOverride;
   }
@@ -1156,26 +1258,109 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.percussive = start.layer->percussive ||
                  (!start.oneShot && !v.loops() && start.layer->releases.empty() &&
                   !start.layer->releasesLeftOut);
-  setSpeaking(static_cast<size_t>(slot),
-              start.joinSpeaking && !start.oneShot ? SpeakingPipe{v.pipeId, v.layer} : SpeakingPipe{});
   // If only this sample's head is resident, tell the streamer to start
   // fetching the rest. It has from now until the voice reaches the end of the
   // head — seconds — which is why a two second ring is ample. Armed here,
   // with a lazy start too: the streamer's lead starts at the note-on.
-  if (buf->streams()) armStream(static_cast<size_t>(slot), *buf, buf->numFrames);
-  else disarmStream(static_cast<size_t>(slot));
-  // A held release copies the voice as it started, so its setup is not left
-  // for later.
-  if (!lazyStarts_ || start.layer->independentRelease || pendingStart_.size() != voices_.size()) {
-    finishStart(v, static_cast<size_t>(slot), start, noteId);
+  if (buf.streams()) armStream(slot, buf, buf.numFrames);
+  else disarmStream(slot);
+  if (now) {
+    finishStart(v, slot, start, noteId);
   } else {
-    PendingStart& p = pendingStart_[static_cast<size_t>(slot)];
-    p.start = start;
-    p.noteId = noteId;
+    pendingStart_[slot].noteId = noteId;
     v.pending = Voice::kPendingStart;
   }
-  if (start.layer->independentRelease) holdRelease(v, noteId);
-  return slot;
+  noteGlance(slot);
+}
+
+bool VoiceEngine::chordsTogether() const {
+  return lazyStarts_ && pendingStart_.size() == voices_.size() && pendingRelease_.size() == voices_.size() &&
+         pendingChosen_.size() == voices_.size() && !heldPipeHead_.empty() && heldReleaseCount_ == 0 &&
+         !logReleases_.load(std::memory_order_acquire);
+}
+
+const SampleBuffer* VoiceEngine::chordSample(Id pipeId, const PipeLayer& layer, int attackIndex) const {
+  if (layer.independentRelease || !provider_ || attackIndex < 0 ||
+      attackIndex >= static_cast<int>(layer.attacks.size()))
+    return nullptr;
+  const SampleBuffer* buf = provider_(layer.attacks[static_cast<size_t>(attackIndex)].sample.sampleId);
+  if (buf == nullptr || buf->numFrames <= 0 || (buf->coded != nullptr && windows_.empty())) return nullptr;
+  return speaks(pipeId, layer) ? nullptr : buf;
+}
+
+bool VoiceEngine::speaks(Id pipeId, const PipeLayer& layer) const {
+  if (pipeId == 0) return false;
+  for (int32_t at = speakingHead_[speakingBucket(pipeId)]; at >= 0; at = speakingNext_[static_cast<size_t>(at)]) {
+    const auto slot = static_cast<size_t>(at);
+    if (speaking_[slot].pipeId == pipeId && speaking_[slot].layer == &layer &&
+        (glances_[slot].flags & (Glance::kActive | Glance::kRelease)) == Glance::kActive)
+      return true;
+  }
+  return false;
+}
+
+int VoiceEngine::takeStart(Id pipeId, const PipeLayer& layer, uint64_t noteId, int bus, int mixBus) {
+  if (speaks(pipeId, layer)) return kJoins;
+  const int taken = allocateVoice(false);
+  if (taken < 0) return taken;
+  const auto slot = static_cast<size_t>(taken);
+  // Its place in the chain of its pipe is chainStart's, unless a slot let go
+  // and not passed by any reader since stands there for the same pipe.
+  const bool held = heldAt_[slot] >= 0;
+  if (!held) placeHeld(slot);
+  if (!held || heldPipe_[slot] != pipeId) {
+    if (held) unlinkHeldPipe(slot);
+    heldPipe_[slot] = kNoPipe;
+  }
+  heldKey_[slot] = noteId;
+  setSpeaking(slot, SpeakingPipe{pipeId, &layer});
+  glances_[slot] = Glance{Glance::kActive | Glance::kPlayable, 0, static_cast<int16_t>(bus),
+                          static_cast<int16_t>(mixBus)};
+  return taken;
+}
+
+void VoiceEngine::chainStart(Id pipeId, int slot) {
+  if (heldPipe_[static_cast<size_t>(slot)] == kNoPipe) linkHeldPipe(static_cast<size_t>(slot), pipeId);
+}
+
+int VoiceEngine::writeChordRelease(uint64_t noteId, Id pipeId, const NoteRelease& release, int32_t* slots, int room) {
+  int n = 0;
+  for (int32_t at = heldPipeHead_[speakingBucket(pipeId)]; at >= 0; at = heldPipeNext_[static_cast<size_t>(at)]) {
+    const auto slot = static_cast<size_t>(at);
+    if (heldPipe_[slot] != pipeId) continue;
+    if (n == room) return -1;
+    if ((glances_[slot].flags & (Glance::kActive | Glance::kRelease)) != Glance::kActive) {
+      slots[n++] = ~at;
+      continue;
+    }
+    // Held by another key too, or struck: one by one.
+    const Voice& v = voices_[slot];
+    if (v.pipeId != pipeId || v.noteId != noteId || v.holderCount > 0 || v.percussive) return -1;
+    slots[n++] = at;
+  }
+  for (int k = 0; k < n; ++k)
+    if (slots[k] >= 0) {
+      Voice& v = voices_[static_cast<size_t>(slots[k])];
+      writeRelease(v, static_cast<size_t>(slots[k]), releaseAsLetGo(v, release, false));
+    }
+  return n;
+}
+
+void VoiceEngine::takeRelease(Id pipeId, const int32_t* slots, int count, int list) {
+  for (int k = 0; k < count; ++k) {
+    if (slots[k] < 0) {
+      if (list != 0) continue;
+      if (const int32_t i = heldAt_[static_cast<size_t>(~slots[k])]; i >= 0) dropHeldAt(static_cast<size_t>(i));
+      continue;
+    }
+    const auto slot = static_cast<size_t>(slots[k]);
+    if (list == 1) setSpeaking(slot, SpeakingPipe{});
+    if (list == 2 && pipeId != 0) recordPipeClosed(pipeId, framesRendered_);
+    if (list == 3) {
+      stealStage_ = 0;
+      queueReleased(slot);
+    }
+  }
 }
 
 void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, uint64_t noteId) {
@@ -1198,9 +1383,8 @@ void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, ui
   // groups needs none of it: a tail decodes what its first block plays, and
   // a chord's thousands of requests, each under the cache's one lock, held
   // the render threads up (#1676).
-  const bool byGroups = !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads &&
-                        groupTails_ &&
-                        buf->coded != nullptr && splitRiceHasGroups(*buf->coded) &&
+  const bool byGroups = !decodeScratch_.empty() && decodeScratch_[0] != nullptr && groupTails_ &&
+                        buf->coded != nullptr && decodeScratch_[0]->byGroups(*buf->coded) &&
                         !alignTable_.load(std::memory_order_relaxed);
   if (!byGroups && start.layer != nullptr && provider_ && blockCache_.active())
     for (const auto& r : start.layer->releases)
@@ -1351,6 +1535,7 @@ void VoiceEngine::startIndependentRelease(const Voice& started, const NoteReleas
   // No release to sound, or not resident: nothing plays.
   if (!r.releaseIsSample) {
     r.phase = VoicePhase::Idle;
+    noteGlance(s);
     disarmStream(s);
   }
 }
@@ -1606,6 +1791,21 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
   stealStage_ = 0;  // the voices to take first have changed
   if (v.pipeId != 0) recordPipeClosed(v.pipeId, framesRendered_);
 
+  const NoteRelease rel = releaseAsLetGo(v, release, independent);
+  if (!now) {
+    writeRelease(v, slot, rel);
+    queueReleased(slot);
+    return;
+  }
+  v.phase = VoicePhase::Release;
+  v.releasedAtBlock = blockCounter_;
+  noteGlance(slot);
+  queueReleased(slot);
+  finishRelease(v, rel, independent, true);
+  noteGlance(slot);
+}
+
+NoteRelease VoiceEngine::releaseAsLetGo(const Voice& v, const NoteRelease& release, bool independent) const {
   // How long the key was held, from when this voice started. Nothing
   // measured it before, so every release was chosen as if the key had been
   // held for no time at all: Nancy's held notes took the release written
@@ -1618,28 +1818,31 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
         static_cast<double>(framesRendered_ - v.startedAtFrame) * 1000.0 / sampleRate_);
   rel.holdTimeMs = heldMs;
   // A control moves between the note-off and the render: read it now.
-  if (v.layer != nullptr && (independent || !v.layer->percussive) &&
-      v.layer->releaseSelectControlId != 0 && controlReader_)
+  if (v.releaseAsksControl && (independent || !v.layer->percussive) && controlReader_)
     rel.ctsValue = controlReader_(v.layer->releaseSelectControlId);
+  return rel;
+}
 
+// The voice's own part of a note-off, for any render thread, as writeStart.
+// Which release, the swap, alignment and crossfade wait for the voice's
+// first render, in this same block, on the thread that has it: a chord let go
+// is thousands of them. Where releases can stream, the choice is made now and
+// its tail's stream armed, so the streamer's lead starts at the note-off.
+void VoiceEngine::writeRelease(Voice& v, size_t slot, const NoteRelease& rel) {
   v.phase = VoicePhase::Release;
   v.releasedAtBlock = blockCounter_;
-  queueReleased(slot);
-  if (now) {
-    finishRelease(v, rel, independent, true);
-  } else {
-    // The release sample is chosen now and its tail's stream armed, so the
-    // streamer's lead starts at the note-off, as an eager release gives it;
-    // the swap, alignment and crossfade wait for the first render.
-    const int chosen = chooseRelease(v, rel, independent);
+  int chosen = kChooseHere;
+  if (ringsMade_) {
+    chosen = chooseRelease(v, rel, false);
     if (const SampleBuffer* relBuf = releaseBufferFor(v, chosen); relBuf != nullptr && relBuf->numFrames > 0) {
       if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
       else disarmStream(slot);
     }
-    pendingRelease_[slot] = rel;
-    pendingChosen_[slot] = chosen;
-    v.pending |= Voice::kPendingRelease;
   }
+  pendingChosen_[slot] = chosen;
+  pendingRelease_[slot] = rel;
+  v.pending |= Voice::kPendingRelease;
+  noteGlance(slot);
 }
 
 int VoiceEngine::chooseRelease(const Voice& v, const NoteRelease& release, bool independent) const {
@@ -1666,10 +1869,8 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
   // Pick the release sample that matches the attack this voice actually
   // played — that pairing is what makes a release sound like the same pipe.
   const int64_t heldMs = release.holdTimeMs;
-  // Chosen at the note-off, with the stream armed there, when the release
-  // waited for its first render.
-  const bool armHere = preChosen == kChooseHere;
-  const int chosen = armHere ? chooseRelease(v, release, independent) : preChosen;
+  const bool chooseHere = preChosen == kChooseHere;
+  const int chosen = chooseHere ? chooseRelease(v, release, independent) : preChosen;
 
   const SampleBuffer* relBuf = releaseBufferFor(v, chosen);
   Id relSampleId = 0;
@@ -1864,7 +2065,7 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
     // Releases are the samples worth streaming: several seconds each, played
     // once, straight through, and never looped.
     const size_t slot = static_cast<size_t>(&v - voices_.data());
-    if (armHere) {
+    if (chooseHere) {
       if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
       else disarmStream(slot);
     }
@@ -1940,16 +2141,35 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
   const size_t index = static_cast<size_t>(&v - voices_.data());
   DecodedWindow* const a = &windows_[index * 2];
   DecodedWindow* const b = &windows_[index * 2 + 1];
-  // The two periods the match reads of the tail, held in its window first:
-  // by groups, not the whole block.
-  if (rb->coded != nullptr && scratch.groupReads && scratch.groupTails && !alignTable_.load(std::memory_order_relaxed) &&
-      v.alignPeriod > 0.0 && v.alignPeriod < 1900.0 && v.cursor >= 0.0 && splitRiceHasGroups(*rb->coded)) {
-    const auto at = static_cast<int64_t>(v.cursor);
-    scratch.onceUnlessCached = true;
-    scratch.onceBefore = 0;
-    scratch.ahead = 0;
-    holdFrames(v.window == 0 ? *a : *b, *rb->coded, at,
-               std::min<int64_t>(at + static_cast<int64_t>(2.0 * v.alignPeriod) + 2, rb->numFrames - 1), scratch);
+  // The two periods the match reads of each side, held in its window first:
+  // by groups, not the whole block. A key let go in the attack had a block of
+  // 4096 frames decoded for them, and a chord of a full registration as many
+  // blocks as it has pipes.
+  releasealign::Unpacked oldHeld, newHeld;
+  const bool table = alignTable_.load(std::memory_order_relaxed);
+  if (!table && v.alignPeriod > 0.0 && v.alignPeriod < 1900.0) {
+    // So for this read, whatever the voices play by.
+    const bool reads = scratch.groupReads, tails = scratch.groupTails;
+    scratch.groupReads = scratch.groupTails = true;
+    const auto hold = [&](const SampleBuffer& buf, DecodedWindow& w, double cursor, double step, int64_t loopEnd) {
+      releasealign::Unpacked u;
+      if (buf.coded == nullptr || cursor < 0.0 || !splitRiceHasGroups(*buf.coded)) return u;
+      const auto at = static_cast<int64_t>(cursor);
+      auto last = std::min<int64_t>(at + static_cast<int64_t>(2.0 * v.alignPeriod * step) + 2, buf.numFrames - 1);
+      if (loopEnd > at) last = std::min(last, loopEnd - 1);
+      if (last - at >= kWindowFrames - 2 * kSplitRiceGroupFrames) return u;
+      scratch.onceUnlessCached = true;
+      scratch.onceBefore = 0;
+      scratch.ahead = 0;
+      if (holdFrames(w, *buf.coded, std::max<int64_t>(0, at - 1), last, scratch))
+        u = {w.data, w.form == ValueForm::I24, w.start, w.count};
+      return u;
+    };
+    const bool loops = v.xfadeOldLoopStart >= 0 && v.xfadeOldLoopEnd > v.xfadeOldLoopStart;
+    oldHeld = hold(*ob, v.window == 0 ? *b : *a, v.xfadeOldCursor, v.xfadeRatioScale, loops ? v.xfadeOldLoopEnd : 0);
+    if (!rb->releaseStart.has(v.cursor, v.alignPeriod)) newHeld = hold(*rb, v.window == 0 ? *a : *b, v.cursor, 1.0, 0);
+    scratch.groupReads = reads;
+    scratch.groupTails = tails;
   }
   // Each buffer answers as SampleBuffer::sample() does; a coded one from the
   // voice's windows and the thread's blocks.
@@ -1961,12 +2181,12 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
     };
   };
   const ReleaseAlignment al =
-      alignTable_.load(std::memory_order_relaxed)
+      table
           ? alignReleaseTableWith(*ob, reader(*ob), v.xfadeOldCursor, v.xfadeOldLoopStart,
                                   v.xfadeOldLoopEnd, v.xfadeRatioScale, *rb, reader(*rb), v.cursor)
           : alignReleaseWith(*ob, reader(*ob), v.xfadeOldCursor, v.xfadeOldLoopStart,
                              v.xfadeOldLoopEnd, v.xfadeRatioScale, *rb, reader(*rb), v.cursor,
-                             v.alignPeriod);
+                             v.alignPeriod, oldHeld, newHeld);
   if (al.aligned) v.cursor += std::round(al.offset);  // a whole frame, as above
 }
 
@@ -1977,6 +2197,7 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
       thread >= 0 && static_cast<size_t>(thread) < decodeScratch_.size()
           ? decodeScratch_[static_cast<size_t>(thread)].get()
           : nullptr;
+  const SharedWindows lent(scratch);
   // The setup the audio thread left for this voice's first render.
   if (v.pending != 0) settleVoice(v, true);
   if (v.alignPending) {
@@ -1996,14 +2217,7 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
     renderVoice(v, shifted, channels, numFrames - skip, thread, frameOffset + skip);
     return;
   }
-  // A harmonics knob moved since the last block: the shelf follows (#1626).
-  if (harmonicValues_ != nullptr && v.harmonicIndex >= 0 && v.harmonicIndex < harmonicCount_) {
-    const int now = harmonicValues_[v.harmonicIndex];
-    if (now != v.harmonicNow) {
-      v.harmonicNow = now;
-      armShelf(v, index, true);
-    }
-  }
+  followHarmonics(v, index);
   const bool meter = meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_;
   const float tilt = windTiltFor(v);
   if (!v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f) {
@@ -2014,6 +2228,15 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
                         ? tiltGroupFor(v, thread, frameOffset + numFrames)
                         : -1;
   renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter, tilt, group, frameOffset);
+}
+
+// A harmonics knob moved since the last block: the shelf follows (#1626).
+void VoiceEngine::followHarmonics(Voice& v, size_t index) {
+  if (harmonicValues_ == nullptr || v.harmonicIndex < 0 || v.harmonicIndex >= harmonicCount_) return;
+  const int now = harmonicValues_[v.harmonicIndex];
+  if (now == v.harmonicNow) return;
+  v.harmonicNow = now;
+  armShelf(v, index, true);
 }
 
 float VoiceEngine::windTiltFor(const Voice& v) const {
@@ -2031,7 +2254,7 @@ float VoiceEngine::windTiltFor(const Voice& v) const {
 // channel by channel and added to the output. A metered voice keeps its peak.
 void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels,
                                  int numFrames, int thread, DecodeScratch* scratch, bool meter, float tilt,
-                                 int tiltGroup, int frameOffset) {
+                                 int tiltGroup, int frameOffset, float* const* tiltInto) {
   std::vector<float>* buf =
       thread >= 0 && static_cast<size_t>(thread) < shelfScratch_.size()
           ? shelfScratch_[static_cast<size_t>(thread)].get()
@@ -2058,7 +2281,16 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
     // start and times its slope to the group's planes, and the group is
     // filtered once after the render. A pipe that started late in the block
     // ramps from there: its start is moved back by the frames before it.
-    if (tiltGroup >= 0) {
+    // A tail ahead of time keeps the wind it last spoke with: its sound times
+    // its tilt goes beside the stretch, filtered as that is played.
+    if (tiltInto != nullptr) {
+      const float step = (tilt - v.windTiltWas) / static_cast<float>(numFrames);
+      for (int c = 0; c < std::min(channels, TailRings::kTilts); ++c) {
+        const float* x = planes[c];
+        float* t = tiltInto[c] + done;
+        for (int i = 0; i < n; ++i) t[i] += (v.windTiltWas + step * static_cast<float>(done + i)) * x[i];
+      }
+    } else if (tiltGroup >= 0) {
       const float step = (tilt - v.windTiltWas) / static_cast<float>(numFrames);
       const float start = v.windTiltWas - step * static_cast<float>(frameOffset);
       for (int c = 0; c < std::min(channels, 2); ++c) {
@@ -2203,6 +2435,18 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   const SplitRiceStream* const coded = Coded ? buf.coded.get() : nullptr;
   DecodedWindow* const wins = Coded ? &windows_[voiceIndex * 2] : nullptr;
   const int bufChannels = buf.numChannels;
+  // A frame between two of the sample's is made from four of them, or from
+  // eight (setEightTaps): how many lie before the position's own and after it.
+  const bool eight = eightTaps_.load(std::memory_order_relaxed) && bufChannels <= 2 && v.ratio < 8.0;
+  const simd::Taps taps = eight ? simd::Taps::Eight : simd::Taps::Four;
+  const int64_t before = eight ? 3 : 1;
+  const int64_t after = eight ? 4 : 2;
+  const int64_t holdAhead = eight ? kHoldAheadEight : kHoldAhead;
+  // The first position a run may read at from frames held from `base` on.
+  // Before the sample's first one there is silence, which a run knows.
+  const auto runStart = [&](int64_t base) { return static_cast<double>(base > 0 ? base + before : 1); };
+  // The frames a loop's end is kept clear of: the last a run reads there.
+  const int64_t seam = after + 1;
   // The wind, read once per voice per block rather than per sample: the
   // pressure moves on the order of tenths of a second and the inner loop runs
   // twenty-five million times a second.
@@ -2234,11 +2478,21 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     v.heldWindPitch = wind.pitchRatio;
   }
   // A tail keeps the shades' level of its last speaking block: the bus
-  // filter applies the level now, so the tail is scaled by then over now.
+  // filter applies the level now, so the tail is scaled by then over now. One
+  // that goes into a stretch is scaled by then alone: the stretch is played
+  // at one over the level of its block.
+  float behindBox = 1.0f;  // what the shades leave of the voice's own level
+  bool boxKnown = true;
   if (enclosureLevels_ != nullptr && v.busIndex >= 0 && v.busIndex < enclosureCount_) {
     const float now = enclosureLevels_[v.busIndex];
     if (v.phase != VoicePhase::Release) v.heldEnclosureLevel = now;
-    else if (v.heldEnclosureLevel > 0.0f && now > 1.0e-4f) wind.ampMul *= v.heldEnclosureLevel / now;
+    if (v.ahead) {
+      wind.ampMul *= v.heldEnclosureLevel;
+    } else {
+      behindBox = now;
+      boxKnown = v.heldEnclosureLevel > 0.0f;
+      if (v.phase == VoicePhase::Release && boxKnown && now > 1.0e-4f) wind.ampMul *= v.heldEnclosureLevel / now;
+    }
   }
   // The player's live levels, once per voice per block like the wind; held
   // tails follow them too. Nothing at all while every fader is at full.
@@ -2276,17 +2530,25 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   bool tremMoving = v.tremIndex >= 0 &&
                           (trem.ampStart != 0.0f || trem.ampStep != 0.0f ||
                            trem.pitchStart != 0.0 || trem.pitchStep != 0.0);
-  // The pitch the tremulant gives this pipe, as a ratio that is multiplied on
-  // from one frame to the next. Its swing is a straight line across the block
-  // in semitones, which is a geometric one in ratio: two pow() for the block
-  // give every frame's ratio exactly, where one pow() per frame gave it at an
-  // eighth of the engine's time with a tremulant running.
-  double tremRatio = 1.0;
-  double tremRatioStep = 1.0;
-  if (tremMoving) {
-    tremRatio = std::pow(2.0, v.tremPitchDepth * trem.pitchStart / 12.0);
-    tremRatioStep = std::pow(2.0, v.tremPitchDepth * trem.pitchStep / 12.0);
-  }
+  // The pitch the tremulant gives this pipe: the step of the block's first
+  // frame, and what the step grows by from one frame to the next. Both ends of
+  // the block are the tremulant's own; between them the step goes in a
+  // straight line, a ten-millionth of itself at most from the curve a line in
+  // semitones makes. On the grid the positions are kept on (SimdRun.h) such a
+  // line makes every position of a run exact, and all of them at once.
+  double sweep = windRatio;
+  double sweepGrow = 0.0;
+  const auto sweepTo = [&](double semitones0, double semitones1) {
+    if (semitones0 == 0.0 && semitones1 == 0.0) return;
+    const double from = windRatio * std::exp2(semitones0 / 12.0);
+    const double to = windRatio * std::exp2(semitones1 / 12.0);
+    sweep = simd::onGrid(from);
+    sweepGrow = simd::growOnGrid((to - from) / static_cast<double>(numFrames));
+  };
+  const bool drifting = tremMoving && v.tremWalk.on() && numFrames > 0;
+  if (tremMoving && !drifting && numFrames > 0)
+    sweepTo(v.tremPitchDepth * trem.pitchStart,
+            v.tremPitchDepth * (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames)));
   // The level the tremulant swings this pipe by, frame by frame: 1 + depth x
   // phase, the phase moving by a step a frame.
   // Read only under a tremulant in motion: it lies in the voice's cold lines,
@@ -2296,7 +2558,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // The drift of this pipe's share of the tremulant (#806). The depth moves
   // from one block to the next and is ramped across the block with the
   // swing, so the level and the pitch follow it without a step.
-  if (tremMoving && v.tremWalk.on() && numFrames > 0) {
+  if (drifting) {
     const double m0 = v.tremWalk.multiplier();
     const double m1 = v.tremWalk.step(static_cast<double>(numFrames) / sampleRate_);
     const float n = static_cast<float>(numFrames);
@@ -2305,11 +2567,19 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     ampDepth = 1.0f;
     tremPhase = d0;
     ampStep = (d1 - d0) / n;
-    const double p0 = v.tremPitchDepth * m0 * trem.pitchStart;
-    const double p1 = v.tremPitchDepth * m1 *
-                      (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames));
-    tremRatio = std::pow(2.0, p0 / 12.0);
-    tremRatioStep = std::pow(2.0, (p1 - p0) / static_cast<double>(numFrames) / 12.0);
+    sweepTo(v.tremPitchDepth * m0 * trem.pitchStart,
+            v.tremPitchDepth * m1 * (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames)));
+  }
+  // Out of its stretch, where the tremulant stood still, under one that moves
+  // by now: from rest to its swing over these frames.
+  if (v.fromRest) {
+    v.fromRest = false;
+    if (tremMoving && numFrames > 0) {
+      const float end = ampDepth * (tremPhase + ampStep * static_cast<float>(numFrames));
+      ampDepth = 1.0f;
+      tremPhase = 0.0f;
+      ampStep = end / static_cast<float>(numFrames);
+    }
   }
   // The attack's emphasis, while it lasts: folded into that same ramp, so
   // every path that follows a tremulant's level follows it too. Over the
@@ -2340,8 +2610,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // not moved takes none of this, and sounds as before to the bit.
   if (numFrames > 0) {
     const float now = wind.ampMul;
-    const float last = v.blockLevel;
+    const float last = v.ahead ? v.heardLevel : v.blockLevel;
     v.blockLevel = now;
+    const float heard = now * behindBox;
+    v.rests = boxKnown && v.voicingGain == v.voicingTarget &&
+              std::fabs(heard - v.heardLevel) <= kLevelRampThreshold * std::max(heard, v.heardLevel);
+    v.heardLevel = heard;
     const float top = std::max(last, now);
     if (last >= 0.0f && top > 0.0f && std::fabs(now - last) > kLevelRampThreshold * top) {
       const float n = static_cast<float>(numFrames);
@@ -2356,6 +2630,39 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       tremMoving = true;
     }
   }
+  // The step after frame m of the block, and the factor on the voice's level
+  // at it. Every path takes them from here, by the frame's own number, so a
+  // run and the per-frame path give a frame the same.
+  const auto stepAt = [&](int m) { return sweep + static_cast<double>(m) * sweepGrow; };
+  const auto swingAt = [&](int m) {
+    const float e = 1.0f + ampDepth * (tremPhase + static_cast<float>(m) * ampStep);
+    return e < 0.0f ? 0.0f : e;
+  };
+  // The level of n frames from the block's frame `first`, `base` at rest.
+  const auto fillLevels = [&](float base, int first, int n, float* to) {
+    const float depth = ampDepth, phase = tremPhase, step = ampStep;
+    for (int k = 0; k < n; ++k) {
+      const float e = 1.0f + depth * (phase + static_cast<float>(first + k) * step);
+      to[k] = base * (e < 0.0f ? 0.0f : e);
+    }
+  };
+  // How many frames of a sweep, up to `want`, read short of `limit`. The
+  // positions only rise: when the last is short of it, all are.
+  const auto framesShort = [](double cursor, double ratio, double grow, int want, double limit) {
+    if (want <= 0 || cursor >= limit) return 0;
+    if (simd::sweepAt(cursor, ratio, grow, want - 1) < limit) return want;
+    int in = 0, past = want - 1;
+    while (past - in > 1) {
+      const int mid = (in + past) / 2;
+      (simd::sweepAt(cursor, ratio, grow, mid) < limit ? in : past) = mid;
+    }
+    return past;
+  };
+  // The attack side of a release crossfade steps by its own ratio.
+  if (v.xfadeBuf != nullptr) v.xfadeOldCursor = simd::onGrid(v.xfadeOldCursor);
+  const double oldSweep = simd::onGrid(sweep * v.xfadeRatioScale);
+  const double oldGrow = simd::growOnGrid(sweepGrow * v.xfadeRatioScale);
+  const auto oldStepAt = [&](int m) { return oldSweep + static_cast<double>(m) * oldGrow; };
   // Folded in once rather than applied per tap. For Float32 this is 1.0f and
   // the multiply below is the one the gain needed anyway.
   // A release sample sounds at its own level, which is 1 unless a GrandOrgue
@@ -2372,9 +2679,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       scratch->onceUnlessCached = tail;
       scratch->onceBefore =
           tail ? 0
-               : v.loops() ? std::max<int64_t>(0, v.loopStart - v.loopFade - 2) / kBlockFrames * kBlockFrames
+               : v.loops() ? std::max<int64_t>(0, v.loopStart - v.loopFade - before - 1) / kBlockFrames * kBlockFrames
                            : static_cast<int64_t>(coded->numFrames);
-      scratch->ahead = static_cast<int64_t>(windRatio * static_cast<double>(numFrames) * 1.02) + 2 * kHoldAhead;
+      // In frames of the output, which is what the cache's clock counts.
+      scratch->loopFrames =
+          !tail && v.loops() && windRatio > 0.0 ? static_cast<int64_t>(static_cast<double>(v.loopEnd - v.loopStart) / windRatio) : 0;
+      scratch->ahead = static_cast<int64_t>(windRatio * static_cast<double>(numFrames) * 1.02) + 2 * holdAhead;
     }
   }
   // One raw count of the voice's sample, and four of them interpolated, for
@@ -2394,6 +2704,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     } else {
       return readInterpolated<T>(buf, p, ch);
     }
+  };
+  // The frame at `f` and `t` of the way to the next, `tap` giving the raw
+  // frames, as the runs make it.
+  const auto between = [&](const auto& tap, int64_t f, float t, int ch, bool wide) -> float {
+    if (!wide) return hermite(tap(f - 1, ch), tap(f, ch), tap(f + 1, ch), tap(f + 2, ch), t);
+    const float x[8] = {tap(f - 3, ch), tap(f - 2, ch), tap(f - 1, ch), tap(f, ch),
+                        tap(f + 1, ch), tap(f + 2, ch), tap(f + 3, ch), tap(f + 4, ch)};
+    return simd::eightTaps(x, t);
   };
 
   // A release tail heard below the cutoff for a twentieth of a second ends.
@@ -2417,7 +2735,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // outside the window, each would decode its block whole.
     if constexpr (Coded) {
       const auto k = static_cast<int64_t>(v.cursor);
-      if (scratch->groupReads && k < total && splitRiceHasGroups(*coded))
+      if (k < total && scratch->byGroups(*coded))
         holdFrames(wins[v.window], *coded, k - 1, k + static_cast<int64_t>(span) + 2, *scratch);
     }
     for (int k = 0; k < 16; ++k) {
@@ -2439,7 +2757,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       }
     }
     if (read) {
-      const float level = peak * v.gain * wind.ampMul;
+      const float level = peak * v.gain * wind.ampMul * (v.ahead ? overBox(boxNow_, v.busIndex) : 1.0f);
       if (level < releaseCutoff_) {
         v.quietFrames += numFrames;
         if (static_cast<double>(v.quietFrames) >= 0.05 * sampleRate_) {
@@ -2451,8 +2769,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         }
       } else {
         v.quietFrames = 0;
-        const double rest = level >= 16.0f * releaseCutoff_ ? 0.04 : level >= 4.0f * releaseCutoff_ ? 0.02 : 0.0;
-        v.loudFrames = static_cast<int>(rest * sampleRate_);
+        v.loudFrames = loudRest(level);
       }
     }
   }
@@ -2486,7 +2803,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           return false;
         // At the loop's last block, its first one decoded ahead for the wrap.
         constexpr auto kBlockFrames = static_cast<int64_t>(kSplitRiceBlockFrames);
-        if (scratch->cache != nullptr && v.phase != VoicePhase::Release && v.loops() &&
+        if (scratch->cache != nullptr && (scratch->shareBlocks || !splitRiceIsAdaptive(*coded)) &&
+            v.phase != VoicePhase::Release && v.loops() &&
             wins[v.window].block == (v.loopEnd - 1) / kBlockFrames)
           scratch->cache->want(*coded, v.loopStart / kBlockFrames);
       }
@@ -2502,28 +2820,53 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     }
     return true;
   };
-  // The attack under a release crossfade, for the vector code: its frames,
-  // the frame they start at, and its limit, short of the window's end for a
-  // coded attack. False when it is not held as the release is.
-  const auto oldRun = [&](const SampleBuffer& ob, const T*& data, int64_t& base,
-                          double& limit) -> bool {
-    if ((ob.coded != nullptr) != Coded) return false;
-    if constexpr (Coded) {
-      if (valueFormFor(ob.coded->bitDepth) != valueFormFor(coded->bitDepth)) return false;
+  // The attack under a release crossfade, for the vector code: its frames as
+  // they are held, the frame they start at, and its limit, short of the
+  // window's end for a coded attack. The two sides are rendered one after the
+  // other, so the attack may be held at another width than the release, or
+  // coded beside one that is not: an organ with some samples retuned at load
+  // has 16-bit attacks beside 24-bit releases, and those fades went a frame
+  // at a time. False when its frames cannot be had.
+  struct OldSide {
+    const float* f32 = nullptr;
+    const int16_t* i16 = nullptr;
+    const Pcm24* i24 = nullptr;
+    const Pcm20* i20 = nullptr;
+    int64_t base = 0;
+  };
+  const auto oldRun = [&](const SampleBuffer& ob, OldSide& side, double& limit) -> bool {
+    if (ob.coded != nullptr) {
+      if (windows_.empty() || scratch == nullptr) return false;
       const auto o = static_cast<int64_t>(v.xfadeOldCursor);
-      int64_t last = o + kHoldAhead;
+      int64_t last = o + holdAhead;
       if (v.xfadeOldLoopStart >= 0 && v.xfadeOldLoopEnd > v.xfadeOldLoopStart)
         last = std::min(last, v.xfadeOldLoopEnd - 1);
-      DecodedWindow& w = wins[v.window ^ 1u];
-      if (!holdFrames(w, *ob.coded, o - 1, last, *scratch)) return false;
-      data = reinterpret_cast<const T*>(w.data);
-      base = w.start;
+      DecodedWindow& w = windows_[voiceIndex * 2 + (v.window ^ 1u)];
+      if (!holdFrames(w, *ob.coded, o - before, last, *scratch)) return false;
+      if (valueFormFor(ob.coded->bitDepth) == ValueForm::I16)
+        side.i16 = reinterpret_cast<const int16_t*>(w.data);
+      else
+        side.i24 = reinterpret_cast<const Pcm24*>(w.data);
+      side.base = w.start;
       limit = std::min(limit, static_cast<double>(w.start + w.count - simd::kRunMargin));
-    } else {
-      data = storageOf<T>(ob);
-      base = 0;
+      return true;
     }
+    if (ob.packed20()) side.i20 = ob.pcm20.data();
+    else if (ob.wide()) side.i24 = ob.pcm24.data();
+    else if (ob.compact()) side.i16 = ob.pcm16.data();
+    else side.f32 = ob.frames.data();
     return true;
+  };
+  const auto renderOld = [&](const SampleBuffer& ob, const OldSide& side, const float* levels, int i,
+                             int n) {
+    const auto run = [&](const auto* data) {
+      return simd::renderRunSweep(isa_, data, ob.numChannels, v.xfadeOldCursor, oldStepAt(i), oldGrow,
+                                  levels, out, numChannels, i, n, side.base, taps);
+    };
+    return side.i16 != nullptr   ? run(side.i16)
+           : side.i24 != nullptr ? run(side.i24)
+           : side.i20 != nullptr ? run(side.i20)
+                                 : run(side.f32);
   };
 
   // A streamed voice's ring, for the frames the per-frame path reads from
@@ -2598,13 +2941,13 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // the window is moved where it lands.
     if constexpr (Coded) {
       const auto p = static_cast<int64_t>(v.cursor);
-      int64_t last = p + kHoldAhead;
-      bool want = p - 1 < resident;
+      int64_t last = p + holdAhead;
+      bool want = p - before < resident;
       if (v.phase != VoicePhase::Release && v.loops()) {
         if (v.cursor >= static_cast<double>(v.loopEnd)) want = false;
         else last = std::min(last, v.loopEnd - 1);
       }
-      if (want && !hold(p - 1, last, v.phase == VoicePhase::Release ? 0 : 1)) {
+      if (want && !hold(p - before, last, v.phase == VoicePhase::Release ? 0 : 1)) {
         v.phase = VoicePhase::Idle;
         if (streaming) disarmStream(voiceIndex);
         return;
@@ -2622,7 +2965,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         v.releaseIsSample && v.xfadeBuf != nullptr && v.relXfadeLeft > 0 &&
         v.relXfadeLength > 0) {
       const SampleBuffer& ob = *v.xfadeBuf;
-      const double oldRatio = windRatio * v.xfadeRatioScale;
+      const double oldRatio = oldSweep;
       const bool oldLoops = v.xfadeOldLoopEnd > v.xfadeOldLoopStart && v.xfadeOldLoopStart >= 0;
       // Short of each side's own seam, which the per-frame path reads.
       const double newLimit =
@@ -2630,14 +2973,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       double oldLimit = static_cast<double>(ob.numFrames - simd::kRunMargin);
       if (oldLoops)
         oldLimit = std::min(oldLimit, static_cast<double>(
-                                          v.xfadeOldLoopEnd - std::max<int64_t>(3, v.xfadeOldLoopFade)));
-      const T* oldFrames = nullptr;
-      int64_t oldBase = 0;
-      if (ob.wide() == buf.wide() && ob.compact() == buf.compact() &&
-          ob.packed20() == buf.packed20() && oldRun(ob, oldFrames, oldBase, oldLimit) &&
+                                          v.xfadeOldLoopEnd - std::max<int64_t>(seam, v.xfadeOldLoopFade)));
+      OldSide old;
+      if (oldRun(ob, old, oldLimit) &&
           oldRatio > 0.0 && simd::runSupports(isa_, ob.numChannels) &&
-          v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < newLimit &&
-          v.xfadeOldCursor >= static_cast<double>(oldBase) + 1.0 &&
+          v.cursor >= runStart(fbase) && v.cursor < newLimit &&
+          v.xfadeOldCursor >= runStart(old.base) &&
           v.xfadeOldCursor < oldLimit) {
         int n = std::min({numFrames - i, v.relXfadeLeft, kXfadeChunk});
         const double newRoom = (newLimit - v.cursor) / windRatio;
@@ -2655,8 +2996,6 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const float oldScale = storageScale(ob);
           const float length = static_cast<float>(v.relXfadeLength);
           const int left = v.relXfadeLeft;
-          double tailSteps[kXfadeChunk];
-          double attackSteps[kXfadeChunk];
           float tailLevels[kXfadeChunk];
           float attackLevels[kXfadeChunk];
           float ins[kXfadeChunk];
@@ -2665,14 +3004,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           for (int k = 0; k < n; ++k) {
             tailLevels[k] = (level * ins[k]) * storeScale;
             attackLevels[k] = level * oldScale * gones[k];
-            tailSteps[k] = windRatio;
-            attackSteps[k] = oldRatio;
           }
-          v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, tailSteps,
-                                             tailLevels, out, numChannels, i, n, fbase);
-          v.xfadeOldCursor =
-              simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
-                                      attackSteps, attackLevels, out, numChannels, i, n, oldBase);
+          v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio,
+                                           tailLevels, out, numChannels, i, n, fbase, taps);
+          v.xfadeOldCursor = renderOld(ob, old, attackLevels, i, n);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
@@ -2698,63 +3033,40 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       double oldLimit = static_cast<double>(ob.numFrames - simd::kRunMargin);
       if (oldLoops)
         oldLimit = std::min(oldLimit, static_cast<double>(
-                                          v.xfadeOldLoopEnd - std::max<int64_t>(3, v.xfadeOldLoopFade)));
-      const T* oldFrames = nullptr;
-      int64_t oldBase = 0;
-      if (ob.wide() == buf.wide() && ob.compact() == buf.compact() &&
-          ob.packed20() == buf.packed20() && oldRun(ob, oldFrames, oldBase, oldLimit) &&
+                                          v.xfadeOldLoopEnd - std::max<int64_t>(seam, v.xfadeOldLoopFade)));
+      OldSide old;
+      if (oldRun(ob, old, oldLimit) &&
           v.xfadeRatioScale > 0.0 && simd::runSupports(isa_, ob.numChannels) &&
-          v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < newLimit &&
-          v.xfadeOldCursor >= static_cast<double>(oldBase) + 1.0 &&
+          v.cursor >= runStart(fbase) && v.cursor < newLimit &&
+          v.xfadeOldCursor >= runStart(old.base) &&
           v.xfadeOldCursor < oldLimit) {
-        double ratios[kXfadeChunk];
-        double oldRatios[kXfadeChunk];
-        float levels[kXfadeChunk];
         const int want = std::min({numFrames - i, v.relXfadeLeft, kXfadeChunk});
-        const float base = v.gain * wind.ampMul;
-        double p = v.cursor;
-        double q = v.xfadeOldCursor;
-        float phase = tremPhase;
-        double swing = tremRatio;
-        int n = 0;
         // Every frame of the run reads short of both limits.
-        for (; n < want && p < newLimit && q < oldLimit; ++n) {
-          float e = base;
-          e *= 1.0f + ampDepth * phase;
-          if (e < 0.0f) e = 0.0f;
-          levels[n] = e;
-          ratios[n] = windRatio * swing;
-          oldRatios[n] = ratios[n] * v.xfadeRatioScale;
-          p += ratios[n];
-          q += oldRatios[n];
-          phase += ampStep;
-          swing *= tremRatioStep;
-        }
+        const int n = framesShort(v.xfadeOldCursor, oldStepAt(i), oldGrow,
+                                  framesShort(v.cursor, stepAt(i), sweepGrow, want, newLimit), oldLimit);
         if (n >= kMinSimdRun) {
           // Straight into the output, as above, at the tremulant's level.
           const float oldScale = storageScale(ob);
           const float length = static_cast<float>(v.relXfadeLength);
           const int left = v.relXfadeLeft;
+          float levels[kXfadeChunk];
           float tailLevels[kXfadeChunk];
           float attackLevels[kXfadeChunk];
           float ins[kXfadeChunk];
           float gones[kXfadeChunk];
+          fillLevels(v.gain * wind.ampMul, i, n, levels);
           releaseXfadeRamp(v.relXfadeCurve, left, length, n, ins, gones);
           for (int k = 0; k < n; ++k) {
             tailLevels[k] = (levels[k] * ins[k]) * storeScale;
             attackLevels[k] = levels[k] * oldScale * gones[k];
           }
-          v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios,
-                                             tailLevels, out, numChannels, i, n, fbase);
-          v.xfadeOldCursor =
-              simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
-                                      oldRatios, attackLevels, out, numChannels, i, n, oldBase);
+          v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
+                                          tailLevels, out, numChannels, i, n, fbase, taps);
+          v.xfadeOldCursor = renderOld(ob, old, attackLevels, i, n);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
-          tremPhase = phase;
-          tremRatio = swing;
           simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
@@ -2772,10 +3084,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       if (!release || v.releaseIsSample) {
         double limit = static_cast<double>(readEnd);
         // Short of the loop's seam, which the per-frame path reads (atSeam).
-        if (!release && v.loops()) limit = std::min(limit, static_cast<double>(v.loopRunEnd()));
+        if (!release && v.loops()) limit = std::min(limit, static_cast<double>(v.loopRunEnd(seam)));
         if (release)
           limit = std::min(limit, static_cast<double>(total - kReleaseEndFadeFrames));
-        if (v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < limit) {
+        if (v.cursor >= runStart(fbase) && v.cursor < limit) {
           // One frame of slack: the positions are summed a frame at a time
           // and must not cross the limit on the last of them.
           const double room = (limit - v.cursor) / windRatio;
@@ -2792,7 +3104,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             if (release) envReal *= v.releaseGain;
             const float env = envReal * storeScale;
             v.cursor = simd::renderRun(isa_, frames, bufChannels, v.cursor, windRatio, env, out,
-                                       numChannels, i, n, fbase);
+                                       numChannels, i, n, fbase, taps);
             simdFramesHere += static_cast<uint64_t>(n);
             i += n - 1;
             continue;
@@ -2808,44 +3120,22 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       const bool release = v.phase == VoicePhase::Release;
       if (!release || v.releaseIsSample) {
         double limit = static_cast<double>(readEnd);
-        if (!release && v.loops()) limit = std::min(limit, static_cast<double>(v.loopRunEnd()));
+        if (!release && v.loops()) limit = std::min(limit, static_cast<double>(v.loopRunEnd(seam)));
         if (release)
           limit = std::min(limit, static_cast<double>(total - kReleaseEndFadeFrames));
-        if (v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < limit) {
-          double ratios[kTremChunk];
-          float envs[kTremChunk];
-          const int want = std::min(numFrames - i, kTremChunk);
-          const float base = v.gain * wind.ampMul;
-          double p = v.cursor;
-          float phase = tremPhase;
-          double swing = tremRatio;
-          int n = 0;
+        if (v.cursor >= runStart(fbase) && v.cursor < limit) {
           // Every frame of the run reads short of the limit.
-          for (; n < want && p < limit; ++n) {
-            float e = base;
-            e *= 1.0f + ampDepth * phase;
-            if (e < 0.0f) e = 0.0f;
-            envs[n] = e * storeScale;
-            ratios[n] = windRatio * swing;
-            p += ratios[n];
-            phase += ampStep;
-            swing *= tremRatioStep;
-          }
+          const int n = framesShort(v.cursor, stepAt(i), sweepGrow, std::min(numFrames - i, kTremChunk), limit);
           if (n >= kMinSimdRun) {
             if (release) {
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
             }
-            // The pitch at rest and only the level moving, as under the wind:
-            // one step for the run.
-            if (tremRatio == 1.0 && tremRatioStep == 1.0)
-              v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, envs,
-                                               out, numChannels, i, n, fbase);
-            else
-              v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
-                                                 out, numChannels, i, n, fbase);
-            tremPhase = phase;
-            tremRatio = swing;
+            float envs[kTremChunk];
+            fillLevels(v.gain * wind.ampMul, i, n, envs);
+            for (int k = 0; k < n; ++k) envs[k] *= storeScale;
+            v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
+                                            envs, out, numChannels, i, n, fbase, taps);
             simdFramesHere += static_cast<uint64_t>(n);
             i += n - 1;
             continue;
@@ -2863,9 +3153,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     if (canRun && v.phase != VoicePhase::Release && v.xfadeBuf == nullptr && v.loopFade > 0 &&
         v.loops() && v.loopEnd <= resident &&
         v.cursor >= static_cast<double>(v.loopEnd - v.loopFade) &&
-        v.cursor >= static_cast<double>(fbase) + 1.0) {
+        v.cursor >= runStart(fbase)) {
       const int64_t loopLen = v.loopEnd - v.loopStart;
-      double limit = static_cast<double>(std::min(readEnd, v.loopEnd - 3));
+      double limit = static_cast<double>(std::min(readEnd, v.loopEnd - seam));
       const T* earlier = frames;
       int64_t earlierBase = fbase;
       bool held = true;
@@ -2873,9 +3163,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       if constexpr (Coded) {
         const int64_t x = static_cast<int64_t>(v.cursor) - loopLen;
         DecodedWindow& w =
-            wins[v.window].holds(coded, x - 1, x + 2) ? wins[v.window] : wins[v.window ^ 1u];
-        held = w.holds(coded, x - 1, x + 2) ||
-               holdFrames(w, *coded, x - 1, x + kHoldAhead, *scratch);
+            wins[v.window].holds(coded, x - before, x + after) ? wins[v.window] : wins[v.window ^ 1u];
+        held = w.holds(coded, x - before, x + after) ||
+               holdFrames(w, *coded, x - before, x + holdAhead, *scratch);
         if (held) {
           earlier = reinterpret_cast<const T*>(w.data);
           earlierBase = w.start;
@@ -2883,69 +3173,33 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         }
       }
       if (held && v.cursor < limit) {
-        double steps[kTremChunk];
         double left[kTremChunk];
         float levels[kTremChunk];
         float ownEnvs[kTremChunk];
         float earlierEnvs[kTremChunk];
-        const int want = std::min(numFrames - i, kTremChunk);
         const float base = v.gain * wind.ampMul;
         const double end = static_cast<double>(v.loopEnd);
         const double fade = static_cast<double>(v.loopFade);
-        double p = v.cursor;
-        float phase = tremPhase;
-        double swing = tremRatio;
-        int n = 0;
-        // No tremulant moving and the positions exact (SimdRun.h): frame m
-        // is at cursor + m * step, so the run's length is counted and the
-        // fade's ramp made with no chain from one frame to the next, and both
-        // runs take one step for the run. The same numbers as the loop below.
-        const bool steady = !tremMoving && simd::gridExact(v.cursor, windRatio, want);
-        if (steady) {
-          n = std::min(want, static_cast<int>((limit - v.cursor) / windRatio) + 1);
-          while (n > 0 && v.cursor + static_cast<double>(n - 1) * windRatio >= limit) --n;
-          while (n < want && v.cursor + static_cast<double>(n) * windRatio < limit) ++n;
-          for (int m = 0; m < n; ++m) left[m] = end - (v.cursor + static_cast<double>(m) * windRatio);
-          for (int m = 0; m < n; ++m) levels[m] = base;
-          p = v.cursor + static_cast<double>(n) * windRatio;
-        }
-        // Every frame of the run reads short of the limit. The positions and
-        // the tremulant's levels go a frame after another; the fade's ramp,
-        // a division a frame, is worked out after them in a loop of its own,
-        // which the compiler puts in vector registers.
-        for (; !steady && n < want && p < limit; ++n) {
-          float e = base;
-          if (tremMoving) {
-            e *= 1.0f + ampDepth * phase;
-            if (e < 0.0f) e = 0.0f;
-            phase += ampStep;
-          }
-          levels[n] = e;
-          left[n] = end - p;
-          steps[n] = tremMoving ? windRatio * swing : windRatio;
-          p += steps[n];
-          if (tremMoving) swing *= tremRatioStep;
-        }
+        // Every frame of the run reads short of the limit. The positions, the
+        // levels and the fade's ramp are each made in a loop of their own with
+        // no chain from one frame to the next, which the compiler puts in
+        // vector registers.
+        const double step = stepAt(i);
+        const int n = framesShort(v.cursor, step, sweepGrow, std::min(numFrames - i, kTremChunk), limit);
+        for (int m = 0; m < n; ++m) left[m] = end - simd::sweepAt(v.cursor, step, sweepGrow, m);
+        if (tremMoving) fillLevels(base, i, n, levels);
+        else for (int m = 0; m < n; ++m) levels[m] = base;
         for (int m = 0; m < n; ++m) {
           const float own = loopFadeOwn(static_cast<float>(left[m] / fade));
           ownEnvs[m] = (levels[m] * own) * storeScale;
           earlierEnvs[m] = (levels[m] * (1.0f - own)) * storeScale;
         }
         if (n >= kMinSimdRun) {
-          const double before = v.cursor - static_cast<double>(loopLen);
-          if (steady) {
-            v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, ownEnvs,
-                                             out, numChannels, i, n, fbase);
-            simd::renderRunLevels(isa_, earlier, bufChannels, before, windRatio, earlierEnvs, out,
-                                  numChannels, i, n, earlierBase);
-          } else {
-            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
-                                               out, numChannels, i, n, fbase);
-            simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
-                                    numChannels, i, n, earlierBase);
-          }
-          tremPhase = phase;
-          tremRatio = swing;
+          const double back = v.cursor - static_cast<double>(loopLen);
+          v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, step, sweepGrow, ownEnvs,
+                                          out, numChannels, i, n, fbase, taps);
+          simd::renderRunSweep(isa_, earlier, bufChannels, back, step, sweepGrow, earlierEnvs, out,
+                               numChannels, i, n, earlierBase, taps);
           simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
@@ -2978,7 +3232,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             std::min({static_cast<double>(st.base + filled - simd::kRunMargin),
                       base + lap - static_cast<double>(simd::kRunMargin),
                       static_cast<double>(total - kReleaseEndFadeFrames)});
-        if (v.cursor >= static_cast<double>(st.base) + 1.0 && v.cursor >= base + 1.0 &&
+        const auto lead = static_cast<double>(before);
+        if (v.cursor >= static_cast<double>(st.base) + lead && v.cursor >= base + lead &&
             v.cursor < limit) {
           const float* ring = st.ring.data();
           // Read in time: a shortfall counted before is over.
@@ -2994,37 +3249,20 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               // no storage scale, as the per-frame path does for it.
               const float env = v.gain * wind.ampMul * v.releaseGain;
               v.cursor = base + simd::renderRun(isa_, ring, st.channels, v.cursor - base,
-                                                windRatio, env, out, numChannels, i, n);
+                                                windRatio, env, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);
               i += n - 1;
               continue;
             }
           } else {
-            double ratios[kTremChunk];
-            float envs[kTremChunk];
-            const int want = std::min(numFrames - i, kTremChunk);
-            const float level = v.gain * wind.ampMul;
-            double p = v.cursor;
-            float phase = tremPhase;
-            double swing = tremRatio;
-            int n = 0;
-            for (; n < want && p < limit; ++n) {
-              float e = level;
-              e *= 1.0f + ampDepth * phase;
-              if (e < 0.0f) e = 0.0f;
-              envs[n] = e;
-              ratios[n] = windRatio * swing;
-              p += ratios[n];
-              phase += ampStep;
-              swing *= tremRatioStep;
-            }
+            const int n = framesShort(v.cursor, stepAt(i), sweepGrow, std::min(numFrames - i, kTremChunk), limit);
             if (n >= kMinSimdRun) {
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
-              v.cursor = base + simd::renderRunPerFrame(isa_, ring, st.channels, v.cursor - base,
-                                                        ratios, envs, out, numChannels, i, n);
-              tremPhase = phase;
-              tremRatio = swing;
+              float envs[kTremChunk];
+              fillLevels(v.gain * wind.ampMul, i, n, envs);
+              v.cursor = base + simd::renderRunSweep(isa_, ring, st.channels, v.cursor - base, stepAt(i),
+                                                     sweepGrow, envs, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);
               i += n - 1;
               continue;
@@ -3049,8 +3287,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       // ring for a streamed tail.
       const VoiceStream* st = nullptr;
       double base = static_cast<double>(fbase);
+      double lead = runStart(fbase) - base;
       double limit = static_cast<double>(readEnd);
-      if (ending && streaming && v.cursor >= static_cast<double>(resident) + 1.0 &&
+      if (ending && streaming && v.cursor >= static_cast<double>(resident + before) &&
           voiceIndex < streams_.size()) {
         st = streams_[voiceIndex].get();
         if (st->armed.load(std::memory_order_acquire) && !st->ring.empty() &&
@@ -3059,6 +3298,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const double lap = static_cast<double>(st->frames());
           base = static_cast<double>(st->base) +
                  lap * std::floor((v.cursor - static_cast<double>(st->base)) / lap);
+          lead = static_cast<double>(before);
           limit = std::min(
               static_cast<double>(st->base + st->filled() -
                                   simd::kRunMargin),
@@ -3067,26 +3307,20 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           st = nullptr;
         }
       }
-      if ((fading || ending) && v.cursor >= base + 1.0 && v.cursor < limit &&
+      if ((fading || ending) && v.cursor >= base + lead && v.cursor < limit &&
           (!streaming || st != nullptr || v.cursor < static_cast<double>(runEnd))) {
-        double ratios[kTremChunk];
         float envs[kTremChunk];
         const int want = std::min(numFrames - i, kTremChunk);
         const float level = v.gain * wind.ampMul;
         // The ring is in real units; the resident sample in storage counts.
         const float scale = st != nullptr ? 1.0f : storeScale;
         double p = v.cursor;
-        float phase = tremPhase;
-        double swing = tremRatio;
         float gain = fading ? v.releaseGain : 1.0f;
         bool ends = false;
         int n = 0;
         for (; n < want && p < limit; ++n) {
           float e = level;
-          if (tremMoving) {
-            e *= 1.0f + ampDepth * phase;
-            if (e < 0.0f) e = 0.0f;
-          }
+          if (tremMoving) e *= swingAt(i + n);
           if (fading) {
             e *= gain;
             const float next = gain - static_cast<float>(fadeStep);
@@ -3103,24 +3337,18 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                   std::max(0.0, framesLeft / static_cast<double>(kReleaseEndFadeFrames)));
           }
           envs[n] = e * scale;
-          ratios[n] = tremMoving ? windRatio * swing : windRatio;
-          p += ratios[n];
-          phase += ampStep;
-          swing *= tremRatioStep;
+          p += stepAt(i + n);
         }
         if (n >= kMinSimdRun || (ends && n > 0)) {
           if (st != nullptr)
-            v.cursor = base + simd::renderRunPerFrame(isa_, st->ring.data(), st->channels,
-                                                      v.cursor - base, ratios, envs, out,
-                                                      numChannels, i, n);
+            v.cursor = base + simd::renderRunSweep(isa_, st->ring.data(), st->channels, v.cursor - base,
+                                                   stepAt(i), sweepGrow, envs, out, numChannels, i, n, 0, taps);
           else
-            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
-                                               out, numChannels, i, n, fbase);
+            v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
+                                            envs, out, numChannels, i, n, fbase, taps);
           if (fading) v.releaseGain = gain;
           else v.releaseGain = 1.0f;
           v.relXfadeLeft = 0;
-          tremPhase = phase;
-          tremRatio = swing;
           simdFramesHere += static_cast<uint64_t>(n);
           if (ends) {
             v.releaseGain -= static_cast<float>(fadeStep);
@@ -3149,7 +3377,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         // one it leaves keeps the loop's end for the next time round.
         if constexpr (Coded) {
           const auto p = static_cast<int64_t>(v.cursor);
-          if (!hold(p - 1, std::min(p + kHoldAhead, v.loopEnd - 1), 2)) {
+          if (!hold(p - before, std::min(p + holdAhead, v.loopEnd - 1), 2)) {
             v.phase = VoicePhase::Idle;
             if (streaming) disarmStream(voiceIndex);
             return;
@@ -3171,10 +3399,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // A tremulant swings the level and the pitch together, which is what makes
     // it sound like wind rather than like a volume pedal. Shared by both
     // sides of a release crossfade: the wind does not jump at note-off.
-    if (tremMoving) {
-      envReal *= 1.0f + ampDepth * tremPhase;
-      if (envReal < 0.0f) envReal = 0.0f;
-    }
+    if (tremMoving) envReal *= swingAt(i);
     // The attack side of a release crossfade sounds through this level while
     // the tail sounds through envReal below; the two meet in the middle.
     const float xfadeEnv = envReal;
@@ -3217,12 +3442,15 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       }
     }
     const float env = envReal * storeScale;
-    const double ratio = tremMoving ? windRatio * tremRatio : windRatio;
+    const double ratio = stepAt(i);
 
     // One range test for all four taps and every channel, instead of one per
     // tap per channel. The edges fall back to the checked reader.
     const auto pos = static_cast<int64_t>(v.cursor);
     const float frac = static_cast<float>(v.cursor - static_cast<double>(pos));
+    // From eight frames, but for a voice at the recorded pitch from a whole
+    // one: that reads its frames as they are, in a run and here.
+    const bool wide = eight && !(frac == 0.0f && ratio == 1.0);
 
     // The crossfade branch is hoisted out of the per-channel loop and out of
     // the common case entirely: a voice is blending for a few milliseconds
@@ -3235,7 +3463,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // one that ends on its loop's last frame (St David's rear samples, and
     // many more) read silence there, and every wrap clicked.
     const bool atSeam = v.phase != VoicePhase::Release && v.loops() &&
-                        pos + 2 >= v.loopEnd && pos >= v.loopStart + 1 &&
+                        pos + after >= v.loopEnd && pos >= v.loopStart + 1 &&
                         v.loopEnd - v.loopStart > 4 && v.loopEnd <= resident;
     const bool fading = v.loopFade > 0 && v.loops() && v.loopEnd <= resident &&
                         v.cursor < static_cast<double>(v.loopEnd) &&
@@ -3250,9 +3478,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       const int64_t x = pos - loopLen;
       // A coded sample: the frames a loop earlier go in the other window.
       if constexpr (Coded) {
-        if (!wins[v.window].holds(coded, x - 1, x + 2) &&
-            !wins[v.window ^ 1u].holds(coded, x - 1, x + 2))
-          holdFrames(wins[v.window ^ 1u], *coded, x - 1, x + kHoldAhead, *scratch);
+        if (!wins[v.window].holds(coded, x - before, x + after) &&
+            !wins[v.window ^ 1u].holds(coded, x - before, x + after))
+          holdFrames(wins[v.window ^ 1u], *coded, x - before, x + holdAhead, *scratch);
       }
       const float own = loopFadeOwn(static_cast<float>(
           (static_cast<double>(v.loopEnd) - v.cursor) / static_cast<double>(v.loopFade)));
@@ -3263,12 +3491,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       };
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-        out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
-                              tap(pos + 2, srcCh), frac) *
-                      ownEnv;
-        out[ch][i] += hermite(tap(x - 1, srcCh), tap(x, srcCh), tap(x + 1, srcCh),
-                              tap(x + 2, srcCh), frac) *
-                      earlierEnv;
+        out[ch][i] += between(tap, pos, frac, srcCh, wide) * ownEnv;
+        out[ch][i] += between(tap, x, frac, srcCh, wide) * earlierEnv;
       }
     } else if (atSeam) {
       const int64_t loopLen = v.loopEnd - v.loopStart;
@@ -3277,17 +3501,15 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       };
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-        out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
-                              tap(pos + 2, srcCh), frac) *
-                      envReal;
+        out[ch][i] += between(tap, pos, frac, srcCh, wide) * envReal;
       }
     } else {
-      if (pos >= 1 && pos + 2 < resident && pos - 1 >= fbase && pos + 2 < winEnd) {
+      if (!wide && pos >= 1 && pos + 2 < resident && pos - 1 >= fbase && pos + 2 < winEnd) {
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
           out[ch][i] += readInterior<T>(frames, bufChannels, srcCh, pos - fbase, frac) * env;
         }
-      } else if (streaming && pos + 2 >= resident) {
+      } else if (streaming && pos + after >= resident) {
         // At and past the end of the resident head. Each of the four taps
         // comes from wherever that FRAME lives — the head, or this voice's
         // ring — and not from wherever the cursor happens to be.
@@ -3310,11 +3532,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         };
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-          out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh),
-                                tap(pos + 1, srcCh), tap(pos + 2, srcCh),
-                                frac) *
-                        envReal;
+          out[ch][i] += between(tap, pos, frac, srcCh, wide) * envReal;
         }
+      } else if (wide) {
+        const auto tap = [&](int64_t f, int srcCh) { return raw(f, srcCh); };
+        for (int ch = 0; ch < numChannels; ++ch)
+          out[ch][i] += between(tap, pos, frac, ch < bufChannels ? ch : bufChannels - 1, true) * env;
       } else {
         for (int ch = 0; ch < numChannels; ++ch)
           out[ch][i] += interp(v.cursor, ch) * env;
@@ -3356,9 +3579,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                                     ? &windows_[voiceIndex * 2 + (v.window ^ 1u)]
                                     : nullptr;
       if (ow != nullptr)
-        holdFrames(*ow, *ob.coded, opos - 1,
-                   oldWraps ? std::min(opos + kHoldAhead, v.xfadeOldLoopEnd - 1)
-                            : opos + kHoldAhead,
+        holdFrames(*ow, *ob.coded, opos - before,
+                   oldWraps ? std::min(opos + holdAhead, v.xfadeOldLoopEnd - 1)
+                            : opos + holdAhead,
                    *scratch);
       const auto otap = [&](int64_t f, int srcCh) -> float {
         const int64_t g = oldWraps && f >= v.xfadeOldLoopEnd ? f - oldLoopLen : f;
@@ -3380,25 +3603,19 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                           (static_cast<double>(v.xfadeOldLoopEnd) - v.xfadeOldCursor) /
                           static_cast<double>(v.xfadeOldLoopFade)))
                     : 1.0f;
+      const bool oldWide = eight && !(ofrac == 0.0f && oldStepAt(i) == 1.0);
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < ob.numChannels ? ch : ob.numChannels - 1;
-        float value = hermite(otap(opos - 1, srcCh), otap(opos, srcCh), otap(opos + 1, srcCh),
-                              otap(opos + 2, srcCh), ofrac);
-        if (oldFading) {
-          const int64_t x = opos - oldLoopLen;
-          value = value * oldOwn + hermite(otap(x - 1, srcCh), otap(x, srcCh), otap(x + 1, srcCh),
-                                           otap(x + 2, srcCh), ofrac) *
-                                       (1.0f - oldOwn);
-        }
+        float value = between(otap, opos, ofrac, srcCh, oldWide);
+        if (oldFading)
+          value = value * oldOwn + between(otap, opos - oldLoopLen, ofrac, srcCh, oldWide) * (1.0f - oldOwn);
         out[ch][i] += value * oldEnv;
       }
-      v.xfadeOldCursor += ratio * v.xfadeRatioScale;
+      v.xfadeOldCursor += oldStepAt(i);
       if (--v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
     }
 
     v.cursor += ratio;
-    tremPhase += ampStep;
-    tremRatio *= tremRatioStep;
   }
 }
 
@@ -3406,26 +3623,18 @@ void VoiceEngine::gatherWindDemand(float* out, int count, double dtSeconds) {
   if (out == nullptr || count <= 0) return;
   for (int i = 0; i < count; ++i) out[i] = 0.0f;
   for (size_t i = 0; i < heldSlots_.size();) {
-    // What this pass reads of a voice lies in its first line and in its cold
-    // lines (the air it draws): fetched ahead, voice after voice.
-    if (i + 8 < heldSlots_.size()) {
-      const char* q = reinterpret_cast<const char*>(&voices_[static_cast<size_t>(heldSlots_[i + 8])]);
-      fetchLine(q);
-      fetchLine(q + offsetof(Voice, windFlow));
-      fetchLine(q + offsetof(Voice, flowWalk));
-    }
+    // Read beside the voices, which lie in the render threads' caches.
     const size_t slot = static_cast<size_t>(heldSlots_[i]);
-    Voice& v = voices_[slot];
-    if (!v.active() || v.phase == VoicePhase::Release) {
+    if ((glances_[slot].flags & (Glance::kActive | Glance::kRelease)) != Glance::kActive) {
       dropHeldAt(i);
       continue;
     }
-    ++i;
-    if (v.windIndex < 0 || v.windIndex >= count) continue;
-    if (v.flowWalk.on())
-      out[v.windIndex] += v.windFlow * static_cast<float>(v.flowWalk.step(dtSeconds));
+    const HeldAir air = heldAir_[i++];
+    if (air.windIndex < 0 || air.windIndex >= count) continue;
+    if (air.drifts)
+      out[air.windIndex] += air.flow * static_cast<float>(airWalk_[slot].step(dtSeconds));
     else
-      out[v.windIndex] += v.windFlow;
+      out[air.windIndex] += air.flow;
   }
 }
 
@@ -3440,9 +3649,25 @@ inline void spinPause() {
 #endif
 }
 
+// A worker woken onto the processor another one waits on stands behind it for as
+// long as that looks for work: up to a block with a chord, and real-time
+// threads of one priority do not take turns. The audio thread itself can stand
+// there, where another program has its processor. Between two looks it is let
+// past: on Windows by a sleep of nothing, which is over at once where no thread
+// of this priority waits.
+inline void letOthersPast() {
+#if defined(__linux__)
+  sched_yield();
+#elif defined(_WIN32)
+  Sleep(0);
+#endif
+}
+
 // Spin until `done` says so or `microseconds` have gone by; whether it did.
+// `letPast` for a thread with nothing in hand: the audio thread, stepping
+// aside, would give a program of no concern to the block milliseconds of it.
 template <typename Done>
-inline bool spinFor(int microseconds, Done done) {
+inline bool spinFor(int microseconds, Done done, bool letPast = true) {
   const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(microseconds);
   for (;;) {
     for (int i = 0; i < 32; ++i) {
@@ -3450,6 +3675,7 @@ inline bool spinFor(int microseconds, Done done) {
       spinPause();
     }
     if (std::chrono::steady_clock::now() >= until) return done();
+    if (letPast) letOthersPast();
   }
 }
 
@@ -3498,27 +3724,99 @@ void VoiceEngine::prefetchVoice(const Voice& v, int lines) const {
   for (int l = 0; l < lines; ++l) prefetchLine(p + 64 * l);
 }
 
-void VoiceEngine::renderList(const uint32_t* list, size_t count, float* const* out,
-                             int numChannels, int numFrames, int thread) {
-  struct Flush {
-    std::atomic<uint64_t>& total;
-    ~Flush() {
-      if (simdFramesHere != 0) total.fetch_add(simdFramesHere, std::memory_order_relaxed);
-      simdFramesHere = 0;
-    }
-  } flush{simdFrames_};
+// The same in three steps, each reading only what the step before it fetched,
+// so none waits for memory: the voice, then what its sample says of itself,
+// then the sample's bytes, or the unpacked ones a coded voice reads.
+void VoiceEngine::prefetchState(uint32_t index) const {
+  constexpr size_t kLines = std::min<size_t>(sizeof(Voice), 384) / 64;
+  const char* v = reinterpret_cast<const char*>(&voices_[index]);
+  for (size_t l = 0; l < kLines; ++l) prefetchLine(v + 64 * l);
+}
+
+void VoiceEngine::prefetchSample(uint32_t index) const {
+  const Voice& v = voices_[index];
+  if (const SampleBuffer* b = v.buffer) {
+    prefetchLine(b);
+    prefetchLine(reinterpret_cast<const char*>(b) + 64);
+  }
+  if (!windows_.empty()) prefetchLine(&windows_[size_t{index} * 2 + v.window]);
+}
+
+void VoiceEngine::prefetchFrames(uint32_t index, int lines) const {
+  const Voice& v = voices_[index];
+  const SampleBuffer* b = v.buffer;
+  if (b == nullptr) return;
+  const auto frame = static_cast<int64_t>(v.cursor);
+  if (frame < 0 || frame >= b->numFrames) return;
+  const char* p = nullptr;
+  const auto channels = static_cast<size_t>(b->numChannels);
+  if (b->coded != nullptr) {
+    prefetchLine(b->coded.get());
+    if (windows_.empty()) return;
+    const DecodedWindow& w = windows_[size_t{index} * 2 + v.window];
+    if (w.serial == 0 || frame < w.start || frame >= w.start + w.count) return;
+    p = reinterpret_cast<const char*>(w.data) + static_cast<size_t>(frame - w.start) * channels * valueBytes(w.form);
+  } else {
+    const size_t at = static_cast<size_t>(frame) * channels;
+    if (!b->pcm16.empty()) p = reinterpret_cast<const char*>(b->pcm16.data() + at);
+    else if (!b->pcm24.empty()) p = reinterpret_cast<const char*>(b->pcm24.data() + at);
+    else if (!b->pcm20.empty()) p = reinterpret_cast<const char*>(b->pcm20.data()) + ((at * 5) >> 1);
+    else if (!b->frames.empty()) p = reinterpret_cast<const char*>(b->frames.data() + at);
+    else return;
+  }
+  for (int l = 0; l < lines; ++l) prefetchLine(p + 64 * l);
+}
+
+namespace {
+// The frames a thread ran through the vector code, counted once a list.
+struct CountRuns {
+  std::atomic<uint64_t>& total;
+  ~CountRuns() {
+    if (simdFramesHere != 0) total.fetch_add(simdFramesHere, std::memory_order_relaxed);
+    simdFramesHere = 0;
+  }
+};
+// The step at which a run's bytes are fetched, and how many lines of them.
+constexpr int kRunStep = 3, kRunLines = 16;
+}  // namespace
+
+template <typename SlotAt, typename Render>
+void VoiceEngine::visitInOrder(size_t count, SlotAt slotAt, Render render) {
+  const CountRuns counted{simdFrames_};
   const auto ahead = static_cast<size_t>(tuning_.prefetch);
   if (ahead == 0) {
-    for (size_t i = 0; i < count; ++i)
-      renderVoice(voices_[list[i]], out, numChannels, numFrames, thread);
+    for (size_t i = 0; i < count; ++i) render(i);
     return;
   }
   const int lines = tuning_.prefetchLines;
-  for (size_t i = 0; i < std::min(ahead, count); ++i) prefetchVoice(voices_[list[i]], lines);
-  for (size_t i = 0; i < count; ++i) {
-    if (i + ahead < count) prefetchVoice(voices_[list[i + ahead]], lines);
-    renderVoice(voices_[list[i]], out, numChannels, numFrames, thread);
+  if (stagedPrefetch_) {
+    const size_t second = ahead * 2, third = ahead * 3;
+    for (size_t i = 0; i < std::min(third, count); ++i) prefetchState(slotAt(i));
+    for (size_t i = 0; i < std::min(second, count); ++i) prefetchSample(slotAt(i));
+    for (size_t i = 0; i < std::min(ahead, count); ++i) prefetchFrames(slotAt(i), lines);
+    for (size_t i = 0; i < count; ++i) {
+      if (i + third < count) prefetchState(slotAt(i + third));
+      if (i + second < count) prefetchSample(slotAt(i + second));
+      if (i + ahead < count) prefetchFrames(slotAt(i + ahead), lines);
+      render(i);
+    }
+    return;
   }
+  for (size_t i = 0; i < std::min(ahead, count); ++i) prefetchVoice(voices_[slotAt(i)], lines);
+  for (size_t i = 0; i < count; ++i) {
+    if (i + ahead < count) prefetchVoice(voices_[slotAt(i + ahead)], lines);
+    render(i);
+  }
+}
+
+void VoiceEngine::renderList(const uint32_t* list, size_t count, float* const* out,
+                             int numChannels, int numFrames, int thread) {
+  visitInOrder(count, [list](size_t i) { return list[i]; }, [&](size_t i) {
+    const uint32_t slot = list[i];
+    if ((glances_[slot].flags & Glance::kAhead) != 0) comeBack(slot);
+    renderVoice(voices_[slot], out, numChannels, numFrames, thread);
+    noteGlance(slot);
+  });
 }
 
 void VoiceEngine::stopWorkers() {
@@ -3550,6 +3848,7 @@ void VoiceEngine::setBusCount(int buses) {
     list.reserve(voices_.size());
     touchReserved(list);
   }
+  makeTails();
   if (!workers_.empty()) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
 
@@ -3607,9 +3906,6 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   const size_t planesPerWorker =
       static_cast<size_t>(numChannels_) * static_cast<size_t>(std::max(1, busCount_));
   workers_.reserve(static_cast<size_t>(extra));
-  // Every chunk a job can have, so the audio thread never allocates.
-  chunks_.reserve(voices_.size() + static_cast<size_t>(std::max(1, busCount_)));
-  touchReserved(chunks_);
   if (tuning_.dynamic) {
     chunkSlots_ = voices_.size() / static_cast<size_t>(tuning_.chunk) + static_cast<size_t>(std::max(1, busCount_)) + 1;
     const size_t planes = chunkSlots_ * static_cast<size_t>(numChannels_);
@@ -3622,6 +3918,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
     chunkScratch_.shrink_to_fit();
     chunkPlanes_.clear();
   }
+  makeTailSlots(static_cast<size_t>(extra) + 1);
   // A decoding scratch for each worker, the audio thread's being the first.
   makeDecodeScratch(static_cast<size_t>(extra) + 1);
   applyGroupReads();
@@ -3688,8 +3985,20 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         else
           wk->wake.wait(lock, calledOrAlerted);
       };
+      // A block that starts a chord hands out its pipes before its voices,
+      // the audio thread at work alone in between: up until the voices come.
+      const auto calledInChord = [&] {
+        for (;;) {
+          using Clock = std::chrono::steady_clock;
+          const Clock::time_point until{std::chrono::duration_cast<Clock::duration>(
+              std::chrono::nanoseconds(upUntilNs_.load(std::memory_order_relaxed)))};
+          if (Clock::now() >= until) return false;
+          if (spinFor(20, called)) return true;
+        }
+      };
       for (;;) {
-        bool ready = spinning_.load(std::memory_order_relaxed) && spinFor(tuning_.workerSpinUs, called);
+        bool ready = spinning_.load(std::memory_order_relaxed) &&
+                     (spinFor(tuning_.workerSpinUs, called) || calledInChord());
         while (!ready) {
           runHook();
           if (called()) break;
@@ -3709,13 +4018,17 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
           if (called()) break;
           if (alerted()) {
             alertSeen = alertSeq_.load(std::memory_order_acquire);
-            if (spinFor(alertSpinNowUs_.load(std::memory_order_relaxed), called)) break;
+            if (calledInChord() || spinFor(alertSpinNowUs_.load(std::memory_order_relaxed), called)) break;
           }
         }
         if (shuttingDown_.load(std::memory_order_acquire)) return;
         seen = wk->ticket.load(std::memory_order_acquire);
-        // Woken after the others took every piece: the block goes on alone.
-        if (!enterJob(seen)) continue;
+        // A piece of the job it was called for, or a share of its own, held for
+        // it until it is done. Woken after the others took every piece: the
+        // block goes on alone.
+        const int piece = takePiece(seen);
+        const uint32_t shares = piece < 0 ? job_.load(std::memory_order_acquire) : 0;
+        if (piece < 0 && ((shares >> kJobNumberShift) != seen || (shares & kJobHolders) == 0)) continue;
         // Live statistics: the time this job takes, while they are on.
         struct Busy {
           Worker* w;
@@ -3730,46 +4043,14 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
           }
         } busyTime{wk, timing_.load(std::memory_order_relaxed), {}};
         if (busyTime.on) busyTime.t0 = std::chrono::steady_clock::now();
-        // Late-block tracing: the job's start, closed in finishJob() so the
-        // audio thread sees it in the same block.
-        if (tracing_.load(std::memory_order_relaxed)) {
-          tlTraceT0 = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                          std::chrono::steady_clock::now().time_since_epoch()).count();
-          tlTraceC0 = threadCpuNs();
-          const int64_t lag = tlTraceT0 - traceHandoutNs_.load(std::memory_order_relaxed);
-          int64_t was = traceStartLagNs_.load(std::memory_order_relaxed);
-          while (lag > was && !traceStartLagNs_.compare_exchange_weak(was, lag, std::memory_order_relaxed)) {}
+        openTrace();
+        if (piece >= 0) {
+          workPieces(seen, piece, thread);
+          continue;
         }
         // Never more than the scratch holds, whatever the job says.
         const int channels = std::min(jobChannels_, numChannels_);
         const int frames = std::min(jobFrames_, scratchFrames);
-
-        // Dynamic chunks of every bus: each into its bus's planes, cleared
-        // when the first chunk of that bus arrives.
-        // Tasks: one at a time until none are left.
-        if (jobTask_ != nullptr) {
-          for (;;) {
-            const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
-            if (k >= jobCount_) break;
-            jobTask_(jobTaskCtx_, static_cast<int>(k));
-          }
-          finishJob();
-          continue;
-        }
-
-        if (jobBuses_ > 0 && jobDynamic_) {
-          const int buses = std::min(jobBuses_, static_cast<int>(wk->busBegin.size()));
-          for (;;) {
-            const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
-            if (k >= jobCount_) break;
-            const Chunk& ch = chunks_[k];
-            if (static_cast<int>(ch.bus) >= buses) continue;
-            renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k, channels, frames), channels,
-                       frames, thread);
-          }
-          finishJob();
-          continue;
-        }
 
         // A share of every bus, each into its own planes.
         if (jobBuses_ > 0) {
@@ -3791,24 +4072,12 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         // stand maxFrames_ apart; clearing channels * frames from the start
         // of the scratch left the second channel of any block shorter than
         // the largest holding the block before it, and summed it in again.
-        if (jobDynamic_) {
-          const size_t chunk = static_cast<size_t>(tuning_.chunk);
-          for (;;) {
-            const size_t from = cursor_.fetch_add(chunk, std::memory_order_relaxed);
-            if (from >= jobCount_) break;
-            renderList(jobList_.data() + from, std::min(chunk, jobCount_ - from),
-                       chunkSlot(from / chunk, channels, frames), channels, frames, thread);
-          }
-          wk->rendered = false;  // its chunks are summed from their slots
-        } else {
-          for (int c = 0; c < channels; ++c)
-            std::fill(wk->planes[static_cast<size_t>(c)],
-                      wk->planes[static_cast<size_t>(c)] + frames, 0.0f);
-          renderList(jobList_.data() + wk->begin, wk->end - wk->begin, wk->planes.data(), channels,
-                     frames, thread);
-          wk->rendered = true;
-        }
-
+        for (int c = 0; c < channels; ++c)
+          std::fill(wk->planes[static_cast<size_t>(c)],
+                    wk->planes[static_cast<size_t>(c)] + frames, 0.0f);
+        renderList(jobList_.data() + wk->begin, wk->end - wk->begin, wk->planes.data(), channels,
+                   frames, thread);
+        wk->rendered = true;
         finishJob();
       }
     });
@@ -3824,6 +4093,16 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     framesRendered_ += numFrames;
   }
   if (out == nullptr || numFrames <= 0 || numChannels <= 0) return;
+  noteBlock(numFrames);
+  // Tails done ahead by calls that gave every bus at once: their stretches
+  // play out here, each with its bus.
+  for (int r = 0; r < rings_.count() && rings_.used() > 0; ++r) {
+    if (!rings_.used(r) || !ringIsOf(r, mixBus)) continue;
+    const int ringBus = rings_.bus(r);
+    if (busIndex >= 0 && ringBus != busIndex && !(ringBus < 0 && busIndex == 0)) continue;
+    rings_.begin(r, blockAt_);
+    rings_.play(r, out, numChannels, numFrames, overBox(boxWas_, ringBus), overBox(boxNow_, ringBus), windTiltCoef_);
+  }
   CountLateCrossfades lateCount{this};
   beginTilt(TiltMode::Single, std::max(1, busCount_), numFrames, kTiltGroups);
   struct TiltFlush {
@@ -3844,18 +4123,18 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   int crossfading = 0;
   jobList_.clear();
   for (size_t i = 0; i < scanEnd_; ++i) {
-    const Voice& v = voices_[i];
-    if (!v.active()) {
+    const Glance g = glances_[i];
+    if ((g.flags & Glance::kActive) == 0) {
       if (firstFree == voices_.size()) firstFree = i;
       continue;
     }
     ++active;
     // Two samples sound while an attack crossfades into its release.
-    if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) ++crossfading;
+    if ((g.flags & Glance::kCrossfading) != 0) ++crossfading;
     lastActive = i + 1;
-    if (v.buffer == nullptr) continue;
-    if (busIndex >= 0 && v.busIndex != busIndex) continue;
-    if (mixBus >= 0 && v.mixBus != mixBus) continue;
+    if ((g.flags & Glance::kPlayable) == 0) continue;
+    if (busIndex >= 0 && g.bus != busIndex) continue;
+    if (mixBus >= 0 && g.mixBus != mixBus) continue;
     jobList_.push_back(static_cast<uint32_t>(i));
   }
   // Counted as Hauptwerk counts its polyphony: every sample sounding, one
@@ -3863,6 +4142,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   // crossfades from the attack.
   stats_.activeVoices = active + crossfading;
   scanEnd_ = lastActive;
+  wantWindows();
   // Where the next voice looks for a slot, and how many are in use: voices
   // end inside the render below, and are counted out at the next one.
   if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
@@ -3895,14 +4175,16 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     jobChannels_ = numChannels;
     jobFrames_ = numFrames;
     jobBuses_ = 0;
-    jobDynamic_ = dynamic;
-    jobCount_ = count;
-    cursor_.store(0, std::memory_order_relaxed);
-    for (size_t w = 0; w < helpers; ++w) {
-      workers_[w]->begin = count * (w + 1) / shares;
-      workers_[w]->end = count * (w + 2) / shares;
+    if (dynamic) {
+      const size_t chunk = static_cast<size_t>(tuning_.chunk);
+      openPieces((count + chunk - 1) / chunk, helpers);
+    } else {
+      for (size_t w = 0; w < helpers; ++w) {
+        workers_[w]->begin = count * (w + 1) / shares;
+        workers_[w]->end = count * (w + 2) / shares;
+      }
+      openShares(helpers);
     }
-    if (helpers > 0) openJob(helpers, !dynamic);
   }
   if (helpers > 0) {
     noteHandout(numFrames);
@@ -3912,22 +4194,13 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   // The audio thread takes the first share rather than blocking idle; with
   // dynamic chunks, chunks as the workers do.
   if (dynamic) {
-    const size_t chunk = static_cast<size_t>(tuning_.chunk);
-    for (;;) {
-      const size_t from = cursor_.fetch_add(chunk, std::memory_order_relaxed);
-      if (from >= count) break;
-      renderList(jobList_.data() + from, std::min(chunk, count - from), chunkSlot(from / chunk, numChannels, numFrames),
-                 numChannels, numFrames, 0);
-    }
-  } else {
-    renderList(jobList_.data(), count / shares, out, numChannels, numFrames, 0);
+    finishPieces(helpers);
+    // Every chunk in order, whichever thread rendered it.
+    for (size_t k = 0; k < jobCount_; ++k) sumChunkSlot(k, out, numChannels, numFrames);
+    return;
   }
-  if (helpers > 0) waitForWorkers();
-  // Every chunk in order, whichever thread rendered it.
-  if (dynamic) {
-    const size_t chunk = static_cast<size_t>(tuning_.chunk);
-    for (size_t k = 0; k * chunk < count; ++k) sumChunkSlot(k, out, numChannels, numFrames);
-  }
+  renderList(jobList_.data(), count / shares, out, numChannels, numFrames, 0);
+  waitForWorkers();
 
   // Sum the scratches of the workers that rendered, in a fixed order. This
   // does NOT reproduce the inline path bit for bit — float addition is not
@@ -3948,48 +4221,111 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   }
 }
 
-void VoiceEngine::openJob(size_t helpers, bool shares) {
+uint32_t VoiceEngine::nextJobNumber() {
   jobNumber_ = (jobNumber_ + 1) & (UINT32_MAX >> kJobNumberShift);
   if (jobNumber_ == 0) jobNumber_ = 1;  // 0 is a worker never called
-  const uint32_t holders = shares ? static_cast<uint32_t>(helpers) + 1 : 1;
+  return jobNumber_;
+}
+
+void VoiceEngine::openShares(size_t helpers) {
+  const uint32_t number = nextJobNumber();
   for (size_t w = 0; w < helpers; ++w) workers_[w]->rendered = false;
-  job_.store((jobNumber_ << kJobNumberShift) | (shares ? kJobShares : 0u) | holders, std::memory_order_release);
-  for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.store(jobNumber_, std::memory_order_release);
+  job_.store((number << kJobNumberShift) | (static_cast<uint32_t>(helpers) + 1), std::memory_order_release);
+  for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.store(number, std::memory_order_release);
 }
 
-bool VoiceEngine::enterJob(uint32_t number) {
-  uint32_t job = job_.load(std::memory_order_acquire);
-  while ((job >> kJobNumberShift) == number) {
-    if ((job & kJobShares) != 0) return true;  // counted in since it opened
-    if ((job & kJobHolders) == 0) return false;
-    if (job_.compare_exchange_weak(job, job + 1, std::memory_order_acquire, std::memory_order_acquire)) return true;
-  }
-  return false;
+void VoiceEngine::openPieces(size_t count, size_t helpers) {
+  const uint32_t number = nextJobNumber();
+  jobCount_ = static_cast<uint32_t>(count);
+  piecesDone_.store(0, std::memory_order_relaxed);
+  pieces_.store((static_cast<uint64_t>(number) << (2 * kPieceBits)) | (static_cast<uint64_t>(count) << kPieceBits),
+                std::memory_order_release);
+  for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.store(number, std::memory_order_release);
 }
 
-void VoiceEngine::finishJob() {
-  if (tlTraceT0 >= 0) {
-    const int64_t wall = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                             std::chrono::steady_clock::now().time_since_epoch()).count() - tlTraceT0;
-    const int64_t cpu = threadCpuNs() - tlTraceC0;
-    tlTraceT0 = -1;
-    int64_t was = traceWallNs_.load(std::memory_order_relaxed);
-    while (wall > was && !traceWallNs_.compare_exchange_weak(was, wall, std::memory_order_relaxed)) {}
-    if (wall >= was) traceCpuNs_.store(cpu, std::memory_order_relaxed);
-    traceStolenNs_.fetch_add(std::max<int64_t>(0, wall - cpu), std::memory_order_relaxed);
-    traceJobs_.fetch_add(1, std::memory_order_relaxed);
+int VoiceEngine::takePiece(uint32_t number) {
+  uint64_t p = pieces_.load(std::memory_order_acquire);
+  while ((p >> (2 * kPieceBits)) == number && (p & kPieceMask) < ((p >> kPieceBits) & kPieceMask))
+    if (pieces_.compare_exchange_weak(p, p + 1, std::memory_order_acquire, std::memory_order_acquire))
+      return static_cast<int>(p & kPieceMask);
+  return -1;
+}
+
+void VoiceEngine::renderPiece(size_t k, int thread) {
+  if (jobTask_ != nullptr) {
+    jobTask_(jobTaskCtx_, static_cast<int>(k));
+  } else if (jobBuses_ > 0) {
+    renderChunk(k, jobChannels_, jobFrames_, thread);
+  } else {
+    const size_t chunk = static_cast<size_t>(tuning_.chunk), from = k * chunk;
+    renderList(jobList_.data() + from, std::min(chunk, jobList_.size() - from),
+               chunkSlot(k, jobChannels_, jobFrames_), jobChannels_, jobFrames_, thread);
   }
-  // The last one out wakes the audio thread; while that still holds the job,
-  // nobody does.
-  if ((job_.fetch_sub(1, std::memory_order_acq_rel) & kJobHolders) != 1) return;
+}
+
+void VoiceEngine::workPieces(uint32_t number, int piece, int thread) {
+  while (piece >= 0) {
+    renderPiece(static_cast<size_t>(piece), thread);
+    const uint32_t all = jobCount_;
+    // No piece after this one: its trace ends before the job can, so the audio
+    // thread sees it in the same block.
+    if ((pieces_.load(std::memory_order_relaxed) & kPieceMask) >= all) closeTrace();
+    if (piecesDone_.fetch_add(1, std::memory_order_acq_rel) + 1 == all) wakeAudio(piecesDone_);
+    piece = takePiece(number);
+  }
+  closeTrace();
+}
+
+void VoiceEngine::finishPieces(size_t helpers) {
+  uint32_t mine = 0;
+  for (int k = takePiece(jobNumber_); k >= 0; k = takePiece(jobNumber_), ++mine) renderPiece(static_cast<size_t>(k), 0);
+  // Its own counted now, all at once: until then no worker takes the job for
+  // done and wakes a thread that is up.
+  const bool already = piecesDone_.fetch_add(mine, std::memory_order_acq_rel) + mine == jobCount_;
+  if (helpers > 0)
+    waitUntil(already, [&] { return piecesDone_.load(std::memory_order_acquire) == jobCount_; }, piecesDone_);
+}
+
+void VoiceEngine::openTrace() {
+  if (!tracing_.load(std::memory_order_relaxed)) return;
+  tlTraceT0 = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                  std::chrono::steady_clock::now().time_since_epoch()).count();
+  tlTraceC0 = threadCpuNs();
+  const int64_t lag = tlTraceT0 - traceHandoutNs_.load(std::memory_order_relaxed);
+  int64_t was = traceStartLagNs_.load(std::memory_order_relaxed);
+  while (lag > was && !traceStartLagNs_.compare_exchange_weak(was, lag, std::memory_order_relaxed)) {}
+}
+
+void VoiceEngine::closeTrace() {
+  if (tlTraceT0 < 0) return;
+  const int64_t wall = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch()).count() - tlTraceT0;
+  const int64_t cpu = threadCpuNs() - tlTraceC0;
+  tlTraceT0 = -1;
+  int64_t was = traceWallNs_.load(std::memory_order_relaxed);
+  while (wall > was && !traceWallNs_.compare_exchange_weak(was, wall, std::memory_order_relaxed)) {}
+  if (wall >= was) traceCpuNs_.store(cpu, std::memory_order_relaxed);
+  traceStolenNs_.fetch_add(std::max<int64_t>(0, wall - cpu), std::memory_order_relaxed);
+  traceJobs_.fetch_add(1, std::memory_order_relaxed);
+}
+
+template <typename Word>
+void VoiceEngine::wakeAudio(Word& word) {
   if (tuning_.atomicWait) {
-    atomicNotifyOne(job_);
+    atomicNotifyOne(word);
     return;
   }
   // Under the lock, so the audio thread cannot miss it between its test and
   // its sleep.
   std::lock_guard<std::mutex> done(jobMutex_);
   doneCv_.notify_one();
+}
+
+void VoiceEngine::finishJob() {
+  closeTrace();
+  // The last one out wakes the audio thread; while that still holds the job,
+  // nobody does.
+  if ((job_.fetch_sub(1, std::memory_order_acq_rel) & kJobHolders) == 1) wakeAudio(job_);
 }
 
 void VoiceEngine::wakeWorkers(size_t helpers) {
@@ -4016,25 +4352,23 @@ void VoiceEngine::runTasks(int count, void (*fn)(void*, int), void* ctx, int max
     return;
   }
   ++sharedTaskRuns_;
+  shareTasks(count, fn, ctx, helpers);
+}
+
+void VoiceEngine::shareTasks(int count, void (*fn)(void*, int), void* ctx, size_t helpers) {
   {
     std::lock_guard<std::mutex> lock(jobMutex_);
     jobTask_ = fn;
     jobTaskCtx_ = ctx;
-    jobCount_ = static_cast<size_t>(count);
-    cursor_.store(0, std::memory_order_relaxed);
-    openJob(helpers, false);
+    openPieces(static_cast<size_t>(count), helpers);
   }
   wakeWorkers(helpers);
-  for (;;) {
-    const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
-    if (k >= static_cast<size_t>(count)) break;
-    fn(ctx, static_cast<int>(k));
-  }
-  waitForWorkers();
+  finishPieces(helpers);
   jobTask_ = nullptr;
 }
 
 void VoiceEngine::noteHandout(int numFrames) {
+  upUntilNs_.store(0, std::memory_order_relaxed);  // the voices are out: the threads sleep after them as ever
   if (tuning_.prewakeUs <= 0) return;
   handoutNs_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
@@ -4045,6 +4379,40 @@ void VoiceEngine::noteHandout(int numFrames) {
 
 void VoiceEngine::prefetchStart(Id pipeId) const {
   if (!speakingHead_.empty()) prefetchLines(&speakingHead_[speakingBucket(pipeId)], 1);
+  if (!heldPipeHead_.empty()) prefetchLines(&heldPipeHead_[speakingBucket(pipeId)], 1);
+  if (pipeClosedAt_.size() == kClosedPlaces)
+    prefetchLines(&pipeClosedAt_[static_cast<size_t>(((static_cast<uint64_t>(pipeId) + 1) * 0x9E3779B97F4A7C15ull) >> 48)],
+                  sizeof(PipeClosed));
+}
+
+void VoiceEngine::prefetchStop(Id pipeId, int stage) const {
+  if (heldPipeHead_.empty()) return;
+  const int32_t& head = heldPipeHead_[speakingBucket(pipeId)];
+  if (stage == 0) {
+    prefetchLines(&head, 1);
+    return;
+  }
+  if (head < 0) return;
+  const auto slot = static_cast<size_t>(head);
+  const Voice& v = voices_[slot];
+  if (stage == 1) {
+    // What a note-off reads and writes of the voice, wherever it lies in it.
+    for (const void* p : {static_cast<const void*>(&v.phase), static_cast<const void*>(&v.busIndex),
+                          static_cast<const void*>(&v.pending), static_cast<const void*>(&v.holderCount),
+                          static_cast<const void*>(&v.relXfadeLength), static_cast<const void*>(&v.layer)})
+      prefetchLines(p, 1);
+    prefetchLines(&heldPipeNext_[slot], 1);
+    prefetchLines(&speaking_[slot], 1);
+    prefetchLines(&heldAt_[slot], 1);
+    if (slot < pendingRelease_.size()) prefetchLines(&pendingRelease_[slot], sizeof(NoteRelease));
+    return;
+  }
+  prefetchLines(&glances_[slot], 1);
+  prefetchLines(&heldKey_[slot], 1);
+  prefetchLines(&speakingNext_[slot], 1);
+  prefetchLines(&speakingPrev_[slot], 1);
+  prefetchLines(&speakingHead_[speakingBucket(pipeId)], 1);
+  if (slot < releasedTag_.size()) prefetchLines(&releasedTag_[slot], 1);
   if (pipeClosedAt_.size() == kClosedPlaces)
     prefetchLines(&pipeClosedAt_[static_cast<size_t>(((static_cast<uint64_t>(pipeId) + 1) * 0x9E3779B97F4A7C15ull) >> 48)],
                   sizeof(PipeClosed));
@@ -4053,7 +4421,11 @@ void VoiceEngine::prefetchStart(Id pipeId) const {
 void VoiceEngine::wakeForStarts(int spinUs) {
   if (workers_.empty()) return;
   ++startWakes_;
-  alertSpinNowUs_.store(std::max(tuning_.alertSpinUs, spinUs), std::memory_order_relaxed);
+  alertSpinNowUs_.store(0, std::memory_order_relaxed);
+  upUntilNs_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       (std::chrono::steady_clock::now() + std::chrono::microseconds(spinUs)).time_since_epoch())
+                       .count(),
+                   std::memory_order_relaxed);
   signalWorkers();
 }
 
@@ -4119,6 +4491,12 @@ VoiceEngine::BlockTrace VoiceEngine::takeBlockTrace() {
 }
 
 void VoiceEngine::waitForWorkers() {
+  const bool already = (job_.fetch_sub(1, std::memory_order_acq_rel) & kJobHolders) == 1;
+  waitUntil(already, [&] { return (job_.load(std::memory_order_acquire) & kJobHolders) == 0; }, job_);
+}
+
+template <typename Done, typename Word>
+void VoiceEngine::waitUntil(bool already, Done done, const Word& word) {
   const bool tracing = tracing_.load(std::memory_order_relaxed);
   const auto w0 = tracing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   struct WaitTrace {
@@ -4132,23 +4510,20 @@ void VoiceEngine::waitForWorkers() {
             std::memory_order_relaxed);
     }
   } waitTrace{this, tracing, w0};
-  const bool alone = (job_.fetch_sub(1, std::memory_order_acq_rel) & kJobHolders) == 1;
-  const auto finished = [&] { return (job_.load(std::memory_order_acquire) & kJobHolders) == 0; };
   const auto sleep = [&] {
-    if (alone) return;
+    if (already) return;
     if (tuning_.atomicWait) {
-      for (uint32_t job = job_.load(std::memory_order_acquire); (job & kJobHolders) != 0;
-           job = job_.load(std::memory_order_acquire))
-        atomicWait(job_, job, std::memory_order_acquire);
+      for (auto was = word.load(std::memory_order_acquire); !done(); was = word.load(std::memory_order_acquire))
+        atomicWait(word, was, std::memory_order_acquire);
       return;
     }
     std::unique_lock<std::mutex> lock(jobMutex_);
-    doneCv_.wait(lock, finished);
+    doneCv_.wait(lock, done);
   };
   if (spinHoldoff_ > 0) {
     if (--spinHoldoff_ == 0) spinning_.store(true, std::memory_order_relaxed);
     sleep();
-  } else if (alone || spinFor(tuning_.barrierSpinUs, finished)) {
+  } else if (already || spinFor(tuning_.barrierSpinUs, done, false)) {
     spinMisses_ = 0;
   } else {
     // One late worker is a worker the system took away for a moment; several
@@ -4164,6 +4539,118 @@ void VoiceEngine::waitForWorkers() {
 
 void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int numChannels,
                               int numFrames, int mixBus, int mixBuses) {
+  renderPool(busOut, numBuses, numChannels, numFrames, mixBus, mixBuses, false);
+}
+
+void VoiceEngine::renderEvery(float* const* out, int numChannels, int numFrames, int mixBus) {
+  float* const* const one[1] = {out};
+  if (out != nullptr) renderPool(one, 1, numChannels, numFrames, mixBus, 0, true);
+}
+
+// The pass over the slots from `from` to `to`: what sounds is counted, a voice
+// for this block goes to `place` with its list, a tail that goes ahead to
+// `tail`, which says whether it took it.
+template <typename Place, typename Tail>
+void VoiceEngine::walkSlots(size_t from, size_t to, const WalkFor& how, WalkCount& found, Place&& place, Tail&& tail) {
+  // The render threads wrote the glances, and after a chord most of them: the
+  // lines are asked for well ahead of the pass, or it waits for each.
+  constexpr size_t kFar = 256, kLine = 8;
+  for (size_t i = from; i < to; ++i) {
+    if (i % kLine == 0 && i + kFar < to) {
+      prefetchLines(&glances_[i + kFar], 1);
+      if (how.tails) prefetchLines(&soundsUntil_[i + kFar], 1);
+    }
+    const Glance g = glances_[i];
+    if ((g.flags & Glance::kActive) == 0) {
+      if (found.firstFree == voices_.size()) found.firstFree = i;
+      if ((g.flags & Glance::kEnded) == 0) continue;
+      if (pastBlock(soundsUntil_[i]) > 0) {
+        ++found.ringingOn;  // ended, the last of it still in a stretch
+        found.lastActive = i + 1;
+      } else {
+        glances_[i].flags = 0;
+      }
+      continue;
+    }
+    ++found.active;
+    // Two samples sound while an attack crossfades into its release.
+    if ((g.flags & Glance::kCrossfading) != 0 ||
+        ((g.flags & Glance::kFading) != 0 && pastBlock(fadesUntil_[i]) > 0))
+      ++found.crossfading;
+    found.lastActive = i + 1;
+    if ((g.flags & Glance::kPlayable) == 0) continue;
+    int list = 0;
+    if (how.mixBuses > 0) {
+      if (g.mixBus < 0 || g.mixBus >= how.mixBuses || g.bus < 0 || g.bus >= how.perPair) continue;
+      list = g.mixBus * how.perPair + g.bus;
+    } else {
+      if (how.mixBus >= 0 && g.mixBus != how.mixBus) continue;
+      if (!how.every) {
+        if (g.bus < 0 || g.bus >= how.numBuses) continue;
+        list = g.bus;
+      }
+    }
+    if (how.tails && (g.flags & (Glance::kFree | Glance::kAhead)) != 0 && tail(i, g, list)) continue;
+    ++found.listed;
+    if ((g.flags & Glance::kCrossfading) != 0) ++found.twice;
+    place(static_cast<uint32_t>(i), list);
+  }
+}
+
+// The pass on every thread, each with stretches of its own, joined in the
+// order of the slots: the lists one thread makes. False where the pool is
+// short, or where a bus has its first tail and no stretch of sound yet.
+bool VoiceEngine::walkShared(const WalkFor& how, WalkCount& found) {
+  if (scanEnd_ / 2 < walkSlots_ || workers_.empty() || walkParts_.empty()) return false;
+  struct Job {
+    VoiceEngine* e;
+    const WalkFor* how;
+  } job{this, &how};
+  const int parts = static_cast<int>((scanEnd_ + walkSlots_ - 1) / walkSlots_);
+  runTasks(
+      parts,
+      [](void* ctx, int k) {
+        Job& j = *static_cast<Job*>(ctx);
+        VoiceEngine& e = *j.e;
+        WalkPart& part = e.walkParts_[static_cast<size_t>(k)];
+        part.clear();
+        part.found.firstFree = e.voices_.size();
+        const size_t from = static_cast<size_t>(k) * e.walkSlots_;
+        e.walkSlots(
+            from, std::min(from + e.walkSlots_, e.scanEnd_), *j.how, part.found,
+            [&part](uint32_t slot, int list) { part.voices.push_back({slot, list}); },
+            [&](size_t slot, const Glance& g, int list) {
+              TailVisit t;
+              const TailPlace where = e.placeTail(slot, g, list, j.how->numFrames, t);
+              if (where == TailPlace::NoStretch) part.lacksStretch = true;
+              else if (where == TailPlace::Due) part.due.push_back(t);
+              else if (where >= TailPlace::Waiting)
+                part.waiting[static_cast<size_t>(where) - static_cast<size_t>(TailPlace::Waiting)].push_back(t);
+              return where != TailPlace::NotAhead;
+            });
+      },
+      &job);
+  for (int k = 0; k < parts; ++k)
+    if (walkParts_[static_cast<size_t>(k)].lacksStretch) return false;
+  ++sharedWalks_;
+  found = WalkCount{};
+  found.firstFree = voices_.size();
+  for (int k = 0; k < parts; ++k) {
+    const WalkPart& part = walkParts_[static_cast<size_t>(k)];
+    found.add(part.found, voices_.size());
+    for (const auto& v : part.voices) busLists_[static_cast<size_t>(v.list)].push_back(v.slot);
+    due_.insert(due_.end(), part.due.begin(), part.due.end());
+    for (size_t w = 0; w < waiting_.size(); ++w) {
+      // One that finds no place waits until it is due.
+      const size_t room = std::min(part.waiting[w].size(), waiting_[w].capacity() - waiting_[w].size());
+      waiting_[w].insert(waiting_[w].end(), part.waiting[w].begin(), part.waiting[w].begin() + static_cast<ptrdiff_t>(room));
+    }
+  }
+  return true;
+}
+
+void VoiceEngine::renderPool(float* const* const* busOut, int numBuses, int numChannels, int numFrames,
+                             int mixBus, int mixBuses, bool every) {
   if (busOut == nullptr || numBuses <= 0 || numFrames <= 0 || numChannels <= 0) return;
   // More buses than the threads were given room for, or the lists not made
   // yet: bus by bus, as before.
@@ -4174,66 +4661,82 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
       const int perPair = numBuses / mixBuses;
       for (int b = 0; b < numBuses; ++b) render(busOut[b], numChannels, numFrames, b % perPair, b / perPair);
     } else {
-      for (int b = 0; b < numBuses; ++b) render(busOut[b], numChannels, numFrames, b, mixBus);
+      for (int b = 0; b < numBuses; ++b) render(busOut[b], numChannels, numFrames, every ? -1 : b, mixBus);
     }
     return;
   }
 
   CountLateCrossfades lateCount{this};
-  beginTilt(mixBuses > 0 ? TiltMode::Paired : TiltMode::Flat, mixBuses > 0 ? numBuses / mixBuses : numBuses,
-            numFrames, numBuses);
+  if (every)
+    beginTilt(TiltMode::Single, std::max(1, busCount_), numFrames, kTiltGroups);
+  else
+    beginTilt(mixBuses > 0 ? TiltMode::Paired : TiltMode::Flat, mixBuses > 0 ? numBuses / mixBuses : numBuses,
+              numFrames, numBuses);
   struct TiltFlush {
     VoiceEngine* e;
+    float* const* out;
     float* const* const* busOut;
     int buses, channels, frames;
-    ~TiltFlush() { e->flushTilt(nullptr, busOut, buses, channels, frames); }
-  } tiltFlush{this, busOut, numBuses, numChannels, numFrames};
+    ~TiltFlush() { e->flushTilt(out, busOut, buses, channels, frames); }
+  } tiltFlush{this, every ? busOut[0] : nullptr, busOut, numBuses, numChannels, numFrames};
+  const bool tails = beginTails(numBuses, numFrames, numChannels, mixBus, mixBuses, every);
 
   // One pass over the pool for every bus: the same voices, in the same
   // order, as render() finds for each bus.
-  int active = 0;
-  size_t firstFree = voices_.size();
-  size_t lastActive = 0;
-  int crossfading = 0;
+  const int perPair = mixBuses > 0 ? numBuses / mixBuses : 0;
   for (int b = 0; b < numBuses; ++b) busLists_[static_cast<size_t>(b)].clear();
   listsMade_ = true;
-  for (size_t i = 0; i < scanEnd_; ++i) {
-    const Voice& v = voices_[i];
-    // Each voice's first lines were last written by the thread that rendered
-    // it: the ones ahead are fetched while this one is read.
-    if (i + kScanAhead < scanEnd_) {
-      const char* q = reinterpret_cast<const char*>(&voices_[i + kScanAhead]);
-      fetchLine(q);
-      fetchLine(q + 64);
-    }
-    if (!v.active()) {
-      if (firstFree == voices_.size()) firstFree = i;
-      continue;
-    }
-    ++active;
-    // Two samples sound while an attack crossfades into its release.
-    if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) ++crossfading;
-    lastActive = i + 1;
-    if (v.buffer == nullptr) continue;
-    if (mixBuses > 0) {
-      const int perPair = numBuses / mixBuses;
-      if (v.mixBus < 0 || v.mixBus >= mixBuses || v.busIndex < 0 || v.busIndex >= perPair) continue;
-      busLists_[static_cast<size_t>(v.mixBus * perPair + v.busIndex)].push_back(static_cast<uint32_t>(i));
-      continue;
-    }
-    if (mixBus >= 0 && v.mixBus != mixBus) continue;
-    if (v.busIndex < 0 || v.busIndex >= numBuses) continue;
-    busLists_[static_cast<size_t>(v.busIndex)].push_back(static_cast<uint32_t>(i));
+  const WalkFor how{numBuses, numFrames, mixBus, mixBuses, perPair, every, tails};
+  WalkCount found;
+  if (!walkShared(how, found)) {
+    found = WalkCount{};
+    found.firstFree = voices_.size();
+    const auto place = [&](uint32_t slot, int list) { busLists_[static_cast<size_t>(list)].push_back(slot); };
+    const auto tail = [&](size_t slot, const Glance& g, int list) { return sortTail(slot, g, list, numFrames); };
+    walkSlots(0, scanEnd_, how, found, place, tail);
   }
+  const int active = found.active, crossfading = found.crossfading, ringingOn = found.ringingOn;
+  size_t firstFree = found.firstFree;
+  const size_t lastActive = found.lastActive, listed = found.listed, twice = found.twice;
   // Counted as Hauptwerk counts its polyphony: every sample sounding, one
   // stereo sample a voice, the release of a note-off as one more while it
   // crossfades from the attack.
-  stats_.activeVoices = active + crossfading;
+  stats_.activeVoices = active + crossfading + ringingOn;
   scanEnd_ = lastActive;
+  wantWindows();
   if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
   freeHint_ = firstFree < voices_.size() ? firstFree : 0;
   liveCount_ = active;
 
+  planTails(numFrames, listed, twice);
+  renderListed(busOut, numBuses, numChannels, numFrames);
+  for (const TailVisit& t : visits_)
+    if ((glances_[t.slot].flags & Glance::kActive) == 0) {
+      if (liveCount_ > 0) --liveCount_;
+      if (t.slot < freeHint_) freeHint_ = t.slot;
+    }
+  if (tails) playTails(busOut, numChannels, numFrames);
+}
+
+// The lists the pass made and the visits planned, on as many threads as they
+// are worth.
+void VoiceEngine::renderListed(float* const* const* busOut, int numBuses, int numChannels, int numFrames) {
+  // The visits of one stretch after another, straight into it.
+  const auto tailsHere = [&] {
+    for (size_t from = 0; from < visits_.size();) {
+      const int ring = visits_[from].ring;
+      size_t to = from;
+      while (to < visits_.size() && visits_[to].ring == ring) ++to;
+      float* planes[kTailChannels];
+      float* tilt[TailRings::kTilts];
+      for (int c = 0; c < numChannels; ++c) planes[c] = rings_.plane(ring, c);
+      for (int c = 0; c < TailRings::kTilts; ++c) tilt[c] = rings_.tilt(ring, c);
+      TailInto into{planes, tilt, false, 0};
+      renderTails(visits_.data() + from, to - from, into, numChannels, 0);
+      rings_.wrote(ring, into.end, into.tilted);
+      from = to;
+    }
+  };
   // Each bus shared out exactly as render() shares it.
   const bool threaded =
       !workers_.empty() && numFrames <= maxFrames_ && numChannels <= numChannels_;
@@ -4244,18 +4747,27 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     size_t total = 0;
     chunks_.clear();
     for (int b = 0; b < numBuses; ++b) total += busLists_[static_cast<size_t>(b)].size();
-    // About eight chunks a thread: enough for the threads to finish
-    // together, and a tenth of the chunk buffers the audio thread sums
-    // afterwards when thousands of voices sound.
-    const auto chunk = std::max(static_cast<size_t>(tuning_.chunk), total / (8 * (workers_.size() + 1)));
+    // Each chunk is a part of what is left, half a thread's share of it, down
+    // to the size set. The first are long, so the audio thread has few buffers
+    // to sum afterwards; the last are short, so the threads finish together
+    // even where some cores are slower than others: with chunks of one size
+    // the block waited on a slow core that took one of the last.
+    const auto smallest = static_cast<size_t>(tuning_.chunk);
+    const size_t parts = 2 * (workers_.size() + 1);
+    // The tails first: theirs are the long visits.
+    cutTails(total + tailsWorth_, smallest, parts, numFrames);
+    size_t left = total;
     for (int b = 0; b < numBuses; ++b) {
       const size_t count = busLists_[static_cast<size_t>(b)].size();
-      for (size_t from = 0; from < count; from += chunk)
-        chunks_.push_back({static_cast<uint32_t>(b), static_cast<uint32_t>(from),
-                           static_cast<uint32_t>(std::min(count, from + chunk))});
+      for (size_t from = 0; from < count;) {
+        const size_t take = std::min(count - from, std::max(smallest, left / parts));
+        chunks_.push_back({static_cast<uint32_t>(b), static_cast<uint32_t>(from), static_cast<uint32_t>(from + take)});
+        from += take;
+        left -= take;
+      }
     }
     if (threaded)
-      helpers = std::min(workers_.size() + 1, threadsWorth(total));
+      helpers = std::min(workers_.size() + 1, threadsWorth(total + tailsWorth_));
     helpers = helpers > 1 ? helpers - 1 : 0;
     const bool viaSlots = helpers > 0;
     // A helper is woken only when there is a chunk for it.
@@ -4266,27 +4778,18 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         jobChannels_ = numChannels;
         jobFrames_ = numFrames;
         jobBuses_ = numBuses;
-        jobDynamic_ = true;
-        jobCount_ = chunks_.size();
-        cursor_.store(0, std::memory_order_relaxed);
-        if (helpers > 0) openJob(helpers, false);
+        openPieces(chunks_.size(), helpers);
       }
       if (helpers > 0) {
         noteHandout(numFrames);
         wakeWorkers(helpers);
       }
-      for (;;) {
-        const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
-        if (k >= chunks_.size()) break;
-        const Chunk& ch = chunks_[k];
-        renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k, numChannels, numFrames),
-                   numChannels, numFrames, 0);
-      }
-      if (helpers > 0) waitForWorkers();
-      // Every chunk in order, whichever thread rendered it.
-      for (size_t k = 0; k < chunks_.size(); ++k) sumChunkSlot(k, busOut[chunks_[k].bus], numChannels, numFrames);
+      finishPieces(helpers);
+      addChunks(busOut, numChannels, numFrames, helpers);
     } else {
-      const AloneTimer timer(this, total, numFrames);
+      upUntilNs_.store(0, std::memory_order_relaxed);  // no voices to hand out: up for nothing
+      const AloneTimer timer(this, total + tailsWorth_, numFrames);
+      tailsHere();
       for (int b = 0; b < numBuses; ++b) {
         const auto& list = busLists_[static_cast<size_t>(b)];
         renderList(list.data(), list.size(), busOut[b], numChannels, numFrames, 0);
@@ -4295,9 +4798,8 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     for (int b = 0; b < numBuses; ++b) {
       const auto& list = busLists_[static_cast<size_t>(b)];
       for (size_t i = 0; i < list.size(); ++i) {
-        if (i + kScanAhead < list.size()) fetchLine(reinterpret_cast<const char*>(&voices_[list[i + kScanAhead]]));
         const uint32_t idx = list[i];
-        if (!voices_[idx].active()) {
+        if ((glances_[idx].flags & Glance::kActive) == 0) {
           if (liveCount_ > 0) --liveCount_;
           if (idx < freeHint_) freeHint_ = idx;
         }
@@ -4335,8 +4837,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
       jobChannels_ = numChannels;
       jobFrames_ = numFrames;
       jobBuses_ = numBuses;
-      jobDynamic_ = false;
-      openJob(helpers, true);
+      openShares(helpers);
     }
     noteHandout(numFrames);
     wakeWorkers(helpers);
@@ -4344,7 +4845,8 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
 
   // The audio thread's share of every bus: the first, as render() takes it.
   // Timed when it renders them all alone.
-  const AloneTimer timer(this, helpers == 0 ? total : 0, numFrames);
+  const AloneTimer timer(this, helpers == 0 ? total + tailsWorth_ : 0, numFrames);
+  tailsHere();
   audioShareVoices_ = 0;
   for (int b = 0; b < numBuses; ++b) {
     const auto& list = busLists_[static_cast<size_t>(b)];
@@ -4360,7 +4862,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   // as when each bus counted them out at its own pass.
   for (int b = 0; b < numBuses; ++b)
     for (const uint32_t idx : busLists_[static_cast<size_t>(b)])
-      if (!voices_[idx].active()) {
+      if ((glances_[idx].flags & Glance::kActive) == 0) {
         if (liveCount_ > 0) --liveCount_;
         if (idx < freeHint_) freeHint_ = idx;
       }
@@ -4380,6 +4882,871 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     }
 }
 
+// How long a tail heard at `level` is left alone: from four times the cutoff on
+// 20 ms, and 20 ms more for each four times again. A fall that steep takes
+// longer.
+int VoiceEngine::loudRest(float level) const {
+  int steps = 0;
+  for (float at = 4.0f * releaseCutoff_; steps < 5 && level >= at; at *= 4.0f) ++steps;
+  return static_cast<int>(0.02 * steps * sampleRate_);
+}
+
+// --- tails ahead of time (TailsAhead.h) ---------------------------------------
+
+void VoiceEngine::makeTails() {
+  const int rings = stretchesMade_ && numChannels_ <= kTailChannels ? std::clamp(busCount_, 1, kMostRings) : 0;
+  // A run ends with a whole group: up to one past what the plan asked for.
+  rings_.prepare(numChannels_, std::clamp(3 * maxFrames_, AheadPlan::kReach, kMostReach) + kAdaptiveFrames, rings);
+  const size_t slots = stretchesMade_ ? voices_.size() : 0;
+  // Every slot's sound ends at the last block: what waited is gone.
+  soundsUntil_.assign(slots, blockAt_);
+  fadesUntil_.assign(slots, blockAt_);
+  runs_.assign(rings_.count() > 0 && tailRuns_ && isa_ != simd::Isa::None ? slots : 0, TailRun{});
+  const auto room = [](std::vector<TailVisit>& list, size_t most) {
+    list.clear();
+    list.reserve(most);
+    touchReserved(list);
+  };
+  room(due_, slots);
+  room(visits_, slots);
+  // A tail that finds no place among those waiting waits until it is due.
+  for (auto& w : waiting_) room(w, slots / 4);
+  ringOf_.assign(busLists_.size(), -1);
+  tailsPlayed_.assign(busLists_.size(), 0);
+  listOf_.assign(static_cast<size_t>(rings_.count()), -1);
+  boxWas_.clear();
+  boxNow_.clear();
+  boxWas_.reserve(busLists_.size() + 1);
+  boxNow_.reserve(busLists_.size() + 1);
+  plan_ = AheadPlan{};
+  startsNow_ = releasesNow_ = 0;
+  blockNoted_ = ~uint64_t{0};
+  makeTailSlots(workers_.size() + 1);
+}
+
+void VoiceEngine::makeTailSlots(size_t threads) {
+  // For a pool that is worth more than one thread's pass.
+  walkParts_.clear();
+  if (threads > 1 && voices_.size() / 2 >= walkSlots_) {
+    walkParts_.resize((voices_.size() + walkSlots_ - 1) / walkSlots_);
+    for (WalkPart& part : walkParts_) part.makeRoom(walkSlots_, stretchesMade_);
+  }
+  // A slot for each stretch there may be, and for four rounds of chunks.
+  tailSlots_ = rings_.count() > 0 && threads > 1 ? static_cast<size_t>(rings_.count()) + 8 * threads : 0;
+  const size_t each = static_cast<size_t>(tailPlanes()) * static_cast<size_t>(rings_.reach()) * sizeof(float);
+  if (tailSlots_ == 0 || !tailBytes_.assign(tailSlots_ * each)) {
+    tailBytes_.clear();
+    tailSlots_ = 0;
+  }
+  touchPages(tailBytes_.data(), std::min(tailBytes_.size(), 2 * threads * each));
+  tailDone_.assign(tailSlots_, TailDone{});
+  tailChunks_ = 0;
+  // A thread's sums of runs: two channels side by side and one by itself, each
+  // tilted too, and one pipe's.
+  runSums_.assign(runs_.empty() ? 0 : std::max<size_t>(1, threads), RunSums{});
+  const auto reach = static_cast<size_t>(rings_.reach());
+  if (!runSums_.empty() && !runSumBytes_.assign(runSums_.size() * RunSums::floats(reach) * sizeof(float))) {
+    runSums_.clear();
+    runs_.clear();
+  }
+  for (size_t t = 0; t < runSums_.size(); ++t) {
+    float* p = reinterpret_cast<float*>(runSumBytes_.data()) + t * RunSums::floats(reach);
+    RunSums& s = runSums_[t];
+    s.sum[1][0] = p;
+    s.sum[0][0] = p + 2 * reach;
+    s.one = p + 3 * reach;
+    s.sum[1][1] = p + 5 * reach;
+    s.sum[0][1] = p + 7 * reach;
+    for (size_t k = 0; k < 4; ++k) s.flat[k / 2][k % 2] = p + (8 + k) * reach;
+    p += 12 * reach;
+    for (float*& h : s.held) {
+      h = p + RunSums::kHeldBefore;
+      p += RunSums::kHeldRoom + RunSums::kHeldBefore;
+    }
+  }
+  if (!runSums_.empty()) touchPages(runSumBytes_.data(), runSumBytes_.size());
+  // Every chunk a job can have, so the audio thread never allocates.
+  chunks_.clear();
+  chunks_.reserve(voices_.size() + static_cast<size_t>(std::max(1, busCount_)) + tailSlots_);
+  touchReserved(chunks_);
+}
+
+void VoiceEngine::forgetTails() {
+  rings_.clear();
+  plan_ = AheadPlan{};
+  startsNow_ = releasesNow_ = 0;
+  blockNoted_ = ~uint64_t{0};
+}
+
+void VoiceEngine::noteBlock(int numFrames) {
+  aheadNow_ = false;
+  blockAt_ = static_cast<uint32_t>(framesRendered_ - numFrames);
+  if (rings_.count() == 0 || blockNoted_ == blockCounter_) return;
+  blockNoted_ = blockCounter_;
+  boxWas_.swap(boxNow_);
+  boxNow_.clear();
+  if (enclosureLevels_ != nullptr)
+    for (int b = 0; b < enclosureCount_ && boxNow_.size() < boxNow_.capacity(); ++b)
+      boxNow_.push_back(enclosureLevels_[b]);
+  const int trems = std::min(tremCount_, 254);
+  for (int t = 0; t < std::max(trems, tremSeen_); ++t) {
+    const TremMod m = t < trems ? tremModFor(t) : TremMod{};
+    tremMoves_[static_cast<size_t>(t) + 1] =
+        m.ampStart != 0.0f || m.ampStep != 0.0f || m.pitchStart != 0.0 || m.pitchStep != 0.0;
+  }
+  tremSeen_ = trems;
+  tremMoves_[255] = true;
+}
+
+bool VoiceEngine::beginTails(int lists, int numFrames, int numChannels, int mixBus, int mixBuses, bool every) {
+  std::fill(tailsPlayed_.begin(), tailsPlayed_.end(), uint8_t{0});
+  noteBlock(numFrames);
+  if (rings_.count() == 0) return false;
+  // Every voice in one call, so each block's work is planned as a whole. The
+  // enclosures' levels belong to buses: a call that mixes them has none.
+  aheadNow_ = tailsAhead_ && callerCountsBlocks_ && mixBus < 0 && meterSlices_ <= 0 && numChannels <= numChannels_ &&
+              2 * numFrames <= rings_.reach() - kAdaptiveFrames && !(every && enclosureLevels_ != nullptr && enclosureCount_ > 0) &&
+              (workers_.empty() || (tuning_.dynamic && chunkSlots_ > 0 && tailSlots_ > 0));
+  if (!aheadNow_ && rings_.used() == 0) return false;
+  aheadReach_ = AheadPlan::reachFor(numFrames, rings_.reach() - kAdaptiveFrames);
+  aheadMargin_ = std::max(numFrames, AheadPlan::marginFor(aheadReach_));
+  tailStep_ = numFrames;
+  tailsApart_ = mixBuses > 0;
+  tailsTogether_ = every;
+  std::fill(ringOf_.begin(), ringOf_.end(), int16_t{-1});
+  const int perPair = mixBuses > 0 ? lists / mixBuses : lists;
+  for (int r = 0; r < rings_.count(); ++r) {
+    listOf_[static_cast<size_t>(r)] = -1;
+    if (!rings_.used(r)) continue;
+    if (!ringIsOf(r, mixBus)) continue;
+    const int mix = rings_.mixBus(r), bus = rings_.bus(r);
+    const bool known = every ? bus < 0 : bus >= 0 && bus < perPair && std::max(0, mix) < std::max(1, mixBuses);
+    const int list = known && !every ? std::max(0, mixBuses > 0 ? mix : 0) * perPair + bus : 0;
+    listOf_[static_cast<size_t>(r)] = static_cast<int16_t>(list);
+    rings_.begin(r, blockAt_);
+    if (known && (mix < 0) == !tailsApart_) ringOf_[static_cast<size_t>(list)] = static_cast<int16_t>(r);
+  }
+  return true;
+}
+
+VoiceEngine::TailPlace VoiceEngine::placeTail(size_t slot, const Glance& g, int list, int numFrames, TailVisit& t) const {
+  if (!aheadNow_ || (g.flags & Glance::kFree) == 0 || tremMoves_[g.trem]) return TailPlace::NotAhead;
+  const int done = (g.flags & Glance::kAhead) != 0 ? std::max(0, pastBlock(soundsUntil_[slot])) : 0;
+  if (done >= aheadMargin_) return TailPlace::Done;
+  const int ring = ringOf_[static_cast<size_t>(list)];
+  if (ring < 0) return TailPlace::NoStretch;
+  t.slot = static_cast<uint32_t>(slot);
+  t.from = static_cast<uint16_t>(done);
+  t.ring = static_cast<uint8_t>(ring);
+  t.twice = (g.flags & Glance::kCrossfading) != 0;
+  t.again = (g.flags & Glance::kAhead) != 0;
+  if (done < numFrames) {
+    t.to = static_cast<uint16_t>(numFrames);
+    return TailPlace::Due;
+  }
+  t.to = static_cast<uint16_t>(aheadReach_);
+  int w = 0;
+  for (int most = 2 * numFrames; done >= most && w < kWaits - 1; most *= 2) ++w;
+  return static_cast<TailPlace>(static_cast<int>(TailPlace::Waiting) + w);
+}
+
+bool VoiceEngine::sortTail(size_t slot, const Glance& g, int list, int numFrames) {
+  TailVisit t;
+  TailPlace where = placeTail(slot, g, list, numFrames, t);
+  if (where == TailPlace::NoStretch) {
+    const int ring = rings_.take(tailsApart_ ? g.mixBus : -1, tailsTogether_ ? -1 : g.bus, blockAt_);
+    if (ring < 0) return false;
+    ringOf_[static_cast<size_t>(list)] = static_cast<int16_t>(ring);
+    listOf_[static_cast<size_t>(ring)] = static_cast<int16_t>(list);
+    where = placeTail(slot, g, list, numFrames, t);
+  }
+  if (where == TailPlace::Due) {
+    due_.push_back(t);
+  } else if (where >= TailPlace::Waiting) {
+    auto& waiting = waiting_[static_cast<size_t>(where) - static_cast<size_t>(TailPlace::Waiting)];
+    if (waiting.size() < waiting.capacity()) waiting.push_back(t);
+  }
+  return where != TailPlace::NotAhead;
+}
+
+// Which tails this block visits, and how far each goes. Those due go to the end
+// of the block at least, and to the reach as long as the plan has room; then
+// those waiting, the ones with the least left first.
+void VoiceEngine::planTails(int numFrames, size_t ordinary, size_t twice) {
+  visits_.clear();
+  tailsWorth_ = 0;
+  const double frames = numFrames, each = AheadPlan::heldVisit(frames);
+  const double moved = startsNow_ * AheadPlan::kStart + releasesNow_ * AheadPlan::kRelease;
+  startsNow_ = releasesNow_ = 0;
+  if (!aheadNow_) {
+    plan_ = AheadPlan{};
+    return;
+  }
+  double must = static_cast<double>(ordinary) * each +
+                static_cast<double>(twice) * (AheadPlan::kFadeFrame - AheadPlan::kHeldFrame) * frames + moved;
+  for (const TailVisit& t : due_) must += t.cost();
+  double room = plan_.room(must, moved > 0.1 * must);
+  const double had = room;
+  for (TailVisit& t : due_) {
+    TailVisit longer = t;
+    longer.to = static_cast<uint16_t>(aheadReach_);
+    const double more = longer.cost() - t.cost();
+    if (more > room) break;
+    room -= more;
+    t = longer;
+  }
+  std::array<size_t, kWaits> taken{};
+  bool full = false;
+  for (size_t w = 0; w < taken.size() && !full; ++w)
+    for (const TailVisit& t : waiting_[w]) {
+      if (t.cost() > room) {
+        full = true;
+        break;
+      }
+      room -= t.cost();
+      ++taken[w];
+    }
+  plan_.did(must + had - room, frames / sampleRate_);
+  // Stretch by stretch, each one's visits in the order they were found.
+  std::array<uint32_t, kMostRings + 1> at{};
+  double cost = 0.0;
+  const auto everyVisit = [&](auto&& one) {
+    for (const TailVisit& t : due_) one(t);
+    for (size_t w = 0; w < taken.size(); ++w)
+      for (size_t i = 0; i < taken[w]; ++i) one(waiting_[w][i]);
+  };
+  everyVisit([&](const TailVisit& t) {
+    ++at[static_cast<size_t>(t.ring) + 1];
+    cost += t.cost();
+    framesAhead_ += std::max(0, static_cast<int>(t.to) - numFrames);
+  });
+  for (size_t r = 1; r < at.size(); ++r) at[r] += at[r - 1];
+  visits_.resize(at.back());
+  everyVisit([&](const TailVisit& t) { visits_[at[t.ring]++] = t; });
+  tailsWorth_ = static_cast<size_t>(cost / each);
+  due_.clear();
+  for (auto& w : waiting_) w.clear();
+}
+
+void VoiceEngine::cutTails(size_t left, size_t smallest, size_t parts, int numFrames) {
+  const double each = AheadPlan::heldVisit(static_cast<double>(numFrames));
+  size_t tails = tailsWorth_;
+  for (size_t from = 0; from < visits_.size();) {
+    const uint8_t ring = visits_[from].ring;
+    // The slots that are left, but one for each stretch that may still come:
+    // where they run short, all the chunks after this one grow alike.
+    const size_t used = chunks_.size() + static_cast<size_t>(rings_.count());
+    const size_t slots = tailSlots_ > used ? tailSlots_ - used : 0;
+    const size_t least = std::max(smallest, tails / std::max<size_t>(1, slots) + 1);
+    const double share = each * static_cast<double>(std::max(least, left / parts));
+    double cost = 0.0;
+    size_t to = from;
+    while (to < visits_.size() && visits_[to].ring == ring && (slots == 0 || cost < share))
+      cost += visits_[to++].cost();
+    chunks_.push_back({ring, static_cast<uint32_t>(from), static_cast<uint32_t>(to)});
+    const auto taken = static_cast<size_t>(cost / each);
+    left -= std::min(left, taken);
+    tails -= std::min(tails, taken);
+    from = to;
+  }
+  tailChunks_ = chunks_.size();
+}
+
+void VoiceEngine::renderChunk(size_t k, int numChannels, int numFrames, int thread) {
+  const Chunk& ch = chunks_[k];
+  if (k >= tailChunks_) {
+    renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k - tailChunks_, numChannels, numFrames),
+               numChannels, numFrames, thread);
+    return;
+  }
+  const TailVisit* const list = visits_.data() + ch.from;
+  const size_t count = ch.to - ch.from;
+  int end = 0;
+  for (size_t i = 0; i < count; ++i) end = std::max<int>(end, list[i].to);
+  if (!runs_.empty()) end += kAdaptiveFrames;
+  float* planes[kTailChannels];
+  float* tilt[TailRings::kTilts];
+  for (int c = 0; c < numChannels; ++c) planes[c] = tailPlane(k, c);
+  for (int c = 0; c < TailRings::kTilts; ++c) tilt[c] = tailPlane(k, numChannels_ + c);
+  for (int c = 0; c < numChannels; ++c) std::fill(planes[c], planes[c] + end, 0.0f);
+  for (float* t : tilt) std::fill(t, t + end, 0.0f);
+  TailInto into{planes, tilt, false, 0};
+  renderTails(list, count, into, numChannels, thread);
+  tailDone_[k] = {into.end, into.tilted};
+}
+
+void VoiceEngine::renderTails(const TailVisit* list, size_t count, TailInto& into, int numChannels, int thread) {
+  if (runs_.empty()) {
+    visitInOrder(count, [list](size_t i) { return list[i].slot; },
+                 [&](size_t i) { renderTail(list[i], into, nullptr, numChannels, thread); });
+    return;
+  }
+  const CountRuns counted{simdFrames_};
+  RunSums& sums = runSums_[static_cast<size_t>(thread)];
+  // In four steps: a tail's run, then the sample's bytes where it has one, and
+  // the voice in the three steps of the others where it has none.
+  const auto open = [&](const TailVisit& t) { return t.again && runs_[t.slot].open(); };
+  const auto ahead = static_cast<size_t>(tuning_.prefetch);
+  const auto fetch = [&](size_t i, int step) {
+    if (i >= count) return;
+    const TailVisit& t = list[i];
+    if (step == 0) prefetchLine(&runs_[t.slot]);
+    else if (open(t)) {
+      if (step == kRunStep) prefetchRun(runs_[t.slot], kRunLines);
+    } else if (step == 1) prefetchState(t.slot);
+    else if (step == 2) prefetchSample(t.slot);
+    else prefetchFrames(t.slot, tuning_.prefetchLines);
+  };
+  if (ahead > 0)
+    for (int step = 0; step < 4; ++step)
+      for (size_t i = 0; i < ahead * static_cast<size_t>(4 - step); ++i) fetch(i, step);
+  for (size_t i = 0; i < count; ++i) {
+    if (ahead > 0)
+      for (int step = 0; step < 4; ++step) fetch(i + ahead * static_cast<size_t>(4 - step), step);
+    renderTail(list[i], into, &sums, numChannels, thread);
+  }
+  if (sums.frames > 0) runFrames_.fetch_add(sums.frames, std::memory_order_relaxed);
+  sums.frames = 0;
+  into.tilted = into.tilted || sums.to[0][1] > 0 || sums.to[1][1] > 0 || sums.to[2][1] > 0;
+  sums.part(into.planes, numChannels, into.tilt, TailRings::kTilts);
+}
+
+void VoiceEngine::prefetchRun(const TailRun& r, int lines) const {
+  const uint8_t* p = r.at;
+  const size_t at = static_cast<size_t>(r.frame) * r.channels;
+  switch (r.form) {
+    case TailRun::Form::I16: p += 2 * at; break;
+    case TailRun::Form::I20: p += (at * 5) >> 1; break;
+    case TailRun::Form::I24: p += 3 * at; break;
+    case TailRun::Form::F32: p += 4 * at; break;
+    default: break;
+  }
+  for (int l = 0; l < lines; ++l) prefetchLine(p + 64 * l);
+}
+
+bool VoiceEngine::runFits(const Voice& v, int& lead) const {
+  if (v.phase != VoicePhase::Release || !v.releaseIsSample || v.xfadeBuf != nullptr || v.relXfadeLeft > 0 || !v.rests ||
+      v.pending != 0 || v.alignPending || v.delayFrames > 0 || v.attackLeft > 0 || v.quietFrames > 0 || v.shelf ||
+      v.releaseLevelStep > 0.0f || v.voicingGain != v.voicingTarget || (v.harmonicIndex >= 0 && harmonicValues_ != nullptr))
+    return false;
+  const SampleBuffer& b = *v.buffer;
+  const int64_t total = b.totalFrames();
+  if (b.streams() || b.numChannels > 2 || total > INT32_MAX) return false;
+  const double step = v.ratio * v.heldWindPitch;
+  const auto at = static_cast<int64_t>(v.cursor);
+  if (at < 1 || v.windTiltWas != windTiltFor(v)) return false;
+  int64_t left = total - kReleaseEndFadeFrames - at;
+  lead = 0;
+  if (b.coded != nullptr && !splitRiceIsAdaptive(*b.coded)) return false;
+  if (std::fabs(step - 1.0) >= kUnitySnap || static_cast<double>(at) != v.cursor)
+    return shiftedRuns_ && at >= simd::kShiftBefore && step >= 0.05 && step <= TailRun::kMostStep &&
+           left >= 4 * kAdaptiveFrames;
+  if (b.coded != nullptr) {
+    lead = static_cast<int>((kAdaptiveFrames - at % kAdaptiveFrames) % kAdaptiveFrames);
+    left -= lead;
+  }
+  // One that would be over at once is not worth the change.
+  return left >= 2 * kAdaptiveFrames;
+}
+
+void VoiceEngine::openRun(const Voice& v, size_t slot) {
+  TailRun r;
+  const SampleBuffer& b = *v.buffer;
+  const auto at = static_cast<int64_t>(v.cursor);
+  r.frame = static_cast<uint32_t>(at);
+  const double step = v.ratio * v.heldWindPitch;
+  const bool unity = std::fabs(step - 1.0) < kUnitySnap;
+  if (!unity || static_cast<double>(at) != v.cursor) {
+    r.part = static_cast<uint32_t>((v.cursor - static_cast<double>(at)) * 4294967296.0);
+    r.step = TailRun::held(unity ? 1.0 : simd::onGrid(step));
+  }
+  r.left = static_cast<int32_t>(b.totalFrames() - kReleaseEndFadeFrames - at);
+  if (b.coded != nullptr) {
+    // Between the frames, the group that holds the first tap.
+    const int64_t first = r.step != 0 ? at - simd::kShiftBefore : at;
+    r.at = splitRiceGroupAt(*b.coded, first / kAdaptiveFrames, r.room);
+    // Whole groups only.
+    r.left -= static_cast<int32_t>((at + r.left) % kAdaptiveFrames);
+    r.form = r.at != nullptr ? TailRun::Form::Groups : TailRun::Form::None;
+  } else if (b.packed20()) {
+    r.at = reinterpret_cast<const uint8_t*>(b.pcm20.data());
+    r.form = TailRun::Form::I20;
+  } else if (b.wide()) {
+    r.at = reinterpret_cast<const uint8_t*>(b.pcm24.data());
+    r.form = TailRun::Form::I24;
+  } else if (b.compact()) {
+    r.at = reinterpret_cast<const uint8_t*>(b.pcm16.data());
+    r.form = TailRun::Form::I16;
+  } else {
+    r.at = reinterpret_cast<const uint8_t*>(b.frames.data());
+    r.form = TailRun::Form::F32;
+  }
+  r.channels = static_cast<uint8_t>(b.numChannels);
+  r.rest = v.loudFrames;
+  r.gain = v.gain;
+  r.scale = storageScale(b) * v.releaseLevel;
+  r.still = v.heldWindAmp;
+  if (enclosureLevels_ != nullptr && v.busIndex >= 0 && v.busIndex < enclosureCount_) r.still *= v.heldEnclosureLevel;
+  if (v.voicingGain != 1.0f) r.still *= v.voicingGain;
+  r.level = v.heardLevel;
+  r.tilt = v.windTiltWas;
+  r.rank = static_cast<int16_t>(v.rankIndex);
+  r.pair = static_cast<int16_t>(v.mixBus);
+  r.layer = static_cast<int16_t>(v.levelIndex);
+  r.box = static_cast<int16_t>(v.busIndex);
+  r.setting = tiltSetting_;
+  runs_[slot] = r;
+}
+
+void VoiceEngine::closeRun(size_t slot) {
+  if (slot >= runs_.size() || !runs_[slot].open()) return;
+  TailRun& r = runs_[slot];
+  Voice& v = voices_[slot];
+  v.cursor = static_cast<double>(r.frame) + static_cast<double>(r.part) / 4294967296.0;
+  v.loudFrames = std::max(0, r.rest);
+  v.heardLevel = v.blockLevel = r.level;
+  r.form = TailRun::Form::None;
+}
+
+int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
+  TailRun& r = runs_[slot];
+  float now = r.still;
+  if (liveRankGains_ != nullptr) {
+    float g = 1.0f;
+    if (r.rank >= 0 && r.rank < liveRankCount_) g = liveRankGains_[r.rank];
+    if (r.pair >= 0 && r.pair < livePairCount_) g *= livePairGains_[r.pair];
+    now *= g;
+  }
+  if (layerLevels_ != nullptr && r.layer >= 0 && r.layer < layerLevelCount_) now *= layerLevels_[r.layer];
+  if (std::fabs(now - r.level) > kLevelRampThreshold * std::max(now, r.level) || r.setting != tiltSetting_) {
+    closeRun(slot);
+    return at;
+  }
+  r.level = now;
+  // Multiplied in the order the common route takes (renderVoice), so a tail
+  // sounds the same to the bit on either.
+  const float env = r.gain * now * r.scale;
+  if (r.step != 0) return playShifted(slot, at, to, env, sums);
+  const int channels = r.channels, from = at;
+  const bool tilted = r.tilt != 0.0f;
+  float* const sum = sums.sum[channels - 1][0];
+  // One the wind tilts goes into two sums: made by itself first.
+  int n = std::min(to - at, r.left);
+  const bool groups = r.form == TailRun::Form::Groups;
+  if (groups) n = (n + kAdaptiveFrames - 1) / kAdaptiveFrames * kAdaptiveFrames;
+  float* into = sum + static_cast<ptrdiff_t>(at) * channels;
+  if (tilted) {
+    into = sums.one;
+    std::fill(into, into + static_cast<ptrdiff_t>(n) * channels, 0.0f);
+  }
+  float loudest = 0.0f;
+  const bool look = releaseCutoff_ > 0.0f && (r.rest -= n) <= 0;
+  if (groups) {
+    constexpr int kBlockGroups = static_cast<int>(kSplitRiceBlockFrames) / kAdaptiveFrames;
+    const AdaptiveCode code = splitRiceAdaptiveCode();
+    for (int done = 0; done < n;) {
+      const int first = static_cast<int>(r.frame / kAdaptiveFrames) % kBlockGroups;
+      const int count = std::min((n - done) / kAdaptiveFrames, kBlockGroups - first), frames = count * kAdaptiveFrames;
+      const uint8_t* const next =
+          adaptiveAdd(r.at, r.at + r.room, count, channels, env, into + static_cast<ptrdiff_t>(done) * channels, code);
+      if (next == nullptr) {
+        // Not what the packer writes: the common route ends the voice.
+        r.left = 0;
+        n = done;
+        break;
+      }
+      if (look) loudest = std::max(loudest, static_cast<float>(adaptiveReaches(r.at, count, channels)));
+      r.frame += static_cast<uint32_t>(frames);
+      r.left -= frames;
+      done += frames;
+      if (first + count < kBlockGroups) {
+        r.room -= static_cast<uint32_t>(next - r.at);
+        r.at = next;
+      } else if (r.left > 0 && (r.at = splitRiceGroupAt(*voices_[slot].buffer->coded, r.frame / kAdaptiveFrames, r.room)) == nullptr) {
+        r.left = 0;
+        n = done;
+      }
+    }
+  } else {
+    const int64_t first = static_cast<int64_t>(r.frame) * channels;
+    const int count = n * channels;
+    const auto play = [&](const auto* data, auto&& value) {
+      simd::addPlain(isa_, data, first, count, env, into);
+      if (!look) return;
+      for (int k = 0; k < 16; ++k)
+        for (int c = 0; c < channels; ++c)
+          loudest = std::max(loudest, std::fabs(static_cast<float>(value(first + static_cast<int64_t>(n * (2 * k + 1) / 32) * channels + c))));
+    };
+    switch (r.form) {
+      case TailRun::Form::I16: {
+        const auto* d = reinterpret_cast<const int16_t*>(r.at);
+        play(d, [d](int64_t i) { return d[i]; });
+        break;
+      }
+      case TailRun::Form::I20: {
+        const auto* d = reinterpret_cast<const Pcm20*>(r.at);
+        play(d, [d](int64_t i) { return pcm20At(d, static_cast<size_t>(i)); });
+        break;
+      }
+      case TailRun::Form::I24: {
+        const auto* d = reinterpret_cast<const Pcm24*>(r.at);
+        play(d, [d](int64_t i) { return d[i]; });
+        break;
+      }
+      default: {
+        const auto* d = reinterpret_cast<const float*>(r.at);
+        play(d, [d](int64_t i) { return d[i]; });
+        break;
+      }
+    }
+    r.frame += static_cast<uint32_t>(n);
+    r.left -= n;
+  }
+  at += n;
+  if (tilted) {
+    float* const s = sum + static_cast<ptrdiff_t>(from) * channels;
+    float* const t = sums.sum[channels - 1][1] + static_cast<ptrdiff_t>(from) * channels;
+    for (int i = 0; i < n * channels; ++i) s[i] += into[i];
+    for (int i = 0; i < n * channels; ++i) t[i] += into[i] * r.tilt;
+    sums.wrote(channels, true, from, at);
+  }
+  if (n > 0) sums.wrote(channels, false, from, at);
+  sums.frames += static_cast<uint64_t>(n);
+  simdFramesHere += static_cast<uint64_t>(n);
+  if (look && n > 0) {
+    const float level = loudest * env * overBox(boxNow_, r.box);
+    if (level < releaseCutoff_) {
+      // Near the end of what is heard: the common route measures it, frame by
+      // frame, and says when it is over.
+      r.rest = 0;
+      closeRun(slot);
+      return at;
+    }
+    r.rest = loudRest(level);
+  }
+  if (r.left < (groups ? kAdaptiveFrames : 1)) closeRun(slot);
+  return at;
+}
+
+int VoiceEngine::playShifted(size_t slot, int at, int to, float level, RunSums& sums) {
+  constexpr int kBefore = simd::kShiftBefore, kAfter = 4;
+  constexpr int kBlockGroups = static_cast<int>(kSplitRiceBlockFrames) / kAdaptiveFrames;
+  TailRun& r = runs_[slot];
+  const int channels = r.channels, from = at;
+  const bool tilted = r.tilt != 0.0f, groups = r.form == TailRun::Form::Groups;
+  const uint64_t step = static_cast<uint64_t>(r.step) << 2;
+  const int64_t end = int64_t{r.frame} + r.left;  // of the frames the run may read
+  const simd::Taps taps = eightTaps_.load(std::memory_order_relaxed) ? simd::Taps::Eight : simd::Taps::Four;
+  float* plane[2];
+  for (int c = 0; c < 2; ++c) {
+    plane[c] = channels == 1 ? sums.sum[0][0] + at : sums.flat[0][c] + at;
+    if (tilted) {
+      plane[c] = sums.one + static_cast<ptrdiff_t>(c) * rings_.reach();
+      if (c < channels) std::fill(plane[c], plane[c] + (to - at), 0.0f);
+    }
+  }
+  const bool look = releaseCutoff_ > 0.0f && (r.rest -= to - at) <= 0;
+  float loudest = 0.0f;
+  bool over = false;
+  // The frames held: `have` of them from `first` on. Of groups, where each one
+  // lies: the next visit begins inside one unpacked here.
+  int64_t first = int64_t{r.frame} - kBefore;
+  int have = 0;
+  int64_t group = first / kAdaptiveFrames;
+  const uint8_t* next = r.at;
+  uint32_t room = r.room;
+  struct Place {
+    const uint8_t* at;
+    uint32_t room;
+  } places[8];
+  if (groups) first = group * kAdaptiveFrames;
+  const AdaptiveCode code = groups ? splitRiceAdaptiveCode() : AdaptiveCode{};
+  // More frames into the hold, up to `wanted`; false when there are none.
+  const auto fill = [&](int64_t wanted) {
+    if (!groups) {
+      const int n = static_cast<int>(std::min<int64_t>(RunSums::kHeld - have, std::min(wanted, end) - first - have));
+      if (n <= 0) return false;
+      const int64_t at0 = first + have;
+      float *l = sums.held[0] + have, *rr = sums.held[1] + have;
+      switch (r.form) {
+        case TailRun::Form::I16: simd::holdFloats(isa_, reinterpret_cast<const int16_t*>(r.at), channels, at0, n, l, rr); break;
+        case TailRun::Form::I20: simd::holdFloats(isa_, reinterpret_cast<const Pcm20*>(r.at), channels, at0, n, l, rr); break;
+        case TailRun::Form::I24: simd::holdFloats(isa_, reinterpret_cast<const Pcm24*>(r.at), channels, at0, n, l, rr); break;
+        default: simd::holdFloats(isa_, reinterpret_cast<const float*>(r.at), channels, at0, n, l, rr); break;
+      }
+      have += n;
+      return true;
+    }
+    bool any = false;
+    while (have + kAdaptiveFrames <= RunSums::kHeld && first + have < std::min(wanted, end)) {
+      if (next == nullptr) return any;
+      const auto most = static_cast<int>((std::min(wanted, end) - first - have + kAdaptiveFrames - 1) / kAdaptiveFrames);
+      const int count = std::min({most, (RunSums::kHeld - have) / kAdaptiveFrames, kBlockGroups - static_cast<int>(group % kBlockGroups)});
+      const uint8_t* starts[RunSums::kHeld / kAdaptiveFrames];
+      const uint8_t* const past = adaptiveHold(next, next + room, count, channels, sums.held[0] + have, sums.held[1] + have, starts, code);
+      if (past == nullptr) return any;
+      for (int g = 0; g < count; ++g) places[(group + g) % 8] = {starts[g], room - static_cast<uint32_t>(starts[g] - next)};
+      have += count * kAdaptiveFrames;
+      group += count;
+      any = true;
+      if (group % kBlockGroups != 0) {
+        room -= static_cast<uint32_t>(past - next);
+        next = past;
+      } else {
+        next = group * kAdaptiveFrames < end ? splitRiceGroupAt(*voices_[slot].buffer->coded, group, room) : nullptr;
+      }
+    }
+    return any;
+  };
+  uint64_t pos = (uint64_t{r.frame} << 32) | r.part;
+  while (at < to) {
+    // What the taps of the frames left reach, and as many of those as are held.
+    const auto wanted = static_cast<int64_t>((pos + step * static_cast<uint64_t>(to - at - 1)) >> 32) + kAfter + 1;
+    if (first + have < wanted && !fill(wanted) && first + have <= static_cast<int64_t>(pos >> 32) + kAfter) {
+      over = true;
+      break;
+    }
+    const uint64_t reach = static_cast<uint64_t>(first + have - kAfter) << 32;
+    const int n = pos >= reach ? 0 : static_cast<int>(std::min<uint64_t>(static_cast<uint64_t>(to - at), (reach - pos + step - 1) / step));
+    if (n > 0) {
+      const auto skip = static_cast<int64_t>(pos >> 32) - kBefore - first;
+      const float* const x[2] = {sums.held[0] + skip, sums.held[1] + skip};
+      simd::addShifted(isa_, x, channels, pos & 0xFFFFFFFFu, step, n, level, plane, taps);
+      if (look)
+        for (int c = 0; c < channels; ++c)
+          for (int k = 0; k < 16; ++k) loudest = std::max(loudest, std::fabs(sums.held[c][skip + (have - skip) * (2 * k + 1) / 32]));
+      pos += step * static_cast<uint64_t>(n);
+      at += n;
+      for (float*& p : plane) p += n;
+    }
+    // What the frames after these still need moves to the front.
+    if (at < to) {
+      const auto gone = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(pos >> 32) - kBefore - first, have));
+      for (int c = 0; c < channels; ++c) std::copy(sums.held[c] + gone, sums.held[c] + have, sums.held[c]);
+      first += gone;
+      have -= gone;
+    }
+  }
+  const auto now = static_cast<int64_t>(pos >> 32);
+  r.left = static_cast<int32_t>(std::max<int64_t>(0, end - now));
+  r.frame = static_cast<uint32_t>(now);
+  r.part = static_cast<uint32_t>(pos);
+  if (groups && !over) {
+    const int64_t g = (now - kBefore) / kAdaptiveFrames;
+    if (g < group) {
+      r.at = places[g % 8].at;
+      r.room = places[g % 8].room;
+    } else {
+      r.at = next;
+      r.room = room;
+    }
+  }
+  const int n = at - from;
+  if (tilted) {
+    for (int c = 0; c < channels; ++c) {
+      const float* const one = sums.one + static_cast<ptrdiff_t>(c) * rings_.reach();
+      float* const s = (channels == 1 ? sums.sum[0][0] : sums.flat[0][c]) + from;
+      float* const t = (channels == 1 ? sums.sum[0][1] : sums.flat[1][c]) + from;
+      for (int i = 0; i < n; ++i) s[i] += one[i];
+      for (int i = 0; i < n; ++i) t[i] += one[i] * r.tilt;
+    }
+  }
+  if (n > 0) {
+    for (int t = 0; t < (tilted ? 2 : 1); ++t) {
+      if (channels == 1) sums.wrote(1, t == 1, from, at);
+      else sums.wroteFlat(t == 1, from, at);
+    }
+  }
+  sums.frames += static_cast<uint64_t>(n);
+  simdFramesHere += static_cast<uint64_t>(n);
+  if (look && n > 0) {
+    const float heard = loudest * level * overBox(boxNow_, r.box);
+    r.rest = heard < releaseCutoff_ ? 0 : loudRest(heard);
+    over = over || heard < releaseCutoff_;
+  }
+  // The common route plays the last of it, and looks for the end.
+  if (over || r.at == nullptr || r.left < 2 * kAdaptiveFrames) closeRun(slot);
+  return at;
+}
+
+void VoiceEngine::renderTail(const TailVisit& visit, TailInto& into, RunSums* sums, int numChannels, int thread) {
+  const size_t slot = visit.slot;
+  int at = visit.from;
+  if (sums != nullptr) {
+    TailRun& r = runs_[slot];
+    if (!visit.again) r.form = TailRun::Form::None;  // another tail's, whose slot it was
+    if (r.open()) {
+      at = playRun(slot, at, visit.to, *sums);
+      if (at >= visit.to) {
+        into.end = std::max(into.end, at);
+        soundsUntil_[slot] = blockAt_ + static_cast<uint32_t>(at);
+        return;
+      }
+    }
+  }
+  Voice& v = voices_[slot];
+  DecodeScratch* const scratch =
+      thread >= 0 && static_cast<size_t>(thread) < decodeScratch_.size()
+          ? decodeScratch_[static_cast<size_t>(thread)].get()
+          : nullptr;
+  const SharedWindows lent(scratch);
+  if (!v.ahead) {
+    v.ahead = true;
+    if (v.blockLevel > 0.0f) scaleFilters(v, slot, v.heardLevel / v.blockLevel);
+  }
+  followHarmonics(v, slot);
+  const int fade = v.xfadeBuf != nullptr ? v.relXfadeLeft : 0;
+  const float tilt = windTiltFor(v);
+  // A level that falls by a step a block falls by the same steps here.
+  const int piece = v.releaseLevelStep > 0.0f ? tailStep_ : kTailPiece;
+  bool mayRun = sums != nullptr && at == visit.from;
+  while (at < visit.to && v.active()) {
+    int n = std::min<int>(piece, visit.to - at);
+    if (int lead = 0; mayRun && runFits(v, lead)) {
+      if (lead == 0) {
+        openRun(v, slot);
+        if (runs_[slot].open()) at = playRun(slot, at, visit.to, *sums);
+        // One that did not go all the way says why on the common route.
+        mayRun = false;
+        continue;
+      }
+      n = std::min(n, lead);
+    } else if (mayRun && v.xfadeBuf != nullptr && v.relXfadeLeft > 0) {
+      n = std::min(n, v.relXfadeLeft);
+    }
+    const double from = v.cursor;
+    float* out[kTailChannels];
+    for (int c = 0; c < numChannels; ++c) out[c] = into.planes[c] + at;
+    if (!v.shelf && tilt == 0.0f && v.windTiltWas == 0.0f) {
+      renderVoiceRaw(v, slot, out, numChannels, n, scratch);
+    } else {
+      float* beside[TailRings::kTilts];
+      for (int c = 0; c < TailRings::kTilts; ++c) beside[c] = into.tilt[c] + at;
+      const bool shared = !v.shelf && (tilt != 0.0f || v.windTiltWas != 0.0f) && tiltGroupOf(v) >= 0;
+      renderVoiceNow(v, slot, out, numChannels, n, thread, scratch, false, tilt, -1, 0, shared ? beside : nullptr);
+      into.tilted = into.tilted || shared;
+    }
+    // One that ended on the way sounded up to where it stopped reading.
+    const double step = v.ratio * v.heldWindPitch;
+    at += v.active() || step <= 0.0 ? n : std::clamp(static_cast<int>(std::ceil((v.cursor - from) / step)), 0, n);
+  }
+  // One that ended on the way may ring on, through its filter, to the visit's end.
+  into.end = std::max({into.end, at, int{visit.to}});
+  soundsUntil_[slot] = blockAt_ + static_cast<uint32_t>(at);
+  Glance g = glanceOf(v);
+  if (!v.active()) {
+    g.flags = Glance::kEnded;
+  } else if (fade > 0 && (g.flags & Glance::kCrossfading) == 0) {
+    fadesUntil_[slot] = blockAt_ + static_cast<uint32_t>(visit.from + fade);
+    g.flags |= Glance::kFading;
+  } else if ((glances_[slot].flags & Glance::kFading) != 0 && pastBlock(fadesUntil_[slot]) > 0) {
+    g.flags |= Glance::kFading;
+  }
+  if (!(g == glances_[slot])) glances_[slot] = g;
+}
+
+void VoiceEngine::comeBack(uint32_t slot) {
+  Voice& v = voices_[slot];
+  if (!v.ahead) return;
+  closeRun(slot);
+  const int done = pastBlock(soundsUntil_[slot]);
+  v.ahead = false;
+  if (done > 0) v.delayFrames = done;
+  // The level its bus gave it at the end of the last block.
+  const float over = overBox(boxWas_, v.busIndex);
+  v.blockLevel = v.heardLevel * over;
+  scaleFilters(v, slot, over);
+  v.fromRest = tremMoves_[glances_[slot].trem];
+}
+
+// Its own filters hold what they last heard, at the level it had there: the
+// stretches are played through the shades' level, and it goes in without it.
+void VoiceEngine::scaleFilters(Voice& v, size_t slot, float by) {
+  if (by == 1.0f) return;
+  for (float& lp : v.windTiltLp) lp *= by;
+  if (!v.shelf) return;
+  float* const state = shelfState_.data() + slot * static_cast<size_t>(numChannels_) * kShelfStates;
+  for (int i = 0; i < numChannels_ * kShelfStates; ++i) state[i] *= by;
+}
+
+void VoiceEngine::addChunks(float* const* const* busOut, int numChannels, int numFrames, size_t helpers) {
+  // The first frames of every channel are one piece, the next ones another; for
+  // the stretches, of one plane. Within it chunk after chunk, whoever adds it:
+  // each frame's sum is the one a thread alone makes, to the bit.
+  constexpr int kFrames = 32, kTailFrames = 128;
+  struct Sum {
+    VoiceEngine& e;
+    float* const* const* out;
+    int channels, frames, planes, end;
+    static int pieces(int frames, int each) { return (frames + each - 1) / each; }
+    static void add(float* to, const float* from, const float* next, int n) {
+      for (int i = 0; i < n; i += 16) prefetchLine(next + i);
+      for (int i = 0; i < n; ++i) to[i] += from[i];
+    }
+    void stretches(int plane, int from, int to) const {
+      const bool tilt = plane >= channels;
+      const int of = tilt ? e.numChannels_ + plane - channels : plane;
+      for (size_t k = 0; k < e.tailChunks_; ++k) {
+        const TailDone& d = e.tailDone_[k];
+        const int ring = static_cast<int>(e.chunks_[k].bus), n = std::min(to, d.end) - from;
+        if (n <= 0 || (tilt && !d.tilted)) continue;
+        float* const into = tilt ? e.rings_.tilt(ring, plane - channels) : e.rings_.plane(ring, plane);
+        add(into + from, e.tailPlane(k, of) + from, e.tailPlane(std::min(k + 2, e.tailChunks_ - 1), of) + from, n);
+      }
+    }
+    void buses(int from, int to) const {
+      const size_t tails = e.tailChunks_, count = e.chunks_.size();
+      const size_t each = static_cast<size_t>(e.numChannels_);
+      for (size_t k = tails; k < count; ++k) {
+        float* const* const planes = e.chunkPlanes_.data() + (k - tails) * each;
+        float* const* const later = e.chunkPlanes_.data() + (std::min(k + 2, count - 1) - tails) * each;
+        for (int c = 0; c < channels; ++c)
+          add(out[e.chunks_[k].bus][c] + from, planes[c] + from, later[c] + from, to - from);
+      }
+    }
+    static void piece(void* ctx, int k) {
+      const Sum& s = *static_cast<const Sum*>(ctx);
+      const int each = pieces(s.end, kTailFrames), tails = each * s.planes;
+      if (k < tails)
+        s.stretches(k / each, k % each * kTailFrames, std::min(s.end, (k % each + 1) * kTailFrames));
+      else
+        s.buses((k - tails) * kFrames, std::min(s.frames, (k - tails + 1) * kFrames));
+    }
+  };
+  Sum sum{*this, busOut, numChannels, numFrames, numChannels, 0};
+  size_t floats = (chunks_.size() - tailChunks_) * static_cast<size_t>(numChannels * numFrames);
+  for (size_t k = 0; k < tailChunks_; ++k) {
+    sum.end = std::max(sum.end, tailDone_[k].end);
+    if (tailDone_[k].tilted) sum.planes = numChannels + TailRings::kTilts;
+    floats += static_cast<size_t>(tailDone_[k].end * numChannels);
+  }
+  // Another thread for each 32 KB, while the threads look for work between the
+  // renders of a block: asleep, they cost more to wake than they add.
+  const int pieces = Sum::pieces(sum.end, kTailFrames) * sum.planes + Sum::pieces(numFrames, kFrames);
+  helpers = std::min({helpers, floats / 8192, static_cast<size_t>(pieces - 1)});
+  if (helpers > 0 && spinning_.load(std::memory_order_relaxed)) {
+    shareTasks(pieces, &Sum::piece, &sum, helpers);
+  } else {
+    for (int p = 0; p < sum.planes && tailChunks_ > 0; ++p) sum.stretches(p, 0, sum.end);
+    sum.buses(0, numFrames);
+  }
+  for (size_t k = 0; k < tailChunks_; ++k)
+    rings_.wrote(static_cast<int>(chunks_[k].bus), tailDone_[k].end, tailDone_[k].tilted);
+}
+
+// Every stretch of this call into its list's bus, at one over what the bus's
+// shades let through: a tail in it is as loud as when its pipe last spoke.
+void VoiceEngine::playTails(float* const* const* busOut, int numChannels, int numFrames) {
+  for (int r = 0; r < rings_.count(); ++r) {
+    const int list = listOf_[static_cast<size_t>(r)];
+    if (list < 0 || !rings_.used(r)) continue;
+    const int bus = rings_.bus(r);
+    if (rings_.play(r, busOut[list], numChannels, numFrames, overBox(boxWas_, bus), overBox(boxNow_, bus),
+                    windTiltCoef_))
+      tailsPlayed_[static_cast<size_t>(list)] = 1;
+  }
+}
+
 std::vector<int64_t> VoiceEngine::threadBusyNs() const {
   std::vector<int64_t> out;
   out.reserve(workers_.size());
@@ -4387,10 +5754,20 @@ std::vector<int64_t> VoiceEngine::threadBusyNs() const {
   return out;
 }
 
+bool VoiceEngine::glancesTrue() const {
+  for (size_t i = 0; i < voices_.size(); ++i) {
+    Glance a = glances_[i];
+    const Glance b = glanceOf(voices_[i]);
+    a.flags &= static_cast<uint8_t>(~(Glance::kEnded | Glance::kFading));  // of the stretches, not of the voice
+    if (!(a == b)) return false;
+  }
+  return true;
+}
+
 VoiceEngine::PhaseCount VoiceEngine::countPhases() const {
   PhaseCount c;
-  // Up to the last one sounding: every slot of the largest pool is 48 MB to
-  // read, a millisecond of the audio thread at every block.
+  // Up to the last one sounding: every slot of a 65,536-voice pool is 48 MB
+  // to read, a millisecond of the audio thread at every block.
   for (size_t i = 0; i < scanEnd_; ++i) {
     const Voice& v = voices_[i];
     if (v.phase == VoicePhase::Attack) ++c.attack;

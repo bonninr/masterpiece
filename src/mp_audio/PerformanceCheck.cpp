@@ -149,6 +149,8 @@ void PerformanceCheck::beginRun(int64_t nowMs) {
   run_.setup = o == Option::Best ? combined_ : o == Option::Again ? player_ : flipped(player_, o);
   if (o == Option::Threads) run_.setup.threads = step.threads;
   keys_ = 0;
+  heldMs_ = timelyMs_ = t_.strikeMs;
+  timelyVoices_ = 0;
   fromOne_ = false;
   byStops_ = false;
   stops_ = rig_.stopCount();
@@ -206,9 +208,10 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     const int all = rig_.stopCount();
     if (!byStops_ && all > 1) {
       // The same chord again, its stops drawn one at a time from about
-      // the voices of the chord before: run_.keys of keys_ chords' worth.
+      // the voices of the level before: run_.keys of keys_ chords' worth, or
+      // with every key the tails of its pace.
       byStops_ = true;
-      stops_ = std::clamp(all * run_.keys / std::max(1, keys_), 1, all - 1);
+      stops_ = std::clamp(all * run_.keys * heldMs_ / std::max(1, keys_ * timelyMs_), 1, all - 1);
       rig_.drawStops(stops_);
       phase_ = Phase::Settle;
       phaseMs_ = nowMs;
@@ -220,7 +223,7 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     return running();
   }
   levelVoices_ = std::max(levelVoices_, rig_.voices());
-  if (struck_ && nowMs - strikeMs_ >= t_.strikeMs) {
+  if (struck_ && nowMs - strikeMs_ >= heldMs_) {
     rig_.hold(0);
     struck_ = false;
   } else if (!struck_) {
@@ -247,14 +250,24 @@ bool PerformanceCheck::tick(int64_t nowMs) {
       byStops_ = false;
     }
     run_.keys = keys_;
-    if (keys_ >= rig_.keyCount() || (limit > 0 && levelVoices_ >= limit)) {
+    const bool atLimit = limit > 0 && levelVoices_ >= limit, everyKey = keys_ >= rig_.keyCount();
+    // Past every key, sooner strikes: a fast computer plays them all, and the
+    // tails alone make more voices.
+    const bool gained = heldMs_ == t_.strikeMs || levelVoices_ > timelyVoices_ + timelyVoices_ / 20;
+    const bool sooner = heldMs_ > t_.soonestMs && gained;
+    if (atLimit || (everyKey && !sooner)) {
       rig_.hold(0);
       run_.reachedTop = true;
-      run_.atLimit = limit > 0 && levelVoices_ >= limit;
+      run_.atLimit = atLimit;
       endRun(nowMs);
       return running();
     }
-    keys_ = nextChord(keys_, rig_.keyCount());
+    timelyMs_ = heldMs_;
+    timelyVoices_ = levelVoices_;
+    if (everyKey)
+      heldMs_ = std::max(t_.soonestMs, heldMs_ * 3 / 4);
+    else
+      keys_ = nextChord(keys_, rig_.keyCount());
     phaseMs_ = nowMs;
     levelVoices_ = 0;
     rig_.hold(keys_);

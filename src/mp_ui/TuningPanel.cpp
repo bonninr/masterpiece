@@ -225,7 +225,7 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   wind_.addItem(TRANS("Most realistic"), 3);
   wind_.setTooltip(TRANS("What the wind of a chest moves in its pipes while it sags and rises. Fastest: their "
                          "level. Balanced: also their pitch, a little flat. Most realistic: also their "
-                         "harmonics, darker and brighter. Each step plays fewer voices under a full organ."));
+                         "harmonics, darker and brighter, with fewer voices on a small computer."));
   wind_.onChange = [this] { proc_.setWindRealism(wind_.getSelectedId()); };
   addAndMakeVisible(flowLabel_);
   flowLabel_.setColour(juce::Label::textColourId, kText);

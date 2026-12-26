@@ -1,0 +1,3 @@
+"Full processor speed" = "Voller Prozessortakt"
+"Keeps the processor at full speed while the organ needs much of it. Linux leaves many Intel processors at their lowest speed between two audio blocks. Uses more power during heavy playing." = "Hält den Prozessor auf vollem Takt, solange die Orgel viel von ihm braucht. Linux lässt viele Intel-Prozessoren zwischen zwei Audioblöcken auf ihrem niedrigsten Takt. Braucht bei anspruchsvollem Spiel mehr Strom."
+"Tells Android how long each audio block takes, so the processor goes faster while the organ needs it. Uses more battery during heavy playing." = "Teilt Android mit, wie lange jeder Audioblock dauert, damit der Prozessor schneller läuft, solange die Orgel es braucht. Braucht bei anspruchsvollem Spiel mehr Akku."

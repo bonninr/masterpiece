@@ -3400,7 +3400,10 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
         return false;
       }
     }
-    if (coded != nullptr) buf->coded = std::move(coded);
+    if (coded != nullptr) {
+      splitRiceMark(*coded);
+      buf->coded = std::move(coded);
+    }
     // A cache written before #676 holds 16-bit files at 24 bits.
     narrowSampleBuffer(*buf);
 

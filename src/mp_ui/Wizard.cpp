@@ -182,11 +182,11 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   {
     const juce::String names[kSounds] = {TRANS("Fastest"), TRANS("Balanced"), TRANS("Most realistic")};
     const juce::String notes[kSounds] = {
-        TRANS("The wind moves each pipe's level. The most voices: every pipe plays its samples as recorded."),
-        TRANS("The wind also moves each pipe's pitch, a little flat while its chest sags. Under a full "
-              "organ, about half the voices of Fastest."),
+        TRANS("The wind moves each pipe's level. Every pipe plays its samples as recorded."),
+        TRANS("The wind also moves each pipe's pitch, a little flat while its chest sags. Tremulants keep a "
+              "clean treble. Nearly as many voices as Fastest."),
         TRANS("The wind also moves each pipe's harmonics, darker while its chest sags and brighter while "
-              "it rises. Under a full organ, about two thirds of the voices of Balanced.")};
+              "it rises. Fewer voices on a small computer.")};
     for (int i = 0; i < kSounds; ++i) {
       auto& b = sounds_[static_cast<size_t>(i)];
       b.setButtonText(names[i]);
@@ -390,7 +390,7 @@ void WizardPanel::showStep(int step) {
     case kSoundStep:
       title_.setText(TRANS("Sound realism"), juce::dontSendNotification);
       body_.setText(TRANS("How much the wind of a chest moves its pipes while it sags and rises. Each step "
-                          "sounds closer to a real organ and plays fewer voices at once.\n\n"
+                          "sounds closer to a real organ.\n\n"
                           "Also in the tuning panel on the top bar."),
                     juce::dontSendNotification);
       break;

@@ -1,5 +1,6 @@
 // The performance check (#1422) against a model computer: the chord grows
-// until a block comes late, then everything is let go at once; each option
+// until a block comes late, then everything is let go at once; a computer that
+// plays every key gets the chord struck sooner and sooner; each option
 // is measured turned the other way, the options that helped together, and
 // a chord that comes late held again with its stops drawn one at a time; and
 // the player's settings and registration come back at the end, cancelled or
@@ -39,8 +40,12 @@ struct ModelRig final : PerformanceCheck::Rig {
   // of a chord is not measured (Timing::graceMs), 10 ticks of 20 ms.
   int lateRun = 0, longestLateHeld = 0;
 
+  // With `tailTicks` set, a key let go sounds on for that many ticks.
+  int tailTicks = 0, power = 200, strikes = 0;
+  std::vector<std::pair<int, int>> tails;  // the tick each ends at, its voices
+
   int capacity() const {
-    int c = 200;
+    int c = power;
     if (now.realtime) c += 60;       // helps
     if (now.bypassEffects) c += 40;  // helps
     if (!now.faster) c -= 80;        // hurts
@@ -71,12 +76,16 @@ struct ModelRig final : PerformanceCheck::Rig {
   int stopCount() const override { return stops; }
   void drawStops(int n) override { drawn = n; }
   void hold(int k) override {
+    if (tailTicks > 0 && k < held) tails.push_back({blocks + tailTicks, (held - k) * (stops > 0 ? drawn : 10)});
+    if (k > held) ++strikes;
     held = k;
     if (k > maxHeld) maxHeld = k;
   }
   int64_t lateBlocks() const override { return late; }
   int voices() const override {
-    const int v = held * (stops > 0 ? drawn : 10);
+    int v = held * (stops > 0 ? drawn : 10);
+    for (const auto& t : tails)
+      if (t.first > blocks) v += t.second;
     return limit > 0 ? std::min(limit, v) : v;
   }
   int voiceLimit() const override { return limit; }
@@ -227,6 +236,47 @@ public:
                "every key held in time: the top reached");
       MP_CHECK(c.runs()[0].keys == 12 && c.runs()[0].voices == 120 && !c.runs()[0].atLimit, "all 12 keys, 120 voices");
       MP_CHECK(c.runs()[0].speed == 0.0 && c.runs()[0].heat.empty(), "a rig that measures no speed or heat reports none");
+    }
+    {
+      // Every key held in time, and the tails of a second make more voices
+      // the sooner the chord is struck again: on to the first late block.
+      ModelRig rig;
+      rig.keys = 12;
+      rig.tailTicks = 50;
+      rig.power = 900;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {});
+      runToEnd(c, rig, t);
+      MP_CHECK(c.runs().size() == 1 && c.runs()[0].late && !c.runs()[0].reachedTop && c.runs()[0].keys == 12,
+               "past every key, on to a late block");
+      MP_CHECK(c.runs()[0].voices > 600 && c.runs()[0].voices <= 900,
+               "more voices than the 480 of its first pace: " + std::to_string(c.runs()[0].voices));
+      // Its stops drawn one at a time at that pace come nearer still.
+      ModelRig byStops;
+      byStops.keys = 12;
+      byStops.stops = 40;
+      byStops.tailTicks = 50;
+      byStops.power = 3600;
+      PerformanceCheck d(byStops);
+      t = 0;
+      d.start(t, {});
+      runToEnd(d, byStops, t);
+      MP_CHECK(d.runs().size() == 1 && d.runs()[0].late && d.runs()[0].stops > 0 && d.runs()[0].stops < 40,
+               "the last pace again, stop by stop: " + std::to_string(d.runs()[0].stops) + " stops");
+      MP_CHECK(d.runs()[0].voices > 3400 && d.runs()[0].voices <= 3600,
+               "nearly all the computer plays: " + std::to_string(d.runs()[0].voices) + " of 3600");
+      // One that plays the soonest pace too: the top.
+      ModelRig fast;
+      fast.keys = 12;
+      fast.tailTicks = 50;
+      fast.power = 100000;
+      PerformanceCheck e(fast);
+      t = 0;
+      e.start(t, {});
+      runToEnd(e, fast, t);
+      MP_CHECK(e.runs().size() == 1 && e.runs()[0].reachedTop && !e.runs()[0].late && e.runs()[0].voices > 1200,
+               "every pace in time: the top, " + std::to_string(e.runs()[0].voices) + " voices");
     }
     {
       // The voice limit reached first.
