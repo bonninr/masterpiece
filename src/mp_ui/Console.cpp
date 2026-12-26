@@ -788,6 +788,7 @@ void ConsoleView::timerCallback() {
     return;
   }
   setControlsAccessible(true);
+  lookAtLoading();
 
   // Thirty looks a second while the organ is being played, ten once nothing
   // has moved for two seconds. The first key after a pause lights up to a
@@ -797,6 +798,31 @@ void ConsoleView::timerCallback() {
     if (getTimerInterval() != kPlayingMs) startTimer(kPlayingMs);
   } else if (getTimerInterval() != kRestingMs && ++quietTicks_ >= kQuietTicks) {
     startTimer(kRestingMs);
+  }
+}
+
+void ConsoleView::lookAtLoading() {
+  const bool coming = proc_.showLoadedStops() && proc_.samplesFilling().samples > 0;
+  if (!coming && loadedGlow_ <= 0.0f) return;
+  // Three looks a second: the shares move slowly, and a load has the
+  // processor's work to do.
+  const int every = juce::jmax(1, 330 / juce::jmax(1, getTimerInterval()));
+  if (coming && ++loadedTick_ % every != 0) return;
+  const auto before = loadedShare_;
+  if (coming) {
+    loadedShare_ = proc_.loadedShareOfStops();
+    loadedGlow_ = 1.0f;
+  } else {
+    loadedGlow_ = juce::jmax(0.0f, loadedGlow_ - 0.07f);
+    if (loadedGlow_ <= 0.0f) loadedShare_.clear();
+  }
+  for (const auto& item : items_) {
+    if (item.switchId == 0) continue;
+    const auto was = before.find(item.switchId);
+    if (was == before.end() && loadedShare_.count(item.switchId) == 0) continue;
+    const auto now = loadedShare_.find(item.switchId);
+    if (coming && was != before.end() && now != loadedShare_.end() && std::abs(now->second - was->second) < 0.02f) continue;
+    repaint(item.bounds.expanded(1));
   }
 }
 
@@ -1270,6 +1296,15 @@ void ConsoleView::paint(juce::Graphics& g) {
       else
         g.drawImageAt(*img, item.bounds.getX(), item.bounds.getY(), true);
     }
+    // Blue-green, far from the amber of a lit stop, in the picture's shape.
+    if (loadedGlow_ > 0.0f && item.switchId != 0)
+      if (const auto in = loadedShare_.find(item.switchId); in != loadedShare_.end() && in->second > 0.0f) {
+        g.setColour(juce::Colour(0xff2fd6c3).withAlpha(loadedGlow_ * (0.08f + 0.30f * in->second)));
+        if (item.tiled || generatedWood_.count(item.imageSetId) != 0)
+          g.fillRect(item.bounds);
+        else
+          g.drawImageAt(*img, item.bounds.getX(), item.bounds.getY(), true);
+      }
     ++drawn;
   }
 

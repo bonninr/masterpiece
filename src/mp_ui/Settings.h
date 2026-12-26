@@ -191,9 +191,13 @@ private:
   juce::Label cacheWhenLabel_;
   juce::ComboBox cacheWhen_;
   juce::ToggleButton playWhileLoading_{TRANS("Play while loading")};
+  juce::Label memoryFullLabel_;
+  juce::ComboBox memoryFull_;
   juce::Label loadFirstLabel_;
   juce::ComboBox loadFirst_;
   juce::TextButton forgetPlayed_{TRANS("Forget")};
+  juce::ToggleButton countPlayed_{TRANS("Count played notes")};
+  juce::ToggleButton showLoaded_{TRANS("Show loaded stops")};
   juce::Label rebuildNote_;
 public:
   // Whether closing now should rebuild the loaded organ's cache: a setting

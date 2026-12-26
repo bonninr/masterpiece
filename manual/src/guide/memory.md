@@ -404,7 +404,18 @@ The cache settings are on the **General** tab of the settings window, the same f
 
 **Default:** **Before playing**. **Takes effect:** at the next load. Stored as `cachewhileplaying` in `settings.mpglobal`.
 
-**Play while loading** opens an organ after its first pipes, and the others come in while it plays. It works when the organ has a sample cache. The status line shows **loading: N%** until every pipe is in. A pipe played before its turn comes in ahead of the others. Its key sounds a moment late the first time, and at once from then on. With the box off, the organ opens with every pipe loaded.
+**Play while loading** opens an organ after its first pipes, and the others come in while it plays. With a sample cache it opens after the first pipes are read from the cache. On the first load Masterpiece reads the file headers and the first pipes, then writes the cache while the organ plays. An organ still in its packages needs a cache for this. The loading window says **You can play now** and offers **Load in background** and **Cancel**. The status line shows **loading: N%** until every pipe is in. A pipe played before its turn comes in ahead of the others. Its key sounds a moment late the first time, and at once from then on. With the box off, the organ opens with every pipe loaded.
+
+**Show loaded stops** draws a blue-green glow over the stops while the organ loads, showing how much of each stop is ready. **Count played notes** records how often each pipe is played, for **Load first**. Both are on by default.
+
+**When memory is full** chooses what happens when the organ is larger than the memory allows. It applies with **Play while loading** on.
+
+| Option | What it does |
+|---|---|
+| **Load the most used** | The pipes first in the **Load first** order stay in memory, and the others stay on the disk. A key asks for its pipe, which is read and then sounds. Masterpiece keeps some room free for these pipes. When that room is used up, the least used pipes make way during a silence. The status line shows **N % in memory, the rest on disk**. |
+| **Stop loading** | The load stops at the limit, and the pipes not loaded stay silent. |
+
+The sample cache always holds the whole organ. **Default:** **Load the most used**. **Takes effect:** at the next load. `settings.mpglobal` holds `whenmemoryfull 0` for **Stop loading**.
 
 **Load first** chooses the pipes that come first.
 
@@ -468,7 +479,7 @@ A problem with the cache does not fail a load.
 - A cache folder that cannot be created, for example on a drive that is unplugged, falls back to the usual folder. The Diagnostics tab reports `The cache folder chosen in Loading cannot be used, so the usual one is: ...`.
 - A cache that cannot be written logs `cache: could not be written to <path>`, and the status line shows **sample cache not saved**.
 - A cache of the wrong fingerprint, version or size is ignored, and the samples are read.
-- A cache larger than the memory limit stops the load before reading it, like any other load.
+- A cache larger than the memory limit is read in part with **Load the most used**; otherwise it stops the load before reading it, like any other load.
 
 ### Playing an organ when its drive is unplugged
 
@@ -493,9 +504,9 @@ The box **Memory limit**, on the **Performance** tab of the settings window (Adv
 
 The budget of a load is the limit minus the memory of the voice pool, because both come from the same memory; the pool is counted with the shortest ring, or the release buffer chosen. The loader charges every sample against the budget as it lands. A cached load charges the size of the cache file before it reads it.
 
-A load also watches the memory the system has free, on every platform, and stops before it runs short. A sample cache larger than the memory free at the start is passed over, and the samples are read from their files. It keeps 200 MB free for the system on a computer; on iPhone and iPad, the larger of 256 MB and a twentieth of the ceiling the system sets for one program. While the samples load, the loading window adds up what the whole organ will take, from the samples read so far with the long ones left out of the mean, and shows it beside the memory available, "projected memory 21.4 GB, available 13.0 GB". The line turns amber while the organ will not fit: cancel there and choose 16-bit samples, streamed releases or compression. On Windows the memory free is the smaller of the physical memory free and the commit still open, so memory paged out counts too.
+A load also watches the memory the system has free, on every platform, and stops before it runs short. A sample cache larger than the memory free at the start is read in part with **Load the most used**; otherwise it is passed over, and the samples are read from their files. It keeps 200 MB free for the system on a computer; on iPhone and iPad, the larger of 256 MB and a twentieth of the ceiling the system sets for one program. While the samples load, the loading window adds up what the whole organ will take, from the samples read so far with the long ones left out of the mean, and shows it beside the memory available, "projected memory 21.4 GB, available 13.0 GB". The line turns amber while the organ will not fit: cancel there and choose 16-bit samples, streamed releases or compression. On Windows the memory free is the smaller of the physical memory free and the commit still open, so memory paged out counts too.
 
-When the budget is exceeded, or the free memory runs low, the load stops at the sample that crosses it.
+With **Play while loading** on and **When memory is full** set to **Load the most used**, the organ opens whole and the pipes that do not fit are read from the disk when played. See [The sample cache](#settings). In the other cases, when the budget is exceeded or the free memory runs low, the load stops at the sample that crosses it.
 
 - If some samples were read, the organ is kept as it stands. The status line ends with **INCOMPLETE (memory limit)**, or **INCOMPLETE (memory low)** when the system ran low, and a window titled **Only part of this organ fits** states how many of the samples (and what percentage) were loaded, with the ways to load all of it. At the limit, the window names the limit and ends with raising it on the same tab if the computer has the memory to spare; for low memory, it names the reserve kept free and starts with closing other programs. The organ plays, and some stops or notes are silent. No cache is written for it.
 - If no sample was read, the load fails. A window titled **Not enough memory for this organ** names the limit, or says the computer had too little memory free. The console is drawn without sound so that Organ settings can be opened from the **Organ** menu.

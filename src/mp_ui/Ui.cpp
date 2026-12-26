@@ -2993,7 +2993,20 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
       juce::String(juce::Time::getMillisecondCounterHiRes() - artStart, 1) +
       " ms");
   proc_.endConsoleBuild();
-  closeLoadWindow();
+  auto* const dialog = loadWindow_ != nullptr ? dynamic_cast<LoadingDialog*>(loadWindow_->getContentComponent()) : nullptr;
+  if (dialog != nullptr && !graphicsOnly && proc_.samplesFilling().samples > 0) {
+    juce::Component::SafePointer<MasterpieceEditor> self(this);
+    juce::Component::SafePointer<juce::DialogWindow> window(loadWindow_.getComponent());
+    dialog->onDone = [self, window] {
+      juce::MessageManager::callAsync([self, window] {
+        if (self != nullptr && self->loadWindow_ == window.getComponent()) self->loadWindow_ = nullptr;
+        delete window.getComponent();
+      });
+    };
+    dialog->showFilling();
+  } else {
+    closeLoadWindow();
+  }
 
   loadPanels();
   rebuildPageTabs();
@@ -4634,6 +4647,12 @@ void MasterpieceEditor::timerCallback() {
     live += "  |  " + TRANS("loading: %1%").replace(
                           "%1", juce::String(100 - juce::roundToInt(100.0 * static_cast<double>(coming.bytes) /
                                                                    static_cast<double>(std::max<int64_t>(1, coming.bytesTotal)))));
+  else if (const auto disk = proc_.samplesLeftOnDisk(); disk.samples > 0)
+    live += "  |  " + TRANS("%1 % in memory, the rest on disk")
+                          .replace("%1", juce::String(100 - juce::roundToInt(100.0 * static_cast<double>(disk.bytes) /
+                                                                             static_cast<double>(std::max<int64_t>(1, disk.bytesTotal)))));
+  else if (proc_.samplesOutOfMemory())
+    live += "  |  " + TRANS("memory full; some pipes stay silent");
   else if (proc_.samplesFillFailed())
     live += "  |  " + TRANS("some samples could not be read; load the organ again");
   // The organ plays while its samples are saved for next time (#120).

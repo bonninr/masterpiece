@@ -425,13 +425,22 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // them come first.
   addAndMakeVisible(playWhileLoading_);
   playWhileLoading_.setToggleState(proc_.playWhileLoading(), juce::dontSendNotification);
-  playWhileLoading_.setTooltip(TRANS("On: an organ with a sample cache opens after its first pipes, and the others "
+  playWhileLoading_.setTooltip(TRANS("On: an organ opens after its first pipes, and the others "
                                      "come in while it plays. A pipe played before its turn comes in at once. Off: "
                                      "the organ opens with every pipe loaded."));
   playWhileLoading_.onClick = [this] {
     proc_.setPlayWhileLoading(playWhileLoading_.getToggleState());
     showLoadFirst();
   };
+  addAndMakeVisible(memoryFullLabel_);
+  styleLabel(memoryFullLabel_, TRANS("When memory is full"));
+  addAndMakeVisible(memoryFull_);
+  memoryFull_.addItem(TRANS("Load the most used"), 1);
+  memoryFull_.addItem(TRANS("Stop loading"), 2);
+  memoryFull_.setSelectedId(proc_.keepMostUsed() ? 1 : 2, juce::dontSendNotification);
+  memoryFull_.setTooltip(TRANS("Load the most used: the pipes played most stay in memory, and another one is read "
+                               "from the disk when a key asks for it. Stop loading: the pipes not loaded stay silent."));
+  memoryFull_.onChange = [this] { proc_.setKeepMostUsed(memoryFull_.getSelectedId() == 1); };
   addAndMakeVisible(loadFirstLabel_);
   styleLabel(loadFirstLabel_, TRANS("Load first"));
   addAndMakeVisible(loadFirst_);
@@ -447,6 +456,14 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(forgetPlayed_);
   forgetPlayed_.setTooltip(TRANS("Deletes the record of the pipes played, for every organ"));
   forgetPlayed_.onClick = [this] { proc_.forgetPlayedPipes(); };
+  addAndMakeVisible(countPlayed_);
+  countPlayed_.setToggleState(proc_.countPlayed(), juce::dontSendNotification);
+  countPlayed_.setTooltip(TRANS("Counts how often each pipe is played, for Load first. The count stays on this computer."));
+  countPlayed_.onClick = [this] { proc_.setCountPlayed(countPlayed_.getToggleState()); };
+  addAndMakeVisible(showLoaded_);
+  showLoaded_.setToggleState(proc_.showLoadedStops(), juce::dontSendNotification);
+  showLoaded_.setTooltip(TRANS("While an organ loads, a blue-green glow on the console shows how much of each stop is ready."));
+  showLoaded_.onClick = [this] { proc_.setShowLoadedStops(showLoaded_.getToggleState()); };
   showLoadFirst();
 
   // Said beside the choices while one of them will rebuild the cache: the
@@ -1516,7 +1533,7 @@ void EnginePanel::applyPart() {
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
                      &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
-                     &cacheWhenLabel_, &cacheWhen_, &playWhileLoading_, &loadFirstLabel_, &loadFirst_, &forgetPlayed_};
+                     &cacheWhenLabel_, &cacheWhen_, &playWhileLoading_, &memoryFullLabel_, &memoryFull_, &loadFirstLabel_, &loadFirst_, &forgetPlayed_, &countPlayed_, &showLoaded_};
   // The cache's choices too: the first load of a large organ waits on it (#565).
   const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &cacheLabel_, &cache_,
                            &cacheWhenLabel_, &cacheWhen_};
@@ -1702,6 +1719,7 @@ void EnginePanel::resized() {
   pair(cacheWhenLabel_, cacheWhen_, 300);
   if (playWhileLoading_.isVisible()) r.removeFromTop(4);
   line(playWhileLoading_);
+  pair(memoryFullLabel_, memoryFull_, 300);
   if (loadFirst_.isVisible()) {
     auto row = r.removeFromTop(kRow);
     loadFirstLabel_.setBounds(row.removeFromLeft(180));
@@ -1709,13 +1727,19 @@ void EnginePanel::resized() {
     row.removeFromLeft(8);
     forgetPlayed_.setBounds(row.removeFromLeft(90).reduced(0, 1));
   }
+  line(countPlayed_);
+  line(showLoaded_);
 }
 
 void EnginePanel::showLoadFirst() {
   const bool on = playWhileLoading_.getToggleState();
+  memoryFull_.setEnabled(on);
+  memoryFullLabel_.setEnabled(on);
   loadFirst_.setEnabled(on);
   loadFirstLabel_.setEnabled(on);
   forgetPlayed_.setEnabled(on);
+  countPlayed_.setEnabled(on);
+  showLoaded_.setEnabled(on);
 }
 
 // ---------------------------------------------------------------- reverb

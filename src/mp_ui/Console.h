@@ -141,6 +141,12 @@ public:
   // Repaints what changed in the engine since the last look, each thing in
   // its own rectangle; true when anything did. The timer looks while the
   // console is on the screen; a console drawn for a browser looks when asked.
+  // The glow over each stop whose pipes are in, while the others load: its
+  // share by switch, and how strong it is, which fades once all are in.
+  void lookAtLoading();
+  std::unordered_map<Id, float> loadedShare_;
+  float loadedGlow_ = 0.0f;
+  int loadedTick_ = 0;
   bool lookForChanges();
   // Keeps the drawn controls in step with the engine: a piston, a
   // combination or MIDI moves a switch, and the screen reader is told.
