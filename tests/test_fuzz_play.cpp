@@ -335,14 +335,17 @@ public:
     for (int s = 0; s <= kRanks; ++s) p.setKeptOn(static_cast<mp::Id>(1101 + s), false);
     for (int s = 0; s < kRanks; ++s) p.setStopEngaged(static_cast<mp::Id>(901 + s), false);
     bool silent = false;
+    int voices = 0;
     for (int wait = 0; wait < 60 && !silent; ++wait) {
       const uint64_t from = device.blocks();
       while (device.blocks() < from + 400) juce::Thread::sleep(2);
-      silent = device.loudestLately() < 0.0001f && p.voiceEngine().activeVoiceCount() == 0;
+      const juce::ScopedLock lock(p.getCallbackLock());
+      voices = p.voiceEngine().activeVoiceCount();
+      silent = device.loudestLately() < 0.0001f && voices == 0;
     }
     device.stop();
     MP_CHECK(device.wrong().empty(), about + device.wrong());
-    MP_CHECK(silent, about + "silence after every key is up: " + std::to_string(p.voiceEngine().activeVoiceCount()) + " voices, " +
+    MP_CHECK(silent, about + "silence after every key is up: " + std::to_string(voices) + " voices, " +
                          std::to_string(device.loudestLately()));
     // And it still plays: a key on a stop, whatever went before.
     loadingSettings(p, d);

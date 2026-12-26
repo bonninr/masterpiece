@@ -3664,13 +3664,13 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
 }
 
 void SampleLibrary::noteCacheEvent(const std::string& what, const std::string& cacheFile) const {
+  const std::lock_guard<std::mutex> lock(historyMutex_);
   if (cacheDir_.empty() || cacheMode_ == CacheMode::Off) return;
   const auto file = mp::pathOf(cacheDir_) / "cache-history.txt";
   // The last lines only: a record of why caches were read, passed over and
   // written, kept across sessions for the diagnostics, which hold the logs
   // of two sessions alone.
   constexpr size_t kKeep = 200;
-  const std::lock_guard<std::mutex> lock(historyMutex_);
   std::vector<std::string> lines;
   {
     std::ifstream in(file);

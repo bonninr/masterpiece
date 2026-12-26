@@ -400,7 +400,11 @@ public:
   enum class CacheMode { Off, Single, PerOrgan };
 
   // Where cache files live. Empty disables caching however CacheMode is set.
-  void setCacheDir(const std::string& dir) { cacheDir_ = dir; }
+  // Under the lock: a cache still being written notes its end in this folder.
+  void setCacheDir(const std::string& dir) {
+    const std::lock_guard<std::mutex> lock(historyMutex_);
+    cacheDir_ = dir;
+  }
   const std::string& cacheDir() const { return cacheDir_; }
 
   // Off, one cache replaced as organs change, or one per organ. Single is the
@@ -754,7 +758,7 @@ private:
   // cacheFile: the cache the line is about, by default the current one.
   void noteCacheEvent(const std::string& what, const std::string& cacheFile = {}) const;
   mutable std::mutex historyMutex_;
-  CacheMode cacheMode_ = CacheMode::Single;
+  std::atomic<CacheMode> cacheMode_{CacheMode::Single};  // read as a cache write ends
   mutable int64_t cacheRead_ = 0;
   mutable std::atomic<int64_t> cacheWritten_{0};
   // Sample bytes the cache write has to do, and has done: its progress.
