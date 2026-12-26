@@ -174,8 +174,52 @@ public:
       MP_CHECK(proc.playerCrescendoStepSet(10) && !proc.playerCrescendoStepSet(9), "step 10 comes back");
     }
     runOnTwins(root);
+    runBesideOwn(root);
     mp::setDataFolder(before);
     root.deleteRecursively();
+  }
+
+  // An organ with a crescendo of its own, five steps on one control: the
+  // player's pedal comes too when the player wants it on every organ (D#1812).
+  void runBesideOwn(const juce::File& root) {
+    std::string switches, stages;
+    for (int i = 1; i <= 5; ++i) {
+      const auto n = std::to_string(100 + i);
+      switches += "<o><a>" + n + "</a><b>Step " + std::to_string(i) + "</b></o>";
+      stages += "<o><b>30</b><d>" + n + "</d><c>" + std::to_string(i * 20) + "</c></o>";
+    }
+    const juce::File file = root.getChildFile("own.Organ_Hauptwerk_xml");
+    file.replaceWithText("<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+                         "<ObjectList ObjectType=\"_General\"><_General><Identification_Name>Own</Identification_Name>"
+                         "<Identification_UniqueOrganID>97</Identification_UniqueOrganID></_General></ObjectList>"
+                         "<ObjectList ObjectType=\"Switch\">" + switches + "</ObjectList>"
+                         "<ObjectList ObjectType=\"ContinuousControl\"><o><a>30</a><b>Crescendo pedal</b></o></ObjectList>"
+                         "<ObjectList ObjectType=\"ContinuousControlStageSwitch\">" + stages + "</ObjectList></Hauptwerk>");
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ with a crescendo loads");
+      MP_CHECK(proc.organCrescendoControl() == 30 && proc.playerCrescendoControl() == 0,
+               "it has its own, and not the player's: " + std::to_string(proc.organCrescendoControl()));
+      MP_CHECK(proc.crescendoPedalControl() == 30, "which the console's crescendo pedal moves");
+      proc.setPlayersCrescendoAlways(true);
+      MP_CHECK(proc.playerCrescendoControl() == 0, "the open organ stays as it is");
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "it loads again");
+      const mp::Id pedal = mp::MasterpieceProcessor::kPlayerCrescendoId;
+      MP_CHECK(proc.organCrescendoControl() == 30 && proc.playerCrescendoControl() == pedal, "both are there");
+      MP_CHECK(proc.crescendoPedalControl() == pedal, "the console's pedal moves the player's");
+      const int own = proc.continuousControlValue(30);
+      proc.gotoCrescendoStep(10);
+      MP_CHECK(proc.playerCrescendoStep() == 10 && proc.continuousControlValue(30) == own && proc.crescendoStepShown() == 10,
+               "whose steps leave the organ's own where it was: step " + std::to_string(proc.playerCrescendoStep()) +
+                   ", shown " + std::to_string(proc.crescendoStepShown()) + ", own " + std::to_string(own) + " then " +
+                   std::to_string(proc.continuousControlValue(30)));
+      proc.setContinuousControl(30, 50);
+      MP_CHECK(proc.playerCrescendoStep() == 10 && proc.continuousControlValue(30) == 50, "and the other way round");
+    }
+    mp::MasterpieceProcessor proc;
+    proc.loadGlobalDefaults();
+    MP_CHECK(proc.playersCrescendoAlways(), "the choice is kept");
+    MP_CHECK(proc.loadOrgan(file, 0, true).ok && proc.playerCrescendoControl() != 0, "and in force at the next start");
   }
 
   // Alessandria's GrandOrgue set (JPIL04, #1294): one knob works a rank and

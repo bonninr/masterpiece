@@ -47,8 +47,6 @@ countries: it ch sm va
 "(default)" = "(predefinito)"
 "Go to a frame" = "Vai a un passo"
 "The frame ending in %1, among the ten shown" = "Il passo che termina con %1, tra i dieci mostrati"
-"Save state" = "Salva stato"
-"Save the stops as they are now: the organ starts with them" = "Salva i registri così come sono: l'organo parte con questi"
 "A frame number, 000 to %1:" = "Un numero di passo, da 000 a %1:"
 "Frame" = "Passo"
 "Go" = "Vai"
@@ -330,9 +328,6 @@ countries: it ch sm va
 "About %1 for this choice" = "Circa %1 con questa scelta"
 "The ranks left out would leave nothing to play, so they load" = "Le file escluse non lascerebbero nulla da suonare, quindi vengono caricate"
 "(the limit is %1)" = "(il limite è %1)"
-"Keep this EQ with this organ for the next time it is loaded" = "Tieni questo equalizzatore con questo organo per la prossima volta che viene caricato"
-"Start every organ with this EQ, unless one is saved for it: a correction for your speakers and room" = "Avvia ogni organo con questo equalizzatore, salvo che ne abbia uno salvato: una correzione per i tuoi diffusori e la tua stanza"
-"Back to the default EQ, and forget the one saved for this organ" = "Torna all'equalizzatore predefinito e dimentica quello salvato per questo organo"
 "Reset" = "Ripristina"
 "Saved" = "Salvato"
 "Could not save" = "Salvataggio non riuscito"
@@ -572,7 +567,6 @@ countries: it ch sm va
 
 # src/mp_ui/Settings.h
 "Revert changes" = "Annulla le modifiche"
-"Keep changes" = "Conserva le modifiche"
 "Wind model" = "Modello del vento"
 "Tremulants" = "Tremoli"
 "Enclosures (swell shades)" = "Casse espressive (persiane)"
@@ -699,7 +693,6 @@ countries: it ch sm va
 
 # src/mp_ui/Ui.cpp
 "A package this organ plays is missing" = "Manca un pacchetto che questo organo suona"
-"This organ plays package %1, \"%2\", which is not in its folder, a folder in it, nor the package folder.\n\nChoose the archive of that package, or the folder that holds it. The choice is kept for this organ. A package folder for every organ is set in Organ settings, Loading." = "Questo organo suona il pacchetto %1, \"%2\", che non è nella sua cartella, in una cartella al suo interno né nella cartella dei pacchetti.\n\nScegliete l'archivio di quel pacchetto, o la cartella che lo contiene. La scelta viene conservata per questo organo. La cartella dei pacchetti per tutti gli organi si imposta in Impostazioni dell'organo, Caricamento."
 "no name given" = "senza nome"
 "Choose an archive..." = "Scegli un archivio..."
 "Choose a folder..." = "Scegli una cartella..."
@@ -760,7 +753,6 @@ countries: it ch sm va
 "Load cancelled - no organ is loaded" = "Caricamento annullato - nessun organo è caricato"
 "Failed to load %1: %2" = "Caricamento di %1 non riuscito: %2"
 "Not enough memory for this organ" = "Memoria insufficiente per questo organo"
-"%1 was not loaded: its samples need more than the memory limit (%2 GB).\n\nIts console is shown without sound, so Organ settings can be opened from the Settings menu: leave out perspectives or stops, or on the Loading tab load 16-bit samples, stream the release tails, load in mono or preload less of each sample -- or raise the memory limit on the same tab, if this computer has the memory to spare." = "%1 non è stato caricato: i suoi campioni richiedono più del limite di memoria (%2 GB).\n\nLa sua consolle viene mostrata senza suono, così le Impostazioni dell'organo si possono aprire dal menu Impostazioni: escludi prospettive o registri, oppure nella scheda Caricamento carica campioni a 16 bit, manda in streaming i rilasci, carica in mono o precarica meno di ogni campione - oppure alza il limite di memoria nella stessa scheda, se questo computer ha memoria da risparmiare."
 "Console: main" = "Consolle: principale"
 "Console layout" = "Disposizione della consolle"
 "Console: alt %1" = "Consolle: alt. %1"
@@ -773,12 +765,9 @@ countries: it ch sm va
 "%1 encrypted" = "%1 cifrati"
 "%1 awaiting a licence" = "%1 in attesa di una licenza"
 "INCOMPLETE (memory limit)" = "INCOMPLETO (limite di memoria)"
-"%1 was not loaded: this computer had too little memory free for its samples.\n\nIts console is shown without sound. Close other programs, or open Organ settings from the Settings menu and leave out perspectives or stops, or on the Loading tab load 16-bit samples, hold samples compressed or stream the release tails." = "%1 non è stato caricato: questo computer aveva troppa poca memoria libera per i suoi campioni.\n\nLa consolle è mostrata senza suono. Chiudere altri programmi, oppure aprire Impostazioni organo dal menu Impostazioni e lasciare fuori prospettive o registri, oppure nella scheda Caricamento caricare campioni a 16 bit, tenere i campioni compressi o leggere le code di rilascio dal disco."
 "INCOMPLETE (load cancelled)" = "INCOMPLETO (caricamento annullato)"
 "INCOMPLETE (memory low)" = "INCOMPLETO (memoria scarsa)"
-"%1 of %2 samples (%3%) were loaded before the memory free on this computer ran low. Loading stopped there, with %4 GB kept free for the program and the system. The organ plays, but some stops or notes will be silent.\n\nTo load all of it: close other programs, leave out perspectives or stops in Organ settings, or load 16-bit samples, hold samples compressed or stream the release tails on its Loading tab." = "%1 campioni su %2 (%3%) sono stati caricati prima che la memoria libera di questo computer scarseggiasse. Il caricamento si è fermato lì, lasciando %4 GB liberi per il programma e il sistema. L'organo suona, ma alcuni registri o note resteranno muti.\n\nPer caricarlo tutto: chiudere altri programmi, lasciare fuori prospettive o registri in Impostazioni organo, oppure nella sua scheda Caricamento caricare campioni a 16 bit, tenere i campioni compressi o leggere le code di rilascio dal disco."
 "Only part of this organ fits" = "Solo una parte di questo organo entra in memoria"
-"%1 of %2 samples (%3%) were loaded before the memory limit (%4 GB) was reached. The organ plays, but some stops or notes will be silent.\n\nTo load all of it: leave out perspectives or stops in Organ settings, load 16-bit samples or stream the release tails on its Loading tab, or raise the limit on the same tab if this computer has the memory to spare." = "Sono stati caricati %1 campioni su %2 (%3%) prima di raggiungere il limite di memoria (%4 GB). L'organo suona, ma alcuni registri o note saranno muti.\n\nPer caricarlo tutto: escludi prospettive o registri nelle Impostazioni dell'organo, carica campioni a 16 bit o manda in streaming i rilasci nella scheda Caricamento, oppure alza il limite nella stessa scheda se questo computer ha memoria da risparmiare."
 "This organ's samples are encrypted" = "I campioni di questo organo sono cifrati"
 "All %1 of its samples are encrypted (.hbw/.hbx) for the program they were made for, and Masterpiece cannot play them. The console loads, but the organ makes no sound." = "Tutti i %1 campioni sono cifrati (.hbw/.hbx) per il programma per cui sono stati creati, e Masterpiece non può suonarli. La consolle si carica, ma l'organo non emette suono."
 "The archive they come from is damaged, usually by a download that was cut short or corrupted. Test it in 7-Zip or WinRAR, and download it again." = "L'archivio da cui provengono è danneggiato, di solito per un download interrotto o corrotto. Provalo con 7-Zip o WinRAR e scaricalo di nuovo."
@@ -789,7 +778,6 @@ countries: it ch sm va
 "Check the MIDI mapping" = "Controlla l'associazione MIDI"
 "The saved MIDI mapping for this organ has 1 assignment to a manual this organ does not have." = "L'associazione MIDI salvata per quest'organo contiene 1 assegnazione a una tastiera che quest'organo non ha."
 "The saved MIDI mapping for this organ has %1 assignments to manuals this organ does not have." = "L'associazione MIDI salvata per quest'organo contiene %1 assegnazioni a tastiere che quest'organo non ha."
-"These assignments do nothing, and the file is left as it is. You can change the assignments in Settings > MIDI." = "Queste assegnazioni non hanno effetto e il file resta com'è. Puoi cambiare le assegnazioni in Impostazioni > MIDI."
 "Stop list" = "Elenco dei registri"
 "Panel of the whole organ" = "Pannello dell'intero organo"
 "New panel" = "Nuovo pannello"
@@ -962,7 +950,6 @@ countries: it ch sm va
 "Checking the releases" = "Controllo dei rilasci"
 "Checking which stops have samples" = "Controllo dei registri che hanno campioni"
 "Restoring the combinations" = "Ripristino delle combinazioni"
-"Estimated from the sample files, at the settings on the Loading tab. The choices here are saved for this organ and take effect when it is loaded again." = "Stimato dai file dei campioni, con le impostazioni della scheda Caricamento. Le scelte fatte qui sono salvate per questo organo e valgono al prossimo caricamento."
 "A correction for the room and the speakers, on the whole organ" = "Una correzione per la sala e gli altoparlanti, su tutto l'organo"
 "Outputs" = "Uscite"
 "Quality" = "Qualità"
@@ -1032,9 +1019,7 @@ countries: it ch sm va
 "MIDI messages in hex sent when the ready lamp goes dark. Several are separated by commas: 80 3C 00, B0 14 00" = "Messaggi MIDI in esadecimale inviati quando la spia di pronto si spegne. Più messaggi si separano con virgole: 80 3C 00, B0 14 00"
 "Hex messages, F0 ... F7, B0 07 7F" = "Messaggi hex, F0 ... F7, B0 07 7F"
 "MIDI messages in hex, sent on the MIDI output each time an organ loads, before any stop moves or lamp lights: for a controller that needs a mode set first, such as a pad grid's programmer layout. Several are separated by commas. Empty sends nothing." = "Messaggi MIDI in esadecimale, inviati sull'uscita MIDI ogni volta che si carica un organo, prima che un registro si muova o una spia si accenda: per un controller che ha bisogno prima di una modalità, come la modalità programmatore di una griglia di pad. Più messaggi si separano con virgole. Vuoto non invia nulla."
-"The memory these ranks take once loaded, at the settings on the Loading tab. A compressed or 16-bit sample file takes more room in memory than on disk." = "La memoria che queste file occupano una volta caricate, con le impostazioni della scheda Caricamento. Un file di campione compresso o a 16 bit occupa più spazio in memoria che sul disco."
 "The memory this stop's ranks take once loaded, at the settings on the Loading tab. A rank that several stops play counts in each of them, and once in the total." = "La memoria che le file di questo registro occupano una volta caricate, con le impostazioni della scheda Caricamento. Una fila suonata da più registri conta in ciascuno di essi, e una volta nel totale."
-"The memory this rank takes once loaded, at the settings on the Loading tab. A sample file that several pipes play counts once." = "La memoria che questa fila occupa una volta caricata, con le impostazioni della scheda Caricamento. Un file di campione suonato da più canne conta una volta."
 
 # src/mp_ui/Settings.cpp (MIDI page)
 "Pairs a Bluetooth MIDI device" = "Abbina un dispositivo MIDI Bluetooth"
@@ -1053,7 +1038,6 @@ countries: it ch sm va
 "Turns the page of a score app: sends the message below on the MIDI output" = "Gira la pagina di un'app per spartiti: invia il messaggio qui sotto sull'uscita MIDI"
 "Mapped: %1" = "Associato: %1"
 "MIDI mappings: %1" = "Associazioni MIDI: %1"
-"Save mappings" = "Salva associazioni"
 "Clear all mappings" = "Cancella tutte le associazioni"
 "Bluetooth MIDI..." = "MIDI Bluetooth..."
 
@@ -1064,7 +1048,6 @@ countries: it ch sm va
 "Note delay: %1 ms (buffer %2 ms, output %3 ms)" = "Ritardo della nota: %1 ms (buffer %2 ms, uscita %3 ms)"
 "Simple: the main settings, with presets.\nAdvanced: every setting.\n\nAlso in Settings > General." = "Semplice: le impostazioni principali, con preset.\nAvanzato: tutte le impostazioni.\n\nAnche in Impostazioni > Generale."
 "Audio device" = "Dispositivo audio"
-"Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\nAlso in Settings > Audio." = "Dispositivo di uscita e dimensione del buffer. 128 campioni vanno bene per la maggior parte dei computer; 256 se il suono gracchia.\n\nAnche in Impostazioni > Audio."
 "MIDI configuration" = "Configurazione MIDI"
 "Definition file or package. The first load of a large set takes longer." = "File di definizione o pacchetto. Il primo caricamento di un set grande richiede più tempo."
 

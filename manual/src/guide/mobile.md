@@ -33,7 +33,7 @@ Controls are enlarged for a finger. The code states the target as about 48 logic
 | Icon on a page's tab that opens the page in its own window | 44 wide, the tab's full height | 16 wide |
 | Sequencer step buttons (previous, next) | 44 wide | 30 |
 | **Set** button | 64 wide | 56 |
-| **Panic** and **Save state** buttons | 46 wide | 38 |
+| **Panic** and **Save** buttons | 46 wide | 38 |
 | Favourites row | 56 high | 46 |
 | **Rename** and **Remove** buttons in the favourites | 86 wide | 74 |
 | Search field and bottom bar of the favourites window | 44 high | 34 |
@@ -119,7 +119,7 @@ The build enables file sharing and the document browser, so a package can also b
 
 Audio goes through the device's audio system. On Android the low-latency interface needs Android 8.0 (API level 26), the minimum of the app. The iPhone and iPad app declares background audio: the organ keeps sounding when the screen locks or another app comes to the front.
 
-The first start picks the default output, a rate of at least 44.1 kHz and a buffer of about 20 ms; see [Installing Masterpiece](installing.md#first-start). **Settings > Audio...** opens the **Audio** tab. See [Audio, room and mixer](audio.md).
+The first start picks the default output, a rate of at least 44.1 kHz and a buffer of about 20 ms; see [Installing Masterpiece](installing.md#first-start). **Settings > Audio > Device...** opens the audio settings. See [Audio, room and mixer](audio.md).
 
 The engine renders with the NEON vector unit on 64-bit ARM, so the **Faster audio engine** box applies on a phone as on a Raspberry Pi. The Android emulator (`x86_64`) uses AVX2 or SSE2.
 
@@ -132,7 +132,7 @@ At the start the app opens every MIDI input the system reports, except those swi
 | Android | The system's MIDI interface (Android 6.0 and later; the app needs 8.0). The manifest declares USB host and Bluetooth LE as optional features and requests the Bluetooth permissions. |
 | iPhone and iPad | The inputs CoreMIDI reports. |
 
-**Bluetooth MIDI...** on **Settings > MIDI...** opens the system's pairing window for a Bluetooth MIDI keyboard. One window opens at a time; once it closes, the next press opens it again. A paired keyboard appears among the inputs.
+**Bluetooth MIDI...** on **Settings > MIDI > Keyboards...** opens the system's pairing window for a Bluetooth MIDI keyboard. One window opens at a time; once it closes, the next press opens it again. A paired keyboard appears among the inputs.
 
 The program remembers an input between sessions by a lasting identifier. On iOS it is the CoreMIDI identifier. Android numbers its devices afresh at each start, so there Masterpiece knows an input by its name, and two keyboards of the same model look alike.
 
@@ -156,7 +156,7 @@ The limit is measured against the device's total memory. On iPhone and iPad an o
 
 The code gives no per-device figure. The measured sizes of a large organ are in [Memory, loading and streaming](memory.md); Friesach, a 44-stop set of 17 GB on disk, takes these amounts of sample memory:
 
-| **Quality** (on **Organ settings > Loading**) | Samples in memory |
+| **Quality** (on **Settings > Sample loading...**) | Samples in memory |
 |---|---|
 | **Best** (24-bit) | 16.2 GB |
 | **Recommended** | 4.65 GB |

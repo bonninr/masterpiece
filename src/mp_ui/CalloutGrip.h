@@ -12,6 +12,8 @@ namespace mp::ui {
 class CalloutGrip {
 public:
   static constexpr int kScrollBar = 16;
+  // Set on a panel shown as a page of a window: no grip, the window has its own.
+  static constexpr const char* kPage = "mppage";
 
   explicit CalloutGrip(juce::Component& panel) : panel_(panel), corner_(&panel, &limits_) {
     panel.addAndMakeVisible(corner_);
@@ -32,6 +34,9 @@ public:
   // From the panel's resized(): the grip goes in its corner, and how much the
   // player added is remembered.
   void placed() {
+    const bool page = panel_.getProperties().contains(kPage);
+    corner_.setVisible(!page);
+    if (page) return;
     if (natural_.x > 0)
       extra_ = {std::max(0, panel_.getWidth() - natural_.x), std::max(0, panel_.getHeight() - natural_.y)};
     corner_.setBounds(panel_.getLocalBounds().removeFromBottom(16).removeFromRight(16));

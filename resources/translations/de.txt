@@ -47,8 +47,6 @@ countries: de at ch li lu
 "(default)" = "(Standard)"
 "Go to a frame" = "Zu einem Schritt springen"
 "The frame ending in %1, among the ten shown" = "Der Schritt mit der Endziffer %1 unter den zehn angezeigten"
-"Save state" = "Zustand speichern"
-"Save the stops as they are now: the organ starts with them" = "Register so speichern, wie sie jetzt stehen: Die Orgel startet damit"
 "A frame number, 000 to %1:" = "Eine Schrittnummer, 000 bis %1:"
 "Frame" = "Schritt"
 "Go" = "Los"
@@ -330,9 +328,6 @@ countries: de at ch li lu
 "About %1 for this choice" = "Etwa %1 bei dieser Auswahl"
 "The ranks left out would leave nothing to play, so they load" = "Die ausgelassenen Reihen ließen nichts zum Spielen übrig, darum werden sie geladen"
 "(the limit is %1)" = "(das Limit beträgt %1)"
-"Keep this EQ with this organ for the next time it is loaded" = "Diesen Equalizer mit dieser Orgel für das nächste Laden speichern"
-"Start every organ with this EQ, unless one is saved for it: a correction for your speakers and room" = "Jede Orgel mit diesem Equalizer beginnen, sofern für sie keiner gespeichert ist: eine Korrektur für Ihre Lautsprecher und Ihren Raum"
-"Back to the default EQ, and forget the one saved for this organ" = "Zurück zum Standard-Equalizer; der für diese Orgel gespeicherte wird verworfen"
 "Reset" = "Zurücksetzen"
 "Saved" = "Gespeichert"
 "Could not save" = "Speichern fehlgeschlagen"
@@ -572,7 +567,6 @@ countries: de at ch li lu
 
 # src/mp_ui/Settings.h
 "Revert changes" = "Änderungen verwerfen"
-"Keep changes" = "Änderungen behalten"
 "Wind model" = "Windmodell"
 "Tremulants" = "Tremulanten"
 "Enclosures (swell shades)" = "Schwellkästen (Jalousien)"
@@ -699,7 +693,6 @@ countries: de at ch li lu
 
 # src/mp_ui/Ui.cpp
 "A package this organ plays is missing" = "Ein Paket, das diese Orgel spielt, fehlt"
-"This organ plays package %1, \"%2\", which is not in its folder, a folder in it, nor the package folder.\n\nChoose the archive of that package, or the folder that holds it. The choice is kept for this organ. A package folder for every organ is set in Organ settings, Loading." = "Diese Orgel spielt das Paket %1, \"%2\", das weder in ihrem Ordner, in einem Ordner darin noch im Paketordner liegt.\n\nWählen Sie das Archiv dieses Pakets oder den Ordner, der es enthält. Die Wahl wird für diese Orgel gespeichert. Einen Paketordner für alle Orgeln legen Sie in Orgeleinstellungen, Laden fest."
 "no name given" = "ohne Namen"
 "Choose an archive..." = "Archiv wählen..."
 "Choose a folder..." = "Ordner wählen..."
@@ -760,7 +753,6 @@ countries: de at ch li lu
 "Load cancelled - no organ is loaded" = "Laden abgebrochen - keine Orgel geladen"
 "Failed to load %1: %2" = "%1 konnte nicht geladen werden: %2"
 "Not enough memory for this organ" = "Nicht genug Speicher für diese Orgel"
-"%1 was not loaded: its samples need more than the memory limit (%2 GB).\n\nIts console is shown without sound, so Organ settings can be opened from the Settings menu: leave out perspectives or stops, or on the Loading tab load 16-bit samples, stream the release tails, load in mono or preload less of each sample -- or raise the memory limit on the same tab, if this computer has the memory to spare." = "%1 wurde nicht geladen: Die Samples brauchen mehr als das Speicherlimit (%2 GB).\n\nDer Spieltisch der Orgel wird ohne Ton angezeigt, sodass die Orgeleinstellungen im Menü „Einstellungen“ geöffnet werden können: Perspektiven oder Register weglassen, oder auf der Seite „Laden“ 16-Bit-Samples laden, die Release-Samples streamen, in Mono laden oder weniger von jedem Sample vorladen - oder auf derselben Seite das Speicherlimit erhöhen, wenn dieser Computer Speicher übrig hat."
 "Console: main" = "Spieltisch: Haupt"
 "Console layout" = "Spieltisch-Layout"
 "Console: alt %1" = "Spieltisch: Alt. %1"
@@ -773,12 +765,9 @@ countries: de at ch li lu
 "%1 encrypted" = "%1 verschlüsselt"
 "%1 awaiting a licence" = "%1 warten auf eine Lizenz"
 "INCOMPLETE (memory limit)" = "UNVOLLSTÄNDIG (Speicherlimit)"
-"%1 was not loaded: this computer had too little memory free for its samples.\n\nIts console is shown without sound. Close other programs, or open Organ settings from the Settings menu and leave out perspectives or stops, or on the Loading tab load 16-bit samples, hold samples compressed or stream the release tails." = "%1 wurde nicht geladen: Dieser Computer hatte zu wenig freien Speicher für die Samples.\n\nDer Spieltisch wird ohne Klang angezeigt. Andere Programme schließen, oder die Orgeleinstellungen im Menü Einstellungen öffnen und Perspektiven oder Register weglassen, oder auf der Seite „Laden“ 16-Bit-Samples laden, Samples komprimiert halten oder die Release-Samples streamen."
 "INCOMPLETE (load cancelled)" = "UNVOLLSTÄNDIG (Laden abgebrochen)"
 "INCOMPLETE (memory low)" = "UNVOLLSTÄNDIG (Speicher knapp)"
-"%1 of %2 samples (%3%) were loaded before the memory free on this computer ran low. Loading stopped there, with %4 GB kept free for the program and the system. The organ plays, but some stops or notes will be silent.\n\nTo load all of it: close other programs, leave out perspectives or stops in Organ settings, or load 16-bit samples, hold samples compressed or stream the release tails on its Loading tab." = "%1 von %2 Samples (%3%) wurden geladen, bevor der freie Speicher dieses Computers knapp wurde. Das Laden hielt dort an, mit %4 GB frei für das Programm und das System. Die Orgel spielt, aber einige Register oder Noten bleiben stumm.\n\nUm alles zu laden: andere Programme schließen, Perspektiven oder Register in den Orgeleinstellungen weglassen, oder auf der Seite „Laden“ 16-Bit-Samples laden, Samples komprimiert halten oder die Release-Samples streamen."
 "Only part of this organ fits" = "Nur ein Teil dieser Orgel passt"
-"%1 of %2 samples (%3%) were loaded before the memory limit (%4 GB) was reached. The organ plays, but some stops or notes will be silent.\n\nTo load all of it: leave out perspectives or stops in Organ settings, load 16-bit samples or stream the release tails on its Loading tab, or raise the limit on the same tab if this computer has the memory to spare." = "%1 von %2 Samples (%3%) wurden geladen, bevor das Speicherlimit (%4 GB) erreicht war. Die Orgel spielt, aber einige Register oder Noten bleiben stumm.\n\nUm alles zu laden: Perspektiven oder Register in den Orgeleinstellungen weglassen, auf der Seite „Laden“ 16-Bit-Samples laden oder die Release-Samples streamen, oder das Limit auf derselben Seite erhöhen, wenn dieser Computer Speicher übrig hat."
 "This organ's samples are encrypted" = "Die Samples dieser Orgel sind verschlüsselt"
 "All %1 of its samples are encrypted (.hbw/.hbx) for the program they were made for, and Masterpiece cannot play them. The console loads, but the organ makes no sound." = "Alle %1 Samples sind für das Programm, für das sie gemacht wurden, verschlüsselt (.hbw/.hbx), und Masterpiece kann sie nicht abspielen. Der Spieltisch wird geladen, aber die Orgel gibt keinen Ton von sich."
 "The archive they come from is damaged, usually by a download that was cut short or corrupted. Test it in 7-Zip or WinRAR, and download it again." = "Das Archiv, aus dem sie stammen, ist beschädigt, meist durch einen abgebrochenen oder fehlerhaften Download. Testen Sie es in 7-Zip oder WinRAR und laden Sie es erneut herunter."
@@ -789,7 +778,6 @@ countries: de at ch li lu
 "Check the MIDI mapping" = "MIDI-Zuordnung prüfen"
 "The saved MIDI mapping for this organ has 1 assignment to a manual this organ does not have." = "Die gespeicherte MIDI-Zuordnung dieser Orgel enthält 1 Zuordnung zu einem Manual, das diese Orgel nicht hat."
 "The saved MIDI mapping for this organ has %1 assignments to manuals this organ does not have." = "Die gespeicherte MIDI-Zuordnung dieser Orgel enthält %1 Zuordnungen zu Manualen, die diese Orgel nicht hat."
-"These assignments do nothing, and the file is left as it is. You can change the assignments in Settings > MIDI." = "Diese Zuordnungen haben keine Wirkung, und die Datei bleibt unverändert. Sie können die Zuordnungen unter Einstellungen > MIDI ändern."
 "Stop list" = "Registerliste"
 "Panel of the whole organ" = "Panel der ganzen Orgel"
 "New panel" = "Neues Panel"
@@ -962,7 +950,6 @@ countries: de at ch li lu
 "Checking the releases" = "Die Releases werden geprüft"
 "Checking which stops have samples" = "Es wird geprüft, welche Register Samples haben"
 "Restoring the combinations" = "Die Kombinationen werden wiederhergestellt"
-"Estimated from the sample files, at the settings on the Loading tab. The choices here are saved for this organ and take effect when it is loaded again." = "Geschätzt aus den Sample-Dateien, mit den Einstellungen des Reiters Laden. Die Auswahl hier wird für diese Orgel gespeichert und wirkt beim nächsten Laden."
 "A correction for the room and the speakers, on the whole organ" = "Eine Korrektur für Raum und Lautsprecher, für die ganze Orgel"
 "Outputs" = "Ausgänge"
 "Quality" = "Qualität"
@@ -1032,9 +1019,7 @@ countries: de at ch li lu
 "MIDI messages in hex sent when the ready lamp goes dark. Several are separated by commas: 80 3C 00, B0 14 00" = "MIDI-Nachrichten in Hex, gesendet, wenn die Bereitschaftslampe erlischt. Mehrere werden durch Kommas getrennt: 80 3C 00, B0 14 00"
 "Hex messages, F0 ... F7, B0 07 7F" = "Hex-Nachrichten, F0 ... F7, B0 07 7F"
 "MIDI messages in hex, sent on the MIDI output each time an organ loads, before any stop moves or lamp lights: for a controller that needs a mode set first, such as a pad grid's programmer layout. Several are separated by commas. Empty sends nothing." = "MIDI-Nachrichten in Hex, bei jedem Laden einer Orgel über den MIDI-Ausgang gesendet, bevor sich ein Register bewegt oder eine Lampe leuchtet: für einen Controller, der zuerst einen Modus braucht, etwa den Programmer-Modus eines Pad-Rasters. Mehrere werden durch Kommas getrennt. Leer sendet nichts."
-"The memory these ranks take once loaded, at the settings on the Loading tab. A compressed or 16-bit sample file takes more room in memory than on disk." = "Der Speicher, den diese Pfeifenreihen geladen belegen, mit den Einstellungen des Reiters Laden. Eine komprimierte oder 16-Bit-Sample-Datei belegt im Speicher mehr Platz als auf der Festplatte."
 "The memory this stop's ranks take once loaded, at the settings on the Loading tab. A rank that several stops play counts in each of them, and once in the total." = "Der Speicher, den die Pfeifenreihen dieses Registers geladen belegen, mit den Einstellungen des Reiters Laden. Eine Pfeifenreihe, die mehrere Register spielen, zählt bei jedem von ihnen und in der Summe einmal."
-"The memory this rank takes once loaded, at the settings on the Loading tab. A sample file that several pipes play counts once." = "Der Speicher, den diese Pfeifenreihe geladen belegt, mit den Einstellungen des Reiters Laden. Eine Sample-Datei, die mehrere Pfeifen spielen, zählt einmal."
 
 # src/mp_ui/Settings.cpp (MIDI page)
 "Pairs a Bluetooth MIDI device" = "Koppelt ein Bluetooth-MIDI-Gerät"
@@ -1053,7 +1038,6 @@ countries: de at ch li lu
 "Turns the page of a score app: sends the message below on the MIDI output" = "Blättert in einer Noten-App um: sendet die Nachricht unten am MIDI-Ausgang"
 "Mapped: %1" = "Zugeordnet: %1"
 "MIDI mappings: %1" = "MIDI-Zuordnungen: %1"
-"Save mappings" = "Zuordnungen speichern"
 "Clear all mappings" = "Alle Zuordnungen löschen"
 "Bluetooth MIDI..." = "Bluetooth-MIDI..."
 
@@ -1064,7 +1048,6 @@ countries: de at ch li lu
 "Note delay: %1 ms (buffer %2 ms, output %3 ms)" = "Tonverzögerung: %1 ms (Puffer %2 ms, Ausgang %3 ms)"
 "Simple: the main settings, with presets.\nAdvanced: every setting.\n\nAlso in Settings > General." = "Einfach: die wichtigsten Einstellungen, mit Voreinstellungen.\nErweitert: alle Einstellungen.\n\nAuch unter Einstellungen > Allgemein."
 "Audio device" = "Audiogerät"
-"Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\nAlso in Settings > Audio." = "Ausgabegerät und Puffergröße. 128 Samples passen für die meisten Computer; 256, wenn der Klang knackt.\n\nAuch unter Einstellungen > Audio."
 "MIDI configuration" = "MIDI-Konfiguration"
 "Definition file or package. The first load of a large set takes longer." = "Definitionsdatei oder Paket. Das erste Laden eines großen Sets dauert länger."
 

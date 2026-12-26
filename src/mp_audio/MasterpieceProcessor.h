@@ -1475,9 +1475,38 @@ public:
   // and the Loading lines taken out of every organ's file, so that each
   // follows the default from its next load. All else in the files stays.
   // Returns the files changed.
+  // The organ open now is left out: its own copy has buttons of its own.
   int organsWithOwnLoading() const;
   int useDefaultLoadingForEveryOrgan();
+  // Settings > Sample loading (D#1214): an organ follows the values every
+  // organ shares, or keeps a copy of its own. Values changed and not yet
+  // saved count as its copy, so a save made for another reason keeps them.
+  bool organHasOwnLoading() const { return organOwnsLoading_ || (loadedOdf_ != juce::File() && loadingDiffersFromShared()); }
+  bool saveLoadingForOrgan();
+  bool saveLoadingForAll();
+  // Back to the values every organ shares.
+  bool deleteOwnLoading();
+  bool loadingDiffersFromShared() const;
+  // Settings > MIDI > Combination buttons (D#1214): the console's generals,
+  // divisionals, sequencer and the like, the same on every organ, or a copy
+  // of this organ's own. `shared` is sharedCombinationButtons() as the page
+  // opened: what was learned since then is this organ's alone.
+  bool organHasOwnCombinationButtons() const { return organOwnsCombinationButtons_; }
+  juce::String sharedCombinationButtons() const;
+  bool saveCombinationButtonsForOrgan(const juce::String& shared);
+  bool saveCombinationButtonsForAll();
+  bool deleteOwnCombinationButtons();
+  // The main window's Save (#1777): the program's settings, and everything
+  // of the organ loaded.
+  bool saveEverything();
+  // A Settings tab's Save: the program's settings and the console's mapping.
+  bool saveProgramSettings();
+  // An Organ tab's Save: this organ's settings and its mapping.
+  bool saveOrganSettings();
   bool loadGlobalDefaults();
+  // The console's mapping with no organ loaded: its buttons work, and Settings
+  // lists them, from the start. An organ reads it with its own as it loads.
+  void readConsoleMidi();
   // The player's language, from the global file, before any window exists:
   // the labels a window is built with are translated when it is built.
   void applyChosenLanguage();
@@ -2643,6 +2672,14 @@ public:
   // Where the crescendo stands, 0 at rest: the organ's own, or the player's
   // on an organ without one. -1 when there is none to show (#1724).
   int crescendoStepShown() const;
+  // The control the crescendo pedal moves: the organ's own, or the player's;
+  // 0 with neither.
+  Id crescendoPedalControl() const;
+  // The organ's own crescendo, or 0; and the player's on organs that have
+  // one too, from the next load (D#1812).
+  Id organCrescendoControl() const { return organCrescendo_; }
+  bool playersCrescendoAlways() const { return playersCrescendoAlways_; }
+  void setPlayersCrescendoAlways(bool on);
 
   // --- the mixer -------------------------------------------------------
   // Whose configuration this is: the player's, not the organ's. No sample set
@@ -2736,6 +2773,12 @@ public:
   // This organ back to the default EQ, its own one forgotten.
   bool resetVoicingEqToDefault();
   const VoicingEqSettings& defaultVoicingEq() const { return defaultEq_; }
+  // The EQ of every organ with none of its own; heard at once on one of them.
+  void setDefaultVoicingEq(const VoicingEqSettings& s) {
+    defaultEq_ = s;
+    if (!organOwnsEq_) setVoicingEq(s);
+  }
+  bool organHasOwnEq() const { return organOwnsEq_; }
   bool organHasOwnVoicingEq() const { return organOwnsEq_; }
 
   // The attack's emphasis (Organ settings, Voicing EQ): each pipe begins
@@ -3586,6 +3629,8 @@ private:
   PlayerCombinations player_;
   mutable std::vector<PlayerCombinations::Division> playedRows_;
   mutable bool playedRowsValid_ = false;
+  Id organCrescendo_ = 0;
+  bool playersCrescendoAlways_ = false;
   Id playerCrescendo_ = 0;  // kPlayerCrescendoId when the organ has no crescendo
   // Sized at load, like recallScratch_: a piston pressed on the audio thread
   // must not allocate.
@@ -4488,6 +4533,12 @@ private:
   // The defaults as they stand on disk, kept verbatim so that writing the
   // file for any other reason cannot rewrite them from whatever is loaded.
   juce::String globalBody_;
+  bool organOwnsCombinationButtons_ = false;
+  bool organOwnsLoading_ = false;  // the organ's file has an "ownloading" line
+  // The loading values of a program never set, for a file that lacks them.
+  std::map<juce::String, juce::String> factoryLoading_;
+  std::map<juce::String, juce::String> sharedLoading() const;
+  void applySharedLoading();
   bool writeGlobalFile() const;
   // The global file as this instance last read or wrote it, to see when
   // another instance has written it (#1486). Unset until the first.

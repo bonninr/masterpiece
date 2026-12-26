@@ -428,6 +428,7 @@ public:
     // Read the global file first in any case: it is also what says whether
     // the last session ended cleanly.
     proc_->loadGlobalDefaults();
+    proc_->readConsoleMidi();
     // The master volume the player chose to start at (D#1774); an organ
     // reopened below with a volume of its own loads at that.
     proc_->applyStartVolume();
@@ -1390,6 +1391,8 @@ private:
                       const juce::String& tab = {}) {
       auto panel = std::make_unique<mp::ui::SettingsWindow>(proc, &devices_);
       panel->onClosed = std::move(onClosed);
+      panel->onReload = [this] { editor_->reloadOrgan(); };
+      panel->onReopen = [this, &proc] { showSettings(proc, {}, TRANS("Sample loading")); };
       if (tab.isNotEmpty()) panel->showTab(tab);
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());

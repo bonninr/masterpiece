@@ -20,6 +20,9 @@ namespace mp {
 
 // The pedals a console can name: the Settings page shows this many.
 inline constexpr int kConsolePedals = 4;
+// The crescendo pedal, beside them: past any swell shoe an organ has, so a
+// version that does not know it leaves it alone.
+inline constexpr int kConsoleCrescendo = 100;
 
 // The organ's swell shoes, in the order of their enclosures, each once.
 inline std::vector<Id> expressionShoes(const OrganModel& m) {
@@ -43,12 +46,13 @@ inline int consolePedalOf(const MidiBinding& b) {
 // device numbering (MidiMap::bindFrom names the device again). A shoe the
 // organ maps itself, and a pedal past the organ's shoes, are left out.
 inline std::vector<MidiBinding> consolePedalsOnOrgan(const MidiMap& console, const std::vector<Id>& shoes,
-                                                     const MidiMap& organ) {
+                                                     const MidiMap& organ, Id crescendo = 0) {
   std::vector<MidiBinding> out;
   for (const auto& b : console.bindings()) {
     const int n = consolePedalOf(b);
-    if (n <= 0 || n > static_cast<int>(shoes.size())) continue;
-    const Id shoe = shoes[static_cast<size_t>(n - 1)];
+    if (n <= 0 || (n != kConsoleCrescendo && n > static_cast<int>(shoes.size()))) continue;
+    const Id shoe = n == kConsoleCrescendo ? crescendo : shoes[static_cast<size_t>(n - 1)];
+    if (shoe == 0) continue;
     if (!organ.bindingsFor(MidiTargetKind::ContinuousControl, shoe).empty()) continue;
     MidiBinding here = b;
     here.targetId = shoe;

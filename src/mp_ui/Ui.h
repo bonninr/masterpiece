@@ -827,9 +827,9 @@ private:
   IconButton panicButton_{Icon::Panic, TRANS("Panic"),
                           TRANS("Panic: silence every note still sounding. Right-click to map it to a piston"),
                           juce::Colour(0xfff2c94c)};
-  // Records the stops as they are now as the organ's starting state.
-  IconButton saveStateButton_{Icon::Save, TRANS("Save state"),
-                              TRANS("Save the stops as they are now: the organ starts with them"),
+  // Every setting written now, the program's and the organ's (#1777).
+  IconButton saveStateButton_{Icon::Save, TRANS("Save"),
+                              TRANS("Save all settings: the program's and this organ's"),
                               juce::Colour(0xffb8bcc4)};
   // The registration sequencer. Two thumb pistons and a frame number, which is
   // all an organist wants from it: the point of a sequencer is that you press

@@ -4,5 +4,3 @@
 "The division's bass, below 200 Hz, added to each rank's: heard at once" = "Der Bass des Werks unter 200 Hz, zu dem jeder Reihe hinzu: sofort hörbar"
 "Where the division stands, from full left to full right: heard at once" = "Wo das Werk steht, von ganz links bis ganz rechts: sofort hörbar"
 "The division's stereo width: 0% mono, 100% as recorded, 200% twice as wide" = "Die Stereobreite des Werks: 0 % mono, 100 % wie aufgenommen, 200 % doppelt so breit"
-"Each division's treble, bass, pan and width, which every rank of it hears" = "Höhen, Bass, Panorama und Breite jedes Werks, die alle seine Reihen hören"
-"Division EQ..." = "Werk-Equalizer..."

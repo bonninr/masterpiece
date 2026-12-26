@@ -4,7 +4,7 @@ This page gives recommended loading settings for three sizes of organ on compute
 
 ## How the sizes are defined
 
-An organ's size for this page is the memory it takes at 24-bit with every sample resident, which for a set of WAV files is about the size of the files on disk. Use **Organ > Stops, ranks and perspectives...** to read the figure for a particular organ: it shows **About %1 for this choice** at the settings on the Loading tab, before the organ is loaded.
+An organ's size for this page is the memory it takes at 24-bit with every sample resident, which for a set of WAV files is about the size of the files on disk. Use **Organ > Loading > Stops, ranks and perspectives...** to read the figure for a particular organ: it shows **About %1 for this choice** at the settings on the Sample loading page, before the organ is loaded.
 
 | Size | Organ | Taken as |
 |---|---|---|
@@ -16,7 +16,7 @@ The three sizes in the last column are the examples used in the tables below. A 
 
 ## What each configuration takes
 
-The ratios were measured on Friesach (44 stops, 17.0 GB on disk) with Masterpiece 0.3.3 and are applied here to the three example sizes. A set whose releases are a larger or smaller share of its data than Friesach's gains more or less from streaming. Check the real figure on the Stops, ranks and perspectives tab. The Nancy demo, which the Loading tab gives as 12.2 GB down to 5.6 GB with streaming (a ratio of 0.46), is close to the 24-bit streamed ratio of 0.43.
+The ratios were measured on Friesach (44 stops, 17.0 GB on disk) with Masterpiece 0.3.3 and are applied here to the three example sizes. A set whose releases are a larger or smaller share of its data than Friesach's gains more or less from streaming. Check the real figure on the Stops, ranks and perspectives tab. The Nancy demo, which the Sample loading page gives as 12.2 GB down to 5.6 GB with streaming (a ratio of 0.46), is close to the 24-bit streamed ratio of 0.43.
 
 | Configuration | Ratio to 24-bit resident | Small (3 GB) | Medium (12 GB) | Large (30 GB) |
 |---|---:|---:|---:|---:|
@@ -98,7 +98,7 @@ A Raspberry Pi with 16 GB of RAM follows the 16 GB row for memory; its processor
 
 **Mono.** Folding saves exactly half on stereo files and gives up the recorded image, so it is the last choice for a set recorded in a building. It also leaves the disk reads of streaming unchanged: a streamed tail is read from its stereo file and folded while playing.
 
-**Streaming.** The disk has to deliver about 288 kB per second for each sounding release of a 24-bit stereo file at 48 kHz, and deliver the first read of every release within the resident first second. A chord of 100 pipes let go together is about 29 MB per second from 100 files. A solid-state drive meets that. A hard disk, an SD card and a network drive do not, in the derivation on the memory page; the Loading tab then shows **DISK TOO SLOW** and the status line says the releases fell behind. Advice: where the disk is slow, raise the hold to **First 50%** or **First 75%**, or choose 16-bit resident. A **Release length** shorter than **Whole** also holds the releases in memory and turns streaming off for them. **Release buffer** at **Automatic** times the disk at each load and gives a slow disk a longer ring, up to 2 s.
+**Streaming.** The disk has to deliver about 288 kB per second for each sounding release of a 24-bit stereo file at 48 kHz, and deliver the first read of every release within the resident first second. A chord of 100 pipes let go together is about 29 MB per second from 100 files. A solid-state drive meets that. A hard disk, an SD card and a network drive do not, in the derivation on the memory page; the readout in **Organ > Loading > Load...** then shows **DISK TOO SLOW** and the status line says the releases fell behind. Advice: where the disk is slow, raise the hold to **First 50%** or **First 75%**, or choose 16-bit resident. A **Release length** shorter than **Whole** also holds the releases in memory and turns streaming off for them. **Release buffer** at **Automatic** times the disk at each load and gives a slow disk a longer ring, up to 2 s.
 
 **Cache.** The cache settings are on the **General** tab of the settings window and hold for every organ. Keep the cache on for every large and medium organ: the first load writes it and later loads read one file. On Friesach sample loading fell from 13.0 s to 2.6 s. Use **One cache, replaced as organs change** when a computer plays one organ at a time. Use **One cache per organ (uses more disk)** when several organs alternate; each cache has about the size of the resident memory, so three large organs at 16-bit streamed take about 26 GB of disk. On a computer with a small disk (a phone, a Pi with a small card) leave **One cache, replaced as organs change** and place the **Cache folder** on the largest drive. Choose **During silences** for **Cache saving** when the first load must finish quickly, and **Before playing** otherwise; Advice: on a Pi choose **During silences**, because the write at the system's lowest priority then waits while any voice sounds.
 
@@ -108,13 +108,13 @@ A Raspberry Pi with 16 GB of RAM follows the 16 GB row for memory; its processor
 
 **Phones and tablets.** The memory limit follows the device's RAM. Advice: choose the 50% entry of **Memory limit**, because the device keeps its system and other apps in the rest. Load a small or medium organ, or load a part of a large one. The sample files are read where they are, and an iPhone or iPad lends the Files app's folder to Masterpiece. See [Phones and tablets](mobile.md).
 
-**Plugins.** Each plugin instance holds its own organ, so two instances take twice the memory. Choose the loading settings in the standalone program and save them for the organ; the plugin loads the organ with the saved settings from the same folder. In the plugin editor, the **Organ** menu opens the Organ settings window without its **MIDI** tab.
+**Plugins.** Each plugin instance holds its own organ, so two instances take twice the memory. Choose the loading settings in the standalone program and save them for the organ; the plugin loads the organ with the saved settings from the same folder. In the plugin editor, the **Organ** menu opens the Organ settings window without its **Keyboards** page.
 
 ## Checking a choice
 
-1. Open **Organ > Stops, ranks and perspectives...**. The footer shows **About %1 for this choice** and **(the limit is %1)**. It turns red when the total passes the limit. Keep the total under the room figure in the table above, because the load itself is checked against the limit minus the voice pool.
-2. Click **Load the organ** on that tab, or **Load the organ to apply** on the Loading tab.
-3. When the organ is loaded, the readout line of the Loading tab shows the resident samples, the streamed count and the megabytes left on disk, and the voice pool. Compare it with the estimate.
+1. Open **Organ > Loading > Stops, ranks and perspectives...**. The footer shows **About %1 for this choice** and **(the limit is %1)**. It turns red when the total passes the limit. Keep the total under the room figure in the table above, because the load itself is checked against the limit minus the voice pool.
+2. Click **Load the organ** on that tab, or **Load the organ to apply** in **Organ > Loading > Load...**.
+3. When the organ is loaded, the readout line there shows the resident samples, the streamed count and the megabytes left on disk, and the voice pool. Compare it with the estimate.
 4. Play a full-organ chord and a fast passage. Watch the status line for **late blocks**, **dropped** and **streamed releases fell behind**.
 
 A load that passes the limit stops, keeps what it read, and shows **INCOMPLETE (memory limit)**; one that finds the system short of free memory shows **INCOMPLETE (memory low)**. Change the settings, or close other programs, and load again. The page [Memory, loading and streaming](memory.md#the-memory-limit) lists what to change in order of cost to the sound.

@@ -62,7 +62,7 @@ Starts this session in full screen. The **Start Masterpiece in full screen** set
 
 ### `--organ-root <folder>`
 
-The folder that holds the organ's `OrganInstallationPackages`. Use it when the definition's own path does not lead to the samples: a definition copied elsewhere, or samples moved to another drive. The same setting exists as **Organ folder** in **Organ settings > Loading**.
+The folder that holds the organ's `OrganInstallationPackages`. Use it when the definition's own path does not lead to the samples: a definition copied elsewhere, or samples moved to another drive. The same setting exists as **Organ folder** in **Organ > Loading > Load...**.
 
 Give an absolute path. The value is read as written: quotes around it are kept, and a relative path is not resolved against the working folder.
 
@@ -180,13 +180,13 @@ Stays open after the last take has played. Staying open saves loading a large or
 
 ## Loading and memory
 
-These options set how the next organ is loaded. They are the settings of **Organ settings > Loading**, and `--cache` is **Sample cache** on **Settings > General...**. A value given here holds over the saved settings, the organ's own among them, for the whole run. The log line `memory config:` shows the values in effect.
+These options set how the next organ is loaded. They are the settings of **Settings > Sample loading...**, and `--cache` is **Sample cache** on **Settings > General...**. A value given here holds over the saved settings, the organ's own among them, for the whole run. The log line `memory config:` shows the values in effect.
 
 | Option | Values | Default | Effect |
 |---|---|---|---|
 | `--storage` | `int16`, `int20`, `int24`, `float32` | `int24` | How each sample is held in memory: `int16` in 2 bytes, `int20` in 2.5 bytes, packed, `int24` in 3 bytes, `float32` in 4 bytes, as decoded. With `int24`, a 16-bit recording is held at 16 bits, as recorded, and plays bit for bit the same. `int16` is enough for most sets. Another value is logged and ignored. |
 | `--load-mono` | `on`, `off` | `off` | Folds stereo samples to one channel as they load. Halves the memory and removes the stereo image. `on`, `1`, `true` and `yes` switch it on; any other value switches it off. |
-| `--compress-samples` | `on`, `off`, `light`, `medium`, `max` (or `maximum`) | `off` | Holds the samples in memory with lossless compression and decodes them as they play. `light`: about two thirds of the memory of the same format uncompressed at 24 bits and three quarters at 16 bits, at almost no processor cost; `medium`: about half; `max` (and `on`): about a third. **Compression in memory** on the **Loading** tab. Applies to `int16` and `int24`. Accepts the same words as `--load-mono`. |
+| `--compress-samples` | `on`, `off`, `light`, `medium`, `max` (or `maximum`) | `off` | Holds the samples in memory with lossless compression and decodes them as they play. `light`: about two thirds of the memory of the same format uncompressed at 24 bits and three quarters at 16 bits, at almost no processor cost; `medium`: about half; `max` (and `on`): about a third. **Compression in memory** on the **Sample loading** page. Applies to `int16` and `int24`. Accepts the same words as `--load-mono`. |
 | `--load-rate` | a rate in Hz, such as `48000`; `0` | `0` (as recorded) | Converts the samples to this rate as they load. Converting a 96 kHz set to 48 kHz halves its memory. |
 | `--stream-releases` | `on`, `off` | `off` | Keeps only the start of each release tail in memory and reads the rest from disk while it plays. Saves a large share of the memory on sets with long releases and needs a fast disk. Accepts the same words as `--load-mono`. |
 | `--preload-head` | a number of frames | `0` (whole files) | The minimum number of frames held in memory at the start of every sample. |
@@ -196,7 +196,7 @@ A load in which some samples failed to read writes no cache, so a damaged instal
 
 ### `--program-couplers <on|off>`
 
-Switches the program's own couplers between the manuals at 16', 8' and 4' on or off for the run: the **Extra couplers** box on **Organ settings > Loading**, and **Window > Couplers**. Accepts the same words as `--load-mono`. The option is not in the `--help` list.
+Switches the program's own couplers between the manuals at 16', 8' and 4' on or off for the run: the **Extra couplers** box on **Organ > Loading > Load...**, and **Window > Couplers**. Accepts the same words as `--load-mono`. The option is not in the `--help` list.
 
 ## Examples
 

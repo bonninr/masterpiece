@@ -10,29 +10,29 @@ The settings on this page are in three places.
 
 | Place | What it holds |
 |---|---|
-| **Loading** tab of Organ settings (**Organ > Loading...**, available while an organ is loaded) | **Quality**, **Preload**, **Bits per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Tail cutoff**, **Stream releases from disk** and its hold, **Release buffer**, **Load in mono (halves memory, gives up the stereo image)**, **Compression in memory**, **Keep a portable copy of this organ** and **Organ folder**. Saved per organ. |
+| **Settings > Sample loading...** | **Quality**, **Preload**, **Bits per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Tail cutoff**, **Stream releases from disk** and its hold, **Release buffer**, **Load in mono (halves memory, gives up the stereo image)**, **Compression in memory**, **Keep a portable copy of this organ** and **Organ folder**. Saved per organ. |
 | **Stops, ranks and perspectives** tab of the same window | Which stops, perspectives and ranks are loaded, with a memory estimate per entry. Saved per organ. |
 | **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Memory limit**, **Polyphony limit** and **Automatic limit**. The same for every organ. |
 | **General** tab of the settings window (**Settings > General...**) | **Sample cache**, **Cache saving**, **Cache folder** with **Delete the cache**, and **Click at each 10% while loading**. The same for every organ. |
 
 The **Diagnostics** tab of the settings window (also **Help > Diagnostics...**) reports the cache folder and the cache files.
 
-The **Display mode** box on the General tab decides how much of this is shown. In **Simple** mode the Loading tab shows the **Quality** box and the memory readout, the Performance tab shows the **Performance** box, and the General tab shows **Sample cache** and **Cache saving**; **Custom** in the two preset boxes is greyed out. **Advanced** shows every setting, each one that a preset sets indented under it.
+The **Display mode** box on the General tab decides how much of this is shown. In **Simple** mode the Sample loading page shows the **Quality** box, the Performance tab shows the **Performance** box, and the General tab shows **Sample cache** and **Cache saving**; **Custom** in the two preset boxes is greyed out. **Advanced** shows every setting, each one that a preset sets indented under it.
 
-![The Loading tab of Organ settings](../images/organ-loading.png)
+![The Sample loading page](../images/general-sample-loading.png)
 
 The choices take effect in four ways.
 
 | Group | Takes effect |
 |---|---|
-| **Quality**, **Bits per sample**, **Preload**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, release streaming, its hold and **Release buffer**, **Load in mono**, **Compression in memory**, stops, perspectives and ranks left out | At the next organ load. The button **Load the organ to apply** on the Loading tab loads the organ at once; it reads **Load the organ** while nothing is waiting. |
+| **Quality**, **Bits per sample**, **Preload**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, release streaming, its hold and **Release buffer**, **Load in mono**, **Compression in memory**, stops, perspectives and ranks left out | At the next organ load. The button **Load the organ to apply** in **Organ > Loading > Load...** loads the organ at once; it reads **Load the organ** while nothing is waiting. |
 | **Tail cutoff** | At once, and saved with the organ. |
 | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Polyphony limit**, **Automatic limit** | At once. Written to `settings.mpglobal`. |
 | **Memory limit**, **Sample cache**, **Cache saving**, **Cache folder** | Written at once to `settings.mpglobal`; used at the next load. |
 
-A change on the Loading tab stays live for the session. **Revert changes** puts back the values the window opened with. **Keep changes** closes the window. **Save for this organ** writes the choices to the organ's settings file (`organs/<organ>.mporgan` in the settings folder). **Save for new organs** writes them to `settings.mpglobal`, where an organ without settings of its own starts. An organ that has settings of its own keeps them, unless **Use defaults** is chosen in the question that follows.
+A change on the Sample loading page stays live for the session. **Revert changes** puts back the values the page opened with. **Save for this organ** writes the choices, as a copy of the organ's own, to the organ's settings file (`organs/<organ>.mporgan` in the settings folder). **Save for all organs** writes them to `settings.mpglobal`, for every organ with no copy of its own. **Delete this organ's copy** takes the organ back to those. An organ that has settings of its own keeps them, unless **Use defaults** is chosen in the question that follows.
 
-In Advanced mode, while a change on the Loading tab decides what the sample cache holds, the tab says **The cache is rebuilt when this window closes. It can take several minutes.** When the window closes before the organ is loaded again, Masterpiece asks **Rebuild the sample cache?** with the buttons **Rebuild and load again** and **Back to settings**. The choices that trigger the question are the resident format, mono, compression, release streaming and its hold, **Preload**, the sample rate, **Notes loaded**, **Releases** and **Release length**, with an organ loaded and a sample cache in use.
+In Advanced mode, while a change on the Sample loading page decides what the sample cache holds, the page says **The cache is rebuilt when this window closes. It can take several minutes.** When the window closes before the organ is loaded again, Masterpiece asks **Rebuild the sample cache?** with the buttons **Rebuild and load again** and **Back to settings**. The choices that trigger the question are the resident format, mono, compression, release streaming and its hold, **Preload**, the sample rate, **Notes loaded**, **Releases** and **Release length**, with an organ loaded and a sample cache in use.
 
 ## What an organ costs in memory
 
@@ -74,7 +74,7 @@ The tick **Compression in memory** holds 16-bit and 24-bit samples in a compress
 
 **Default:** off. **Takes effect:** at the next load. The organ's settings file stores `compress 0` while it is off, then `5` for **Light compression**, `2` for **Medium compression** and `1` for **Maximum compression**; `3` and `4`, written by earlier versions, still load at their own level and show as **Maximum compression**. The toggle is greyed out while **Bits per sample** is 20-bit or 32-bit float, which are held as they are; it keeps its tick, so a return to 16-bit or **As recorded** finds it as it was. The command line option is `--compress-samples <light | medium | max | on | off>`; `on` is **Maximum compression**.
 
-Each voice that plays a compressed sample decodes into two windows of its own, about 50 KB a voice, so the voice pool grows a little. The decoding costs processor time on every voice: a fuller tutti needs more processor with compression on. The readout on the Loading tab counts the samples held this way: **%1 held compressed**.
+Each voice that plays a compressed sample decodes into two windows of its own, about 50 KB a voice, so the voice pool grows a little. The decoding costs processor time on every voice: a fuller tutti needs more processor with compression on. The readout in **Organ > Loading > Load...** counts the samples held this way: **%1 held compressed**.
 
 Compression combines with every other setting: 16-bit and compressed, or as recorded and compressed with releases streamed, are presets of the **Quality** box. The sample cache holds compressed samples compressed, so a compressed organ's cache is smaller too.
 
@@ -210,7 +210,7 @@ A release is the sound of a pipe after its key is let go. Many sets record sever
 
 ## Memory figures before a load
 
-The **Stops, ranks and perspectives** tab estimates what the organ will take before it is loaded, at the settings on the Loading tab. The estimate reads the sizes and the WAV or WavPack headers of the sample files and decodes nothing. It runs on a worker thread while the tab shows **Estimating the memory each stop takes...**. File names are matched in any case, as the load matches them.
+The **Stops, ranks and perspectives** tab estimates what the organ will take before it is loaded, at the settings on the Sample loading page. The estimate reads the sizes and the WAV or WavPack headers of the sample files and decodes nothing. It runs on a worker thread while the tab shows **Estimating the memory each stop takes...**. File names are matched in any case, as the load matches them.
 
 ![The Stops, ranks and perspectives tab](../images/organ-stops.png)
 
@@ -295,17 +295,17 @@ A larger share (**First 25%**, **First 50%**, **First 75%**) gives a slow disk l
 
 The two places Masterpiece reports a disk that falls behind:
 
-- The Loading tab's readout line shows **DISK TOO SLOW: %1 underrun(s)**.
-- The status line shows **streamed releases fell behind %1x: turn off "Stream release tails" in Organ settings**. The setting it names is **Stream releases from disk** on the Loading tab.
+- The readout line in **Organ > Loading > Load...** shows **DISK TOO SLOW: %1 underrun(s)**.
+- The status line shows **streamed releases fell behind %1x: turn off "Stream release tails" in Organ settings**. The setting it names is **Stream releases from disk** on the Sample loading page.
 
 > [!WARNING]
 > A streamed release that underruns goes quiet partway. When either message appears, choose a longer **Release buffer**, raise the hold share, move the sample files to a faster drive, or turn streaming off.
 
 ### Savings
 
-Streaming is the largest single saving. On our reference sample set it leaves 56% of the sample data on disk. The Loading tab's readout shows how many samples stream and how much stays on disk: **%1 streamed, %2 MB left on disk**.
+Streaming is the largest single saving. On our reference sample set it leaves 56% of the sample data on disk. The readout in **Organ > Loading > Load...** shows how many samples stream and how much stays on disk: **%1 streamed, %2 MB left on disk**.
 
-The note on the Loading tab states that on the Nancy demo streaming takes the memory from 12.2 GB to 5.6 GB, with the rendered audio identical sample for sample.
+The note on the Sample loading page states that on the Nancy demo streaming takes the memory from 12.2 GB to 5.6 GB, with the rendered audio identical sample for sample.
 
 ## Memory by configuration
 
@@ -430,7 +430,7 @@ A problem with the cache does not fail a load.
 
 ### Playing an organ when its drive is unplugged
 
-The toggle **Keep a portable copy of this organ**, on the Loading tab, gives the organ a cache of its own, whatever **Sample cache** says, and keeps a copy of the organ's definition and console pictures. With its cache, the organ opens without its installation files: unplug the drive that holds the sample set and open the organ from its usual place or from **File > Open organ...**. Masterpiece opens the kept copy.
+The toggle **Keep a portable copy of this organ**, in **Organ > Loading > Load...**, gives the organ a cache of its own, whatever **Sample cache** says, and keeps a copy of the organ's definition and console pictures. With its cache, the organ opens without its installation files: unplug the drive that holds the sample set and open the organ from its usual place or from **File > Open organ...**. Masterpiece opens the kept copy.
 
 **Default:** off. **Takes effect:** at the next complete load. The copy is made only after a load that read every sample and was not incomplete. It holds everything under the organ's folder except the audio and archive files (`.wav`, `.wv`, `.aif`, `.aiff`, `.flac`, `.hbw`, `.hbx`, `.rar`, `.zip`, `.orgue`), in the `Portable` folder of the Masterpiece settings folder. It costs the size of the cache on that disk.
 
@@ -573,14 +573,14 @@ Streaming leaves unread the part of each release that stays on disk, which is mo
 
 ## Caveats
 
-- **Streaming on slow disks.** A hard disk, an SD card and a network drive are unsuited to release streaming, as the derivation above shows. The status line and the Loading tab report underruns; turn streaming off, or raise the hold share, when they appear.
+- **Streaming on slow disks.** A hard disk, an SD card and a network drive are unsuited to release streaming, as the derivation above shows. The status line and the readout report underruns; turn streaming off, or raise the hold share, when they appear.
 - **Streaming and WavPack.** A streamed tail in a file that is not a plain 16-bit or 24-bit PCM WAV, a WavPack file for example, is read through its decoder on the one streaming thread while playing.
 - **Streaming and the installation files.** A streamed organ needs its sample files on disk while it plays, even when its cache is present. Samples read from archives are always resident.
 - **Mono folding.** Mono loses the stereo image of a stereo set, and saves nothing on a set that is already mono.
 - **16-bit.** The quantisation step is set by the file's peak, so the signal to noise ratio of a passage falls with its level. The measured ratios (78.1 dB median, 75.2 dB lowest, over 60 files) are for whole files.
 - **Release length and the cutoff.** A shortened release and a release cutoff end a tail before the recording does, and can be heard as a decay that stops short.
 - **Cache disk space.** The cache has the size of the resident memory. A cache per organ for several large organs fills a disk; keep the cache folder on a drive with the room.
-- **Plugins.** Each plugin instance holds its own copy of the organ's samples. In the plugin editor, the **Organ** menu opens Organ settings without its **MIDI** tab, so the Loading tab is there. A plugin loads an organ with the settings files in the same folder as the standalone application, so choose the loading settings in either and save them for the organ.
+- **Plugins.** Each plugin instance holds its own copy of the organ's samples. In the plugin editor, the **Organ** menu opens Organ settings without its **Keyboards** page, so the Loading section is there. A plugin loads an organ with the settings files in the same folder as the standalone application, so choose the loading settings in either and save them for the organ.
 - **Phones and tablets.** The memory limit follows the device's RAM, 95% by default, and the **Memory limit** box offers 50%, 60%, 70% and 90% as well. The sample files are read where they are, from the Files app on iPhone and iPad. [Phones and tablets](mobile.md) covers the platform details.
 - **Process memory.** The memory figures are those of the sample library. The process takes more: the voice pool and its rings, the console artwork and the program itself. On whole Friesach with compression on, the pool of 5,800 voices takes 277 MB; with **Stream releases from disk** on, each voice carries a ring as well, and the pool takes 1,198 MB for 1,536 voices.
 - **Streaming and compression.** A compressed sample is decoded into two small windows per voice as it plays, which costs processor time on every voice.

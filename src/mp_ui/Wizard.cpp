@@ -225,7 +225,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   style(checkPerfNote_, 13.0f, juce::Colours::grey);
   checkPerfNote_.setText(TRANS("Once the first organ loads, Masterpiece measures this computer on a generated "
                                "organ, silently, for one or two minutes, and sets the engine settings that give the "
-                               "most voices. Your audio settings stay as they are. Also in Settings > Audio."),
+                               "most voices. Your audio settings stay as they are. Also in Settings > Audio > Device."),
                          juce::dontSendNotification);
 
   addAndMakeVisible(back_);
@@ -362,7 +362,7 @@ void WizardPanel::showStep(int step) {
       title_.setText(TRANS("Audio device"), juce::dontSendNotification);
       body_.setText(
           TRANS("Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\n"
-                "Also in Settings > Audio."),
+                "Also in Settings > Audio > Device."),
           juce::dontSendNotification);
       break;
     case kMidiStep:
@@ -374,7 +374,7 @@ void WizardPanel::showStep(int step) {
             TRANS("A MIDI device plays a manual only once a channel is set for it. Up to version 0.9 each "
                   "keyboard played on the organ's own channel: the pedal on 1, the first manual on 2, and "
                   "so on, as filled in below.\n\nDone keeps these channels for every organ without its own. "
-                  "Also in Settings > MIDI."),
+                  "Also in Settings > MIDI > Keyboards."),
             juce::dontSendNotification);
         next_.setButtonText(TRANS("Done"));
         resized();
@@ -384,7 +384,7 @@ void WizardPanel::showStep(int step) {
       body_.setText(
           TRANS("MIDI channel and device of the pedal and each manual, for every organ without "
                 "its own. A keyboard with no channel plays from no MIDI device.\n\n"
-                "Also in Settings > MIDI."),
+                "Also in Settings > MIDI > Keyboards."),
           juce::dontSendNotification);
       break;
     case kSoundStep:

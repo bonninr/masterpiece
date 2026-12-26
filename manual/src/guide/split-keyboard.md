@@ -48,7 +48,7 @@ The first time the split is on for an organ, each role that has no mapping recei
 | Solo | The third manual; the last manual when the organ has fewer than three |
 | Pedal | The organ's pedal keyboard, found by its assignment code or a name that contains "pedal"; no mapping when the organ has none |
 
-Manuals are taken in the organ's own order, from the keyboards its key flow plays: the same manuals the **Keyboards** rows of **Organ > MIDI...** list. An organ whose definition gives no key count for its manuals (the Nancy demo, for one) lists them too. The proposal is saved with the organ and can be changed in the **Manuals on this organ** rows.
+Manuals are taken in the organ's own order, from the keyboards its key flow plays: the same manuals the **Keyboards** rows of **Organ > MIDI > Keyboards...** list. An organ whose definition gives no key count for its manuals (the Nancy demo, for one) lists them too. The proposal is saved with the organ and can be changed in the **Manuals on this organ** rows.
 
 ## Window fields
 

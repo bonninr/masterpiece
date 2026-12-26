@@ -25,13 +25,13 @@ MIDI is set in three places:
 
 | Place | Holds |
 |---|---|
-| **Settings > MIDI...**, the **MIDI** tab of the Settings window | What belongs to the player's console on every organ: the inputs and the outputs, the default channels, the echo and learn options, and the archive of everything played. |
-| **Settings > Console MIDI...**, the **Console MIDI** tab | The console's own buttons, the ready lamp, the messages on organ load and unload, and the score page turns. See [Settings](general-settings.md#messages-to-the-console). |
-| **Organ > MIDI...**, the **MIDI** tab of Organ settings | What belongs to the organ loaded: the **Keyboards** rows, the default console, **Learn manual buttons...** and **From GrandOrgue...**. |
+| **Settings > MIDI > Keyboards...**, the first page of the MIDI section | What belongs to the player's console on every organ: the inputs and the outputs, the default channels, the echo and learn options, and the archive of everything played. |
+| **Settings > MIDI > Console MIDI...**, another page of it | The console's own buttons, the ready lamp, the messages on organ load and unload, and the score page turns. See [Settings](general-settings.md#messages-to-the-console). |
+| **Organ > MIDI > Keyboards...**, **Expression pedals...**, **Stops and controls...** | What belongs to the organ loaded: the **Keyboards** rows, the default console, **Learn manual buttons...** and **From GrandOrgue...**. |
 
-The three tabs exist in the standalone program; in a plug-in the host owns the MIDI devices. In the **Simple** display mode (**Settings > General...**, **Display mode**) the MIDI tab shows the inputs, the outputs, **Send stop changes on the MIDI output**, the sustain pedal, the default channels and **Bluetooth MIDI...**; **Advanced** shows every row described on this page. The organ's tab shows the **Keyboards** rows in both modes. The tabs scroll when the window is shorter than their rows.
+The three tabs exist in the standalone program; in a plug-in the host owns the MIDI devices. In the **Simple** display mode (**Settings > General...**, **Display mode**) the Keyboards page shows the inputs, the outputs, **Send stop changes on the MIDI output**, the sustain pedal, the default channels and **Bluetooth MIDI...**; **Advanced** shows every row described on this page. The organ's tab shows the **Keyboards** rows in both modes. The tabs scroll when the window is shorter than their rows.
 
-![The MIDI tab of the Settings window](../images/general-midi.png)
+![The Keyboards page of the Settings window](../images/general-midi.png)
 
 ### MIDI inputs
 
@@ -45,7 +45,7 @@ Masterpiece opens its inputs at start, and looks for new ones every 3 seconds wh
 
 **Panic** in the top bar also closes and opens again every ticked input, as unticking and ticking it would, so a keyboard that stopped sending comes back without a restart. The log names each input opened again.
 
-**Bluetooth MIDI...** on **Settings > MIDI...**, shown on macOS, iPhone and iPad and Android, opens the system's pairing window. On Windows and Linux a Bluetooth MIDI device is paired in the system's own settings. While the pairing window is open, a further press does nothing; once it closes, the next press opens it again.
+**Bluetooth MIDI...** on **Settings > MIDI > Keyboards...**, shown on macOS, iPhone and iPad and Android, opens the system's pairing window. On Windows and Linux a Bluetooth MIDI device is paired in the system's own settings. While the pairing window is open, a further press does nothing; once it closes, the next press opens it again.
 
 #### When another program holds an input
 
@@ -105,13 +105,13 @@ The processor holds the output ports, so lamps, motorised faders, key echo and c
 
 ### Default channels
 
-**Default channels** sets the channel each keyboard comes in on for an organ that has no channels saved for it, and while no organ is loaded. It has six rows: **Pedal** and **Manual 1** to **Manual 5**, each with a channel box, **-** (none) or 1 to 16, and a device box, **Any device** or one device. An organ's own saved choice keeps it. The boxes and **Save for new organs** on the organ's MIDI tab (see [Default console](#default-console)) edit the same default, kept in `settings.mpglobal` as `consolechannel <role> <channel> [<device>]` lines, role 0 for the pedal and 1 to 5 for the manuals.
+**Default channels** sets the channel each keyboard comes in on for an organ that has no channels saved for it, and while no organ is loaded. It has six rows: **Pedal** and **Manual 1** to **Manual 5**, each with a channel box, **-** (none) or 1 to 16, and a device box, **Any device** or one device. An organ's own saved choice keeps it. The boxes and **Copy from this organ** beside them (see [Default console](#default-console)) edit the same default, kept in `settings.mpglobal` as `consolechannel <role> <channel> [<device>]` lines, role 0 for the pedal and 1 to 5 for the manuals.
 
 ## One MIDI channel per manual
 
-![The MIDI tab of Organ settings](../images/organ-midi.png)
+![The Keyboards page of Organ settings](../images/organ-midi.png)
 
-The **Keyboards** heading of the **MIDI** tab of Organ settings lists every playable manual of the loaded organ, one row each:
+The **Keyboards** page of Organ settings lists every playable manual of the loaded organ, one row each:
 
 | Control | What it does |
 |---|---|
@@ -125,22 +125,22 @@ A change takes effect at once and is saved with the organ.
 - Manuals may share a channel. A line under the rows lists them (`Shared -- Channel 2: Great, Swell`). One keyboard that plays two divisions is a coupler a player can build in this way.
 - A manual left on its default channel after another manual was put on that channel is named in the same line: `Channel 2 plays Swell; choose Channel 2 for Great to play both.`
 
-Channels decide which division sounds, and the couplers work from that. A wrong channel makes a manual sound like another one. With the pointer at rest on a drawn manual, a tooltip names the keyboard, its MIDI device and its channel, or reads **NAME: no channel set, set it in Settings > MIDI** when channels are set and this keyboard has none. A drawn manual that no channel reaches still plays when its keys are clicked on screen.
+Channels decide which division sounds, and the couplers work from that. A wrong channel makes a manual sound like another one. With the pointer at rest on a drawn manual, a tooltip names the keyboard, its MIDI device and its channel, or reads **NAME: no channel set, set it in Settings > MIDI > Keyboards** when channels are set and this keyboard has none. A drawn manual that no channel reaches still plays when its keys are clicked on screen.
 
 ### Default console
 
 | Name | What it does | Default | Takes effect |
 |---|---|---|---|
-| **Save for new organs** | Stores the loaded organ's channels and devices by role (pedal, first manual, second manual and so on) as the player's console. An organ with no channels saved starts from them. | No default: each organ starts from its own channels | At once; saved in `settings.mpglobal` (`consolechannel` lines) |
+| **Copy from this organ** | Stores the loaded organ's channels and devices by role (pedal, first manual, second manual and so on) as the player's console. An organ with no channels saved starts from them. | No default: each organ starts from its own channels | At once; saved in `settings.mpglobal` (`consolechannel` lines) |
 | **Clear default** | Removes the stored console. | | At once |
 
 A line beside the buttons reads `Default for organs with no channels saved: Pedal 1; Manual 1 2; ...` or `No default: each organ starts from its own channels`.
 
-Under them, **Manual buttons** with **Learn manual buttons...** (see [Controls tab](#controls-tab)), then **Save mappings**, **Clear all mappings** and **From GrandOrgue...** (see [Bringing an organ over from GrandOrgue](#bringing-an-organ-over-from-grandorgue)).
+Under them, **Manual buttons** with **Learn manual buttons...** (see [Controls tab](#controls-tab)), then **Clear all mappings** and **From GrandOrgue...** (see [Bringing an organ over from GrandOrgue](#bringing-an-organ-over-from-grandorgue)).
 
 ## The dialog for one manual
 
-Right-click a drawn manual on the console, or press **MIDI window...** in the manual's row of the **MIDI** tab of Organ settings. The window is titled `<manual> - MIDI` and has three tabs: **Keys**, **Controls** and **Send**.
+Right-click a drawn manual on the console, or press **MIDI window...** in the manual's row on the **Keyboards** page of Organ settings. The window is titled `<manual> - MIDI` and has three tabs: **Keys**, **Controls** and **Send**.
 
 ### Keys tab
 
@@ -161,7 +161,7 @@ Every edit takes effect at once and is saved with the organ. A new entry listens
 | **Transpose** | Moves every accepted note before it reaches the manual. A note moved outside 0 to 127 is dropped. Use it to bring the upper part of a keyboard that serves a short manual back into range, or to match a compass that starts somewhere other than the keyboard's. | 0 | -48 to 48 semitones |
 | **Velocity** | The lowest and highest note velocity the entry accepts. When low is below high, the velocities between them scale to 0 to 127, so a keyboard that tops out at 100 reaches full velocity. When low is above high, the sense reverses: the entry accepts every velocity outside the window, which is how a normally-closed key contact is read. When both are equal, only that velocity is accepted, and it passes unchanged. | 1 to 127 | 0 to 127 each |
 | **Debounce** | Ignores a repeat of the same key within this time. Old contacts chatter and retrigger the pipe. | 0 ms (off) | 0 to 200 ms |
-| **Ignore velocity (tracker action)** | Reports every key as velocity 127 when down. A velocity-switched sample set would pick the wrong layer from a velocity the keyboard never sent. A manual mapped while **Ignore velocity on newly mapped manuals** is on in **Settings > MIDI** starts with it on. | Off | On, off |
+| **Ignore velocity (tracker action)** | Reports every key as velocity 127 when down. A velocity-switched sample set would pick the wrong layer from a velocity the keyboard never sent. A manual mapped while **Ignore velocity on newly mapped manuals** is on in **Settings > MIDI > Keyboards...** starts with it on. | Off | On, off |
 | **Short octave** | Applies a short-octave layout to the range: the lowest four keys of the range are silent, and the keys at positions 5, 7 and 9 (counting from the low key) sound 4 semitones lower. The transposition is applied afterwards. | Off | On, off |
 
 ### Controls tab
@@ -183,11 +183,11 @@ To add one, press **Add a control...**, play any key on the keyboard that should
 | **Remove all controls** | Removes every control of this manual. | | |
 | **It is a drawstop or tab: going on and going off both count** | For a spare drawstop or tab that sends one message going on and another going off. Each of the two counts as a press. | Off: only the press counts and the release is ignored | On, off |
 
-The tick box is read when **Add a control...** starts the learn, so set it first. **General Cancel also puts the keyboards back on their own manuals** (**Settings > MIDI...**) restores the keyboards on General Cancel.
+The tick box is read when **Add a control...** starts the learn, so set it first. **General Cancel also puts the keyboards back on their own manuals** (**Settings > MIDI > Keyboards...**) restores the keyboards on General Cancel.
 
 A control for the manual a keyboard already plays leaves it alone, and one press moves the keyboard on every organ, including those whose console draws its manuals as keyboards of their own.
 
-**Learn manual buttons...**, under **Manual buttons** on the organ's MIDI tab, opens a menu of the manuals; choosing one opens its MIDI window to learn a control there. The lines under it list the controls of every manual.
+**Learn manual buttons...**, under **Manual buttons** on the organ's **Keyboards** page, opens a menu of the manuals; choosing one opens its MIDI window to learn a control there. The lines under it list the controls of every manual.
 
 ### Send tab
 
@@ -257,12 +257,12 @@ The program's own buttons have no object on the console to right-click. Their le
 
 | Place | Buttons | What they work |
 |---|---|---|
-| **Console MIDI** tab, **Console** | **Learn page -**, **Learn page +** | The previous and next console page |
+| **Program buttons** page | **Learn** on **Previous page** or **Next page** | The previous and next console page |
 | | **Learn console size** | The next console layout |
 | | **Learn panel**, **Learn keyboard**, **Learn combinations** | The stop-list panel, the on-screen keyboard and the Combinations window, on and off |
-| **Console MIDI** tab, **Expression pedals** | **Learn** and **Clear** for each of four pedals, each with a name (**Expression pedal 1** to **Expression pedal 4**); the status reads **Not mapped**, the message, or **Move the pedal now** while it learns | On every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself |
-| **Console MIDI** tab, **Power** | **Learn quit**, **Learn power off** | Quits Masterpiece, or shuts the computer down; see [A console with no screen](#a-console-with-no-screen) |
-| **Console MIDI** tab, **Score app** | **Learn score page -**, **Learn score page +** | A page back or forward in a score app, sent on the MIDI outputs as the message chosen under **Sends** (see below), and in the program's own score panel |
+| **Pedals** page | **Learn** and **Clear** for each of four expression pedals and the crescendo pedal, each with a name (**Expression pedal 1** to **Expression pedal 4**); the status reads **Not mapped**, the message, or **Move the pedal now** while it learns | On every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself |
+| **Console MIDI** page, **Power** | **Learn quit**, **Learn power off** | Quits Masterpiece, or shuts the computer down; see [A console with no screen](#a-console-with-no-screen) |
+| **Console MIDI** page, **Score app** | **Learn score page -**, **Learn score page +** | A page back or forward in a score app, sent on the MIDI outputs as the message chosen under **Sends** (see below), and in the program's own score panel |
 | The tuning panel's **MIDI** button | **Temperament: \<name\>**, **Temperament -**, **Temperament +**, **Transpose -**, **Transpose +** | The temperament chosen in the panel, directly; the previous and next temperament; the transposer, one semitone down or up. See [Temperament](playing.md#temperament). |
 | The Recorder's **MIDI...** | **Record**, **Play** | A press starts, the next press stops (see [Record and Play on the console](playing.md#record-and-play-on-the-console)) |
 
@@ -270,7 +270,7 @@ Each of these learns a button that fires on the press and ignores the release. A
 
 **Score app.** Score apps on a tablet or another computer turn pages on a MIDI message they have learned. The **Sends** row under the score-page buttons sets the message Masterpiece sends: **Note** (struck and let go), **Controller** (127, then 0) or **Program change**, on one channel, with one number for the next page and one for the page before. The default is notes 127 and 126 on channel 16, where no keyboard plays. Connect a MIDI output to the device running the app, then let the app learn each page turn. The control API sends the same turns with the commands `scorePageForward` and `scorePageBack`. The message is kept in the global settings as `scorepage <kind> <channel> <forward> <back>`.
 
-The line at the bottom of the MIDI tabs reads `MIDI mappings: N`, followed by `LEARNING: move a control now` while a learn is armed. **Save mappings** writes the mapping files, and **Clear all mappings** removes every mapping; both are shown in the **Advanced** display mode.
+The line at the bottom of the Keyboards pages reads `MIDI mappings: N`, followed by `LEARNING: move a control now` while a learn is armed. **Save** writes the mapping files, and **Clear all mappings** removes every mapping; it is shown in the **Advanced** display mode.
 
 ### Learning the tabs in turn
 
@@ -430,11 +430,11 @@ A stored key operates organ switches (stops, couplers, tremulants and the organ'
 
 ## Sending to a console
 
-These send to the MIDI outputs: the events of the **Send** tabs (lamps, faders, key echo), the echo option of the MIDI tab, the text displays, the ready lamp, the messages on organ load and unload, and the score page turns. All of them need a port ticked under **MIDI outputs**.
+These send to the MIDI outputs: the events of the **Send** tabs (lamps, faders, key echo), the echo option of the Keyboards page, the text displays, the ready lamp, the messages on organ load and unload, and the score page turns. All of them need a port ticked under **MIDI outputs**.
 
 ### Console displays
 
-Many consoles have text displays on the jamb that a system exclusive message drives. The **Console display** tab of the settings window (**Settings > Console display...**) describes one display and what it shows.
+Many consoles have text displays on the jamb that a system exclusive message drives. The **Console display** page of the settings window (**Settings > MIDI > Console display...**) describes one display and what it shows.
 
 ![The Console display tab](../images/general-display.png)
 
@@ -456,7 +456,7 @@ Changes in this tab take effect at once. The setup is kept in `settings.mpglobal
 
 ### A console with no screen
 
-The **Console MIDI** tab of the Settings window has these rows for a console that is turned on and played without a monitor.
+The **Console MIDI** page of the Settings window has these rows for a console that is turned on and played without a monitor.
 
 - **Ready lamp**: **Off**, **Note** or **Controller**, a channel and a number, sent to the ports ticked under **MIDI outputs**. The lamp is lit (note on at velocity 127, or the controller at 127) once an organ is loaded and playable, blinks once a second while an organ loads, blinks four times a second while a quit or power-off button is held, and is dark with no organ (note off, or the controller at 0). Kept in `settings.mpglobal` as `readylamp <note|cc> <channel> <number>`.
 - **Lit: hex messages** and **Dark: hex messages**, beside the ready lamp: further MIDI messages in hexadecimal, sent as the lamp lights and as it goes dark, several separated by commas (`90 3C 7F, B0 14 7F`). Kept as `readylamplit` and `readylampdark` lines.
@@ -474,13 +474,13 @@ Several messages are separated by commas (`F0 ... F7, B0 07 7F`); empty sends no
 
 ## Bringing an organ over from GrandOrgue
 
-**From GrandOrgue...** on the **MIDI** tab of Organ settings reads GrandOrgue's settings file for the organ that is loaded and brings over what Masterpiece can use. The organ must be loaded from its GrandOrgue `.organ` file. GrandOrgue keeps the settings file in its Data folder as `<hash>-0.cmb`, compressed or plain; Masterpiece reads both.
+**From GrandOrgue...** in **Organ > MIDI > Keyboards...** reads GrandOrgue's settings file for the organ that is loaded and brings over what Masterpiece can use. The organ must be loaded from its GrandOrgue `.organ` file. GrandOrgue keeps the settings file in its Data folder as `<hash>-0.cmb`, compressed or plain; Masterpiece reads both.
 
 The import replaces what it brings: the MIDI mappings of the objects the file names, the pistons it holds, and the voicing of each rank it holds. Everything else stays as it was. A window titled **From GrandOrgue** then lists what came over and what was left out, one line each.
 
 | From GrandOrgue | In Masterpiece |
 |---|---|
-| Each object's MIDI events, its lamps and display messages, its computer keys | The object's MIDI window, and the **Console MIDI** tab for the ready lamp |
+| Each object's MIDI events, its lamps and display messages, its computer keys | The object's MIDI window, and the **Console MIDI** page for the ready lamp |
 | The organ's generals and divisionals, as the player set them | The organ's own pistons |
 | The setter's generals 1 to 100 (banks A and B) | The player's generals 1 to 100 |
 | The setter's sequencer frames 1 to 999 | The sequencer's steps 1 to 999 |
@@ -530,7 +530,7 @@ Two files in the `midi` folder of the data folder hold it:
 
 `<organ>` is the organ's name followed by its unique organ id, for example `Nancy-12345`. An organ that declares no id uses its name and a hash of its path. Renaming or moving the sample set keeps the file.
 
-Every change in a MIDI dialog is saved at once, and a learn is saved within a moment of the message arriving. **Save mappings** on the MIDI tab writes both files. **Clear all mappings** removes every binding, send and shortcut from memory and keeps the manual entries; the files change at the next save. Both buttons are shown in the **Advanced** display mode.
+Every change in a MIDI dialog is saved at once, and a learn is saved within a moment of the message arriving. **Save** writes both files. **Clear all mappings** removes every binding, send and shortcut from memory and keeps the manual entries; the files change at the next save. Both buttons are shown in the **Advanced** display mode.
 
 When an organ loads, its `.mpmidi` file is read, then `console.mpmidi`. An organ with no file starts from the default console and the organ's own channels. A mapping carries over to another organ or computer by copying the file to the `midi` folder under the other organ's file name; devices travel by name, a divisional's binding included.
 

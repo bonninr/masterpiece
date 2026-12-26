@@ -663,6 +663,34 @@ public:
         return false;
     }
   }
+  // The combination buttons (Settings > MIDI > Combination buttons), which an
+  // organ can have a copy of its own of.
+  static bool isCombinationTarget(MidiTargetKind k) {
+    switch (k) {
+      case MidiTargetKind::StepperNext:
+      case MidiTargetKind::StepperPrev:
+      case MidiTargetKind::StepperFirst:
+      case MidiTargetKind::StepperLast:
+      case MidiTargetKind::StepperForward10:
+      case MidiTargetKind::StepperBack10:
+      case MidiTargetKind::StepperDigit:
+      case MidiTargetKind::StepperCurrent:
+      case MidiTargetKind::StepperFrame:
+      case MidiTargetKind::DivisionalLevelUp:
+      case MidiTargetKind::DivisionalLevelDown:
+      case MidiTargetKind::PlayerGeneral:
+      case MidiTargetKind::PlayerGeneralCancel:
+      case MidiTargetKind::PlayerDivisional:
+      case MidiTargetKind::PlayerDivisionalCancel:
+      case MidiTargetKind::PlayerReversible:
+      case MidiTargetKind::PlayerScoped:
+      case MidiTargetKind::ScopeShow:
+      case MidiTargetKind::ScopeSet:
+      case MidiTargetKind::Setter:
+      case MidiTargetKind::PedalCombinationsCoupled: return true;
+      default: return false;
+    }
+  }
   // Targets moved across a range, as a shoe is: a learned controller sets
   // them from its value, and one controller can drive several.
   static bool isContinuousTarget(MidiTargetKind k) {
