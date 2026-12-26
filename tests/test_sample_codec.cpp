@@ -808,7 +808,7 @@ public:
                 100.0 * static_cast<double>(light.bytes()) / (static_cast<double>(frames) * 6.0));
     // Coding speed per level: what an organ's load waits for.
     for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Light,
-                             mp::SplitRiceLevel::Medium}) {
+                             mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Adaptive}) {
       mp::SplitRiceStream s;
       const auto t0 = std::chrono::steady_clock::now();
       int rounds = 0;
@@ -860,7 +860,7 @@ public:
       }
     }
     // Ultra light (#1343): whole and half bytes, stereo in lanes.
-    for (const auto level : {mp::SplitRiceLevel::UltraLight}) {
+    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Adaptive}) {
       mp::SplitRiceStream s;
       MP_CHECK(mp::encodeSplitRice(input.data(), frames, 2, 24, s, nullptr, level), "aligned encode");
       const double rate = rateOf(s, true);
@@ -936,7 +936,7 @@ public:
   SplitRiceAlignedTest() : mp::test::Test("functional.codec.split-rice-aligned", Category::Functional) {}
   void run() override {
     std::mt19937 rng(5u);
-    for (const auto level : {mp::SplitRiceLevel::UltraLight})
+    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Adaptive})
       for (const int width : {16, 24})
         for (const int channels : {1, 2})
           for (const bool noise : {false, true}) {
@@ -954,7 +954,9 @@ public:
                                       " bits, " + std::to_string(channels) + (noise ? " channels, noise" : " channels, tone");
             mp::SplitRiceStream s;
             MP_CHECK(mp::encodeSplitRice(in.data(), frames, channels, width, s, nullptr, level), label + ": codes");
-            MP_CHECK((s.data[s.blockOffsets[0]] & 12) == 12, label + ": packed and aligned");
+            MP_CHECK(level == mp::SplitRiceLevel::Adaptive ? mp::splitRiceIsAdaptive(s)
+                                                           : (s.data[s.blockOffsets[0]] & 12) == 12,
+                     label + ": packed as its level packs");
             mp::SplitRiceScratch scratch;
             std::vector<int32_t> out(mp::kSplitRiceBlockFrames * 2);
             // With the vector kernels and with the scalar ones ARM builds use.

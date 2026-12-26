@@ -859,6 +859,13 @@ std::string benchText(const BenchOrganOptions& o) {
 
 }  // namespace
 
+BenchOrganOptions benchOrganFor(int processorThreads, int memoryMb) {
+  BenchOrganOptions o;
+  // A computer sold with 8 GB says a little less.
+  if (processorThreads >= 8 && memoryMb >= 7500) o.stopsPerManual = 32;
+  return o;
+}
+
 TestSoundResult writeBenchOrgan(const fs::path& folder, const BenchOrganOptions& options,
                                 const std::function<bool(double)>& progress) {
   TestSoundResult result;

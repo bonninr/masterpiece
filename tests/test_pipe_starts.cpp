@@ -18,12 +18,12 @@
 namespace {
 using mp::test::Category;
 
-void setFeature(const char* value) {
+void setFeature(const char* value, const char* name = "MP_FEAT_PIPE_STARTS") {
 #ifdef _WIN32
-  _putenv_s("MP_FEAT_PIPE_STARTS", value);
+  _putenv_s(name, value);
 #else
-  if (*value == '\0') unsetenv("MP_FEAT_PIPE_STARTS");
-  else setenv("MP_FEAT_PIPE_STARTS", value, 1);
+  if (*value == '\0') unsetenv(name);
+  else setenv(name, value, 1);
 #endif
 }
 
@@ -43,8 +43,15 @@ int pipeId(int rank, int key) { return 10000 + rank * kKeys + key; }
 // One manual on one division, a stop a rank: the first third of the ranks in
 // one swell box, the next in another, the rest in none; every other rank on a
 // tremulant that is on. A sample a pipe, so a start finds each on its own.
-std::string organ(int ranks) {
-  std::string rankRows, pipes, layers, attacks, stops, stopRanks, switches, samples, boxes, trems;
+// `rich`: a layer more on some ranks, a release for a short hold and one for a
+// long one on most, a file that is not there for some pipes.
+std::string organ(int ranks, bool rich = false) {
+  std::string rankRows, pipes, layers, attacks, releases, stops, stopRanks, switches, samples, boxes, trems;
+  if (rich)
+    for (int t = 1; t <= 2; ++t)
+      samples += "<Sample>" + tag("SampleID", t) + tag("InstallationPackageID", 1) +
+                 tag("SampleFilename", "tail" + std::to_string(t) + ".wav") + tag("Pitch_SpecificationMethodCode", 1) +
+                 tag("Pitch_ExactSamplePitch", "261.63") + "</Sample>";
   for (int r = 0; r < ranks; ++r) {
     rankRows += "<Rank>" + tag("RankID", 100 + r) + tag("Name", "Rank " + std::to_string(r)) + "</Rank>";
     switches += "<Switch>" + tag("SwitchID", 1000 + r) + tag("Name", "Stop " + std::to_string(r)) +
@@ -58,10 +65,18 @@ std::string organ(int ranks) {
       const int id = pipeId(r, k);
       pipes += "<Pipe_SoundEngine01>" + tag("PipeID", id) + tag("RankID", 100 + r) +
                tag("NormalMIDINoteNumber", kFirstKey + k) + "</Pipe_SoundEngine01>";
-      layers += "<Pipe_SoundEngine01_Layer>" + tag("LayerID", id) + tag("PipeID", id) + "</Pipe_SoundEngine01_Layer>";
-      attacks += "<Pipe_SoundEngine01_AttackSample>" + tag("UniqueID", id) + tag("LayerID", id) + tag("SampleID", id) +
-                 "</Pipe_SoundEngine01_AttackSample>";
-      samples += "<Sample>" + tag("SampleID", id) + tag("InstallationPackageID", 1) + tag("SampleFilename", "tone.wav") +
+      for (int layer = id; layer <= id + (rich && r % 5 == 2 ? 100000 : 0); layer += 100000) {
+        layers +=
+            "<Pipe_SoundEngine01_Layer>" + tag("LayerID", layer) + tag("PipeID", id) + "</Pipe_SoundEngine01_Layer>";
+        attacks += "<Pipe_SoundEngine01_AttackSample>" + tag("UniqueID", layer) + tag("LayerID", layer) +
+                   tag("SampleID", id) + "</Pipe_SoundEngine01_AttackSample>";
+        for (int t = 1; rich && r % 4 != 3 && t <= 2; ++t)
+          releases += "<Pipe_SoundEngine01_ReleaseSample>" + tag("UniqueID", layer * 10 + t) + tag("LayerID", layer) +
+                      tag("SampleID", t) + tag("ReleaseSelCriteria_LatestKeyReleaseTimeMs", t == 1 ? 60 : 99999) +
+                      "</Pipe_SoundEngine01_ReleaseSample>";
+      }
+      samples += "<Sample>" + tag("SampleID", id) + tag("InstallationPackageID", 1) +
+                 tag("SampleFilename", rich && r == 4 && k % 3 == 0 ? "gone.wav" : "tone.wav") +
                  tag("Pitch_SpecificationMethodCode", 1) + tag("Pitch_ExactSamplePitch", "261.63") + "</Sample>";
       if (r % 3 != 2)
         boxes += "<EnclosurePipe>" + tag("EnclosureID", 400 + r % 3) + tag("PipeID", id) + "</EnclosurePipe>";
@@ -88,6 +103,7 @@ std::string organ(int ranks) {
                                "</KeyAction>") +
          list("Switch", switches) + list("Rank", rankRows) + list("Pipe_SoundEngine01", pipes) +
          list("Pipe_SoundEngine01_Layer", layers) + list("Pipe_SoundEngine01_AttackSample", attacks) +
+         list("Pipe_SoundEngine01_ReleaseSample", releases) +
          list("Sample", samples) + list("Stop", stops) + list("StopRank", stopRanks) +
          list("Enclosure", "<Enclosure>" + tag("EnclosureID", 400) + tag("Name", "Swell") + "</Enclosure><Enclosure>" +
                                tag("EnclosureID", 401) + tag("Name", "Choir") + "</Enclosure>") +
@@ -99,27 +115,38 @@ std::string organ(int ranks) {
          list("TremulantWaveformPipe", trems) + "</Hauptwerk>";
 }
 
-juce::File writeOrgan(const juce::File& root, int ranks) {
+// A sine with a loop, or without one and dying away over its frames.
+void writeTone(const juce::File& to, int frames, bool loops) {
+  juce::WavAudioFormat fmt;
+  std::unique_ptr<juce::FileOutputStream> os(to.createOutputStream());
+  juce::StringPairArray meta;
+  if (loops) {
+    meta.set("NumSampleLoops", "1");
+    meta.set("Loop0Start", "400");
+    meta.set("Loop0End", "2300");
+  }
+  std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), 48000.0, 1, 16, meta, 0));
+  juce::AudioBuffer<float> tone(1, frames);
+  for (int i = 0; i < frames; ++i)
+    tone.setSample(0, i,
+                   static_cast<float>((loops ? 0.2 : 0.2 * (1.0 - static_cast<double>(i) / frames)) *
+                                      std::sin(2.0 * 3.14159265 * 261.63 * i / 48000.0)));
+  w->writeFromAudioSampleBuffer(tone, 0, frames);
+}
+
+juce::File writeOrgan(const juce::File& root, int ranks, bool rich = false) {
   root.deleteRecursively();
   const auto defs = root.getChildFile("OrganDefinitions");
   const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
   defs.createDirectory();
   pkg.createDirectory();
-  constexpr int kFrames = 2400;
-  juce::WavAudioFormat fmt;
-  std::unique_ptr<juce::FileOutputStream> os(pkg.getChildFile("tone.wav").createOutputStream());
-  juce::StringPairArray meta;
-  meta.set("NumSampleLoops", "1");
-  meta.set("Loop0Start", "400");
-  meta.set("Loop0End", "2300");
-  std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), 48000.0, 1, 16, meta, 0));
-  juce::AudioBuffer<float> tone(1, kFrames);
-  for (int i = 0; i < kFrames; ++i)
-    tone.setSample(0, i, static_cast<float>(0.2 * std::sin(2.0 * 3.14159265 * 261.63 * i / 48000.0)));
-  w->writeFromAudioSampleBuffer(tone, 0, kFrames);
-  w.reset();
+  writeTone(pkg.getChildFile("tone.wav"), 2400, true);
+  if (rich) {
+    writeTone(pkg.getChildFile("tail1.wav"), 1800, false);
+    writeTone(pkg.getChildFile("tail2.wav"), 9000, false);
+  }
   const auto odf = defs.getChildFile("starts.Organ_Hauptwerk_xml");
-  odf.replaceWithText(organ(ranks));
+  odf.replaceWithText(organ(ranks, rich));
   return odf;
 }
 
@@ -180,6 +207,115 @@ public:
   }
 };
 PipeStartsSameTest g_pipeStartsSame;
+
+// Chords struck, let go and struck again over their tails, stops drawn and put
+// in under them, some keys on the manual itself and some over MIDI in the
+// middle of a block. The same playing every time.
+struct Take {
+  std::vector<float> out;
+  int voices = 0;
+  bool glances = true;
+};
+Take playMuch(const juce::File& odf, const char* together, int threads, int polyphony, int keysAtOnce, int blocks) {
+  setFeature(together, "MP_FEAT_CHORDS_TOGETHER");
+  mp::MasterpieceProcessor proc;
+  proc.setRateAndBufferSizeDetails(48000.0, 256);
+  proc.prepareToPlay(48000.0, 256);
+  const auto loaded = proc.loadOrgan(odf, 0, false);
+  MP_CHECK(loaded.ok, "the organ loads: " + loaded.error);
+  proc.setRenderThreadsChosen(threads);
+  if (polyphony > 0) proc.setPolyphonyLimit(polyphony);
+  Take t;
+  juce::AudioBuffer<float> buffer(proc.getTotalNumOutputChannels(), 256);
+  uint32_t dice = 12345;
+  const auto roll = [&](int faces) {
+    dice = dice * 1664525u + 1013904223u;
+    return static_cast<int>((dice >> 16) % static_cast<uint32_t>(faces));
+  };
+  std::vector<char> down(kKeys, 0);
+  for (int b = 0; b < blocks; ++b) {
+    juce::MidiBuffer midi;
+    if (b % 5 == 1) {
+      const bool console = roll(3) == 0;
+      const int offset = console ? roll(256) : 0;
+      for (int k = 0; k < kKeys; ++k) {
+        if (roll(kKeys) >= keysAtOnce) continue;
+        down[static_cast<size_t>(k)] ^= 1;
+        const bool on = down[static_cast<size_t>(k)] != 0;
+        if (console)
+          midi.addEvent(on ? juce::MidiMessage::noteOn(1, kFirstKey + k, 0.8f)
+                           : juce::MidiMessage::noteOff(1, kFirstKey + k),
+                        offset);
+        else
+          press(proc, {k}, on);
+      }
+    }
+    if (b % 7 == 3) proc.setStopEngaged(3000 + roll(8), roll(2) == 0);
+    proc.processBlock(buffer, midi);
+    t.voices = std::max(t.voices, proc.voiceEngine().stats().activeVoices);
+    t.glances = t.glances && proc.voiceEngine().glancesTrue();
+    for (int c = 0; c < buffer.getNumChannels(); ++c)
+      t.out.insert(t.out.end(), buffer.getReadPointer(c), buffer.getReadPointer(c) + 256);
+  }
+  if (polyphony > 0) proc.setPolyphonyLimit(0);  // a setting of the program's, kept for the next test
+  proc.settingsFileFor(odf).deleteFile();
+  setFeature("", "MP_FEAT_CHORDS_TOGETHER");
+  return t;
+}
+
+class ChordsTogetherTest final : public mp::test::Test {
+public:
+  ChordsTogetherTest() : Test("functional.voice.chords-together", Category::Functional) {}
+  void run() override {
+    const auto root = folder("mp-chords-together");
+    const auto odf = writeOrgan(root, 12, true);
+    // The pool with room for everything, full of tails, and smaller than one
+    // of the chords.
+    for (const int polyphony : {0, 400, 90}) {
+      const std::string label = polyphony == 0 ? "every voice" : std::to_string(polyphony) + " voices";
+      const Take one = playMuch(odf, "0", 1, polyphony, 14, 160);
+      const Take all = playMuch(odf, "1", 1, polyphony, 14, 160);
+      const Take shared = playMuch(odf, "1", 6, polyphony, 14, 160);
+      float peak = 0.0f, off = 0.0f;
+      for (const float x : one.out) peak = std::max(peak, std::fabs(x));
+      MP_CHECK(shared.out.size() == one.out.size(), label + ": as many frames");
+      for (size_t i = 0; i < one.out.size(); ++i) off = std::max(off, std::fabs(shared.out[i] - one.out[i]));
+      std::printf("        %s: up to %d at once, peak %.3f, several threads within %.2g\n", label.c_str(), one.voices,
+                  static_cast<double>(peak), static_cast<double>(off));
+      MP_CHECK(peak > 0.01f, label + ": the chords are heard");
+      MP_CHECK(all.voices == one.voices && shared.voices == one.voices, label + ": as many voices either way");
+      MP_CHECK(all.out == one.out, label + ": a chord's pipes together sound as one by one, to the bit");
+      MP_CHECK(off <= 1.0e-5f * std::max(1.0f, peak), label + ": and the same shared out among the render threads");
+      MP_CHECK(one.glances && all.glances && shared.glances, label + ": the slots' summaries hold");
+    }
+    root.deleteRecursively();
+  }
+};
+ChordsTogetherTest g_chordsTogether;
+
+// More pipes in one block than are shared out at a time: every key at once.
+class HugeChordTest final : public mp::test::Test {
+public:
+  HugeChordTest() : Test("functional.voice.huge-chord", Category::Functional) {}
+  void run() override {
+    const auto root = folder("mp-huge-chord");
+    const auto odf = writeOrgan(root, 40, true);
+    const Take one = playMuch(odf, "0", 1, 0, kKeys, 12);
+    const Take all = playMuch(odf, "1", 1, 0, kKeys, 12);
+    const Take shared = playMuch(odf, "1", 4, 0, kKeys, 12);
+    float off = 0.0f, peak = 0.0f;
+    for (size_t i = 0; i < std::min(one.out.size(), shared.out.size()); ++i) {
+      off = std::max(off, std::fabs(shared.out[i] - one.out[i]));
+      peak = std::max(peak, std::fabs(one.out[i]));
+    }
+    MP_CHECK(one.voices > 2300, "every key of forty stops speaks, " + std::to_string(one.voices) + " voices");
+    MP_CHECK(all.out == one.out && all.voices == one.voices, "together as one by one, to the bit");
+    MP_CHECK(shared.voices == one.voices && off <= 1.0e-5f * std::max(1.0f, peak), "and shared out");
+    MP_CHECK(one.glances && all.glances && shared.glances, "the slots' summaries hold");
+    root.deleteRecursively();
+  }
+};
+HugeChordTest g_hugeChord;
 
 class DirectKeyWakesTest final : public mp::test::Test {
 public:

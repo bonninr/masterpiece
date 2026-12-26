@@ -73,7 +73,7 @@ Below the selector, a line reads **Note delay: N ms (buffer N ms, output N ms)**
 
 ### Automatic setup
 
-**Automatic setup**, at the right end of the note delay line, measures this computer on a generated organ (two manuals of 61 keys with 12 stops each), silently, and sets the engine settings that give the most voices: the settings of the [Performance](#performance) tab and the polyphony limit. The device, rate and buffer size stay as they are. Close web browsers and other heavy programs first.
+**Automatic setup**, at the right end of the note delay line, measures this computer on a generated organ (two manuals of 61 keys with 12 stops each, or 32 stops each on a computer with at least 8 processor threads and 8 GB of memory), silently, and sets the engine settings that give the most voices: the settings of the [Performance](#performance) tab and the polyphony limit. The device, rate and buffer size stay as they are. Close web browsers and other heavy programs first.
 
 The window **Automatic setup** has **Start**, **Stop**, **Apply the best settings**, **Restore previous settings**, **Copy report** and **Close**. It measures the player's settings and each engine option turned the other way, as the [Performance check](window.md#performance-check) does on the loaded organ, and applies a setup only when it plays at least 5 % more voices. **Restore previous settings** puts back the settings in force before the last apply.
 
@@ -131,12 +131,13 @@ How the audio engine uses the processor, and how many pipes sound at once. Every
 |---|---|---|---|---|---|
 | **Performance** | Sets the audio engine's threads and the number of voices together. Start with **Balanced**. If the sound crackles in a full chord, move down the list until it plays clean. **Steady** helps when other programs run beside the organ. Reads **Custom** when the four settings below match no preset. | **Balanced (default)** | The presets below, and **Custom** | At once | Both |
 | **Faster audio engine** | Renders several samples at a time with the processor's vector unit. The sound is the same, with more polyphony to spare. The label reads **Faster audio engine: using AVX2** (or SSE2, NEON) when the unit is found. | On | On, off | At once | Advanced |
-| **Real-time render threads** | Makes the threads that render the organ real-time threads, so the system runs them first, on the fastest cores: MMCSS on Windows, SCHED_FIFO or rtkit on Linux, the audio workgroup on macOS. The label says what it found: **Real-time render threads: using ...**. Hidden where the system offers none. | On | On, off | At once | Advanced |
+| **Real-time render threads** | Makes the threads that render the organ real-time threads, so the system runs them first, on the fastest cores: MMCSS on Windows, SCHED_FIFO or rtkit on Linux, the audio workgroup on macOS, audio priority on Android. The label says what it found: **Real-time render threads: using ...**. | On | On, off | At once | Advanced |
 | **Render on every logical processor** | Renders the organ on every logical processor, with none kept for the interface, disk streaming and the system: more polyphony on a machine doing nothing else. Off: every processor but one, eight at most. Greyed out while **Render threads** has a number. | On | On, off | At once | Advanced |
 | **Bind render threads to processors** | Keeps each render thread on a processor of its own: one on each core first, the fastest cores first. Off: the system places the threads, on any core, efficiency cores included. Apart from **Real-time render threads**. Hidden on macOS, iOS and Android. | Off | On, off | At once | Advanced |
 | **Quick sleep** | Render threads with no work left sleep at once and wake on a signal. Gives far more voices on some Macs. The performance check tries it. | Off | On, off | At once | Advanced |
+| **Full processor speed** | Keeps the processor at full speed while audio blocks take 45% of their time or more. Linux leaves many Intel processors at their lowest speed between two blocks. Threads of idle priority keep the processor busy, and other programs keep about 97% of their speed. The processor rests again ten seconds after the heavy playing. Uses more power meanwhile. Under Android the system gives the program the speed it needs, from the time each block takes. Linux on Intel and AMD processors, Android 13 and later. | On | On, off | At once | Advanced |
 | **Render threads** | How many threads render the organ, the audio thread included. **Automatic** follows **Render on every logical processor** and shows the count it gives. | **Automatic: N** | **Automatic**, or 1 to the number of logical processors | At once | Advanced |
-| **Polyphony limit** | The most pipes that sound at once. Past it, a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take, which is larger with release streaming on. A lower number keeps a small computer from falling behind on a full organ. A number can be typed in the box. | **Default: N voices (N MB)**: 725 voices for each logical processor, at least 1,536, at most 16,384; 1,536 while releases stream | 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240 voices, or a number typed, from 64 to 16,384 | At once | Advanced |
+| **Polyphony limit** | The most pipes that sound at once. Past it, a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take, which is larger with release streaming on. A lower number keeps a small computer from falling behind on a full organ. A number can be typed in the box. | **Default: N voices (N MB)**: 1,450 voices for each logical processor, at least 1,536, at most 65,536; 1,536 while releases stream | 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240, 16384, 32768, 65536, 131072, 262144 voices, or a number typed, from 64 to 262,144 | At once | Advanced |
 | **Automatic limit** | When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up, to the polyphony limit. The status line shows **limit N, N held in time** while it is lowered. | Off | On, off | At once | Advanced |
 | **Memory limit** | A load that would take more than this stops and says so, and loads nothing. The voice pool counts toward the figure. A sample cache larger than the memory free now is read from its files during play. The system keeps 200 MB free on a computer. | **Default: 95% (N GB)** | **Default: 95% of memory**, **50%**, **60%**, **70%** and **90% of memory**, each with its size; a size set in the file shows as itself | At the next load | Advanced |
 
@@ -146,13 +147,13 @@ Each preset sets **Render threads** to **Automatic** and leaves **Bind render th
 
 | Preset | Faster audio engine | Real-time render threads | Every logical processor | Polyphony limit |
 |---|---|---|---|---|
-| **Most voices** | On | On | On | 8192 |
+| **Most voices** | On | On | On | Twice the default, at least 8192 |
 | **Balanced (default)** | On | On | On | Default |
 | **Steady** | On | On | Off | Default |
 | **Fewer voices** | On | On | Off | 1024 |
 | **Fewest voices** | On | On | Off | 512 |
 
-**Stored.** In the global file: `fasterengine`, `realtimethreads`, `everyprocessor` and `bindthreads`, each always written as `1` or `0`; `renderthreads`, always written, `0` for automatic; `quicksleep`, always written; `polyphony` and `memlimit`, written only when set; `autovoicelimit 1`, written only while on. [Audio, room and mixer](audio.md#the-audio-engine) describes the engine and the threads.
+**Stored.** In the global file: `fasterengine`, `realtimethreads` (`audiopriority` on Android), `everyprocessor` and `bindthreads`, each always written as `1` or `0`; `renderthreads`, always written, `0` for automatic; `quicksleep`, always written; `polyphony` and `memlimit`, written only when set; `autovoicelimit 1`, written only while on. [Audio, room and mixer](audio.md#the-audio-engine) describes the engine and the threads.
 
 ## MIDI
 
@@ -359,6 +360,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `polyphony` | The voice limit. Written only when set. | **Polyphony limit** on the Performance tab |
 | `autovoicelimit` | `1` while the automatic limit is on. Written only while on. | **Automatic limit** on the Performance tab |
 | `quicksleep` | `1` or `0`. Always written. | **Quick sleep** on the Performance tab |
+| `fullclock` | `1` or `0`. Always written. | **Full processor speed** on the Performance tab |
 | `running` | The path of the organ being loaded or played. Removed at a clean exit; one still present at the next start means the last session ended unexpectedly, which the log records. | The crash guard |
 | `language`, `textsize`, `textfont` | The language code, the text size in percent and the font. Written only when not the default. | The General tab |
 | `metronome` | `<bpm> <beats> <level>`, then the sound: the tempo, the beats per bar, the level. | The **Metronome** window |
@@ -389,7 +391,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `topbar` | The controls of the top bar in their order, with commas between them: `volume`, `set`, `frame`, `tuning`, `save`, `panic`, `cancel`, `record`, `showscope`, `setscope`, `metronome`, `midi`, `fullscreen`, `space`; `none` for no control. Written only when not the standard bar. | **View > Arrange top bar...** |
 | `narrowstrips` | `1`. Written only while on. | **Narrow strips** on the Outputs tab of Organ settings |
 | `displaymode` | `simple` or `professional`. Always written. | **Display mode** on the General tab (`professional` is **Advanced**) |
-| `fasterengine`, `realtimethreads`, `everyprocessor`, `bindthreads` | `1` or `0`. Always written. | The Performance tab |
+| `fasterengine`, `realtimethreads` (`audiopriority` on Android), `everyprocessor`, `bindthreads` | `1` or `0`. Always written. | The Performance tab |
 | `renderthreads` | The number of render threads, `0` for automatic. Always written. | **Render threads** on the Performance tab |
 | `midiinputoff` | A device name. One line per unticked input. | **MIDI inputs** |
 | `midioutput` | The name of a ticked MIDI output port, a line each. A port that is not plugged in keeps its name. | **MIDI outputs** |

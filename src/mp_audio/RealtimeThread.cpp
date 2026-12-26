@@ -32,6 +32,13 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#elif defined(__ANDROID__)
+#include <atomic>
+#include <cerrno>
+#include <cstring>
+#include <pthread.h>
+#include <sched.h>
+#include <sys/resource.h>
 #endif
 
 namespace mp::realtime {
@@ -477,6 +484,64 @@ void unbind() {
   pthread_setaffinity_np(pthread_self(), sizeof(b.allowed), &b.allowed);
   bound = false;
 }
+
+#elif defined(__ANDROID__)
+
+// Android keeps real-time scheduling for its own audio callback. The threads
+// an app starts are ordinary ones, and drawing the screen comes before them
+// while the callback waits for their share of the block. An app may give them
+// the priority of urgent audio work: THREAD_PRIORITY_URGENT_AUDIO.
+static constexpr int kUrgentAudio = -19;
+static thread_local bool raised = false;
+static thread_local int before = 0;
+static std::atomic<int> refusedWith{0};
+
+bool supported() { return true; }
+const char* method() { return refusedWith.load() == 0 ? "URGENT_AUDIO" : ""; }
+
+std::string refusal() {
+  const int e = refusedWith.load();
+  return e == 0 ? std::string() : std::string(std::strerror(e));
+}
+
+bool makeRealtime(double) {
+  if (raised) return true;
+  // The process number 0 is the calling thread alone. Its priority may be -1,
+  // which is also the answer of a call that failed.
+  errno = 0;
+  const int was = getpriority(PRIO_PROCESS, 0);
+  if (errno != 0 || setpriority(PRIO_PROCESS, 0, kUrgentAudio) != 0) {
+    refusedWith.store(errno);
+    return false;
+  }
+  before = was;
+  raised = true;
+  return true;
+}
+
+void makeNormal() {
+  if (!raised) return;
+  setpriority(PRIO_PROCESS, 0, before);
+  raised = false;
+}
+
+AudioThread setAudioThread(bool on, double blockSeconds) {
+  int policy = SCHED_OTHER;
+  sched_param param{};
+  if (pthread_getschedparam(pthread_self(), &policy, &param) != 0) return AudioThread::Refused;
+  policy &= ~SCHED_RESET_ON_FORK;
+  if (policy == SCHED_FIFO || policy == SCHED_RR) return AudioThread::Already;
+  if (!on) {
+    makeNormal();
+    return AudioThread::Ordinary;
+  }
+  return makeRealtime(blockSeconds) ? AudioThread::Raised : AudioThread::Refused;
+}
+
+// The system places the threads by the performance hints (BlockHints.h).
+bool bindingSupported() { return false; }
+bool bindToSlot(int) { return false; }
+void unbind() {}
 
 #else
 

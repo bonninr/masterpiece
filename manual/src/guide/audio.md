@@ -126,14 +126,14 @@ A large organ is rendered by the audio thread and several render threads that sh
 | Windows | Registers each render thread with MMCSS as "Pro Audio", the class Windows gives audio threads, and asks the system never to slow it down to save power. The system still chooses the core for each thread: on a processor with performance and efficiency cores, the performance cores first, and the efficiency cores too when the performance cores are busy. **Bind render threads to processors** chooses the processors instead. |
 | Linux, Raspberry Pi | SCHED_FIFO at priority 40, or the highest the user may have, for the render threads and for the audio thread when it is an ordinary thread (ALSA). A thread JACK has made real-time keeps the priority JACK gave it. When the user has no real-time rights, the program asks rtkit, the service most desktops run for this (priority 20 by default); in the Flatpak it asks the desktop's realtime portal. |
 | macOS, iOS | The time-constraint policy for each render thread, and a place in the audio device's workgroup, so the system runs them with the audio thread, to its deadline, on the performance cores of Apple silicon. |
-| Android | Not available; the box is hidden. |
+| Android | The priority of urgent audio work for each render thread, so the drawing of the screen waits for the sound. The audio callback is real-time already. |
 
 | Field | Value |
 |---|---|
 | Default | On, where the system offers it |
-| Takes effect | At once: each thread changes at its next share. The state is written to `settings.mpglobal` as `realtimethreads` |
+| Takes effect | At once: each thread changes at its next share. The state is written to `settings.mpglobal` as `realtimethreads`, on Android as `audiopriority` |
 | Stored | Program-wide |
-| Label | With the box on, it says what it found: **Real-time render threads: using SCHED_FIFO** (or MMCSS Pro Audio, rtkit, the realtime portal, Mach time constraint), or **Real-time render threads: no real-time rights on this system** |
+| Label | With the box on, it says what it found: **Real-time render threads: using SCHED_FIFO** (or MMCSS Pro Audio, rtkit, the realtime portal, Mach time constraint, URGENT_AUDIO), or **Real-time render threads: no real-time rights on this system** |
 | Log | `real-time render threads: on (MMCSS Pro Audio)` and the like at load and when it is turned on; each **late blocks** line adds how many render threads are real-time and how many are in the audio workgroup |
 | Advice | Leave it on. To find out whether it is the cause of a problem, compare the **late blocks** count in the status bar with the box on and off on a heavy registration. |
 
@@ -156,6 +156,10 @@ It helps when another program gets in the way of the organ. A registration too l
 | Advice | Off on a processor with performance and efficiency cores. On an older computer with late blocks, compare the **late blocks** count in the status bar with the box on and off on a heavy registration |
 
 A settings file from before **Render threads** and **Bind render threads to processors** plays as it did: the automatic count, the threads placed by the system.
+
+**Full processor speed** (on by default; Linux on Intel and AMD processors, Android 13 and later) keeps the processor at full speed while the organ needs much of it. Linux leaves many Intel processors at their lowest speed while each core rests between two audio blocks, and full organ then runs late on a computer with plenty in reserve. Once a block takes 45% of its time, threads of idle priority keep the processor busy, until ten seconds after the heavy playing. The computer uses more power meanwhile. Other programs keep about 97% of their speed. It is written to `settings.mpglobal` as `fullclock`.
+
+Under Android the same setting tells the system how long each audio block takes. The system then runs the render threads at a higher speed, or on faster cores, while a block takes more than 45% of its time. How much a phone does with it depends on its maker.
 
 **Polyphony limit** is the most pipes that sound at once, applied as soon as it is chosen; a number can also be typed in the box. [Audio dropouts](#causes-and-remedies) gives its default and range.
 
@@ -329,7 +333,7 @@ While an organ loads, the engine answers with silence and drops notes that arriv
 | Cause | Sign | What to change |
 |---|---|---|
 | Buffer too small | Late blocks with few voices | Raise the buffer size on the **Audio** tab, one step at a time |
-| Polyphony | `voices` high on full organ, `late blocks` rising, or `dropped` above 0 | A lower **Performance** preset in **Settings > Performance**, **Polyphony limit** there, or **Automatic limit**, which lowers the limit while blocks run late and raises it again as they recover. The default is 725 voices per logical processor and at least 1,536 (1,536 when release streaming is on), at most 16,384; the box offers 256 to 10,240 voices, and a number from 64 to 16,384 can be typed. A lower value keeps a small computer from falling behind; a higher value raises CPU use. Past the limit a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take; the limit applies at once. |
+| Polyphony | `voices` high on full organ, `late blocks` rising, or `dropped` above 0 | A lower **Performance** preset in **Settings > Performance**, **Polyphony limit** there, or **Automatic limit**, which lowers the limit while blocks run late and raises it again as they recover. The default is 1,450 voices per logical processor and at least 1,536 (1,536 when release streaming is on), at most 65,536; the box offers 256 to 262,144 voices, and a number from 64 to 262,144 can be typed. A lower value keeps a small computer from falling behind; a higher value raises CPU use. Past the limit a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take; the limit applies at once. |
 | Processor | Late blocks on every busy passage | Turn on **Faster audio engine**. Turn off the room, or switch **Bypass all effects** on to find out whether the effects are the cause. Use **Tail cutoff** (default -90 dB; at -80 dB the last decay of a full chord can end audibly early), **Releases** and **Release length** to end sounding tails sooner. |
 | Convolution | Dropouts after the room is switched on | A shorter IR, or **Clear**; the room is the costliest stage |
 | Disk streaming | `DISK TOO SLOW` or the status line message about streamed releases | Raise the share each release holds in memory (**First 25%** to **First 75%**), or a longer **Release buffer**, or turn off **Stream releases from disk** and load the organ again; see [Memory, loading and streaming](memory.md) |

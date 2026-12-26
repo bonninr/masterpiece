@@ -255,7 +255,7 @@ program:
   - {index: 7, name: setter, min: 0, max: 1, access: set, doc: While 1, pistons store}
   - {index: 8, name: eqOn, min: 0, max: 1, access: set, doc: The voicing EQ}
   - {index: 9, name: eqPreset, min: -1, max: 2097151, access: set, doc: Index into eqpresets, or -1 when none matches}
-  - {index: 10, name: polyphony, min: 64, max: 65536, access: set, doc: The polyphony limit, in voices}
+  - {index: 10, name: polyphony, min: 64, max: 262144, access: set, doc: The polyphony limit, in voices}
   - {index: 11, name: soundingVoices, min: 0, max: 2097151, access: read}
   - {index: 12, name: lateBlocks, min: 0, max: 2097151, access: read, doc: Since the program started}
   - {index: 13, name: realtimeThreads, min: 0, max: 1, access: set}

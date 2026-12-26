@@ -12,7 +12,7 @@ The settings on this page are in three places.
 |---|---|
 | **Loading** tab of Organ settings (**Organ > Loading...**, available while an organ is loaded) | **Quality**, **Preload**, **Bits per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Tail cutoff**, **Stream releases from disk** and its hold, **Release buffer**, **Load in mono (halves memory, gives up the stereo image)**, **Compression in memory**, **Keep a portable copy of this organ** and **Organ folder**. Saved per organ. |
 | **Stops, ranks and perspectives** tab of the same window | Which stops, perspectives and ranks are loaded, with a memory estimate per entry. Saved per organ. |
-| **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Memory limit**, **Polyphony limit** and **Automatic limit**. The same for every organ. |
+| **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Full processor speed**, **Memory limit**, **Polyphony limit** and **Automatic limit**. The same for every organ. |
 | **General** tab of the settings window (**Settings > General...**) | **Sample cache**, **Cache saving**, **Cache folder** with **Delete the cache**, and **Click at each 10% while loading**. The same for every organ. |
 
 The **Diagnostics** tab of the settings window (also **Help > Diagnostics...**) reports the cache folder and the cache files.
@@ -27,7 +27,7 @@ The choices take effect in four ways.
 |---|---|
 | **Quality**, **Bits per sample**, **Preload**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, release streaming, its hold and **Release buffer**, **Load in mono**, **Compression in memory**, stops, perspectives and ranks left out | At the next organ load. The button **Load the organ to apply** on the Loading tab loads the organ at once; it reads **Load the organ** while nothing is waiting. |
 | **Tail cutoff** | At once, and saved with the organ. |
-| **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Polyphony limit**, **Automatic limit** | At once. Written to `settings.mpglobal`. |
+| **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Full processor speed**, **Polyphony limit**, **Automatic limit** | At once. Written to `settings.mpglobal`. |
 | **Memory limit**, **Sample cache**, **Cache saving**, **Cache folder** | Written at once to `settings.mpglobal`; used at the next load. |
 
 A change on the Loading tab stays live for the session. **Revert changes** puts back the values the window opened with. **Keep changes** closes the window. **Save for this organ** writes the choices to the organ's settings file (`organs/<organ>.mporgan` in the settings folder). **Save for new organs** writes them to `settings.mpglobal`, where an organ without settings of its own starts. An organ that has settings of its own keeps them, unless **Use defaults** is chosen in the question that follows.
@@ -70,9 +70,9 @@ Measured on 60 files chosen at random from Friesach, 24-bit is bit-for-bit ident
 
 ### Compression in memory
 
-The tick **Compression in memory** holds 16-bit and 24-bit samples in a compressed form and decodes them as they play; the box beside it sets how hard. **Light compression** holds about two thirds of the memory at 24 bits and three quarters at 16 bits, at almost no processor cost; **Medium compression** about half; **Maximum compression** (the default level) about a third, for more processor time per voice. The three are lossless: the sound is identical to the bit. The codec is split Rice coding: blocks of 4,096 frames, each standing alone so a loop can jump back into any block, with a fixed predictor of order 0 to 3 per block and channel, and stereo held as left and right or as left and side, whichever is smaller. On a tenth of the Friesach set the compressed bytes are a third of plain 24-bit storage.
+The tick **Compression in memory** holds 16-bit and 24-bit samples in a compressed form and decodes them as they play; the box beside it sets how hard. **Adaptive compression** holds the samples in a third to a half of their memory and costs the least processor time; **Medium compression** holds them in about half; **Maximum compression** (the default level) in about a third, for more processor time per voice. The three are lossless: the sound is identical to the bit. The codec is split Rice coding: blocks of 4,096 frames, each standing alone so a loop can jump back into any block, with a fixed predictor of order 0 to 3 per block and channel, and stereo held as left and right or as left and side, whichever is smaller. On a tenth of the Friesach set the compressed bytes are a third of plain 24-bit storage.
 
-**Default:** off. **Takes effect:** at the next load. The organ's settings file stores `compress 0` while it is off, then `5` for **Light compression**, `2` for **Medium compression** and `1` for **Maximum compression**; `3` and `4`, written by earlier versions, still load at their own level and show as **Maximum compression**. The toggle is greyed out while **Bits per sample** is 20-bit or 32-bit float, which are held as they are; it keeps its tick, so a return to 16-bit or **As recorded** finds it as it was. The command line option is `--compress-samples <light | medium | max | on | off>`; `on` is **Maximum compression**.
+**Default:** off. **Takes effect:** at the next load. The organ's settings file stores `compress 0` while it is off, then `8` for **Adaptive compression**, `2` for **Medium compression** and `1` for **Maximum compression**; `3` and `4`, written by earlier versions, still load at their own level and show as **Maximum compression**. `5`, the **Light compression** of 0.11, loads as **Adaptive compression**, which holds the same sound in less memory; the sample cache is written again once. The toggle is greyed out while **Bits per sample** is 20-bit or 32-bit float, which are held as they are; it keeps its tick, so a return to 16-bit or **As recorded** finds it as it was. The command line option is `--compress-samples <adaptive | medium | max | on | off>`; `on` is **Maximum compression**.
 
 Each voice that plays a compressed sample decodes into two windows of its own, about 50 KB a voice, so the voice pool grows a little. The decoding costs processor time on every voice: a fuller tutti needs more processor with compression on. The readout on the Loading tab counts the samples held this way: **%1 held compressed**.
 
@@ -478,11 +478,11 @@ Each sounding pipe, attack or release, uses one voice. The pool of voices is bui
 | Option | Voices |
 |---|---|
 | **Default: %1 voices (%2 MB)** | Chosen from the computer, see below. |
-| 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240 | That number, each with the memory of the pool in MB. |
-| A typed number | Any number typed over the list, kept between 64 and 16,384. |
-| A number from the file | Any value from 64 to 16,384 in `polyphony` of `settings.mpglobal`; one that matches none of the choices is shown as itself. |
+| 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240, 16384, 32768, 65536, 131072, 262144 | That number, each with the memory of the pool in MB. |
+| A typed number | Any number typed over the list, kept between 64 and 262,144. |
+| A number from the file | Any value from 64 to 262,144 in `polyphony` of `settings.mpglobal`; one that matches none of the choices is shown as itself. |
 
-**Default:** 725 voices for each processor thread, at least 1,536 and at most 16,384; 1,536 when release streaming is on. On a computer with 4 threads without streaming that is 2,900. A value equal to the default is stored as the default. **Takes effect:** at once. A smaller number limits the pool that exists. A larger number builds a new pool at once with the organ staying loaded; the voices sounding at that moment stop. The choice is stored in `settings.mpglobal`.
+**Default:** 1,450 voices for each processor thread, at least 1,536 and at most 65,536; 1,536 when release streaming is on. On a computer with 4 threads without streaming that is 5,800. A value equal to the default is stored as the default. **Takes effect:** at once. A smaller number limits the pool that exists. A larger number builds a new pool at once with the organ staying loaded; the voices sounding at that moment stop. The choice is stored in `settings.mpglobal`.
 
 The memory shown with each choice is the memory the voices take. With release streaming on it includes the rings described above, at the release buffer's length: 96,000 bytes a voice at 0.25 s and 768,000 bytes at 2 s, at 48 kHz, so a pool of 4,096 voices takes from about 0.4 GB to about 3 GB. With compression on, each voice adds its two decoding windows.
 
@@ -490,7 +490,7 @@ The **Performance** box above it sets the polyphony with the engine's threads, a
 
 | Preset | Threads | Voices |
 |---|---|---|
-| **Most voices** | Every logical processor | 8,192 |
+| **Most voices** | Every logical processor | Twice the default, at least 8,192 |
 | **Balanced (default)** | Every logical processor | The default |
 | **Steady** | Every processor but one, eight at most | The default |
 | **Fewer voices** | Every processor but one, eight at most | 1,024 |

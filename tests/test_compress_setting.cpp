@@ -19,10 +19,13 @@ public:
   CompressSettingTest() : Test("functional.load.compress-setting-kept", Category::Functional) {}
 
   void run() override {
-    for (int setting = 1; setting <= 5; ++setting)
+    for (const int setting : {1, 2, 3, 4, 8})
       MP_CHECK(mp::compressSetting(mp::levelFromCompressSetting(setting)) == setting,
                "setting " + std::to_string(setting) + " comes back as " +
                    std::to_string(mp::compressSetting(mp::levelFromCompressSetting(setting))));
+    // An organ saved with the Light of 0.11 opens as Adaptive, which took its place.
+    MP_CHECK(mp::levelFromCompressSetting(5) == mp::SplitRiceLevel::Adaptive, "light opens as adaptive");
+    MP_CHECK(mp::compressPreset(mp::levelFromCompressSetting(5)) == mp::CompressPreset::Adaptive, "and shows as Adaptive");
     // The box shows an organ at high or max as Maximum.
     MP_CHECK(mp::compressPreset(mp::levelFromCompressSetting(3)) == mp::CompressPreset::Maximum, "high shows as Maximum");
     MP_CHECK(mp::compressPreset(mp::levelFromCompressSetting(4)) == mp::CompressPreset::Maximum, "max shows as Maximum");

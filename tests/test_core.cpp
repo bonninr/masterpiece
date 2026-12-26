@@ -55,6 +55,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <chrono>
@@ -2657,6 +2658,9 @@ public:
         b.frames[static_cast<size_t>(i * b.numChannels + c)] *= 1.0f - 0.2f * static_cast<float>(c);
   }
 
+  // Whether the frames between two of a sample's are made from eight of them.
+  inline static bool eight_ = false;
+
   // Eight notes held, then released, rendered to stereo. The ratios run from
   // an octave down to an octave up, and the tone is short beside the render,
   // so every note goes round its loop many times.
@@ -2665,6 +2669,7 @@ public:
                                    double loopFadeMs = 0.0) {
     eng.prepare(48000.0, 32, 2);
     eng.setSimdIsa(isa);
+    eng.setEightTaps(eight_);
     eng.setSampleProvider(fx.provider());
     if (trem != nullptr) eng.setTremMods(trem, 1);
     const double ratios[8] = {0.5, 0.75, 0.97, 1.0, 1.003, 1.26, 1.5, 2.0};
@@ -2704,8 +2709,10 @@ public:
 
     const char* formats[] = {"float", "16-bit", "24-bit", "20-bit"};
     for (const auto isa : units)
-      for (int format = 0; format < 4; ++format)
-        for (int channels = 1; channels <= 4; ++channels) {
+      for (int kind = 0; kind < 8; ++kind)
+        for (int channels = 1; channels <= (kind < 4 ? 4 : 2); ++channels) {
+          const int format = kind % 4;
+          eight_ = kind >= 4;
           voicetest::Fixture fx;
           fx.attack = voicetest::makeTone(440.0, 48000.0, 6000, channels);
           fx.release = voicetest::makeTone(220.0, 48000.0, 12000, channels, false);
@@ -2770,7 +2777,7 @@ public:
             level = std::max(level, static_cast<double>(std::abs(a[i])));
           }
           const std::string what = std::string(mp::simd::isaName(isa)) + " " + formats[format] +
-                                   " " + std::to_string(channels) + "ch";
+                                   " " + std::to_string(channels) + "ch" + (eight_ ? ", eight taps" : "");
           MP_CHECK(loopApart > 0.01, what + ": the loop's fade changes the sound");
           MP_CHECK(worstLoop < 1e-5, what + ": the same loop fade either way (worst difference " +
                                          std::to_string(worstLoop) + ")");
@@ -3235,10 +3242,13 @@ public:
     mp::MasterpieceProcessor proc;
     MP_CHECK(proc.windRealism() == 1 && !proc.windPitch() && !proc.windHarmonics(),
              "the program starts with the wind on the level alone, the fastest");
+    MP_CHECK(!proc.voiceEngine().eightTaps(), "and its pitches read from four frames");
     proc.setWindRealism(2);
     MP_CHECK(proc.windPitch() && !proc.windHarmonics(), "the second step adds the pitch");
+    MP_CHECK(proc.voiceEngine().eightTaps(), "and the finer reading of it, from eight");
     proc.setWindRealism(3);
     MP_CHECK(proc.windPitch() && proc.windHarmonics(), "the third the harmonics");
+    MP_CHECK(proc.voiceEngine().eightTaps(), "with the finer reading too");
     MP_CHECK(sagged < steady * 0.97, "a sagging chest: darker, " + std::to_string(sagged) + " against " +
                                          std::to_string(steady));
     MP_CHECK(risen > steady * 1.03, "a rising chest: brighter, " + std::to_string(risen) + " against " +
@@ -6391,6 +6401,38 @@ private:
       for (auto& r : ran) once = once && r.load() == 1;
     }
     MP_CHECK(once, how + "every task runs once");
+
+    // Jobs of every size one right after the other, between blocks too: each
+    // task runs once, and none after its job is over.
+    struct Job {
+      std::array<std::atomic<int>, 200> ran{};
+      std::atomic<bool> open{false};
+      std::atomic<int> late{0};
+    } job;
+    once = true;
+    same = true;
+    for (int n = 0; n < 6000; ++n) {
+      const int count = n % 3 == 0 ? 2 + n % 5 : 1 + (n * 7919) % 200;
+      for (int k = 0; k < count; ++k) job.ran[static_cast<size_t>(k)].store(0);
+      job.open.store(true);
+      held.runTasks(
+          count,
+          [](void* ctx, int k) {
+            auto& j = *static_cast<Job*>(ctx);
+            if (!j.open.load()) j.late.fetch_add(1);
+            j.ran[static_cast<size_t>(k)].fetch_add(1);
+          },
+          &job, 1 + n % 3);
+      job.open.store(false);
+      for (int k = 0; k < count; ++k) once = once && job.ran[static_cast<size_t>(k)].load() == 1;
+      if (n % 40 != 0) continue;
+      block(held, x);
+      block(free, y);
+      same = same && x == y;
+    }
+    MP_CHECK(once, how + "every task of every job runs once");
+    MP_CHECK(job.late.load() == 0, how + "no task runs after its job");
+    MP_CHECK(same, how + "the same samples between jobs");
     held.setWorkerHook({});
   }
 };
@@ -6565,11 +6607,16 @@ public:
       for (int b = 0; b < 4; ++b)
         for (int c = 0; c < 2; ++c) p[b][c] = planes[static_cast<size_t>(2 * b + c)].data();
       float* const* buses[4] = {p[0], p[1], p[2], p[3]};
-      for (int n = 0; n < 4; ++n) e.renderBuses(buses, 4, 2, kFrames);
-      int64_t busy = 0;
-      for (const int64_t ns : e.threadBusyNs()) busy += ns;
-      MP_CHECK(busy > 0, std::string(chunks ? "chunks" : "fixed shares") +
-                             ": the render threads share 640 voices on four buses");
+      const auto busy = [&e] {
+        int64_t sum = 0;
+        for (const int64_t ns : e.threadBusyNs()) sum += ns;
+        return sum;
+      };
+      // The audio thread waits for no thread that has taken nothing yet, and
+      // on a busy computer the others may wake some blocks late.
+      for (int n = 0; n < 4 || (n < 4000 && busy() == 0); ++n) e.renderBuses(buses, 4, 2, kFrames);
+      MP_CHECK(busy() > 0, std::string(chunks ? "chunks" : "fixed shares") +
+                               ": the render threads share 640 voices on four buses");
     }
   }
 };
@@ -11819,12 +11866,13 @@ public:
   VoiceSimdPerfTest() : Test("perf.voice.polyphony-simd", Category::Perf) {}
 
   static double realtime(mp::simd::Isa isa, voicetest::Fixture& fx, int voices,
-                         double loopFadeMs = 0.0, double spread = 0.0005) {
+                         double loopFadeMs = 0.0, double spread = 0.0005, bool eight = false) {
     constexpr double kRate = 48000.0;
     constexpr int kBlock = 256, kBlocks = 400;
     mp::VoiceEngine eng;
     eng.prepare(kRate, voices, 2);
     eng.setSimdIsa(isa);
+    eng.setEightTaps(eight);
     eng.setSampleProvider(fx.provider());
     for (int i = 0; i < voices; ++i) {
       mp::VoiceStart st;
@@ -11875,6 +11923,11 @@ public:
                     format == 0 ? "mono float  " : "stereo 16-bit", mp::simd::isaName(isa), recorded,
                     recorded / on);
         MP_CHECK(recorded > 0.0, "the recorded pitch rendered");
+        // Off that pitch, with the frames between made from eight.
+        const double eight = realtime(isa, fx, 512, 0.0, 0.0005, true);
+        std::printf("        512 voices, %s from eight taps: %s runs %.1fx realtime (%.2fx of the runs from four)\n",
+                    format == 0 ? "mono float  " : "stereo 16-bit", mp::simd::isaName(isa), eight, eight / on);
+        MP_CHECK(eight > 0.0, "the runs from eight taps rendered");
       }
     }
 
@@ -14918,10 +14971,13 @@ public:
     proc.processBlock(buf, midi);
     proc.setPolyphonyLimit(512);
     MP_CHECK(proc.voicePoolSize() == 4096, "a smaller choice limits the pool it has");
-    // The largest choice: 65,536 voices, and nothing above it.
+    // The largest choice: 262,144 voices, and nothing above it.
     proc.setPolyphonyLimit(mp::MasterpieceProcessor::maxPolyphonySetting() + 4096);
-    MP_CHECK(proc.polyphonyLimit() == 65536 && proc.voicePoolSize() == 65536,
-             "the largest pool is 65,536 voices, got " + std::to_string(proc.voicePoolSize()));
+    MP_CHECK(proc.polyphonyLimit() == 262144 && proc.voicePoolSize() == 262144,
+             "the largest pool is 262,144 voices, got " + std::to_string(proc.voicePoolSize()));
+    // Nobody is given that many unasked, whatever the processor.
+    MP_CHECK(proc.defaultPolyphony() <= 65536 && mp::MasterpieceProcessor::checkPolyphony() >= 65536,
+             "the default stays at 65,536 voices at most, and the check plays with that many at least");
     proc.setPolyphonyLimit(saved);
   }
 };

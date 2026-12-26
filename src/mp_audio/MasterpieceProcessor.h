@@ -6,6 +6,7 @@
 #include <functional>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "../mp_core/FlatIdSet.h"
 #include "../mp_core/OrganModel.h"
 #include "../mp_control/Control.h"
 #include "../mp_control/DeviceProfile.h"
@@ -35,6 +36,8 @@
 #include "OutputDynamicsPresets.h"
 #include "OutputLimiter.h"
 #include "AutoVoiceLimit.h"
+#include "BlockHints.h"
+#include "ClockKeeper.h"
 #include "SpectrumTap.h"
 #include "LiveStats.h"
 #include "AudioRecorder.h"
@@ -1689,6 +1692,15 @@ public:
   // effect at once.
   bool quickSleep() const { return quickSleep_.load(); }
   void setQuickSleep(bool on);
+  // Full processor speed. Linux on x86: while blocks take long and the
+  // processor stays at a low clock, idle-priority threads keep it busy
+  // (ClockKeeper.h). Android 13 and later: the system hears how long each
+  // block takes and gives the render threads what they need (BlockHints.h).
+  // On by default, for every organ. Takes effect at once.
+  static bool fullClockSupported() { return ClockKeeper::supported() || BlockHints::supported(); }
+  bool fullClock() const { return fullClock_.load(); }
+  void setFullClock(bool on);
+  bool keepingClock() const { return clockKeeper_.keeping() || blockHints_.open(); }
   // How the voices are shared among the render threads (#1422): 0 chunks of
   // 16 voices taken in turn (the engine's default), 1 fixed shares, 2 chunks
   // of 32. Which wins depends on the computer and the block size (perf-os
@@ -1979,17 +1991,29 @@ public:
   void setPolyphonyLimit(int voices);
   // The performance check measures the computer, not the player's limit:
   // while it runs the pool is as large as the memory free allows (up to
-  // maxPolyphonySetting), with nothing written to the settings; lifted
+  // checkPolyphony), with nothing written to the settings; lifted
   // false puts the player's pool back and gives the memory back.
   void liftPolyphonyForCheck(bool lifted);
   bool polyphonyLifted() const { return polyphonyLifted_; }
-  // What this computer is given when the player has chosen nothing: 725
-  // voices a processor thread, at least 1,536; 1,536 when releases stream.
+  // What this computer is given when the player has chosen nothing:
+  // kVoicesPerThread for each processor thread, at least 1,536; 1,536 when
+  // releases stream. Never above kMostVoicesUnasked: a larger pool is the
+  // player's choice.
   int defaultPolyphony() const;
-  // The largest pool. At 16,384 the performance check stopped at the pool's
-  // size on six- and eight-core processors: an 8-core desktop held that many
-  // voices at three quarters of its block time.
-  static int maxPolyphonySetting() { return 65536; }
+  // Below what the performance check holds in time on every computer
+  // measured: 2,400 voices a thread on a Raspberry Pi 5, 4,000 on a Core
+  // i7-9700, 1,650 on a Ryzen 9 7950X, which runs two threads a core.
+  static constexpr int kVoicesPerThread = 1450;
+  static constexpr int kMostVoicesUnasked = 65536;
+  // The voices of the preset Most voices: twice the default, at least 8,192.
+  int mostVoices() const { return std::clamp(2 * defaultPolyphony(), 8192, maxPolyphonySetting()); }
+  // The largest pool, 285 MB, for the player who chooses it. A 24-core
+  // desktop held 44,000 voices at a third of its block time.
+  static constexpr int maxPolyphonySetting() { return 262144; }
+  // The pool the performance check plays with: 8,192 voices a processor
+  // thread, so that it ends at a late block and not at the pool, and a small
+  // computer sets aside no more than the 65,536 it always did.
+  static int checkPolyphony();
   int voicePool() const { return polyphony_ > 0 ? polyphony_ : defaultPolyphony(); }
   // What a pool of this many voices holds in memory with the streaming
   // choice as it stands; part of the memory limit, with the samples. Rings
@@ -3800,6 +3824,7 @@ private:
   // thread, never written there.
   std::unordered_map<Id, std::vector<Id>> stopsBySwitch_;
   // The continuous controls live in the network (network_ below).
+  BlockHints blockHints_;  // before the voices, whose render threads name themselves to it
   VoiceEngine voices_;
   SampleLibrary samples_;
   std::vector<Id> preloadStops_;
@@ -3872,6 +3897,16 @@ private:
   std::unordered_set<Id> shownStops_;
   std::unordered_set<Id> shownSwitches_;
   bool shownStale_ = true;
+  bool shownStopsStale_ = true;
+  // The switches moved since the window's copy was made; shownAllSwitches_
+  // when they no longer say it all.
+  std::vector<Id> shownMoved_;
+  bool shownAllSwitches_ = true;
+  // engagedSwitches_ follows the network's: only what moved, since a key is
+  // a switch too and an organ has thousands engaged.
+  void followEngaged();
+  static constexpr size_t kMovesKept = 1024;
+  std::vector<Id> engagedMoved_;
   void publishShown();
   std::atomic<bool> logMidi_{false};
   int64_t loggedUnderruns_ = 0;
@@ -3920,8 +3955,8 @@ private:
   struct NetworkSink final : NetworkListener {
     MasterpieceProcessor* owner = nullptr;
     void switchMoved(Id switchId, bool engaged, double time) override;
-    void pipeComing(const Pipe* pipe, int ahead) override;
     void pipeMoved(Id rankId, Id pipeId, bool on, double time, const Pipe* pipe) override;
+    void pipesMoved(const NetworkPipe* pipes, const int32_t* which, size_t count, bool on, double time) override;
     // A division's note played or let go: its key action noises, the
     // StopRank rows that sound on the key's edges (#998), as the legacy key
     // walk plays them.
@@ -3947,7 +3982,7 @@ private:
   int pendingOffset_ = 0;
   int pendingVelocity_ = 0;
   void flushKeys();
-  std::unordered_set<uint64_t> eventSounding_;
+  FlatIdSet eventSounding_;  // the note ids of the network's pipes that sound
   std::unordered_map<uint64_t, std::pair<Id, std::vector<std::pair<Id, int>>>> heldOrphans_;
   void keyMoved(Id keyboard, int note, bool down);
   void releaseHeldOrphans(bool all);
@@ -4031,6 +4066,7 @@ private:
   juce::AbstractFifo directKeysFifo_{256};
   std::array<ScorePlayer::DirectNote, 256> directKeys_{};
   void playDirect(const ScorePlayer::DirectNote& d);
+  void playDirectKeys();
   void wakeForBlockStarts();
   uint64_t startsWokenAt_ = ~uint64_t{0};  // the block it last woke them in
   MidiArchive archive_;
@@ -4748,6 +4784,7 @@ private:
   // The voice limit that follows the computer (#1388): the controller is the
   // audio thread's; the rest is read by the window.
   void followBlockLoad(int permille);
+  void applyFullClock();
   AutoVoiceLimit autoVoices_;
   std::atomic<bool> autoVoicesOn_{false}, autoVoicesReset_{false}, blockRendered_{false};
   std::atomic<int> autoVoiceCap_{0}, voicesInTime_{0};
@@ -4779,6 +4816,8 @@ private:
   std::atomic<bool> realtimeThreads_{realtimeThreadsSupported()};
   std::atomic<bool> everyProcessor_{true};
   std::atomic<bool> quickSleep_{false};
+  std::atomic<bool> fullClock_{true};
+  ClockKeeper clockKeeper_;
   std::atomic<bool> benchThroughCard_{true};
   std::atomic<int> renderSharing_{0};
   std::atomic<int> prefetchVoices_{4};
@@ -4986,6 +5025,72 @@ private:
   // plays its recording out as it was made and is never held or joined.
   bool startPipeLayers(const Pipe& pipe, Id rankId, int midiNote, int velocity,
                        uint64_t noteId, bool once = false);
+  // The parts of it. Those that are const only read, so the render threads
+  // share a chord's between them.
+  int attackFor(const Pipe& pipe, const PipeLayer& layer, int velocity) const;
+  int busForStart(const Pipe& pipe, Id rankId, int busIndex);
+  const PipeStart& pipeStartOf(const Pipe& pipe, PipeStart& found) const;
+  // The counts that seed a voice's random walks, 0 for a walk it has not.
+  struct StartSeeds {
+    static constexpr uint8_t kDrift = 1, kAir = 2, kTrem = 4;
+    uint64_t drift = 0, air = 0, trem = 0;
+  };
+  uint8_t seedsWanted(const Pipe& pipe, const PipeStart& at) const;
+  StartSeeds drawSeeds(uint8_t wanted);
+  void describeStart(VoiceStart& vs, const Pipe& pipe, const PipeLayer& layer, Id rankId, int attackIndex,
+                     int velocity, const PipeStart& at, int busIndex, int mixBus, const StartSeeds& seeds,
+                     bool once) const;
+
+  // The pipes one instant of the network starts or stops, a chord's worth at
+  // a time, shared out among the render threads in parts of a few pipes
+  // (VoiceEngine::chordsTogether). A part has room for so many voices; a pipe
+  // past it, or with something of its own to see to, goes one by one.
+  static constexpr size_t kChordPipes = 2048, kPartPipes = 16, kPartVoices = 64;
+  static constexpr uint8_t kAlone = 255;
+  struct ChordVoice {
+    const Pipe* pipe = nullptr;
+    const PipeLayer* layer = nullptr;
+    const SampleBuffer* sample = nullptr;
+    StartSeeds seeds;
+    Id rank = 0;
+    int attack = 0, bus = 0, mixBus = 0;
+    int slot = -1;
+    uint8_t wanted = 0;  // the seeds
+  };
+  struct Chord {
+    MasterpieceProcessor* owner = nullptr;
+    const NetworkPipe* pipes = nullptr;
+    const int32_t* which = nullptr;
+    size_t count = 0;
+    const NetworkPipe& pipe(size_t k) const { return pipes[static_cast<size_t>(which[k])]; }
+    // f(k, the first of its voices, how many or -1 for one that goes alone)
+    // for each pipe of a part, or of every part.
+    template <class F>
+    void eachVoices(size_t part, F&& f) const {
+      ChordVoice* v = owner->chordVoices_.data() + part * kPartVoices;
+      for (size_t k = part * kPartPipes; k < std::min(count, (part + 1) * kPartPipes); ++k) {
+        const int voices = owner->chordCounts_[k] == kAlone ? -1 : owner->chordCounts_[k];
+        f(k, v, voices);
+        v += std::max(0, voices);
+      }
+    }
+    template <class F>
+    void eachVoices(F&& f) const {
+      for (size_t part = 0; part * kPartPipes < count; ++part) eachVoices(part, f);
+    }
+  };
+  bool chordsTogether_ = true;
+  std::vector<ChordVoice> chordVoices_;  // kPartVoices a part
+  std::vector<uint8_t> chordCounts_;     // how many of them each pipe has, or kAlone
+  std::vector<int32_t> chordSlots_;      // the voices a part lets go, kPartVoices a part
+  void makeChordRoom();
+  void startPipes(Chord& chord);
+  void stopPipes(Chord& chord);
+  // `before`: the tasks of `part` that come before those of the chord's parts,
+  // each one thread's for the whole chord.
+  void shareChord(Chord& chord, void (*part)(void*, int), int before = 0);
+  void fetchPart(const Chord& chord, size_t first, size_t last) const;
+  void describeChordVoice(const ChordVoice& v, VoiceStart& vs) const;
 
   // Key and stop action noises written as StopRank rows (#998); see
   // StopRankEntry::actionType. Each sounds as a voice of its own under a note

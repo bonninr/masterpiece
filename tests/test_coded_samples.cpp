@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -128,11 +129,16 @@ struct Playing {
 struct Played {
   std::vector<float> out;  // left then right, a block at a time
   uint64_t decoded = 0;
+  uint64_t vectorFrames = 0;  // rendered by the vector code
   int started = 0;
+  bool glances = true;  // the table beside the voices told the truth throughout
   double seconds = 0.0;  // the rendering, wall time
 };
 
 constexpr int kBlock = 256;
+
+// Whether the frames between two of a sample's are made from eight of them.
+bool g_eightTaps = false;
 
 Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
   const int voices = static_cast<int>(p.ratios.size());
@@ -169,6 +175,7 @@ Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
   engine.setCodedWindows(windows);
   engine.prepare(48000.0, std::max(8, voices), 2, kBlock);
   engine.setSimdIsa(isa);
+  engine.setEightTaps(g_eightTaps);
   engine.setReleasePhaseAlign(p.phaseAlign);
   engine.setSampleProvider(provider);
   if (p.threads > 0) engine.setRenderThreads(p.threads, 1);
@@ -197,12 +204,15 @@ Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
       for (int i = 0; i < voices; ++i) engine.noteOff(static_cast<uint64_t>(i + 1), mp::NoteRelease{});
     std::fill(left.begin(), left.end(), 0.0f);
     std::fill(right.begin(), right.end(), 0.0f);
+    result.glances = result.glances && engine.glancesTrue();
     engine.render(planes, 2, kBlock);
+    result.glances = result.glances && engine.glancesTrue();
     result.out.insert(result.out.end(), left.begin(), left.end());
     result.out.insert(result.out.end(), right.begin(), right.end());
   }
   result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   result.decoded = engine.blocksDecoded();
+  result.vectorFrames = engine.simdFrames();
   return result;
 }
 
@@ -234,12 +244,41 @@ bool same(double worst) {
 
 // Compares the playing from plain counts with the same playing from coded
 // ones, on every vector unit.
-void compare(const std::string& what, Playing plainPlaying, Playing codedPlaying) {
-  for (const auto isa : units()) {
-    const std::string label = what + ", " + mp::simd::isaName(isa);
+// A coded buffer's own counts, packed adaptively.
+mp::SampleBuffer recoded(const mp::SampleBuffer& coded) {
+  mp::SampleBuffer b = coded;
+  if (coded.coded == nullptr) return b;  // one side of the playing is held plain
+  const auto& from = *coded.coded;
+  std::vector<int32_t> v(static_cast<size_t>(from.numFrames) * static_cast<size_t>(from.channels));
+  auto to = std::make_shared<mp::SplitRiceStream>();
+  const bool ok = mp::decodeSplitRiceFrames(from, 0, from.numFrames, v.data()) &&
+                  mp::encodeSplitRice(v.data(), from.numFrames, from.channels, from.bitDepth, *to, nullptr,
+                                      mp::SplitRiceLevel::Adaptive);
+  MP_CHECK(ok && mp::splitRiceIsAdaptive(*to), "packs adaptively");
+  b.coded = std::move(to);
+  return b;
+}
+
+void compareAs(const std::string& what, const Playing& plainPlaying, const Playing& codedPlaying,
+               const std::vector<mp::simd::Isa>& on) {
+  for (const auto isa : on) {
+    const std::string label = what + ", " + mp::simd::isaName(isa) + (g_eightTaps ? ", eight taps" : "");
     const Played a = play(plainPlaying, false, isa);
     const Played b = play(codedPlaying, true, isa);
     const double worst = worstDifference(a.out, b.out);
+    // The same packed adaptively.
+    const auto packedAttack = recoded(*codedPlaying.attack);
+    Playing packedPlaying = codedPlaying;
+    packedPlaying.attack = &packedAttack;
+    mp::SampleBuffer packedRelease;
+    if (codedPlaying.release != nullptr) {
+      packedRelease = recoded(*codedPlaying.release);
+      packedPlaying.release = &packedRelease;
+    }
+    const double off = worstDifference(a.out, play(packedPlaying, true, isa).out);
+    MP_CHECK(same(off), label + ": packed adaptively it plays what plain plays (worst difference " +
+                            std::to_string(off) + ")");
+    MP_CHECK(a.glances && b.glances, label + ": the table beside the voices says what they say");
     MP_CHECK(b.started == static_cast<int>(codedPlaying.ratios.size()),
              label + ": every coded voice starts");
     MP_CHECK(b.decoded > 0, label + ": the coded voices decode");
@@ -249,7 +288,120 @@ void compare(const std::string& what, Playing plainPlaying, Playing codedPlaying
   }
 }
 
+// With four taps on every unit, and with eight on the frame-by-frame path and
+// on this machine's best.
+void compare(const std::string& what, const Playing& plainPlaying, const Playing& codedPlaying) {
+  const auto all = units();
+  compareAs(what, plainPlaying, codedPlaying, all);
+  g_eightTaps = true;
+  compareAs(what, plainPlaying, codedPlaying, all.size() > 2 ? std::vector{all.front(), all.back()} : all);
+  g_eightTaps = false;
+}
+
 } // namespace
+
+// Notes struck and let go at random on a small pool, so voices are taken from
+// others, end and start again on several buses and threads: the table beside
+// the voices, which the audio thread's passes read, says what the voices say
+// after every step.
+class VoiceGlancesTest final : public mp::test::Test {
+public:
+  VoiceGlancesTest() : Test("functional.voice.glances", Category::Functional) {}
+
+  void run() override {
+    constexpr int kPipes = 48, kBuses = 3;
+    mp::SampleBuffer attack, release;
+    attack.numFrames = 6000;
+    release.numFrames = 2500;
+    for (auto* b : {&attack, &release}) {
+      b->numChannels = 2;
+      b->frames.resize(static_cast<size_t>(b->numFrames) * 2 + 16);
+      for (size_t k = 0; k < static_cast<size_t>(b->numFrames) * 2; ++k)
+        b->frames[k] = 0.1f * std::sin(static_cast<float>(k / 2) * 0.05f);
+    }
+    std::vector<mp::Pipe> pipes(kPipes);
+    for (int i = 0; i < kPipes; ++i) {
+      mp::Pipe& pipe = pipes[static_cast<size_t>(i)];
+      pipe.pipeId = 100 + i;
+      pipe.midiNote = 36 + i;
+      mp::PipeLayer layer;
+      layer.layerId = 1 + i;
+      mp::AttackSample a;
+      a.id = 11;
+      a.sample.sampleId = 1;
+      layer.attacks.push_back(a);
+      if (i % 3 != 0) {  // the others have no release of their own
+        mp::ReleaseSample r;
+        r.id = 21;
+        r.sample.sampleId = 2;
+        r.releaseCrossfadeMs = 15;
+        layer.releases.push_back(r);
+      }
+      pipe.layers.push_back(std::move(layer));
+    }
+    for (const int threads : {1, 4})
+      for (const bool dynamic : {false, true}) {
+        const std::string label = std::to_string(threads) + (dynamic ? " threads, chunks" : " threads");
+        mp::VoiceEngine engine;
+        engine.prepare(48000.0, 40, 2, kBlock);
+        engine.setBusCount(kBuses);
+        engine.setSampleProvider([&](mp::Id id) -> const mp::SampleBuffer* { return id == 1 ? &attack : &release; });
+        mp::VoiceEngine::ParallelTuning tuning = engine.parallelTuning();
+        tuning.dynamic = dynamic;
+        tuning.chunk = 4;
+        tuning.prefetch = 4;
+        engine.setParallelTuning(tuning);
+        engine.setRenderThreads(threads, 1);
+        std::vector<float> sound(static_cast<size_t>(kBuses * 2 * kBlock));
+        float* planes[kBuses][2];
+        float* const* buses[kBuses];
+        for (int b = 0; b < kBuses; ++b) {
+          for (int c = 0; c < 2; ++c) planes[b][c] = sound.data() + (b * 2 + c) * kBlock;
+          buses[b] = planes[b];
+        }
+        std::mt19937 rng(3);
+        uint64_t note = 0;
+        int wrong = 0, most = 0;
+        float demand[4];
+        for (int block = 0; block < 600; ++block) {
+          for (int n = static_cast<int>(rng() % 5); n > 0; --n) {
+            const auto p = static_cast<size_t>(rng() % kPipes);
+            mp::VoiceStart start;
+            start.pipe = &pipes[p];
+            start.layer = &pipes[p].layers[0];
+            start.gain = 0.1f;
+            start.ratio = 1.0;
+            start.busIndex = static_cast<int>(p % kBuses);
+            start.windIndex = static_cast<int>(p % 4);
+            start.windFlowKgPerSec = 1.0f;
+            start.oneShot = p % 7 == 0;
+            if (p % 2 == 0) {
+              start.loopStartOverride = 1000;
+              start.loopEndOverride = 5000;
+            }
+            engine.startVoice(start, ++note);
+          }
+          if (note > 0)
+            for (int n = static_cast<int>(rng() % 5); n > 0; --n) engine.noteOff(1 + rng() % note, mp::NoteRelease{});
+          wrong += engine.glancesTrue() ? 0 : 1;
+          engine.gatherWindDemand(demand, 4, 0.005);
+          float drawn = 0.0f;
+          for (const float d : demand) drawn += d;
+          const auto phases = engine.countPhases();
+          wrong += std::abs(drawn - static_cast<float>(phases.attack + phases.loop)) < 0.01f ? 0 : 1;
+          std::fill(sound.begin(), sound.end(), 0.0f);
+          engine.renderBuses(buses, kBuses, 2, kBlock);
+          wrong += engine.glancesTrue() ? 0 : 1;
+          most = std::max(most, engine.activeVoiceCount());
+        }
+        MP_CHECK(wrong == 0, label + ": the table and the wind's demand follow the voices, " + std::to_string(wrong) + " wrong");
+        MP_CHECK(most == 40, label + ": the pool was full, " + std::to_string(most) + " voices at most");
+        engine.reset();
+        MP_CHECK(engine.glancesTrue(), label + ": and after a reset");
+      }
+  }
+};
+static VoiceGlancesTest g_voiceGlances;
 
 // The coder keeps every count, at every width, and a 16-bit recording held at
 // 24 bits is coded at 16 with its scale taking the eight bits back.
@@ -258,7 +410,8 @@ public:
   CodedBufferTest() : Test("functional.samples.coded-buffer", Category::Functional) {}
 
   void run() override {
-    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light, mp::SplitRiceLevel::UltraLight})
+    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light, mp::SplitRiceLevel::UltraLight,
+                             mp::SplitRiceLevel::Adaptive})
     for (const Width width : {Width::Int16, Width::Int24, Width::Int16In24})
       for (const int channels : {1, 2}) {
         const std::string label = std::string(level == mp::SplitRiceLevel::Medium ? "" : mp::splitRiceLevelName(level)) +
@@ -506,6 +659,23 @@ public:
         compare(std::string(widthName(width)) + ", " + std::to_string(channels) +
                     " ch, let go during the attack",
                 early, earlyCoded);
+        // The levels read by groups: only the groups the match reads are
+        // unpacked, wherever in the attack or the loop the key is let go.
+        for (const auto level : {mp::SplitRiceLevel::Adaptive, mp::SplitRiceLevel::UltraLight}) {
+          const auto attackGroups = codedCopy(attackPlain, level), releaseGroups = codedCopy(releasePlain, level);
+          for (const int hold : {1, 3, 16, 24, 70}) {
+            Playing by = early;
+            by.holdBlocks = hold;
+            by.totalBlocks = hold + 50;
+            Playing byGroups = by;
+            byGroups.attack = &attackGroups;
+            byGroups.release = &releaseGroups;
+            compare(std::string(widthName(width)) + ", " + std::to_string(channels) + " ch, " +
+                        (level == mp::SplitRiceLevel::Adaptive ? "adaptive" : "by groups") + ", let go at block " +
+                        std::to_string(hold),
+                    by, byGroups);
+          }
+        }
       }
   }
 };
@@ -553,6 +723,22 @@ public:
           MP_CHECK(worst < 1e-4, label + ": the crossfade plays as with both at 24 bits, worst " +
                                      std::to_string(worst));
           MP_CHECK(rms(a.out) > 0.01, label + ": and it sounds");
+          // The crossfade goes to the vector code whatever each side is held at.
+          MP_CHECK(a.vectorFrames == b.vectorFrames,
+                   label + ": as much of it in vector code as with both at 24 bits, " +
+                       std::to_string(a.vectorFrames) + " frames against " + std::to_string(b.vectorFrames));
+          // And with one side coded, or both, it plays the same.
+          const auto attackCoded = codedCopy(*mixed.attack);
+          const auto releaseCoded = codedCopy(*mixed.release);
+          for (const int coded : {1, 2, 3}) {
+            Playing c = mixed;
+            if ((coded & 1) != 0) c.attack = &attackCoded;
+            if ((coded & 2) != 0) c.release = &releaseCoded;
+            const Played d = play(c, true, isa);
+            const double off = worstDifference(a.out, d.out);
+            const std::string which = coded == 1 ? "attack coded" : coded == 2 ? "release coded" : "both coded";
+            MP_CHECK(same(off), label + ", " + which + ": plays what plain plays, worst " + std::to_string(off));
+          }
         }
       }
   }
@@ -690,7 +876,7 @@ static CodedPlaybackPerfTest g_codedPlaybackPerf;
 // The choices of the compression box side by side (#1343): for each, at 16
 // and 24 bits, how many times smaller the samples are held and what 256
 // voices cost to render against plain samples and against Medium compression,
-// the median of three playings each. Light and Medium have to stay lighter
+// the median of three playings each. Adaptive and Medium have to stay lighter
 // on the processor than the level above them, and each has to hold its size.
 class CompressPresetsPerfTest final : public mp::test::Test {
 public:
@@ -709,7 +895,7 @@ public:
       double leastSmaller16, leastSmaller24;
     };
     static constexpr Choice kChoices[] = {
-        {"Light compression", mp::SplitRiceLevel::UltraLight, mp::LossyLevel::None, 1.15, 1.05},
+        {"Adaptive compression", mp::SplitRiceLevel::Adaptive, mp::LossyLevel::None, 1.15, 1.05},
         {"Medium compression", mp::SplitRiceLevel::Light, mp::LossyLevel::None, 1.7, 1.3},
         {"Maximum compression", mp::SplitRiceLevel::Medium, mp::LossyLevel::None, 1.8, 1.35},
         {"Lossy light", mp::SplitRiceLevel::Medium, mp::LossyLevel::Light, 2.05, 2.7},
@@ -761,7 +947,7 @@ public:
       }
       // Each lighter level is there for the processor time it saves; 10 %
       // of slack for a busy machine.
-      MP_CHECK(seconds[0] < 1.1 * seconds[1], std::string(widthName(width)) + ": Light costs no more than Medium");
+      MP_CHECK(seconds[0] < 1.1 * seconds[1], std::string(widthName(width)) + ": Adaptive costs no more than Medium");
       MP_CHECK(seconds[1] < 1.1 * seconds[2], std::string(widthName(width)) + ": Medium costs no more than Maximum");
     }
   }

@@ -50,26 +50,27 @@ void readCached(DecodedWindow& w, const SplitRiceStream& s, CachedBlock* c) {
 }
 
 // Frames `first` to `last`, and as far as the audio block plays, decoded by
-// groups into the window's own storage: on from the frames it holds, when
+// groups into `own`: on from the frames it holds, when
 // `first` lies in its last few. False when the block is not coded in groups.
-bool holdGroups(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64_t last, DecodeScratch& sc) {
+bool holdGroups(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64_t last, DecodeScratch& sc,
+                unsigned char* own) {
   constexpr int64_t kGroup = kSplitRiceGroupFrames;
   const auto frames = static_cast<int64_t>(s.numFrames);
   const size_t frameBytes = static_cast<size_t>(s.channels) * valueBytes(valueFormFor(s.bitDepth));
   const int64_t held = w.start + w.count;
-  const bool onward = w.pinned == nullptr && w.data == w.own && w.serial == s.serial && w.count > 0 &&
+  const bool onward = w.pinned == nullptr && w.data == own && w.serial == s.serial && w.count > 0 &&
                       held % kGroup == 0 && first >= std::max(w.start, held - kWindowMargin) && first <= held;
   int64_t at = first / kGroup * kGroup;
   int64_t keep = 0;
   if (onward) {
     at = held;
     keep = std::min(kWindowMargin, w.count);
-    std::memmove(w.own, w.own + static_cast<size_t>(w.count - keep) * frameBytes,
+    std::memmove(own, own + static_cast<size_t>(w.count - keep) * frameBytes,
                  static_cast<size_t>(keep) * frameBytes);
   } else if (w.pinned != nullptr) {
     w.clear();
   }
-  w.data = w.own;
+  w.data = own;
   w.serial = 0;  // until the groups are in
   const int64_t start = at - keep;
   const int64_t end = std::min({std::max(last, first + sc.ahead) + 1, frames, start + kWindowFrames - kGroup});
@@ -82,11 +83,11 @@ bool holdGroups(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
         std::max<int64_t>(1, (std::min(std::max(end, from + 1), blockEnd) - from + kGroup - 1) / kGroup));
     int got = 0;
     if (!decodeSplitRiceGroups(s, from / kGroup, groups, valueFormFor(s.bitDepth),
-                               w.own + static_cast<size_t>(count) * frameBytes, sc.rice, w.groups, &got))
+                               own + static_cast<size_t>(count) * frameBytes, sc.rice, w.groups, &got))
       return false;
     count += got;
   }
-  std::memset(w.own + static_cast<size_t>(count) * frameBytes, 0, static_cast<size_t>(kWindowPad) * frameBytes);
+  std::memset(own + static_cast<size_t>(count) * frameBytes, 0, static_cast<size_t>(kWindowPad) * frameBytes);
   w.stream = &s;
   w.serial = s.serial;
   w.form = valueFormFor(s.bitDepth);
@@ -96,9 +97,22 @@ bool holdGroups(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
   return first >= start && last < start + count;
 }
 
+// One of the thread's two windows for this one: the one it has, or a free
+// one; its own when both are lent.
+unsigned char* sharedFor(DecodedWindow& w, DecodeScratch& sc) {
+  for (int free = 0; free < 2; ++free)
+    for (int k = 0; k < 2; ++k)
+      if (sc.sharedBy[k] == (free == 0 ? &w : nullptr)) {
+        sc.sharedBy[k] = &w;
+        return sc.shared[k].data();
+      }
+  return w.own;
+}
+
 }  // namespace
 
 DecodeScratch::DecodeScratch() {
+  for (auto& b : shared) b.assign(kWindowBytes, 0);
   for (auto& b : blocks) b.values.assign(static_cast<size_t>(kBlock) * kSplitRiceMaxChannels, 0);
 }
 
@@ -109,8 +123,14 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
   first = std::clamp<int64_t>(first, 0, frames - 1);
   last = std::clamp<int64_t>(last, first, frames - 1);
   if (w.holds(&s, first, last)) return true;
+  const bool adaptive = splitRiceIsAdaptive(s);
+  if (adaptive && !sc.shareBlocks) {
+    if (holdGroups(w, s, first, last, sc, sc.shareWindows ? sharedFor(w, sc) : w.own)) return true;
+    w.clear();
+    return false;
+  }
   // Frames the voice plays once: only the groups this audio block reads.
-  if (sc.groupReads && (sc.onceUnlessCached ? sc.groupTails : first < sc.onceBefore) && splitRiceHasGroups(s)) {
+  if ((sc.onceUnlessCached ? sc.groupTails : first < sc.onceBefore) && sc.byGroups(s)) {
     if (sc.onceUnlessCached && sc.cache != nullptr) {
       CachedBlock* c = sc.cache->acquireReady(s, first / kBlock);
       if (c != nullptr && first >= c->start && last < c->start + c->count) {
@@ -120,7 +140,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
       }
       DecodedBlockCache::release(c);
     }
-    if (holdGroups(w, s, first, last, sc)) {
+    if (holdGroups(w, s, first, last, sc, adaptive && sc.shareWindows ? sharedFor(w, sc) : w.own)) {
       // The loop's first block decoded ahead, off this thread, as the voice
       // gets to the block before it.
       const int64_t next = w.block + 1;
@@ -141,6 +161,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
         // The next one decoded ahead, off this thread, when the window first
         // moves into this block.
         if (w.pinned != c) sc.cache->want(s, c->block + 1);
+        if (sc.loopFrames > 0 && c->block * kBlock >= sc.onceBefore) sc.cache->readInLoop(*c, sc.loopFrames);
         readCached(w, s, c);
         return true;
       }
@@ -195,6 +216,20 @@ int32_t codedValue(const SplitRiceStream& s, const DecodedWindow* a, const Decod
   const int ch = channel < s.channels ? channel : s.channels - 1;
   if (a != nullptr && a->holdsFrame(&s, frame)) return a->value(frame, ch);
   if (b != nullptr && b->holdsFrame(&s, frame)) return b->value(frame, ch);
+  if (splitRiceIsAdaptive(s) && !(sc.shareBlocks && sc.cache != nullptr && sc.cache->active())) {
+    constexpr int64_t kGroup = kSplitRiceGroupFrames;
+    const int64_t group = frame / kGroup;
+    const auto value = [&](const DecodeScratch::Group& g) { return g.values[(frame - group * kGroup) * s.channels + ch]; };
+    for (const auto& g : sc.groups)
+      if (g.serial == s.serial && g.group == group) return value(g);
+    auto& g = sc.groups[sc.nextGroup];
+    sc.nextGroup = (sc.nextGroup + 1) % static_cast<int>(std::size(sc.groups));
+    g.serial = 0;
+    if (!decodeSplitRiceGroup(s, group, g.values)) return 0;
+    g.serial = s.serial;
+    g.group = group;
+    return value(g);
+  }
   const int64_t block = frame / kBlock;
   // From the blocks every voice shares, through the ones this thread holds.
   if (sc.cache != nullptr && sc.cache->active()) {

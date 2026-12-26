@@ -623,7 +623,7 @@ public:
       : juce::Thread("performance bench"), bench_(bench), folder_(std::move(folder)), rate_(rate),
         cancelled_(cancelled), done_(std::move(done)) {}
   void run() override {
-    BenchOrganOptions o;
+    BenchOrganOptions o = benchOrganFor(juce::SystemStats::getNumCpus(), juce::SystemStats::getMemorySizeInMegabytes());
     o.sampleRate = rate_;
     const auto made = writeBenchOrgan(folder_.getFullPathName().toStdString(), o,
                                       [this](double) { return !cancelled_.load() && !threadShouldExit(); });
@@ -861,7 +861,7 @@ void BenchCheck::prepared(const juce::File& organ, const juce::String& error) {
     return;
   }
   // Past any voice limit: the check measures the computer.
-  bench_->setPolyphonyLimit(MasterpieceProcessor::maxPolyphonySetting());
+  bench_->setPolyphonyLimit(MasterpieceProcessor::checkPolyphony());
   // Through the sound card when it plays at the bench's rate (#1685); else
   // at the device's pace on a thread of its own, as in a plugin.
   auto* devices = audioDevices();

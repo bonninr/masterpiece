@@ -276,7 +276,7 @@ private:
   void showPreload(int64_t frames);
   juce::ToggleButton mono_{TRANS("Load in mono (halves memory, gives up the stereo image)")};
   juce::ToggleButton compress_{TRANS("Compression in memory")};
-  // Full or light compression, beside the box.
+  // How hard the samples are compressed, beside the box.
   juce::ComboBox compressLevel_;
   // Greys out compression for the resident formats it does not code (#591),
   // and the level while compression is off.
@@ -290,6 +290,7 @@ private:
   // Bound to processors or placed by the system, and how many (#1483).
   juce::ToggleButton bindThreads_{TRANS("Bind render threads to processors")};
   juce::ToggleButton quickSleep_{TRANS("Quick sleep")};
+  juce::ToggleButton fullClock_{TRANS("Full processor speed")};
   juce::Label renderThreadsLabel_;
   juce::ComboBox renderThreads_;
   void fillRenderThreads();

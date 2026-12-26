@@ -635,7 +635,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   compress_.setToggleState(proc_.codeSamples(), juce::dontSendNotification);
   compress_.setTooltip(
       TRANS("16- and 24-bit samples are held compressed and decoded as they play: less memory, more "
-            "processor time per voice. Light, Medium and Maximum compression are lossless: the sound is "
+            "processor time per voice. Adaptive, Medium and Maximum compression are lossless: the sound is "
             "identical. Greyed for 20-bit and 32-bit float samples, which are held as they are. Applies "
             "at the next load."));
   compress_.onClick = [this] {
@@ -643,11 +643,10 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     enableCompress();
     syncProfile();
   };
-  // Light holds the most in memory and decodes with the least work, Maximum
-  // the reverse; every level codes 16- and 24-bit samples alike, so none is
-  // greyed for the width.
+  // Every level codes 16- and 24-bit samples alike, so none is greyed for the
+  // width.
   addAndMakeVisible(compressLevel_);
-  compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::presetLevel(mp::CompressPreset::Light)));
+  compressLevel_.addItem(TRANS("Adaptive compression"), levelItem(mp::presetLevel(mp::CompressPreset::Adaptive)));
   compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::presetLevel(mp::CompressPreset::Medium)));
   compressLevel_.addItem(TRANS("Maximum compression"), levelItem(mp::presetLevel(mp::CompressPreset::Maximum)));
   // The lossy entries (#1477): the bits under the recording's own noise
@@ -657,10 +656,9 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                            levelItem(mp::presetLevel(preset), mp::presetLossy(preset)));
   compressLevel_.setSelectedId(levelItem(proc_.codeLevel(), proc_.codeLossy()), juce::dontSendNotification);
   compressLevel_.setTooltip(
-      TRANS("Light compression holds the samples in about two thirds of their memory at 24 bits and "
-            "three quarters at 16 bits, Medium "
-            "compression in about half, Maximum compression in a third to a half, depending on the "
-            "recording's noise. Light costs the least processor time per voice, Maximum the most. "
+      TRANS("Adaptive compression holds the samples in a third to a half of their memory, Medium "
+            "compression in about half, Maximum compression in about a third, depending on the "
+            "recording's noise. Adaptive costs the least processor time per voice, Maximum the most. "
             "Greyed while Compression in memory is off. Changes apply at the next load.") +
       "\n" +
       TRANS("Lossy light and Lossy max are experimental: they round away the low bits under the "
@@ -710,8 +708,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     syncPerformance();
   };
   showFasterUnit();
-  // Real-time render threads, on by default. Android gives an app no way to
-  // have them.
+  // Real-time render threads, on by default.
   if (MasterpieceProcessor::realtimeThreadsSupported())
     addAndMakeVisible(realtime_);
   else
@@ -719,7 +716,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   realtime_.setToggleState(proc_.realtimeThreads(), juce::dontSendNotification);
   realtime_.setTooltip(TRANS("Makes the threads that render the organ real-time threads, so the system runs "
                              "them first, on the fastest cores: MMCSS on Windows, SCHED_FIFO or rtkit on Linux, "
-                             "the audio workgroup on macOS."));
+                             "the audio workgroup on macOS, audio priority on Android."));
   realtime_.onClick = [this] {
     proc_.setRealtimeThreads(realtime_.getToggleState());
     showRealtimeUnit();
@@ -752,6 +749,20 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   quickSleep_.setTooltip(TRANS("Render threads with no work left sleep at once and wake on a signal. Gives far more "
                                "voices on some Macs. The performance check tries it."));
   quickSleep_.onClick = [this] { proc_.setQuickSleep(quickSleep_.getToggleState()); };
+  if (MasterpieceProcessor::fullClockSupported())
+    addAndMakeVisible(fullClock_);
+  else
+    addChildComponent(fullClock_);
+  fullClock_.setToggleState(proc_.fullClock(), juce::dontSendNotification);
+#if JUCE_ANDROID
+  fullClock_.setTooltip(TRANS("Tells Android how long each audio block takes, so the processor goes faster while the "
+                              "organ needs it. Uses more battery during heavy playing."));
+#else
+  fullClock_.setTooltip(TRANS("Keeps the processor at full speed while the organ needs much of it. Linux leaves many "
+                              "Intel processors at their lowest speed between two audio blocks. Uses more power "
+                              "during heavy playing."));
+#endif
+  fullClock_.onClick = [this] { proc_.setFullClock(fullClock_.getToggleState()); };
   addAndMakeVisible(renderThreadsLabel_);
   styleLabel(renderThreadsLabel_, TRANS("Render threads"));
   addAndMakeVisible(renderThreads_);
@@ -874,7 +885,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                 "at once. Start with Balanced. If the sound crackles in a full chord, move down "
                                 "the list until it plays clean. Steady helps when other programs run beside the "
                                 "organ."));
-  performance_.setTooltip(performance_.getTooltip() + "\n\n" + TRANS("Most voices: every processor core, 8192 voices. Balanced: every core, the default number of voices. Steady: one core left free for the system and other programs. Fewer voices: 1024. Fewest voices: 512, for a Raspberry Pi or a tablet."));
+  performance_.setTooltip(performance_.getTooltip() + "\n\n" + TRANS("Most voices: every processor core, twice the default number of voices. Balanced: every core, the default number of voices. Steady: one core left free for the system and other programs. Fewer voices: 1024. Fewest voices: 512."));
   performance_.onChange = [this] {
     if (performance_.getSelectedId() <= 5) applyPerformance(performance_.getSelectedId());
   };
@@ -1006,7 +1017,7 @@ void EnginePanel::fillPolyphony() {
   polyphony_.addItem(TRANS("Default: %1 voices (%2 MB)").replace("%1", juce::String(def)).replace("%2", mb(def)), 1);
   const int current = proc_.polyphonyLimit();
   bool listed = current == 0;
-  for (int voices : {256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240}) {
+  for (int voices : {256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240, 16384, 32768, 65536, 131072, 262144}) {
     polyphony_.addItem(TRANS("%1 voices (%2 MB)").replace("%1", juce::String(voices)).replace("%2", mb(voices)),
                        1000 + voices);
     if (voices == current) listed = true;
@@ -1283,13 +1294,15 @@ constexpr QualityPreset kQuality[] = {
 };
 
 // The performance presets: from the most the computer can give to what a
-// small one keeps up with. Polyphony 0 is the computer's own default.
+// small one keeps up with. Polyphony 0 is the computer's own default, and
+// kMostVoices is what the program gives this computer at most.
+constexpr int kMostVoices = -1;
 struct PerformancePreset {
   bool faster, realtime, everyProcessor;
   int polyphony;
 };
 constexpr PerformancePreset kPerformance[] = {
-    {true, true, true, 8192},
+    {true, true, true, kMostVoices},
     {true, true, true, 0},
     {true, true, false, 0},
     {true, true, false, 1024},
@@ -1335,7 +1348,7 @@ void EnginePanel::applyPerformance(int id) {
   // A preset's processors are the automatic count's.
   proc_.setRenderThreadsChosen(0);
   fillRenderThreads();
-  proc_.setPolyphonyLimit(p.polyphony);
+  proc_.setPolyphonyLimit(p.polyphony == kMostVoices ? proc_.mostVoices() : p.polyphony);
   fillPolyphony();
 }
 
@@ -1345,7 +1358,8 @@ void EnginePanel::syncPerformance() {
     const auto& p = kPerformance[i];
     const bool realtime = !MasterpieceProcessor::realtimeThreadsSupported() || proc_.realtimeThreads() == p.realtime;
     if (proc_.fasterEngine() == p.faster && realtime && proc_.everyProcessor() == p.everyProcessor &&
-        proc_.renderThreadsChosen() == 0 && proc_.polyphonyLimit() == p.polyphony) {
+        proc_.renderThreadsChosen() == 0 &&
+        proc_.polyphonyLimit() == (p.polyphony == kMostVoices ? proc_.mostVoices() : p.polyphony)) {
       id = static_cast<int>(i) + 1;
       break;
     }
@@ -1511,7 +1525,7 @@ void EnginePanel::applyPart() {
                    &organRootDefault_, &memory_};
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &bindThreads_, &quickSleep_, &renderThreadsLabel_, &renderThreads_,
+                         &bindThreads_, &quickSleep_, &fullClock_, &renderThreadsLabel_, &renderThreads_,
                          &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_, &polyphonyLabel_,
                          &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
@@ -1535,6 +1549,7 @@ void EnginePanel::applyPart() {
     if (c == &realtime_) show = show && MasterpieceProcessor::realtimeThreadsSupported();
     if (c == &bindThreads_) show = show && MasterpieceProcessor::bindThreadsSupported();
     if (c == &goTremulantPitch_ || c == &goSwellFilter_) show = show && proc_.grandOrgueSet();
+    if (c == &fullClock_) show = show && MasterpieceProcessor::fullClockSupported();
     c->setVisible(show);
   }
   // Simple mode hides the controls that Custom stands for, so there Custom
@@ -1666,6 +1681,7 @@ void EnginePanel::resized() {
   line(everyProcessor_, kIndent);
   line(bindThreads_, kIndent);
   line(quickSleep_, kIndent);
+  line(fullClock_, kIndent);
   if (faster_.isVisible()) r.removeFromTop(4);
   pair(renderThreadsLabel_, renderThreads_, 300, kIndent);
   pair(polyphonyLabel_, polyphony_, 300, kIndent);
@@ -7619,7 +7635,9 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     const auto onOff = [](bool on) { return juce::String(on ? "on" : "off"); };
     out.add("Render threads " + juce::String(p.renderThreadCount()) + ", faster engine " + onOff(p.fasterEngine()) +
             ", real-time threads " + onOff(p.realtimeThreads()) + ", every processor " + onOff(p.everyProcessor()) +
-            ", quick sleep " + onOff(p.quickSleep()) + ", bound " + onOff(p.bindThreads()) + ", audio thread " + p.audioThreadState());
+            ", quick sleep " + onOff(p.quickSleep()) +
+            (MasterpieceProcessor::fullClockSupported() ? ", full processor speed " + onOff(p.fullClock()) : juce::String()) +
+            ", bound " + onOff(p.bindThreads()) + ", audio thread " + p.audioThreadState());
     const juce::String check = p.lastPerformanceCheck();
     out.add("Performance check: " + (check.isEmpty() ? juce::String("none since start") : "best " + check));
   }
