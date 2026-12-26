@@ -759,6 +759,13 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     Emitter::set(sw, "Name", name);
     Emitter::yn(sw, "DefaultToEngaged", engaged);
   };
+  // The first number from this one on that no switch has. The keys drawn on a
+  // panel and the second drawings of a stop count up from bases of their own,
+  // and the bases of an organ with many panels reach each other.
+  auto freeSwitch = [&](int from) {
+    while (switchRows.count(from) != 0) ++from;
+    return from;
+  };
   auto link = [&](int source, int dest, int condition, bool sourceEngaged, int engageCode = 1,
                   int disengageCode = 2) {
     auto l = out.row("SwitchLinkage");
@@ -1442,7 +1449,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       return std::string("stock:") + buf;
     };
 
-    int nextSet = 1, nextInstance = 1, nextText = 1, nextStyle = 1, nextMirror = 1;
+    int nextSet = 1, nextInstance = 1, nextText = 1, nextStyle = 1, nextMirror = 30001;
     std::map<std::string, int> setMemo, styleMemo;
     auto imageSet = [&](const std::vector<std::string>& files, int clickL, int clickT, int clickW, int clickH) {
       std::string key;
@@ -1511,7 +1518,8 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     auto attach = [&](int switchId, int inst, bool clickable) {
       int id = switchId;
       if (!drawnSwitches.insert(switchId).second) {
-        id = 30000 + nextMirror++;
+        id = freeSwitch(nextMirror);
+        nextMirror = id + 1;
         const auto src = switchRows.find(switchId);
         const bool on = src != switchRows.end() &&
                         std::string(src->second.child("DefaultToEngaged").text().get()) == "Y";
@@ -2220,7 +2228,8 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
           const int left = ini.num(sec, "PositionX", row.x + 1), top = ini.num(sec, "PositionY", row.keysY);
           for (int k = 0; k < count; ++k) {
             const Key& key = keys[k];
-            const int sw = nextKeySwitch++;
+            const int sw = freeSwitch(nextKeySwitch);
+            nextKeySwitch = sw + 1;
             emitSwitch(sw, ini.str(msec, "Name", msec) + " key " + std::to_string(midi[k]), false);
             auto kk = out.row("KeyboardKey");
             Emitter::set(kk, "KeyboardID", mi->second.kb);
