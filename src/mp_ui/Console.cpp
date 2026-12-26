@@ -1299,11 +1299,26 @@ void ConsoleView::paint(juce::Graphics& g) {
     // Blue-green, far from the amber of a lit stop, in the picture's shape.
     if (loadedGlow_ > 0.0f && item.switchId != 0)
       if (const auto in = loadedShare_.find(item.switchId); in != loadedShare_.end() && in->second > 0.0f) {
-        g.setColour(juce::Colour(0xff2fd6c3).withAlpha(loadedGlow_ * (0.08f + 0.30f * in->second)));
-        if (item.tiled || generatedWood_.count(item.imageSetId) != 0)
-          g.fillRect(item.bounds);
-        else
+        const auto light = juce::Colour(0xff2fd6c3).withAlpha(loadedGlow_ * (0.10f + 0.32f * in->second));
+        const bool outlined = !item.tiled && generatedWood_.count(item.imageSetId) == 0 && img->hasAlphaChannel() &&
+                              img->getPixelAt(0, 0).getAlpha() < 128;
+        if (outlined) {
+          g.setColour(light);
           g.drawImageAt(*img, item.bounds.getX(), item.bounds.getY(), true);
+        } else {
+          // A photograph with the wood round the knob in it: a round light
+          // that has faded out before the picture ends.
+          const auto area = item.bounds.toFloat();
+          const float across = area.getWidth() * 0.5f;
+          const auto middle = area.getCentre();
+          juce::ColourGradient fades(light.withMultipliedAlpha(1.4f), middle.x, middle.y, light.withAlpha(0.0f),
+                                     middle.x + across, middle.y, true);
+          fades.addColour(0.62, light.withMultipliedAlpha(1.2f));
+          const juce::Graphics::ScopedSaveState keep(g);
+          g.addTransform(juce::AffineTransform::scale(1.0f, area.getHeight() / juce::jmax(1.0f, area.getWidth()), middle.x, middle.y));
+          g.setGradientFill(fades);
+          g.fillEllipse(juce::Rectangle<float>(2.0f * across, 2.0f * across).withCentre(middle));
+        }
       }
     ++drawn;
   }
