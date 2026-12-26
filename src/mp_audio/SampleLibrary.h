@@ -254,7 +254,9 @@ public:
   // needs and resampled once per voice per note; converting at load pays for
   // it once. It is a real conversion, so it is also a real decision: nothing
   // above the target's Nyquist survives it.
-  void setLoadSampleRate(double hz) { loadRate_ = hz > 0.0 ? hz : 0.0; }
+  // Outside 8 to 192 kHz, as in a damaged settings file, the files keep their
+  // own: a rate of 1 GHz takes the memory of the whole computer.
+  void setLoadSampleRate(double hz) { loadRate_ = hz >= 8000.0 && hz <= 192000.0 ? hz : 0.0; }
   // Samples retuned at load (BakeResampler.h): each sample held whole is
   // resampled to the pitch it will play at and to the device's rate, and a
   // voice then plays its frames with no interpolation. `ratio` gives the
