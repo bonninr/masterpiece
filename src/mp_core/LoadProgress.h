@@ -138,6 +138,8 @@ struct LoadProgress {
   int64_t reserveBytes = 0;
   // Stopped because the system ran low, the ceiling not yet reached.
   std::atomic<bool> memoryLow{false};
+  // This load writes a cache of an earlier version again, compressed.
+  std::atomic<bool> migratingCache{false};
   // At a stop for memory: what the system had free (-1 unknown, as at the
   // ceiling), and what the charge that stopped it asked for. With usedBytes
   // and budgetBytes, the figures a player is told (#1277).

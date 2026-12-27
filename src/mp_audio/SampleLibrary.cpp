@@ -3701,6 +3701,22 @@ std::string SampleLibrary::cachePath() const {
   return mp::utf8Of(dir / name);
 }
 
+int64_t SampleLibrary::earlierPlainCacheBytes() const {
+  const std::string path = cachePath();
+  if (path.empty()) return 0;
+  std::ifstream is(mp::pathOf(path), std::ios::binary);
+  char magic[4] = {};
+  uint32_t version = 0;
+  std::string written;
+  if (!is.read(magic, 4) || std::memcmp(magic, kCacheMagic, 4) != 0 || !getPod(is, version) ||
+      (version != kCacheVersion && version != kCacheVersionBaked) || !getStr(is, written))
+    return 0;
+  // "|z" and the level: its samples are compressed already.
+  if (written.find("|z") != std::string::npos) return 0;
+  if (!is.seekg(-4, std::ios::end) || !is.read(magic, 4) || std::memcmp(magic, kIndexMagic, 4) == 0) return 0;
+  return static_cast<int64_t>(is.tellg());
+}
+
 // ------------------------------------------- playing while the rest loads
 //
 // The organ opened by its cache's index: every sample described, its frames

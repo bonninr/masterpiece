@@ -22,3 +22,6 @@
 "Load the most used: the pipes played most stay in memory, and another one is read from the disk when a key asks for it. Stop loading: the pipes not loaded stay silent." = "Wczytaj najczęściej używane: najczęściej grane piszczałki zostają w pamięci, a inna jest czytana z dysku, gdy klawisz o nią poprosi. Przerwij wczytywanie: niewczytane piszczałki milczą."
 "%1 % in memory, the rest on disk" = "%1 % w pamięci, reszta na dysku"
 "memory full; some pipes stay silent" = "pamięć pełna; niektóre piszczałki milczą"
+"Migrating the sample cache" = "Migracja pamięci podręcznej próbek"
+"migrating the sample cache" = "migracja pamięci podręcznej próbek"
+"You can play now. The sample cache is migrating." = "Można już grać. Trwa migracja pamięci podręcznej próbek."

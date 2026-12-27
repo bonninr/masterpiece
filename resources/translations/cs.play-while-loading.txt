@@ -22,3 +22,6 @@
 "Load the most used: the pipes played most stay in memory, and another one is read from the disk when a key asks for it. Stop loading: the pipes not loaded stay silent." = "Načíst nejpoužívanější: nejhranější píšťaly zůstávají v paměti a jiná se přečte z disku, když si ji klávesa vyžádá. Zastavit načítání: nenačtené píšťaly zůstávají němé."
 "%1 % in memory, the rest on disk" = "%1 % v paměti, zbytek na disku"
 "memory full; some pipes stay silent" = "paměť je plná; některé píšťaly zůstávají němé"
+"Migrating the sample cache" = "Převádění mezipaměti vzorků"
+"migrating the sample cache" = "převádění mezipaměti vzorků"
+"You can play now. The sample cache is migrating." = "Nyní můžete hrát. Mezipaměť vzorků se převádí."

@@ -4666,7 +4666,7 @@ void MasterpieceEditor::timerCallback() {
       cacheSaveStartMs_ = now;
       cacheSaveStartFraction_ = f;
     }
-    live += "  |  " + TRANS("creating the sample cache");
+    live += "  |  " + (proc_.migratesCache() ? TRANS("migrating the sample cache") : TRANS("creating the sample cache"));
     if (f >= 0.0) {
       live += ": " + juce::String(juce::roundToInt(f * 100.0)) + "%";
       const double elapsed = (now - cacheSaveStartMs_) / 1000.0;

@@ -22,3 +22,6 @@
 "Load the most used: the pipes played most stay in memory, and another one is read from the disk when a key asks for it. Stop loading: the pipes not loaded stay silent." = "De meest gebruikte laden: de meest gespeelde pijpen blijven in het geheugen, en een andere wordt van de schijf gelezen als een toets erom vraagt. Stoppen met laden: de niet geladen pijpen blijven stil."
 "%1 % in memory, the rest on disk" = "%1 % in het geheugen, de rest op schijf"
 "memory full; some pipes stay silent" = "geheugen vol; sommige pijpen blijven stil"
+"Migrating the sample cache" = "Samplecache wordt omgezet"
+"migrating the sample cache" = "samplecache wordt omgezet"
+"You can play now. The sample cache is migrating." = "U kunt nu spelen. De samplecache wordt omgezet."

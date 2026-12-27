@@ -3316,6 +3316,10 @@ public:
   // opens with every sample in memory.
   bool playWhileLoading() const { return playWhileLoading_.load(); }
   // Off for the tests, which play faster than the clock right after a load.
+  void compressEarlierCache(const juce::File& odf);
+  // The load moves the organ's cache from an earlier version to Adaptive
+  // compression, and the new cache is being written.
+  bool migratesCache() const { return loadProgress_.migratingCache.load(std::memory_order_relaxed); }
   static void setPlayWhileLoadingForTests(bool on) { playsWhileLoading_.store(on); }
   void setPlayWhileLoading(bool on) {
     playWhileLoading_.store(on);

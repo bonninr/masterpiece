@@ -333,6 +333,10 @@ public:
   // bit. The sample cache holds them coded too. Takes effect on the next load.
   void setCodeSamples(bool on) { codeSamples_ = on; }
   bool codeSamples() const { return codeSamples_; }
+  // The size of the cache this load would open when an earlier version wrote
+  // it with the samples not compressed; 0 for any other, or none. Every cache
+  // written or read since has an index at its end, and those had none.
+  int64_t earlierPlainCacheBytes() const;
   // How hard the samples are packed: Light decodes with the least work and
   // takes a little more memory, High and Max take less memory and more work.
   // Read only while the samples are coded.

@@ -124,7 +124,9 @@ juce::String LoadingDialog::estimateRemaining() {
 
 void LoadingDialog::showFilling() {
   filling_ = true;
-  phase_.setText(TRANS("You can play now. The other pipes are still loading."), juce::dontSendNotification);
+  phase_.setText(proc_.migratesCache() ? TRANS("You can play now. The sample cache is migrating.")
+                                       : TRANS("You can play now. The other pipes are still loading."),
+                 juce::dontSendNotification);
   phase_.setColour(juce::Label::textColourId, juce::Colours::white);
   cancel_.setButtonText(TRANS("Cancel"));
   cancel_.setEnabled(true);
@@ -166,7 +168,10 @@ void LoadingDialog::timerCallback() {
   const bool afterSamples =
       phase == LoadProgress::Phase::Preparing || phase == LoadProgress::Phase::BuildingConsole;
   if (!cancelling_ || afterSamples)
-    phase_.setText(phaseText(phase), juce::dontSendNotification);
+    phase_.setText(proc_.migratesCache() && (phase == LoadProgress::Phase::LoadingSamples || phase == LoadProgress::Phase::SavingCache)
+                       ? TRANS("Migrating the sample cache")
+                       : phaseText(phase),
+                   juce::dontSendNotification);
 
   const double f = p.fraction();
   barValue_ = f;  // negative keeps the bar indeterminate rather than faking 0%

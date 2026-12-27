@@ -4532,6 +4532,36 @@ void MasterpieceProcessor::applySharedLoading() {
   setEngineSwitch(sw);
 }
 
+// An organ whose cache an earlier version wrote, its samples not compressed,
+// moves to Adaptive compression: the same samples to the bit, in a third to a
+// half of the memory. Once: the cache this load writes has an index, so a
+// player who turns the compression off again keeps it off. For updates from
+// 0.11 and earlier alone: nothing else depends on it.
+void MasterpieceProcessor::compressEarlierCache(const juce::File& odf) {
+  loadProgress_.migratingCache.store(false, std::memory_order_relaxed);
+  // Only 16 and 24-bit samples are held compressed.
+  const auto held = samples_.storage();
+  if (samples_.codeSamples() || (held != SampleStorage::Int16 && held != SampleStorage::Int24)) return;
+  // A choice for this run or this session, and a copy that plays without its
+  // sample files, stay as they are.
+  if (isOverridden("compress") || (sessionLoading_ && sessionLoading_->organ == odf) || keepPortable_) return;
+  const int64_t bytes = samples_.earlierPlainCacheBytes();
+  if (bytes <= 0) return;
+  // The new cache is written beside the old one, which goes afterwards.
+  const auto folder = juce::File(juce::String::fromUTF8(samples_.cacheDir().c_str()));
+  if (folder.getBytesFreeOnVolume() < bytes) {
+    juce::Logger::writeToLog("cache: not moved to Adaptive compression: the disk has no room for the new one");
+    return;
+  }
+  samples_.setCodeSamples(true);
+  samples_.setCodeLevel(SplitRiceLevel::Adaptive);
+  samples_.setCodeLossy(LossyLevel::None);
+  loadProgress_.migratingCache.store(true, std::memory_order_relaxed);
+  markSettingsDirty();
+  juce::Logger::writeToLog("cache: written by an earlier version, " + juce::String(bytes / (1024 * 1024)) +
+                           " MB; this load moves it to Adaptive compression");
+}
+
 bool MasterpieceProcessor::saveLoadingForOrgan() {
   if (loadedOdf_ == juce::File()) return false;
   organOwnsLoading_ = true;
@@ -15572,6 +15602,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // changed first, and the load follows it.
     samples_.setSparseEvery(sparseEvery_);
     if (sparseEvery_ > 1 && !graphicsOnly) applySparseLoadingToModel();
+    if (!graphicsOnly) compressEarlierCache(effectiveOdf);
     // Again, now that this organ's own loading choices are in force: whether
     // it streams and holds samples compressed decides what its pool takes.
     armLoadBudget(graphicsOnly);

@@ -22,3 +22,6 @@
 "Load the most used: the pipes played most stay in memory, and another one is read from the disk when a key asks for it. Stop loading: the pipes not loaded stay silent." = "Charger les plus utilisés : les tuyaux les plus joués restent en mémoire, et un autre est lu sur le disque quand une touche le demande. Arrêter le chargement : les tuyaux non chargés restent muets."
 "%1 % in memory, the rest on disk" = "%1 % en mémoire, le reste sur le disque"
 "memory full; some pipes stay silent" = "mémoire pleine ; certains tuyaux restent muets"
+"Migrating the sample cache" = "Migration du cache d'échantillons"
+"migrating the sample cache" = "migration du cache d'échantillons"
+"You can play now. The sample cache is migrating." = "Vous pouvez jouer. Le cache d'échantillons est en cours de migration."
