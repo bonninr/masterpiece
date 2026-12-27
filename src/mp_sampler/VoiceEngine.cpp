@@ -47,6 +47,13 @@ bool ZeroPages::assign(size_t bytes) {
   return true;
 }
 
+#if defined(_WIN32)
+void* takeSamplePages(size_t bytes) noexcept {
+  return VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+}
+void giveSamplePages(void* p) noexcept { VirtualFree(p, 0, MEM_RELEASE); }
+#endif
+
 void ZeroPages::clear() {
   if (data_ == nullptr) return;
 #if defined(_WIN32)
@@ -1675,12 +1682,12 @@ bool narrowSampleBuffer(SampleBuffer& buf) {
   if (buf.pcm24.empty() || !buf.pcm16.empty()) return false;
   for (const auto& p : buf.pcm24)
     if (p.b[0] != 0) return false;
-  std::vector<int16_t> counts(buf.pcm24.size());
+  decltype(buf.pcm16) counts(buf.pcm24.size());
   for (size_t i = 0; i < counts.size(); ++i)
     counts[i] = static_cast<int16_t>(static_cast<uint16_t>(buf.pcm24[i].b[1] | (buf.pcm24[i].b[2] << 8)));
   buf.pcm16 = std::move(counts);
   buf.pcmScale = std::ldexp(buf.pcmScale, 8);
-  std::vector<Pcm24>().swap(buf.pcm24);
+  decltype(buf.pcm24)().swap(buf.pcm24);
   return true;
 }
 
@@ -1736,8 +1743,8 @@ bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level, LossyLevel lossy)
   stream->shifts = std::move(shifts);
   buf.coded = std::move(stream);
   buf.pcmScale = std::ldexp(buf.pcmScale, shift);
-  std::vector<Pcm24>().swap(buf.pcm24);
-  std::vector<int16_t>().swap(buf.pcm16);
+  decltype(buf.pcm24)().swap(buf.pcm24);
+  decltype(buf.pcm16)().swap(buf.pcm16);
   return true;
 }
 

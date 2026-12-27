@@ -2480,7 +2480,7 @@ public:
     auto whole = voicetest::makeTone(220.0, 48000.0, kFrames, 1, false);
 
     auto disk = std::make_shared<FakeDisk>();
-    disk->all = whole.frames;
+    disk->all.assign(whole.frames.begin(), whole.frames.end());
     disk->channels = 1;
 
     // A head far shorter than the sample: most of what is played is streamed.
@@ -2741,7 +2741,7 @@ public:
       constexpr int kLong = 48000;  // a second; the ring holds a quarter of one
       auto longWhole = voicetest::makeTone(220.0, 48000.0, kLong, 2, false);
       auto longDisk = std::make_shared<FakeDisk>();
-      longDisk->all = longWhole.frames;
+      longDisk->all.assign(longWhole.frames.begin(), longWhole.frames.end());
       longDisk->channels = 2;
       const auto longStreamed = headOf(longWhole, 1000, longDisk);
       auto releaseVoice = [&](const mp::SampleBuffer& rel, mp::simd::Isa isa, double ratio,
@@ -3365,7 +3365,7 @@ public:
     constexpr int kFrames = 12000;
     const auto whole = voicetest::makeTone(220.0, 48000.0, kFrames, 1, false);
     auto disk = std::make_shared<StreamingTest::FakeDisk>();
-    disk->all = whole.frames;
+    disk->all.assign(whole.frames.begin(), whole.frames.end());
     // A head of 1000 frames, and a disk that takes 30 ms a read: the voice
     // reaches the end of the head in four blocks, long before the first read
     // is back.

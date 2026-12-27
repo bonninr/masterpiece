@@ -406,7 +406,7 @@ public:
     if (codec == nullptr) return;
     MP_CHECK(codec->info().access == mp::CodecAccess::RandomAccess, "any block decodes on its own");
     MP_CHECK(codec->info().blockFrames == mp::kSplitRiceBlockFrames, "in blocks of 4096 frames");
-    std::vector<uint8_t> expected = {0x00, 0x00, 0x00, 0x00, 0xFC};
+    mp::SampleBytes expected = {0x00, 0x00, 0x00, 0x00, 0xFC};
     expected.insert(expected.end(), 31, 0xFF);
     expected.push_back(0x03);
     expected.insert(expected.end(), 6 + 16, 0x00);
@@ -438,7 +438,7 @@ public:
   SplitRiceLightBytesTest() : mp::test::Test("functional.codec.split-rice-light-bytes", Category::Functional) {}
 
   void run() override {
-    std::vector<uint8_t> expected = {0x04, 0x00, 0x04, 0x00, 0x00, 0x0A};
+    mp::SampleBytes expected = {0x04, 0x00, 0x04, 0x00, 0x00, 0x0A};
     expected.insert(expected.end(), 31 + 16, 0x00);
     const int32_t sample = 5;
     mp::SplitRiceStream stream;

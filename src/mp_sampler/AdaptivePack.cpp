@@ -629,7 +629,7 @@ size_t bytesOf(const uint8_t* p, size_t size, int channels) {
 }
 }  // namespace
 
-void adaptivePack(const int32_t* v, int channels, std::vector<uint8_t>& out) {
+void adaptivePack(const int32_t* v, int channels, SampleBytes& out) {
   const int values = kAdaptiveFrames * channels, run = values / kRuns;
   // What each order costs. One more order is one more sum to undo, so it has
   // to save about a hundredth.

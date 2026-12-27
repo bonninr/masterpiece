@@ -22,6 +22,7 @@
 #include "ZeroPages.h"
 #include "TailsAhead.h"
 #include "TouchPages.h"
+#include "SampleMemory.h"
 #include "ReleaseStart.h"
 #include "NoiseFloor.h"
 #include "Spread.h"
@@ -190,10 +191,10 @@ struct alignas(64) SampleBuffer {
   // plays its frames with no interpolation. 1 for a sample held as recorded.
   double bakedRatio = 1.0;
   // The frames themselves, in one of these: the second line, but for the last.
-  std::vector<int16_t> pcm16;  // Int16 storage
-  std::vector<Pcm24> pcm24;    // Int24 storage
-  std::vector<Pcm20> pcm20;    // Int20 storage: packed, two and a half bytes a sample
-  std::vector<float> frames;   // Float32 storage
+  std::vector<int16_t, SampleMemory<int16_t>> pcm16;  // Int16 storage
+  std::vector<Pcm24, SampleMemory<Pcm24>> pcm24;    // Int24 storage
+  std::vector<Pcm20, SampleMemory<Pcm20>> pcm20;    // Int20 storage: packed, two and a half bytes a sample
+  std::vector<float, SampleMemory<float>> frames;   // Float32 storage
   // The loop's fade written into the frames at load, this many frames before
   // the loop's end: each is the blend of itself and the frame a loop earlier
   // that a voice makes while it plays. A voice on the buffer's own loop then

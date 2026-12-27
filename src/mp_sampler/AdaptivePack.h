@@ -26,6 +26,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "SampleMemory.h"
+
 namespace mp {
 
 inline constexpr int kAdaptiveFrames = 256;
@@ -36,7 +38,7 @@ inline constexpr size_t kAdaptiveTail = 16;
 // Adds a group to `out`. `v` is its 256 frames, interleaved, one or two
 // channels of up to 24 bits, with the kAdaptiveOrder frames before it
 // readable behind it: zeros at the sample's start, and past its end.
-void adaptivePack(const int32_t* v, int channels, std::vector<uint8_t>& out);
+void adaptivePack(const int32_t* v, int channels, SampleBytes& out);
 
 // Unpacks the group at `p` into 256 frames at `out`, in counts of
 // `valueBytes` bytes: 2, 3 or 4, the low ones of each. Gives the bytes it

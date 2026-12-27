@@ -106,6 +106,7 @@
 
 #include "AdaptivePack.h"
 #include "SampleCodec.h"
+#include "SampleMemory.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -138,7 +139,7 @@ struct SplitRiceStream {
   // the encoder, and by splitRiceMark() on a stream filled from a file.
   bool adaptive = false;
   // The blocks one after another, then 16 zero bytes.
-  std::vector<uint8_t> data;
+  SampleBytes data;
   // Where each block starts in `data`.
   std::vector<uint32_t> blockOffsets;
   // A lossy stream (#1477): per kSplitRiceShiftFrames frames, the bits the

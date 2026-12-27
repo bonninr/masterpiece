@@ -41,7 +41,7 @@ mp::SampleBuffer whole(const std::vector<float>& all, int channels) {
   b.numChannels = channels;
   b.sampleRate = kRate;
   b.numFrames = static_cast<int64_t>(all.size() / static_cast<size_t>(channels));
-  b.frames = all;
+  b.frames.assign(all.begin(), all.end());
   return b;
 }
 

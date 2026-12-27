@@ -83,7 +83,7 @@ private:
     std::string what;
     int channels = 1;
     std::vector<int32_t> values;  // kAdaptiveOrder frames of nothing first
-    std::vector<uint8_t> bytes;
+    mp::SampleBytes bytes;
     std::vector<size_t> at;       // of each group, and of the end
     size_t end() const { return at.back(); }
     size_t each() const { return static_cast<size_t>(mp::kAdaptiveFrames * channels); }
@@ -182,7 +182,7 @@ private:
   static void checkRefusals(const std::vector<mp::AdaptiveCode>& codes, std::mt19937& random) {
     const Packed p = packed(24, 2, 2, random);
     const std::vector<float> before = anySum(4 * p.each(), random);
-    const auto refused = [&](std::vector<uint8_t> bytes, size_t end, int count, int channels, mp::AdaptiveCode code) {
+    const auto refused = [&](mp::SampleBytes bytes, size_t end, int count, int channels, mp::AdaptiveCode code) {
       std::vector<float> sum = before;
       bytes.resize(std::max(bytes.size(), end + mp::kAdaptiveTail), 0);
       const uint8_t* const to = mp::adaptiveAdd(bytes.data(), bytes.data() + end, count, channels, 1.0f, sum.data(), code);
@@ -193,7 +193,7 @@ private:
       MP_CHECK(refused(p.bytes, p.at[3] - 1, 3, 2, code), label + ": groups that end past the bytes");
       MP_CHECK(refused(p.bytes, 3, 1, 2, code), label + ": bytes too few for a head");
       MP_CHECK(refused(p.bytes, 0, 1, 2, code), label + ": no bytes");
-      std::vector<uint8_t> bad = p.bytes;
+      mp::SampleBytes bad = p.bytes;
       bad[p.at[1]] = mp::kAdaptiveOrder + 1;
       MP_CHECK(refused(bad, p.end(), 2, 2, code), label + ": an order there is none of");
       bad = p.bytes;

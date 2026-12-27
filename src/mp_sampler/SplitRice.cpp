@@ -82,7 +82,7 @@ uint64_t ld64(const uint8_t* p) {
   std::memcpy(&v, p, 8);
   return v;
 }
-void st32(std::vector<uint8_t>& o, uint32_t v) {
+void st32(SampleBytes& o, uint32_t v) {
   for (int i = 0; i < 4; ++i) o.push_back(static_cast<uint8_t>(v >> (8 * i)));
 }
 uint32_t zigzag(int32_t v) {
@@ -108,11 +108,11 @@ void initCarry(int order, const int32_t* hist, int32_t* carry) {
 // ahead in `out`; flush trims `out` to what was written. Nothing else may
 // touch `out` between the writer's start and its flush.
 struct BitWriter {
-  std::vector<uint8_t>& out;
+  SampleBytes& out;
   size_t pos;
   uint64_t acc = 0;
   int n = 0;
-  explicit BitWriter(std::vector<uint8_t>& o) : out(o), pos(o.size()) {}
+  explicit BitWriter(SampleBytes& o) : out(o), pos(o.size()) {}
   void room() {
     // A little at a time: what is made room for is zeroed, and flush trims
     // it again.
@@ -553,7 +553,7 @@ void costZigzagged(int padded, int packing, Candidate& c) {
   c.bits = total;
 }
 
-void writeBody(const Candidate& c, std::vector<uint8_t>& out) {
+void writeBody(const Candidate& c, SampleBytes& out) {
   {
     BitWriter w(out);
     for (int g = 0; g < c.groups; ++g) w.put(c.k[g], 5);
@@ -589,7 +589,7 @@ void writeBody(const Candidate& c, std::vector<uint8_t>& out) {
 }
 
 // A run of 64 values at width w is 8 * w bytes, so the runs stay whole bytes.
-void writePackedBody(const Candidate& c, std::vector<uint8_t>& out) {
+void writePackedBody(const Candidate& c, SampleBytes& out) {
   const int runs = c.groups * kRunsPerGroup;
   {
     BitWriter w(out);
@@ -611,7 +611,7 @@ void writePackedBody(const Candidate& c, std::vector<uint8_t>& out) {
 // Aligned runs: the code of each run's width, 3 bits each, then the values,
 // 64 a run, as bytes as a bit writer would lay them: whole bytes, or pairs
 // in 3 or 5.
-void writeAlignedRuns(const uint32_t* values, const uint8_t* widths, int runs, std::vector<uint8_t>& out) {
+void writeAlignedRuns(const uint32_t* values, const uint8_t* widths, int runs, SampleBytes& out) {
   {
     BitWriter w(out);
     for (int j = 0; j < runs; ++j) {
@@ -670,7 +670,7 @@ void writeAlignedRuns(const uint32_t* values, const uint8_t* widths, int runs, s
   out.resize(at + bytes);
 }
 
-void writeAlignedBody(const Candidate& c, std::vector<uint8_t>& out) {
+void writeAlignedBody(const Candidate& c, SampleBytes& out) {
   writeAlignedRuns(c.u.data(), c.w, c.groups * kRunsPerGroup, out);
 }
 
@@ -697,7 +697,7 @@ inline uint32_t laneValue(const int32_t* t, int n, int f) {
   return static_cast<uint32_t>(t[std::min(f, n - 1)]);
 }
 
-void encodeLanesBlock(const int32_t* const* sig, int n, std::vector<uint8_t>& out) {
+void encodeLanesBlock(const int32_t* const* sig, int n, SampleBytes& out) {
   static constexpr int kPairs[4][2] = {{0, 1}, {0, 2}, {2, 1}, {3, 2}};
   const int groups = (n + kGroup - 1) / kGroup;
   const int runs = groups * kLaneRunsPerGroup;
@@ -2529,10 +2529,13 @@ public:
     }
     SplitRiceStream stream;
     if (!encodeSplitRice(samples, frames, channels, bitDepth, stream, error)) return false;
+    SampleBytes head;
+    head.reserve(4 + stream.blockOffsets.size() * 4);
+    st32(head, static_cast<uint32_t>(stream.blockOffsets.size()));
+    for (uint32_t o : stream.blockOffsets) st32(head, o);
     payload.clear();
-    payload.reserve(4 + stream.blockOffsets.size() * 4 + stream.data.size());
-    st32(payload, static_cast<uint32_t>(stream.blockOffsets.size()));
-    for (uint32_t o : stream.blockOffsets) st32(payload, o);
+    payload.reserve(head.size() + stream.data.size());
+    payload.insert(payload.end(), head.begin(), head.end());
     payload.insert(payload.end(), stream.data.begin(), stream.data.end());
     return true;
   }
