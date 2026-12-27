@@ -5357,6 +5357,17 @@ void VoiceEngine::closeRun(size_t slot) {
   r.form = TailRun::Form::None;
 }
 
+// Near the end of what is heard: the common route measures the tail from here
+// on and says when it is over. These frames were quiet already, and a voice
+// that has begun to count them starts no run (runFits): without that a run
+// that was found quiet at the end of a visit began anew at the next one, and
+// the tail played on to the end of its recording.
+void VoiceEngine::closeQuiet(size_t slot, int frames) {
+  runs_[slot].rest = 0;
+  closeRun(slot);
+  voices_[slot].quietFrames = frames;
+}
+
 int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
   TailRun& r = runs_[slot];
   float now = r.still;
@@ -5465,10 +5476,7 @@ int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
   if (look && n > 0) {
     const float level = loudest * env * overBox(boxNow_, r.box);
     if (level < releaseCutoff_) {
-      // Near the end of what is heard: the common route measures it, frame by
-      // frame, and says when it is over.
-      r.rest = 0;
-      closeRun(slot);
+      closeQuiet(slot, n);
       return at;
     }
     r.rest = loudRest(level);
@@ -5610,8 +5618,11 @@ int VoiceEngine::playShifted(size_t slot, int at, int to, float level, RunSums& 
   simdFramesHere += static_cast<uint64_t>(n);
   if (look && n > 0) {
     const float heard = loudest * level * overBox(boxNow_, r.box);
-    r.rest = heard < releaseCutoff_ ? 0 : loudRest(heard);
-    over = over || heard < releaseCutoff_;
+    if (heard < releaseCutoff_) {
+      closeQuiet(slot, n);
+      return at;
+    }
+    r.rest = loudRest(heard);
   }
   // The common route plays the last of it, and looks for the end.
   if (over || r.at == nullptr || r.left < 2 * kAdaptiveFrames) closeRun(slot);

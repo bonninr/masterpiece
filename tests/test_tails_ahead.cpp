@@ -640,6 +640,26 @@ private:
     const double d = apart(whole, early);
     std::printf("tails-ahead: tails that end early: %.2e apart\n", d);
     MP_CHECK(d < 0.02, "a tail that ends below the level ends about where it did");
+    // And leaves its voice: one read straight into a sum once began anew each
+    // time it was found quiet, and played on to the end of its recording.
+    for (const int bits : {16, 20, 24, 32})
+      for (const bool wind : {false, true}) {
+        Playing q;
+        q.cutoff = 0.02f;
+        q.bits = bits;
+        q.wind = wind;
+        q.threads = wind ? 4 : 0;
+        const Played slow = play(q, false), fast = play(q, true);
+        int64_t sum[2] = {0, 0};
+        const size_t from = slow.voices.size() * 3 / 4;  // no key moves any more
+        for (size_t b = from; b < slow.voices.size(); ++b) sum[0] += slow.voices[b], sum[1] += fast.voices[b];
+        const std::string what = std::to_string(bits) + " bits" + (wind ? ", the wind moving" : "");
+        std::printf("tails-ahead: quiet tails, %-28s %.1f voices a block, %.1f ahead\n", what.c_str(),
+                    static_cast<double>(sum[0]) / static_cast<double>(slow.voices.size() - from),
+                    static_cast<double>(sum[1]) / static_cast<double>(slow.voices.size() - from));
+        MP_CHECK(fast.inRuns > 0, what + ": tails went straight into the sum");
+        MP_CHECK(sum[1] * 100 < sum[0] * 110, what + ": a quiet tail leaves its voice about as soon");
+      }
   }
 };
 static TailsAheadTest g_tailsAhead;

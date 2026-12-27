@@ -1920,6 +1920,7 @@ private:
   bool runFits(const Voice& v, int& lead) const;
   void openRun(const Voice& v, size_t slot);
   void closeRun(size_t slot);
+  void closeQuiet(size_t slot, int frames);
   // A run's frames from `at` on, past the block's start: up to `to` or, in whole
   // groups, up to a group past it. Where they end; the run is closed when it
   // comes to its end, or something moved that a run does not follow.
