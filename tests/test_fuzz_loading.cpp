@@ -545,8 +545,8 @@ class DamagedMarkerCountTest final : public mp::test::Test {
 public:
   DamagedMarkerCountTest() : Test("functional.load.damaged-marker-count", Category::Functional) {}
   void run() override {
-    int markers = 0;
-    for (uint32_t seed = 1; markers < 3; ++seed) {
+    int markers = 0, loops = 0;
+    for (uint32_t seed = 1; markers < 3 || loops < 3; ++seed) {
       MP_CHECK(seed < 40, "organs with marked files");
       Dice d(seed);
       Room room(seed);
@@ -559,13 +559,17 @@ public:
       for (const auto& f : organ.files) {
         juce::MemoryBlock b;
         f.loadFileAsData(b);
-        for (size_t i = 12; i + 48 < b.getSize(); ++i) {
-          const bool cue = std::memcmp(b.begin() + i, "cue ", 4) == 0;
-          if (!cue && std::memcmp(b.begin() + i, "smpl", 4) != 0) continue;
-          const uint32_t many = juce::ByteOrder::swapIfBigEndian(uint32_t{0x7fffffff});
-          std::memcpy(b.begin() + i + (cue ? 8 : 36), &many, 4);
-          markers += cue ? 1 : 0;
-          break;
+        // Each chunk of the file: its name, its size, its content.
+        const auto* bytes = static_cast<const char*>(b.getData());
+        for (size_t i = 12; i + 48 <= b.getSize();) {
+          const bool cue = std::memcmp(bytes + i, "cue ", 4) == 0, smpl = std::memcmp(bytes + i, "smpl", 4) == 0;
+          if (cue || smpl) {
+            const uint32_t many = juce::ByteOrder::swapIfBigEndian(uint32_t{0x7fffffff});
+            b.copyFrom(&many, static_cast<int>(i + (cue ? 8 : 36)), 4);
+            (cue ? markers : loops) += 1;
+          }
+          const size_t size = juce::ByteOrder::littleEndianInt(bytes + i + 4);
+          i += 8 + size + (size & 1);
         }
         f.replaceWithData(b.getData(), b.getSize());
       }
