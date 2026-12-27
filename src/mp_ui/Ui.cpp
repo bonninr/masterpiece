@@ -3325,6 +3325,13 @@ void MasterpieceEditor::resized() {
       if (menuBar_ != nullptr) menuBar_->setBounds({});
       fullScreenBandBottom_ = 0;
     }
+    // A newer version shows here too, at the top right over the console: its
+    // 30 seconds used to run out with no place on the screen.
+    if (updateNotice_.isVisible()) {
+      const int w = std::min(updateNotice_.preferredWidth(), getWidth() - 16);
+      updateNotice_.setBounds(getWidth() - w - 8, fullScreenBandBottom_ + 6, w, 24);
+      updateNotice_.toFront(false);
+    }
     r = getLocalBounds();
   }
 
@@ -4400,16 +4407,31 @@ void MasterpieceEditor::checkForUpdatesNow() {
   showAnswer(TRANS("Checking for updates..."));
   checkForUpdateNow(proc_, [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](
                                const juce::String& latest) {
-    if (safe == nullptr) return;
-    if (latest.isEmpty()) {
-      safe->showAnswer(TRANS("No answer from the update server. Check the network and try again."));
-    } else if (isNewerVersion(latest, programVersion())) {
-      safe->showAnswer({});
-      safe->showUpdateNotice(latest);
-    } else {
-      safe->showAnswer(TRANS("Masterpiece %1 is the latest version.").replace("%1", programVersion()));
-    }
+    if (safe != nullptr) safe->showUpdateAnswer(latest);
   });
+}
+
+// The player asked, so a dialog answers: full screen has no status line.
+void MasterpieceEditor::showUpdateAnswer(const juce::String& latest) {
+  showAnswer({});
+  const bool newer = latest.isNotEmpty() && isNewerVersion(latest, programVersion());
+  auto options = juce::MessageBoxOptions()
+                     .withIconType(juce::MessageBoxIconType::NoIcon)
+                     .withTitle(TRANS("Check for updates..."))
+                     .withMessage(updateAnswer(latest))
+                     .withAssociatedComponent(this);
+  if (newer) options = options.withButton(juce::MessageBoxButtonOptions(TRANS("Download"), 1).withPreferredAction());
+  options = options.withButton(
+      juce::MessageBoxButtonOptions(TRANS("Close"), 0).withRole(juce::MessageBoxButtonRole::cancel));
+  juce::AlertWindow::showAsync(options, [](int button) {
+    if (button == 1) juce::URL(kDownloadPageUrl).launchInDefaultBrowser();
+  });
+}
+
+juce::String MasterpieceEditor::updateAnswer(const juce::String& latest) {
+  if (latest.isEmpty()) return TRANS("No answer from the update server. Check the network and try again.");
+  if (isNewerVersion(latest, programVersion())) return TRANS("Masterpiece %1 is out").replace("%1", latest);
+  return TRANS("Masterpiece %1 is the latest version.").replace("%1", programVersion());
 }
 
 void MasterpieceEditor::showAbout() {

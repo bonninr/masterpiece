@@ -377,7 +377,7 @@ The older text profiles, one setting per line, still load.
 |---|---|
 | **Documentation** | Opens this manual in the browser. |
 | **Release notes** | Opens the releases page on GitHub in the browser. |
-| **Check for updates...** | Asks GitHub for the newest release's version number at once. The status line then reads **Masterpiece \<version\> is the latest version.**, or **No answer from the update server. Check the network and try again.**, or the update notice appears. |
+| **Check for updates...** | Asks GitHub for the newest release's version number at once. A dialog answers **Masterpiece \<version\> is the latest version.**, or **Masterpiece \<version\> is out** with a **Download** button, or **No answer from the update server. Check the network and try again.** |
 | **Diagnostics...** | Opens the Settings window on its **Diagnostics** tab: the log, the checks and the diagnostics report. Present in the standalone application. |
 | **About Masterpiece** | The version or build, and the licence. |
 
@@ -389,7 +389,8 @@ end of their tab bar. It opens this manual at the section of the tab in front.
 The standalone program asks GitHub once a day for the newest release's version
 number, ten seconds after it starts. The request carries no account and nothing
 about the player. When a newer release is out, a notice at the right of the
-status line reads **Masterpiece \<version\> is out**, with three buttons:
+status line reads **Masterpiece \<version\> is out**. In full screen it shows
+at the top right, over the console. It has three buttons:
 
 | Button | What it does |
 |---|---|

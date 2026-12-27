@@ -101,7 +101,7 @@ public:
 static TallMenuTest g_tallMenu;
 
 // The live line took the update check's answer away within a quarter of a
-// second (D#1841).
+// second, and full screen had no place for a newer version (D#1841).
 class UpdateAnswerTest final : public mp::test::Test {
 public:
   UpdateAnswerTest() : Test("functional.ui.update-answer", mp::test::Category::Functional) {}
@@ -118,6 +118,25 @@ public:
     editor.showAnswerForTest({});
     editor.refreshForTest();
     MP_CHECK(editor.statusForTest() == live, "without one the live line is back: " + editor.statusForTest().toStdString());
+
+    using Editor = mp::ui::MasterpieceEditor;
+    MP_CHECK(Editor::updateAnswer("999.0") == "Masterpiece 999.0 is out", "a newer version: its number");
+    MP_CHECK(Editor::updateAnswer("0.0.1").endsWith("is the latest version."), "an older one: this is the latest");
+    MP_CHECK(Editor::updateAnswer({}).startsWith("No answer"), "nothing: no answer");
+
+    const auto shown = [&](const char* where) {
+      const auto box = editor.updateNoticeBoundsForTest();
+      MP_CHECK(box.getWidth() > 300 && box.getHeight() >= 18 && editor.getLocalBounds().contains(box),
+               std::string(where) + ": a newer version shows at " + box.toString().toStdString());
+    };
+    editor.showUpdateNotice("999.0");
+    shown("in a window");
+    editor.setFullScreen(true);
+    shown("full screen");
+    editor.showFullScreenBandForTest(true);
+    shown("full screen with the band");
+    editor.setFullScreen(false);
+    shown("in a window again");
   }
 };
 static UpdateAnswerTest g_updateAnswer;

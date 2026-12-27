@@ -507,7 +507,10 @@ public:
   // release of the same click then chooses the item under the mouse (#1840).
   // Splits it into columns that fit; returns how many.
   static int fitMenu(juce::PopupMenu& menu, int room, juce::LookAndFeel& look);
-  // For tests: the update check's answer, and the line as the timer leaves it.
+  // What the update check says of the newest version, empty without an answer.
+  static juce::String updateAnswer(const juce::String& latest);
+  juce::Rectangle<int> updateNoticeBoundsForTest() const { return updateNotice_.getBounds(); }
+  // For tests: a line for the player, and the line as the timer leaves it.
   void showAnswerForTest(const juce::String& text) { showAnswer(text); }
   void refreshForTest() { timerCallback(); }
   juce::String statusForTest() { return top_.statusLabel().getText(); }
@@ -621,7 +624,7 @@ private:
   juce::uint32 unplayedUntil_ = 0;
   juce::String powerText_;
   juce::uint32 powerUntil_ = 0;
-  // The update check's answer, in place of the live line until its time.
+  // A line for the player, in place of the live line until its time.
   juce::String answerText_;
   juce::uint32 answerUntil_ = 0;
   // The computer-keyboard shortcuts set in an object's MIDI window. Listened
@@ -720,6 +723,7 @@ private:
   // The room for a menu between the menus and the bottom of the screen.
   int roomBelowMenus() const;
   void showAnswer(const juce::String& text);
+  void showUpdateAnswer(const juce::String& latest);
   void showTopMenu(size_t index);
   class TopMenus;
   std::unique_ptr<juce::MenuBarModel> menuModel_;
