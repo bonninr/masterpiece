@@ -58,6 +58,70 @@ public:
 };
 static MenuBarTest g_menuBar;
 
+// A View menu with many pages opened over the menu bar, and the release of
+// the same click closed it (#1840): it splits into columns that fit below.
+class TallMenuTest final : public mp::test::Test {
+public:
+  TallMenuTest() : Test("functional.ui.tall-menu", mp::test::Category::Functional) {}
+
+  void run() override {
+    juce::LookAndFeel_V4 look;
+    const juce::PopupMenu::Options options;
+    const int frame = 2 * look.getPopupMenuBorderSizeWithOptions(options);
+    for (const int items : {3, 20, 45, 120})
+      for (const int room : {300, 500, 760, 1000}) {
+        juce::PopupMenu menu;
+        for (int i = 0; i < items; ++i) {
+          if (i % 9 == 8) menu.addSeparator();
+          menu.addItem(i + 1, "Page " + juce::String(i));
+        }
+        const int columns = mp::ui::MasterpieceEditor::fitMenu(menu, room, look);
+        int column = 0, tallest = 0, total = 0, breaks = 0, ids = 0;
+        for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
+          const auto& item = it.getItem();
+          int w = 0, h = 0;
+          look.getIdealPopupMenuItemSizeWithOptions(item.text, item.isSeparator, 0, w, h, options);
+          column += h;
+          total += h;
+          ids += item.itemID > 0 ? 1 : 0;
+          tallest = std::max(tallest, column);
+          if (item.shouldBreakAfter) {
+            ++breaks;
+            column = 0;
+          }
+        }
+        const auto what = std::to_string(items) + " items in " + std::to_string(room);
+        MP_CHECK(tallest + frame < room, what + ": the tallest column takes " + std::to_string(tallest + frame));
+        MP_CHECK(columns == breaks + 1, what + ": as many columns as told");
+        MP_CHECK(ids == items, what + ": every item is there");
+        if (total + frame + 8 <= room) MP_CHECK(columns == 1, what + ": a menu that fits stays in one column");
+      }
+  }
+};
+static TallMenuTest g_tallMenu;
+
+// The live line took the update check's answer away within a quarter of a
+// second (D#1841).
+class UpdateAnswerTest final : public mp::test::Test {
+public:
+  UpdateAnswerTest() : Test("functional.ui.update-answer", mp::test::Category::Functional) {}
+
+  void run() override {
+    mp::MasterpieceProcessor proc;
+    mp::ui::MasterpieceEditor editor(proc);
+    editor.setSize(1200, 700);
+    editor.refreshForTest();
+    const auto live = editor.statusForTest();
+    editor.showAnswerForTest("The answer");
+    for (int i = 0; i < 4; ++i) editor.refreshForTest();
+    MP_CHECK(editor.statusForTest() == "The answer", "the answer stays: " + editor.statusForTest().toStdString());
+    editor.showAnswerForTest({});
+    editor.refreshForTest();
+    MP_CHECK(editor.statusForTest() == live, "without one the live line is back: " + editor.statusForTest().toStdString());
+  }
+};
+static UpdateAnswerTest g_updateAnswer;
+
 // Every menu's name ends inside the bar, in every language the program ships.
 // "Einstellungen" pushed the end of "Hilfe" out of it.
 class MenuBarNamesTest final : public mp::test::Test {

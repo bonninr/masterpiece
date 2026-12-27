@@ -503,6 +503,14 @@ public:
     return menuBar_ != nullptr ? menuBar_->getBounds() : fileMenu_.getBounds();
   }
   juce::MenuBarModel* menuBarForTest() { return menuModel_.get(); }
+  // A menu taller than the room under its name opens over that name, and the
+  // release of the same click then chooses the item under the mouse (#1840).
+  // Splits it into columns that fit; returns how many.
+  static int fitMenu(juce::PopupMenu& menu, int room, juce::LookAndFeel& look);
+  // For tests: the update check's answer, and the line as the timer leaves it.
+  void showAnswerForTest(const juce::String& text) { showAnswer(text); }
+  void refreshForTest() { timerCallback(); }
+  juce::String statusForTest() { return top_.statusLabel().getText(); }
   juce::Rectangle<int> menuBarBoundsForTest() const {
     return menuBar_ != nullptr ? menuBar_->getBounds() : juce::Rectangle<int>();
   }
@@ -613,6 +621,9 @@ private:
   juce::uint32 unplayedUntil_ = 0;
   juce::String powerText_;
   juce::uint32 powerUntil_ = 0;
+  // The update check's answer, in place of the live line until its time.
+  juce::String answerText_;
+  juce::uint32 answerUntil_ = 0;
   // The computer-keyboard shortcuts set in an object's MIDI window. Listened
   // for on the top-level window, so a key reaches them whatever has focus,
   // unless that thing uses the key itself.
@@ -706,6 +717,9 @@ private:
   MenuChoice settingsMenu();
   MenuChoice helpMenu();
   MenuChoice topMenu(size_t index);
+  // The room for a menu between the menus and the bottom of the screen.
+  int roomBelowMenus() const;
+  void showAnswer(const juce::String& text);
   void showTopMenu(size_t index);
   class TopMenus;
   std::unique_ptr<juce::MenuBarModel> menuModel_;

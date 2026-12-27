@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 #include <utility>
+#include <vector>
 #include "Settings.h"
 #include "OrganSettings.h"
 #include "MidiEventDialog.h"
@@ -4330,14 +4331,54 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::helpMenu() {
 }
 
 MasterpieceEditor::MenuChoice MasterpieceEditor::topMenu(size_t index) {
-  switch (index) {
-    case 0: return fileMenu();
-    case 1: return organMenu();
-    case 2: return viewMenu();
-    case 3: return settingsMenu();
-    case 4: return windowMenu();
-    default: return helpMenu();
+  auto choice = index == 0   ? fileMenu()
+                : index == 1 ? organMenu()
+                : index == 2 ? viewMenu()
+                : index == 3 ? settingsMenu()
+                : index == 4 ? windowMenu()
+                             : helpMenu();
+  if (!macMenuBar_) fitMenu(choice.menu, roomBelowMenus(), getLookAndFeel());
+  return choice;
+}
+
+int MasterpieceEditor::roomBelowMenus() const {
+  const auto menus = menuBar_ != nullptr ? menuBar_->getScreenBounds() : fileMenu_.getScreenBounds();
+  const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(menus);
+  if (display == nullptr) return 0;
+  const float scale = std::max(0.1f, juce::Component::getApproximateScaleFactorForComponent(this));
+  return static_cast<int>(static_cast<float>(display->userArea.getBottom() - menus.getBottom()) / scale);
+}
+
+int MasterpieceEditor::fitMenu(juce::PopupMenu& menu, int room, juce::LookAndFeel& look) {
+  const juce::PopupMenu::Options options;
+  // The frame, and the few points the menu keeps from the screen's edge.
+  room -= 2 * look.getPopupMenuBorderSizeWithOptions(options) + 8;
+  if (room <= 0) return 1;
+  std::vector<int> heights;
+  int total = 0, tallest = 0;
+  for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
+    const auto& item = it.getItem();
+    int w = 0, h = 0;
+    look.getIdealPopupMenuItemSizeWithOptions(item.text, item.isSeparator, 0, w, h, options);
+    heights.push_back(h);
+    total += h;
+    tallest = std::max(tallest, h);
   }
+  if (total <= room || tallest >= room) return 1;
+  // Columns of about the same height, each at most one item over its share.
+  int columns = 2;
+  while (total / columns + tallest > room) ++columns;
+  const int share = total / columns;
+  int column = 0, made = 1;
+  size_t i = 0;
+  for (juce::PopupMenu::MenuItemIterator it(menu); it.next(); ++i) {
+    column += heights[i];
+    if (column < share || i + 1 == heights.size()) continue;
+    it.getItem().shouldBreakAfter = true;
+    column = 0;
+    ++made;
+  }
+  return made;
 }
 
 void MasterpieceEditor::showTopMenu(size_t index) {
@@ -4347,18 +4388,26 @@ void MasterpieceEditor::showTopMenu(size_t index) {
            std::move(choice.act));
 }
 
+// The timer writes the live line four times a second: an answer to the player
+// takes its place for eight seconds.
+void MasterpieceEditor::showAnswer(const juce::String& text) {
+  answerText_ = text;
+  answerUntil_ = juce::Time::getMillisecondCounter() + 8000;
+  top_.setStatus(text);
+}
+
 void MasterpieceEditor::checkForUpdatesNow() {
-  top_.setStatus(TRANS("Checking for updates..."));
+  showAnswer(TRANS("Checking for updates..."));
   checkForUpdateNow(proc_, [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](
                                const juce::String& latest) {
     if (safe == nullptr) return;
     if (latest.isEmpty()) {
-      safe->top_.setStatus(TRANS("No answer from the update server. Check the network and try again."));
+      safe->showAnswer(TRANS("No answer from the update server. Check the network and try again."));
     } else if (isNewerVersion(latest, programVersion())) {
-      safe->top_.setStatus({});
+      safe->showAnswer({});
       safe->showUpdateNotice(latest);
     } else {
-      safe->top_.setStatus(TRANS("Masterpiece %1 is the latest version.").replace("%1", programVersion()));
+      safe->showAnswer(TRANS("Masterpiece %1 is the latest version.").replace("%1", programVersion()));
     }
   });
 }
@@ -4751,7 +4800,7 @@ void MasterpieceEditor::timerCallback() {
     lateLoggedAt_ = now;
     worstBlockSinceLog_ = 0.0;
   }
-  top_.setStatus(live);
+  top_.setStatus(answerText_.isNotEmpty() && now < answerUntil_ ? answerText_ : live);
 }
 
 } // namespace mp::ui
