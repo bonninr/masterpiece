@@ -486,6 +486,85 @@ public:
 };
 EarlierCacheMovesTest g_earlierCacheMoves;
 
+// An organ whose sample files are not there, its drive unplugged or the files
+// deleted, plays from its cache: as a portable copy, and where its definition
+// alone is left. An earlier cache waits for the files before it moves.
+class FilesAwayTest final : public mp::test::Test {
+public:
+  FilesAwayTest() : Test("functional.load.files-away", Category::Functional) {}
+  using Organ = EarlierCacheMovesTest;
+
+  void run() override {
+    const auto nothing = [](mp::MasterpieceProcessor&) {};
+    const auto previous = mp::dataFolder();
+    Room room;
+    const auto data = room.dir.getChildFile("data"), organ = room.dir.getChildFile("organ"), away = room.dir.getChildFile("away");
+    // The organ loaded and its cache written, then the choice made, and the load after it.
+    const auto ready = [&](const juce::File& odf, bool portable) {
+      data.deleteRecursively();
+      data.createDirectory();
+      room.cacheDir.deleteRecursively();
+      room.cacheDir.createDirectory();
+      mp::setDataFolder(data);
+      mp::MasterpieceProcessor::setCacheDirectoryForTests(room.cacheDir);
+      Organ::start(odf, nothing, [portable](mp::MasterpieceProcessor& p) { p.setKeepPortableCopy(portable); });
+      return Organ::start(odf, nothing, nothing);
+    };
+    const auto cacheFile = [&] {
+      const auto caches = room.cacheDir.findChildFiles(juce::File::findFiles, false, "*.mpcache");
+      return caches.isEmpty() ? juce::File() : caches[0];
+    };
+    const auto odf = Organ::writeOrgan(organ);
+    const auto wavs = organ.getChildFile("OrganInstallationPackages/000001");
+
+    for (const bool earlier : {false, true}) {
+      const std::string which = earlier ? "a cache of an earlier version: " : "a cache of this version: ";
+      {
+        const auto whole = ready(odf, true);
+        MP_CHECK(whole.ok && !whole.samples[0].empty(), which + "the organ loads");
+        if (earlier) MP_CHECK(Organ::takeIndexOff(cacheFile()), which + "written");
+        const auto copy = mp::MasterpieceProcessor::portableCopyFor(odf);
+        MP_CHECK(copy.existsAsFile() && organ.moveFileTo(away), which + "the drive is unplugged, the portable copy stays");
+        const auto r = Organ::start(copy, nothing, nothing);
+        MP_CHECK(r.ok && r.samples == whole.samples, which + "the portable copy plays, the same to the bit: " + r.log);
+        MP_CHECK(away.moveFileTo(organ), which + "the drive is back");
+        const auto back = Organ::start(odf, nothing, nothing);
+        MP_CHECK(back.ok && back.samples == whole.samples && back.log.find("not read") == std::string::npos,
+                 which + "with its drive back the organ takes the same cache: " + back.log);
+      }
+      {
+        const auto whole = ready(odf, false);
+        if (earlier) MP_CHECK(Organ::takeIndexOff(cacheFile()), which + "written");
+        MP_CHECK(wavs.moveFileTo(away), which + "the sample files are gone");
+        const auto r = Organ::start(odf, nothing, nothing);
+        MP_CHECK(r.ok && !r.coded && !r.migrates && r.samples == whole.samples,
+                 which + "the organ plays from its cache, as it is: " + r.log);
+        MP_CHECK(away.moveFileTo(wavs), which + "the files are back");
+      }
+    }
+    {
+      // An earlier version's cache, never opened by this one without its files: it moves once they are there.
+      const auto whole = ready(odf, false);
+      MP_CHECK(Organ::takeIndexOff(cacheFile()), "a cache of an earlier version");
+      const auto r = Organ::start(odf, nothing, nothing);
+      MP_CHECK(r.migrates && r.coded && r.samples == whole.samples, "with its files there it moves to Adaptive compression: " + r.log);
+    }
+    {
+      // A file changed is another matter: the cache is passed over, as before.
+      ready(odf, false);
+      const auto one = wavs.getChildFile("s1.wav");
+      MP_CHECK(one.deleteFile(), "one file goes");
+      writeSample(one, 4);
+      const auto r = Organ::start(odf, nothing, nothing);
+      MP_CHECK(r.log.find("was written for other sample files") != std::string::npos, "a changed file is read again: " + r.log);
+    }
+
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(juce::File());
+    mp::setDataFolder(previous);
+  }
+};
+FilesAwayTest g_filesAway;
+
 // A rate no sound has, from a damaged settings file: the files keep their own.
 class LoadRateLimitsTest final : public mp::test::Test {
 public:

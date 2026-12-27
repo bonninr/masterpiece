@@ -680,6 +680,10 @@ public:
   // sample folders, as earlier releases stamped their caches.
   std::string sampleFilesStamp(const OrganModel& model, const std::string& organRootDir,
                                bool namedOnly = true) const;
+  // None of the sample files the definition names is there: the drive that
+  // holds them is unplugged, or they were deleted. False for an organ whose
+  // samples are read from its archives.
+  bool sampleFilesAway(const OrganModel& model, const std::string& organRootDir) const;
 
 private:
   // `why`, when given, says why a cache was passed over before its samples
@@ -689,7 +693,7 @@ private:
   // the same load, asked only when the cache holds another one.
   bool readCache(Store& out, const std::string& fingerprint,
                  LoadProgress* progress = nullptr, std::string* why = nullptr,
-                 const std::function<std::string()>& earlier = {});
+                 const std::function<std::string()>& earlier = {}, bool filesAway = false);
   // The samples read while the organ plays (SampleLibrary.cpp). Opens the
   // cache by its index: every sample described, the first ones read.
   struct Fill;

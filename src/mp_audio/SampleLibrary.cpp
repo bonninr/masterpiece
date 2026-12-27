@@ -2044,7 +2044,10 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           e.replace(at, tag.size(), "|f" + sampleFilesStamp(model, organRootDir, false));
         return e;
       };
-      fromCache = readCache(*cached, fingerprint, progress, &why, earlier);
+      const bool filesAway = archive_ == nullptr && samplesStamp_.rfind("0-", 0) == 0;
+      fromCache = readCache(*cached, fingerprint, progress, &why, earlier, filesAway);
+      if (fromCache && filesAway)
+        juce::Logger::writeToLog("cache: the organ's sample files are not there; it plays from its cache");
       // Said in the log: a cache passed over looks, from outside, like a cache
       // that does not work.
       if (!fromCache && !(progress != nullptr && progress->isCancelled()))
@@ -3504,6 +3507,10 @@ std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::
   return std::to_string(files) + "-" + std::to_string(h);
 }
 
+bool SampleLibrary::sampleFilesAway(const OrganModel& model, const std::string& organRootDir) const {
+  return archive_ == nullptr && sampleFilesStamp(model, organRootDir).rfind("0-", 0) == 0;
+}
+
 std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRanks,
                                             int64_t maxFramesPerSample,
                                             LoopSelection loopSelection,
@@ -4085,7 +4092,7 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
 
 bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
                               LoadProgress* progress, std::string* why,
-                              const std::function<std::string()>& earlier) {
+                              const std::function<std::string()>& earlier, bool filesAway) {
   const auto passedOver = [why](std::string reason) {
     if (why != nullptr) *why = std::move(reason);
     return false;
@@ -4108,7 +4115,20 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   // A cache from an earlier release serves on while every file in its sample
   // folders stands as it was; the next cache written for the organ carries
   // the new stamp.
-  if (got != fingerprint && !(earlier && got.find("|f") != std::string::npos && got == earlier()))
+  // With none of those files there, none of them can have changed: the cache
+  // of this definition at these settings is what plays. So an organ kept as a
+  // portable copy plays with its drive unplugged.
+  const auto butFiles = [](std::string s) {
+    for (const char* tag : {"|n", "|f"})
+      for (auto at = s.find(tag); at != std::string::npos; at = s.find(tag, at + 1)) {
+        const auto end = std::min(s.find('|', at + 1), s.size());
+        const bool stamp = end > at + 2 && s.find_first_not_of("0123456789-", at + 2) >= end;
+        if (stamp) return s.erase(at, end - at);
+      }
+    return s;
+  };
+  if (got != fingerprint && !(filesAway && butFiles(got) == butFiles(fingerprint)) &&
+      !(earlier && got.find("|f") != std::string::npos && got == earlier()))
     return passedOver(path + " " + cacheDifference(got, fingerprint));
 
   // This cache is this load's, and it is the organ's resident audio written

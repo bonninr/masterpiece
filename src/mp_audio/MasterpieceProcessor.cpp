@@ -4547,6 +4547,9 @@ void MasterpieceProcessor::compressEarlierCache(const juce::File& odf) {
   if (isOverridden("compress") || (sessionLoading_ && sessionLoading_->organ == odf) || keepPortable_) return;
   const int64_t bytes = samples_.earlierPlainCacheBytes();
   if (bytes <= 0) return;
+  // The samples are read from their files for it. With those away the organ
+  // plays from the cache it has, and moves at a load that finds them.
+  if (samples_.sampleFilesAway(model_, organRootDir_)) return;
   // The new cache is written beside the old one, which goes afterwards.
   const auto folder = juce::File(juce::String::fromUTF8(samples_.cacheDir().c_str()));
   if (folder.getBytesFreeOnVolume() < bytes) {
