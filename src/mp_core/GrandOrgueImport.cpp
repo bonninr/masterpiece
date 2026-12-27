@@ -1451,6 +1451,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
 
     int nextSet = 1, nextInstance = 1, nextText = 1, nextStyle = 1, nextMirror = 30001;
     std::map<std::string, int> setMemo, styleMemo;
+    std::set<int> stagedSets;  // the shoes' image sets whose positions are written
     auto imageSet = [&](const std::vector<std::string>& files, int clickL, int clickT, int clickW, int clickH) {
       std::string key;
       for (const auto& f : files) key += f + "|";
@@ -2153,13 +2154,17 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
             Emitter::set(cc, "ImageSetInstanceID", inst);
             Emitter::yn(cc, "Clickable", true);
             Emitter::yn(cc, "ClickingHigherIncreasesValue", true);
+          } else {
+            // The same shoe on another panel: it follows the control too.
+            cc.append_child("MasterpieceOtherInstanceID").text().set(inst);
+          }
+          if (stagedSets.insert(set).second)
             for (int f = 1; f <= count; ++f) {
               auto st = out.row("ContinuousControlImageSetStage");
               Emitter::set(st, "ImageSetID", set);
               Emitter::set(st, "HighestContinuousControlValue", (f * 128) / count - 1);
               Emitter::set(st, "ImageSetIndex", f);
             }
-          }
           int r = 0x80, g = 0, b = 0;
           parseColour(ini.str(sec, "DispLabelColour", "Dark Red"), r, g, b);
           int tl = ini.num(sec, "TextRectLeft", 0);

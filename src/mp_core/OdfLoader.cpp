@@ -1752,6 +1752,9 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     // keep the old default.
     const bool compactRow = std::string(row.name()) == "o";
     c.imageSetInstanceId = fieldInt(row, "ImageSetInstanceID", "j", 0);
+    for (auto other = row.child("MasterpieceOtherInstanceID"); other;
+         other = other.next_sibling("MasterpieceOtherInstanceID"))
+      if (const int id = other.text().as_int(0); id > 0) c.otherInstanceIds.push_back(id);
     c.clickable = fieldBool(row, "Clickable", "h", !compactRow);
     c.clickingHigherIncreasesValue =
         fieldBool(row, "ClickingHigherIncreasesValue", "i", !compactRow);

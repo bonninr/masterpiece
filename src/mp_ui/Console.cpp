@@ -178,6 +178,7 @@ void ConsoleView::rebuild() {
   for (const auto& [id, c] : model.continuousControls) {
     (void)id;
     if (c.imageSetInstanceId != 0) controlByInstance[c.imageSetInstanceId] = &c;
+    for (const Id other : c.otherInstanceIds) controlByInstance[other] = &c;
   }
 
   for (const auto& [pageId, page] : model.displayPages) {
