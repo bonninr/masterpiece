@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -1828,7 +1829,7 @@ private:
   };
   // One stretch of it, by whichever thread takes it.
   size_t walkSlots_ = featureOn("walk-shared", true) ? 2048 : kNoWalk;
-  static constexpr size_t kNoWalk = size_t{1} << 40;
+  static constexpr size_t kNoWalk = std::numeric_limits<size_t>::max();
   uint64_t sharedWalks_ = 0;
   struct WalkPart {
     struct Listed {
