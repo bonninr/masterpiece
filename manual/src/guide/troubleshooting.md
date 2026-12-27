@@ -104,7 +104,7 @@ Two more status-line items mark lost sound. **dropped N** counts note-ons that f
 
 A rattle in loud registrations only, with no late blocks, is the output going over full scale, where the sound card cuts it. The last lamp of the level meter on the top bar lights for two seconds each time. Lower the master volume, or switch on the [output limiter](audio.md#output-compressor-and-limiter).
 
-A held note repeats a loop of its recording, with a fade from the end of the loop into its start. In some recordings the two ends are half a wave apart. They cancel each other in the fade, so the note drops out for a moment each time round. Masterpiece moves the start of such a loop by up to 16 ms as it reads the file, which keeps the note at its level. A sample cache from an earlier version still holds the old loops. **Delete all caches** on the **General** tab of the settings window brings in the new ones at the next load.
+A held note repeats a loop of its recording, with a fade from the end of the loop into its start. In some recordings the two ends are half a wave apart. They cancel each other in the fade, so the note drops out for a moment each time round. Masterpiece moves the start of such a loop by up to 16 ms as it reads the file, which keeps the note at its level. A sample cache from an earlier version still holds the old loops. A cache that moves to **Adaptive compression** at its first load takes the new ones by itself. For any other cache, **Delete all caches** on the **General** tab of the settings window brings them in at the next load.
 
 A click or noise when keys are released can come from the release samples. Start with `--log-releases` or switch on the release log, then play the passage; the log describes each release. **Tail cutoff** (default **-90 dB**) ends a tail when it has stayed under that level for a twentieth of a second. A value of **-80 dB** can end the last decay of a large chord early.
 
@@ -184,7 +184,7 @@ The dialog shows the phase (**Opening the archive**, **Reading the archive**, **
 | Cause | Remedy |
 |---|---|
 | First load of an organ | Decoding the samples takes most of the time. The cache makes the next load a single read. |
-| The cache is off or replaced | Under **Sample cache**, on the **General** tab of the settings window, use **One cache per organ (uses more disk)** when you alternate between organs. |
+| The cache is off | Set **Sample cache** to **On**, on the **General** tab of the settings window, and check **Organ cache** in **Organ > Loading > Load...**. |
 | Settings changed since the cache was written | Any change to the stored samples (storage, compression, mono, rate, releases, streaming, notes loaded, the ranks) rebuilds the cache. The dialog **Rebuild the sample cache?** appears when you close **Organ settings** after such a change. |
 | First open of a package | Indexing and unpacking the archives takes minutes for a large set (**This may take a few minutes**). The result stays in `Packaged`, so the next open skips it. |
 | Samples on a hard disk or a network drive | Move the set, and the cache folder, to an SSD. |
@@ -197,7 +197,7 @@ On iPhone and iPad a load holds while Masterpiece is in the background and goes 
 
 ## Memory is full
 
-Masterpiece stops a load at the memory limit (default: 95% of the computer's memory; the voice pool counts against it), and before the system runs short of free memory, keeping 200 MB free; a sample cache larger than the memory free is passed over and the samples are read from their files. Two dialogs follow.
+Masterpiece stops a load at the memory limit (default: 95% of the computer's memory; the voice pool counts against it), and before the system runs short of free memory, keeping 300 MB free on a computer (**Memory kept free (MB)** changes it); a sample cache larger than the memory free is passed over and the samples are read from their files. Two dialogs follow.
 
 - **Not enough memory for this organ**: nothing loaded. The console shows silent so that Organ settings can be opened from the **Organ** menu.
 - **Only part of this organ fits**: the samples read so far play, other stops or notes are silent, and the status line shows **INCOMPLETE (memory limit)** or **INCOMPLETE (memory low)**. At the limit the message ends by pointing to **Memory limit**; for low memory it starts with closing other programs.

@@ -190,7 +190,7 @@ These options set how the next organ is loaded. They are the settings of **Setti
 | `--load-rate` | a rate in Hz, such as `48000`; `0` | `0` (as recorded) | Converts the samples to this rate as they load. Converting a 96 kHz set to 48 kHz halves its memory. |
 | `--stream-releases` | `on`, `off` | `off` | Keeps only the start of each release tail in memory and reads the rest from disk while it plays. Saves a large share of the memory on sets with long releases and needs a fast disk. Accepts the same words as `--load-mono`. |
 | `--preload-head` | a number of frames | `0` (whole files) | The minimum number of frames held in memory at the start of every sample. |
-| `--cache` | `off`, `single`, `per-organ` | The **Sample cache** setting, `single` until it is changed | The sample cache keeps decoded samples on disk, so the next load of the same organ is much faster. `single` keeps one cache and replaces it when a different organ loads. `per-organ` keeps one cache per organ and uses more disk. `off` writes none. Any other value means `single`. |
+| `--cache` | `off`, `single`, `per-organ` | The **Sample cache** setting, **On** by default | The sample cache keeps decoded samples on disk, so the next load of the same organ is much faster. `per-organ` keeps one cache for each organ, as **On** does. `single` keeps one shared cache and replaces it when a different organ loads. `off` writes none. Any other value means `single`. |
 
 A load in which some samples failed to read writes no cache, so a damaged installation is never cached as complete.
 

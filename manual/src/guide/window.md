@@ -166,7 +166,8 @@ and the volume keep the first and the others take a second.
 ### The player bar
 
 **View > Player bar** keeps the combination controls in reach in every
-view, as round pistons sized for a finger on a touch screen. While it is on,
+view, as round pistons sized for a finger on a touch screen. A window 900 px
+tall or more has larger pistons. While it is on,
 **Set**, the frame number and the crescendo's step show here and leave the top
 bar.
 
@@ -325,7 +326,7 @@ Click a pad, a button or a fader to select it. Ctrl+click adds a pad to the sele
 
 A right-click on a pad gives the same commands.
 
-The picker lists the organ's stops, couplers, tremulants and pistons on four tabs, with a chip for each division and a filter box: type a few letters of a stop's name and press Enter. The pad gets the stop, in the colour of its family, and the picker moves on to the next pad, so a whole row goes in one pass. A stop clicked on the console while the picker is open goes to the pad too. The program's own buttons are on the same tabs: the generals, divisionals, reversibles and scoped pistons shown in the Combinations window, **Show scope**, **Set scope**, **Set**, **General cancel** and the sequencer's steps. For a fader, the picker lists the organ's continuous controls.
+The picker lists the organ's controls on five tabs, **Stops**, **Couplers**, **Tremulants**, **Pistons** and **Combinations**, with a chip for each division and a filter box: type a few letters of a stop's name and press Enter. The pad gets the stop, in the colour of its family, and the picker moves on to the next pad, so a whole row goes in one pass. A stop clicked on the console while the picker is open goes to the pad too. The program's own buttons are on the same tabs: the generals, divisionals, reversibles and scoped pistons shown in the Combinations window, **Show scope**, **Set scope**, **Set**, **General cancel**, the sequencer's steps and the numbered **Frames** buttons. For a fader, the picker lists the organ's continuous controls.
 
 **Automatic layout** gives every stop a pad at once. **PADS** puts one division on each row or fills the pads in order. **COLOURS** colours the pads by family (principals blue, flutes green, strings yellow, reeds red, woodwinds such as oboes and bassoons orange, mixtures and mutations violet), by division or in one colour. **Assign every stop** applies the choice.
 
@@ -409,7 +410,7 @@ start with the environment variable `MASTERPIECE_UPDATE_CHECK=0`.
 | Control | What it does | Default and range |
 |---|---|---|
 | Volume slider | The master volume, with a readout in dB to its right. It widens with the window, from 160 px to 320 px. The bottom of the slider, -40 dB, is silence. Each organ keeps its own volume. | 0 dB; -40 to +24 dB in steps of 0.1 dB |
-| Level meter | Two rows of 14 lamps, left and right, showing the output level after the master fader. The scale starts at -48 dB; lamps 10 to 12 are amber and lamps 13 and 14 are red. The meter is hidden when less than 40 px remain for it. | |
+| Level meter | Two rows of 14 lamps, left and right, showing the output level after the master fader. The scale starts at -48 dB; lamps 10 to 12 are amber and lamps 13 and 14 are red. The 14th lamp lights when an output goes over full scale, and stays lit for two seconds. The meter is hidden when less than 40 px remain for it. | |
 | **Set** | Stores what is drawn into the piston or step chosen last. See [Capture](playing.md#capture). | |
 | **<**, frame readout, **>** | The sequencer. The readout shows the current frame, **003**, large in pale orange, and **---** before the first frame. With the sequencer set to levels of generals, and always in the **Simple** display mode, it shows two large numbers, the level in pale green and the general in pale orange, and the level with a dash (**1 -**) before the first general. A click on the readout asks for a frame number. See [The sequencer](playing.md#the-sequencer-and-its-frames). | Frames 000 to 998 |
 | Tuning button | Shows the temperament, the pitch of A and the transposition, for example `Equal  A 439.8`, or `Equal  A 440.0  +2` with a transposition. A click opens the tuning panel. See [Transposer, temperament and pitch](playing.md#transposer-temperament-and-pitch). | |
@@ -505,7 +506,7 @@ pages stay tabs and the icon and menu are absent.
 
 Where an organ ships console artwork, the console is the organ's own: the
 bitmaps of its drawstops, pistons, couplers, shoes, manuals and engraved
-labels, placed as the set places them. A click on a drawstop moves the switch
+labels, placed as the set places them. The standard knobs of GrandOrgue organs show a light behind the cap while drawn. A click on a drawstop moves the switch
 the drawstop is bound to and changes its picture in one step.
 
 ### Scaling

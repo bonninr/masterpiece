@@ -36,7 +36,7 @@ Masterpiece/
   midi/                        <organ>.mpmidi, console.mpmidi
   combinations/                <organ>.mpcomb, <organ>.<set>.mpcomb
   split/                       <organ>.mpsplit
-  cache/                       samples.mpcache, samples-<organ>.mpcache
+  cache/                       samples-<organ>.mpcache
   Packaged/<id>/               organs unpacked from their archives
   Artwork/<id>/                console images from archives joined to an organ
   Portable/                    copies that keep an organ playable without its files
@@ -111,9 +111,9 @@ Deleting them makes the next load search again and, if needed, ask for the packa
 
 ## The sample cache
 
-`cache/samples.mpcache` is the decoded samples of the last organ loaded. With **Sample cache** set to **One cache per organ (uses more disk)**, each organ has `samples-<organ>.mpcache`. A cache is read only when the organ's definition (size and modification time) and every loading setting that changes the stored bytes match; any difference rebuilds it. A file ending in `.part` is a cache being written; the program moves it into place when it is whole.
+With **Sample cache** **On**, each organ has `cache/samples-<organ>.mpcache`, its decoded samples. `cache/samples.mpcache` is the one shared file of `--cache single`. A cache is read only when the organ's definition (size and modification time) and every loading setting that changes the stored bytes match; any difference rebuilds it. A file ending in `.part` is a cache being written; the program moves it into place when it is whole.
 
-The folder is the `cache` folder of the settings folder, or the **Cache folder** chosen on the **General** tab of the settings window. If the chosen folder cannot be created, the usual folder is used and **Run the checks** reports it. A cache is written only when the disk has room for it and a margin, a twentieth of the disk between 64 MB and 512 MB; the cache it replaces counts as room. **Delete the cache**, beside **Cache folder**, removes the cache files.
+The folder is the `cache` folder of the settings folder, or the **Cache folder** chosen on the **General** tab of the settings window. If the chosen folder cannot be created, the usual folder is used and **Run the checks** reports it. A cache is written only when the disk has room for it and a margin, a twentieth of the disk between 64 MB and 512 MB; the cache it replaces counts as room. **Delete all caches**, beside **Cache folder**, removes the cache files.
 
 Deleting a cache file is safe: the next load of the organ decodes the samples again and writes a new cache, which takes as long as the first load. Caches can reach several gigabytes. An organ set to **Keep a portable copy of this organ** depends on its cache when its drive is unplugged; deleting that cache ends this until the organ loads completely again with its drive connected.
 

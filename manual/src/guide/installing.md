@@ -343,7 +343,7 @@ Install a newer release the same way as the first one; settings, favourites and 
 
 ## Uninstalling
 
-The settings folder holds the saved organ settings, favourites, MIDI maps and the sample cache. The program creates it at run time; the installers and packages place no files in it, and the routes below leave it in place, except where the table says otherwise. Elsewhere, delete the folder by hand to remove that data. The sample cache is as large as the decoded samples of an organ and can fill several gigabytes; **Cache folder** on **Settings > General...**, shown in the Advanced display mode, shows where it is, and **Delete the cache** there empties it.
+The settings folder holds the saved organ settings, favourites, MIDI maps and the sample cache. The program creates it at run time; the installers and packages place no files in it, and the routes below leave it in place, except where the table says otherwise. Elsewhere, delete the folder by hand to remove that data. The sample cache is as large as the decoded samples of an organ and can fill several gigabytes; **Cache folder** on **Settings > General...**, shown in the Advanced display mode, shows where it is, and **Delete all caches** there empties it.
 
 | System | Procedure |
 |---|---|

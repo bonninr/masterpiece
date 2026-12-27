@@ -1,19 +1,20 @@
 # Memory, loading and streaming
 
-This page explains how Masterpiece holds an organ in memory, what each loading choice costs and saves, and how loading, compression, the sample cache, release streaming, the memory limit and the voice pool fit together. Use it to decide the settings on the **Loading** and **Stops, ranks and perspectives** tabs of Organ settings, and on the **Performance** and **General** tabs of the settings window, to read the memory figures Masterpiece shows, and to understand a load that stops for memory or a stream that falls behind. [Small, medium and large organs](sizing.md) turns these mechanisms into recommended settings per computer.
+This page explains how Masterpiece holds an organ in memory, what each loading choice costs and saves, and how loading, compression, the sample cache, release streaming, the memory limit and the voice pool fit together. Use it to decide the settings on **Sample loading**, **Performance** and **General** in the settings window and on the **Load** and **Stops, ranks and perspectives** pages of Organ settings, to read the memory figures Masterpiece shows, and to understand a load that stops for memory or a stream that falls behind. [Small, medium and large organs](sizing.md) turns these mechanisms into recommended settings per computer.
 
 <div class="video"><iframe src="https://www.youtube-nocookie.com/embed/A6gjveVJ_SA?rel=0" title="Tutorial 13: Memory and performance" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
 
 ## Where the settings are
 
-The settings on this page are in three places.
+The settings on this page are in these places.
 
 | Place | What it holds |
 |---|---|
-| **Settings > Sample loading...** | **Memory**, **Sound**, **Releases from disk** and its hold, **Short releases**, **Preload**, **Bits per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Tail cutoff**, **Release buffer**, **Compression in memory**, **Keep a portable copy of this organ** and **Organ folder**. Saved per organ. |
+| **Settings > Sample loading...** | **Memory**, **Sound**, **Releases from disk** and its hold, **Short releases**, **Preload**, **Bits per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Tail cutoff**, **Release buffer** and **Compression in memory**. One copy for all organs, or one of an organ's own. |
+| **Organ > Loading > Load...** | **Extra couplers**, **Notes loaded**, **Keep a portable copy of this organ**, **Organ cache** and **Organ folder**. Saved per organ. |
 | **Stops, ranks and perspectives** tab of the same window | Which stops, perspectives and ranks are loaded, with a memory estimate per entry. Saved per organ. |
 | **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Full processor speed**, **Memory limit**, **Polyphony limit** and **Automatic limit**. The same for every organ. |
-| **General** tab of the settings window (**Settings > General...**) | **Sample cache**, **Cache saving**, **Cache folder** with **Delete the cache**, and **Click at each 10% while loading**. The same for every organ. |
+| **General** tab of the settings window (**Settings > General...**) | **Sample cache**, **Cache saving**, **Cache folder** with **Delete all caches**, **Play while loading** and the settings under it, and **Click at each 10% while loading**. The same for every organ. |
 
 The **Diagnostics** tab of the settings window (also **Help > Diagnostics...**) reports the cache folder and the cache files.
 
@@ -70,7 +71,7 @@ Measured on 60 files chosen at random from Friesach, 24-bit is bit-for-bit ident
 
 ### Compression in memory
 
-The tick **Compression in memory** holds 16-bit and 24-bit samples in a compressed form and decodes them as they play; the box beside it sets how hard. **Adaptive compression** holds the samples in a third to a half of their memory and costs the least processor time; **Medium compression** holds them in about half; **Full compression** (the default level) in about a third, for more processor time per voice. The three are lossless: the sound is identical to the bit. The codec is split Rice coding: blocks of 4,096 frames, each standing alone so a loop can jump back into any block, with a fixed predictor of order 0 to 3 per block and channel, and stereo held as left and right or as left and side, whichever is smaller. On a tenth of the Friesach set the compressed bytes are a third of plain 24-bit storage.
+The tick **Compression in memory** holds 16-bit and 24-bit samples in a compressed form and decodes them as they play; the box beside it sets how hard. **Adaptive compression** holds the samples in a third to a half of their memory; **Medium compression** holds them in about half; **Full compression** (the default level) in about a third, for more processor time per voice. The three are lossless: the sound is identical to the bit. The codec is split Rice coding: blocks of 4,096 frames, each standing alone so a loop can jump back into any block, with a fixed predictor of order 0 to 3 per block and channel, and stereo held as left and right or as left and side, whichever is smaller. On a tenth of the Friesach set the compressed bytes are a third of plain 24-bit storage.
 
 **Default:** off. **Takes effect:** at the next load. The organ's settings file stores `compress 0` while it is off, then `8` for **Adaptive compression**, `2` for **Medium compression** and `1` for **Full compression**; `3` and `4`, written by earlier versions, still load at their own level and show as **Full compression**. `5`, the **Light compression** of 0.11, loads as **Adaptive compression**, which holds the same sound in less memory; the sample cache is written again once. The toggle is greyed out while **Bits per sample** is 20-bit or 32-bit float, which are held as they are; it keeps its tick, so a return to 16-bit or **As recorded** finds it as it was. The command line option is `--compress-samples <adaptive | medium | max | on | off>`; `on` is **Full compression**.
 
@@ -121,6 +122,20 @@ Two lists and two switches at the top of **Settings > Sample loading...** cover 
 3. **Lossy compression**.
 4. **Mono pedal**, then **All mono**.
 5. **Short releases**.
+
+### Which choice for which computer
+
+| The computer and the organ | What to choose |
+|---|---|
+| The organ fits in memory with room to spare | **Uncompressed**, the default |
+| The organ is too large for it | **Adaptive compression**. It is lossless and saves memory |
+| Still too large, with processor time to spare | **Full compression**, which takes more processor time per voice |
+| Still too large, with the samples on a solid-state drive | Add **Releases from disk** |
+| A hard disk, an SD card or a network drive | Keep the releases in memory; try **Mono pedal** or **Short releases** |
+| Raspberry Pi, phone or tablet | A compressed choice in **Memory**, with **Mono pedal** or **All mono** |
+| An organ larger than the memory with every choice tried | Keep **Play while loading** on and **When memory is full** at **Load the most used**, on a solid-state drive |
+
+[Small, medium and large organs](sizing.md) gives figures for each size of computer.
 
 ### Short releases
 
@@ -185,8 +200,9 @@ Playback also converts the rate of any voice whose sample rate differs from the 
 | **All** | Every note. |
 | **Every 2nd** | Half the notes of each rank. |
 | **Every 3rd** | A third of the notes of each rank. |
+| **Half** | The notes on one side of the organ (C and C#, E and F, G# and A). Each other note plays its neighbour a whole tone away, so the stereo image stays. |
 
-**Default:** **All**. **Takes effect:** at the next load. The settings file stores `sparse 2` or `sparse 3`, and nothing for **All**. The memory estimate on the Stops, ranks and perspectives tab follows the choice.
+**Default:** **All**. **Takes effect:** at the next load. The settings file stores `sparse 2`, `sparse 3` or `sparse 4` for **Half**, and nothing for **All**. The memory estimate on the Stops, ranks and perspectives tab follows the choice.
 
 > [!TIP]
 > Advice: a note that is not loaded sounds the pipe a semitone away, retuned, so each recorded pipe's own character is lost on those notes. Use it to fit a large set on a small computer, or to try a set before loading it whole.
@@ -383,17 +399,16 @@ The rest of a load (reading the definition, building the wind model, wiring the 
 
 ### Settings
 
-The cache settings are on the **General** tab of the settings window, the same for every organ, and each choice is written to `settings.mpglobal` at once. **Sample cache** and **Cache saving** show in Simple mode too.
+The cache settings are on the **General** tab of the settings window, the same for every organ, and each choice is written to `settings.mpglobal` at once. **Sample cache** and **Cache saving** show in Simple mode too. **Organ cache**, in **Organ > Loading > Load...**, turns the cache of one organ on or off.
 
-**Sample cache** chooses how many caches Masterpiece keeps.
+**Sample cache** chooses whether organs keep a cache.
 
 | Option | What it does |
 |---|---|
-| **One cache, replaced as organs change** | One file, `samples.mpcache`. Loading a different organ, or the same organ with different settings, replaces it. This keeps the disk use at the size of one organ. |
-| **One cache per organ (uses more disk)** | One file for each organ, `samples-<organ name>-<organ id>.mpcache`, replaced when that organ's settings change. Several organs stay fast. |
+| **On** | Each organ keeps one file, `samples-<organ name>-<organ id>.mpcache`, rebuilt in place when its loading settings change. |
 | **Off** | No cache is read or written. |
 
-**Default:** **One cache, replaced as organs change**. **Takes effect:** at the next load. `settings.mpglobal` stores the mode as the number in `samplecache` (0 off, 1 single, 2 per organ). The command line option `--cache <off | single | per-organ>` holds for that session over the setting and is never written. The `cache` line that organ settings files carry from earlier versions is passed over.
+**Default:** **On**. **Takes effect:** at the next load. `settings.mpglobal` stores `samplecache 0` for **Off**. **Organ cache** offers **As in Settings** (the default), **Own cache** and **No cache**. The command line option `--cache <off | single | per-organ>` holds for that session over the setting and is never written; `single` keeps one file, `samples.mpcache`, which each organ replaces.
 
 **Cache saving** chooses when a new cache is written.
 
@@ -404,9 +419,9 @@ The cache settings are on the **General** tab of the settings window, the same f
 
 **Default:** **Before playing**. **Takes effect:** at the next load. Stored as `cachewhileplaying` in `settings.mpglobal`.
 
-**Play while loading** opens an organ after its first pipes, and the others come in while it plays. With a sample cache it opens after the first pipes are read from the cache. On the first load Masterpiece reads the file headers and the first pipes, then writes the cache while the organ plays. An organ still in its packages needs a cache for this. The loading window says **You can play now** and offers **Load in background** and **Cancel**. The status line shows **loading: N%** until every pipe is in. A pipe played before its turn comes in ahead of the others. Its key sounds a moment late the first time, and at once from then on. With the box off, the organ opens with every pipe loaded.
+**Play while loading** opens an organ after its first pipes, and the others come in while it plays. With a sample cache it opens after the first pipes are read from the cache. On the first load Masterpiece reads the file headers and the first pipes, then writes the cache while the organ plays. An organ still in its packages needs a cache for this. The loading window says **You can play now** and offers **Load in background** and **Cancel**. **Load in background** closes the window, so the console is free to play while the rest loads. **Cancel** stops the load. The status line shows **loading: N%** until every pipe is in. A pipe played before its turn comes in ahead of the others. Its key sounds a moment late the first time, and at once from then on. With the box off, the organ opens with every pipe loaded.
 
-**Show loaded stops** draws a blue-green glow over the stops while the organ loads, showing how much of each stop is ready. **Count played notes** records how often each pipe is played, for **Load first**. Both are on by default.
+**Show loaded stops** draws a blue-green light over each stop on the console while the organ loads. The light grows as the pipes of the stop come in. **Count played notes** records how often each pipe is played, for **Load first**. Both are on by default.
 
 **When memory is full** chooses what happens when the organ is larger than the memory allows. It applies with **Play while loading** on.
 
@@ -430,7 +445,10 @@ After **Last session** and **Most played**, the remaining pipes come in the orde
 
 **Default:** on, **Last session**. **Takes effect:** at the next load. `settings.mpglobal` holds them as `playwhileloading` and `loadfirst`.
 
-**Cache folder** shows the folder that holds the cache files. **Default** (the button) returns to the usual place, shown in the box as **Default (&lt;path&gt;)**. **Choose...** opens a folder chooser titled **Where should the sample cache be written?**. The choice is written at once to `settings.mpglobal` as `cachedir`. **Delete the cache** removes every cache file in the folder; its tooltip gives their size, and each organ reads its samples again on its next load. The button is greyed out while a cache is being written and while the folder holds none.
+> [!TIP]
+> Advice: **Last session** suits a player who practises the same registrations for days. **Most played** suits a repertoire spread over several sessions. **Main manual** lets practice on the first manual and pedal start early. **Whole ranks** suits a mechanical disk. Press **Load in background** as soon as the loading window says **You can play now**, and draw the stops that show a full light.
+
+**Cache folder** shows the folder that holds the cache files. **Default** (the button) returns to the usual place, shown in the box as **Default (&lt;path&gt;)**. **Choose...** opens a folder chooser titled **Where should the sample cache be written?**. The choice is written at once to `settings.mpglobal` as `cachedir`. **Delete all caches** removes every cache file in the folder; its tooltip gives their size, and each organ reads its samples again on its next load. The button is greyed out while a cache is being written and while the folder holds none.
 
 The usual place is the `cache` folder inside the `Masterpiece` folder of the user's application data: `%APPDATA%\Masterpiece\cache` on Windows. On the other systems the parent is the system's user application data folder. The **Diagnostics** tab of the settings window shows the folder in use, whether it can be written, the free space, and the number of cache files in it with their total size.
 
@@ -470,9 +488,9 @@ Before a byte is written, the write checks the room on the disk: the cache, its 
 
 ### Size, disk space and clearing
 
-A cache has about the size of the resident memory of the organ. A cache per organ for several large organs fills a disk. The one-cache default keeps the use to a single organ's size. The Diagnostics tab shows the free space of the cache folder and the sum of the `.mpcache` files in it.
+A cache has about the size of the resident memory of the organ. Each organ keeps its own, so the caches of several large organs fill a disk. The Diagnostics tab shows the free space of the cache folder and the sum of the `.mpcache` files in it.
 
-To clear the cache, press **Delete the cache** on the General tab, or close Masterpiece and delete the `.mpcache` files in the cache folder. The next load of each organ rebuilds its cache. **Off** stops reading and writing caches and leaves existing files in place.
+To clear the cache, press **Delete all caches** on the General tab, or close Masterpiece and delete the `.mpcache` files in the cache folder. The next load of each organ rebuilds its cache. **Off** stops reading and writing caches and leaves existing files in place.
 
 ### Failures
 
@@ -506,7 +524,7 @@ The box **Memory limit**, on the **Performance** tab of the settings window (Adv
 
 The budget of a load is the limit minus the memory of the voice pool, because both come from the same memory; the pool is counted with the shortest ring, or the release buffer chosen. The loader charges every sample against the budget as it lands. A cached load charges the size of the cache file before it reads it.
 
-A load also watches the memory the system has free, on every platform, and stops before it runs short. A sample cache larger than the memory free at the start is read in part with **Load the most used**; otherwise it is passed over, and the samples are read from their files. It keeps 200 MB free for the system on a computer; on iPhone and iPad, the larger of 256 MB and a twentieth of the ceiling the system sets for one program. While the samples load, the loading window adds up what the whole organ will take, from the samples read so far with the long ones left out of the mean, and shows it beside the memory available, "projected memory 21.4 GB, available 13.0 GB". The line turns amber while the organ will not fit: cancel there and choose 16-bit samples, streamed releases or compression. On Windows the memory free is the smaller of the physical memory free and the commit still open, so memory paged out counts too.
+A load also watches the memory the system has free, on every platform, and stops before it runs short. A sample cache larger than the memory free at the start is read in part with **Load the most used**; otherwise it is passed over, and the samples are read from their files. It keeps 300 MB free for the system on a computer, or a tenth of the memory when that is less, unless **Memory kept free (MB)** says otherwise; on iPhone and iPad, the larger of 256 MB and a twentieth of the ceiling the system sets for one program. While the samples load, the loading window adds up what the whole organ will take, from the samples read so far with the long ones left out of the mean, and shows it beside the memory available, "projected memory 21.4 GB, available 13.0 GB". The line turns amber while the organ will not fit: cancel there and choose 16-bit samples, streamed releases or compression. On Windows the memory free is the smaller of the physical memory free and the commit still open, so memory paged out counts too.
 
 With **Play while loading** on and **When memory is full** set to **Load the most used**, the organ opens whole and the pipes that do not fit are read from the disk when played. See [The sample cache](#settings). In the other cases, when the budget is exceeded or the free memory runs low, the load stops at the sample that crosses it.
 
@@ -517,7 +535,7 @@ After the samples are in, the voice pool is built under the same limit and in th
 
 A **Cancel** during the sample loading keeps every sample read, in the same way: the status line ends with **INCOMPLETE (load cancelled)** and the stops whose samples arrived play.
 
-The ways to make an organ fit, in order of cost to the sound: leave out perspectives, stops or ranks on the Stops, ranks and perspectives tab; stream release tails; hold the samples compressed; load 16-bit; load fewer notes; load in mono; raise **Memory limit** on the Performance tab when the computer has the memory. [Memory and sound](#memory-and-sound) lists the first choices to try.
+The ways to make an organ fit, in order of cost to the sound: leave out perspectives, stops or ranks on the Stops, ranks and perspectives tab; stream release tails; hold the samples compressed; load 16-bit; load fewer notes; load in mono; raise **Memory limit** on the Performance tab when the computer has the memory. **Memory kept free (MB)**, on the same tab, sets how much free memory a load leaves to the system. [Memory and sound](#memory-and-sound) lists the first choices to try.
 
 On Linux, the memory of an organ that is let go is handed back to the system at the next load or unload, so loading an organ again finds the memory free.
 
@@ -659,7 +677,7 @@ Streaming leaves unread the part of each release that stays on disk, which is mo
 - **Mono folding.** Mono loses the stereo image of a stereo set, and saves nothing on a set that is already mono.
 - **16-bit.** The quantisation step is set by the file's peak, so the signal to noise ratio of a passage falls with its level. The measured ratios (78.1 dB median, 75.2 dB lowest, over 60 files) are for whole files.
 - **Release length and the cutoff.** A shortened release and a release cutoff end a tail before the recording does, and can be heard as a decay that stops short.
-- **Cache disk space.** The cache has the size of the resident memory. A cache per organ for several large organs fills a disk; keep the cache folder on a drive with the room.
+- **Cache disk space.** The cache has the size of the resident memory. The caches of several large organs fill a disk; keep the cache folder on a drive with the room.
 - **Plugins.** Each plugin instance holds its own copy of the organ's samples. In the plugin editor, the **Organ** menu opens Organ settings without its **Keyboards** page, so the Loading section is there. A plugin loads an organ with the settings files in the same folder as the standalone application, so choose the loading settings in either and save them for the organ.
 - **Phones and tablets.** The memory limit follows the device's RAM, 95% by default, and the **Memory limit** box offers 50%, 60%, 70% and 90% as well. The sample files are read where they are, from the Files app on iPhone and iPad. [Phones and tablets](mobile.md) covers the platform details.
 - **Process memory.** The memory figures are those of the sample library. The process takes more: the voice pool and its rings, the console artwork and the program itself. On whole Friesach with compression on, the pool of 5,800 voices takes 277 MB; with **Releases from disk** on, each voice carries a ring as well, and the pool takes 1,198 MB for 1,536 voices.

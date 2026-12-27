@@ -286,6 +286,7 @@ has the same box.
 - A click, a key or a MIDI message still moves it. The pistons then leave it where
   the player put it.
 - A piston stores where the control stands and recalls that once the tick is gone.
+- The copies of the control on other pages of the console stay on with it.
 
 Every control that stays where it is put has the item, such as a stop, a coupler,
 a tremulant or the blower. A piston has none. The choice belongs to the

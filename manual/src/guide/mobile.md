@@ -172,7 +172,7 @@ The voice pool counts against the limit. With streamed release tails each voice 
 
 ### The sample cache
 
-The sample cache stores the decoded samples so that the next load of the same organ reads one file. Its default folder is `cache` in the app's data folder. The cache settings are on **Settings > General...**: **Cache folder** shows the path, **Choose...** picks another folder through the system chooser, and **Default** returns to the standard one. The cache is as large as the samples held in memory. **Sample cache** offers **One cache, replaced as organs change** (the default), **One cache per organ (uses more disk)** and **Off**; **Off** frees the storage and makes every load decode the package again. **Cache saving** chooses **Before playing** or **During silences**; the second writes the cache at the lowest background priority.
+The sample cache stores the decoded samples so that the next load of the same organ reads one file. Its default folder is `cache` in the app's data folder. The cache settings are on **Settings > General...**: **Cache folder** shows the path, **Choose...** picks another folder through the system chooser, and **Default** returns to the standard one. The cache is as large as the samples held in memory. **Sample cache** is **On** (the default, one cache for each organ) or **Off**; **Off** makes every load decode the package again. **Delete all caches** frees the storage. **Cache saving** chooses **Before playing** or **During silences**; the second writes the cache at the lowest background priority.
 
 On Android, iPhone and iPad the `Masterpiece` folder lies in the app's own application-data folder. **Run the checks** on the **Diagnostics** tab lists the cache folder and the size of the cache files.
 
