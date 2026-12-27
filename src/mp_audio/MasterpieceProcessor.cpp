@@ -7460,6 +7460,7 @@ bool MasterpieceProcessor::loadMidiMap() {
   playedRowsValid_ = false;
   consoleMidiRead_.store(false, std::memory_order_release);
   switchMidiOwner_ = switchMidiOwners(model_);
+  switchTogether_ = switchesTogether(model_);
   // The last organ's stops and shoes go: their switch and control numbers
   // mean other things here. They lingered when this organ had no file.
   midiMap_.removeBindings([](const MidiBinding&) { return true; });
@@ -11701,7 +11702,7 @@ bool MasterpieceProcessor::canKeepOn(Id switchId) const {
 }
 
 void MasterpieceProcessor::setKeptOn(Id switchId, bool on) {
-  const Id id = midiSwitchFor(switchId);
+  const Id id = keepSwitchFor(switchId);
   if (on == (keptOn_.count(id) != 0) || (on && !canKeepOn(id))) return;
   if (on) keptOn_.insert(id);
   else keptOn_.erase(id);
@@ -11715,13 +11716,17 @@ void MasterpieceProcessor::setKeptOn(Id switchId, bool on) {
 void MasterpieceProcessor::followKeptOn() {
   std::unordered_set<Id> kept;
   if (!keptOn_.empty()) {
+    // A file saved with a copy's number names the control all the same.
+    std::set<Id> named;
+    for (const Id id : keptOn_) named.insert(keepSwitchFor(id));
+    keptOn_.swap(named);
     for (const auto& [id, sw] : model_.switches) {
       (void)sw;
-      if (keptOn_.count(midiSwitchFor(playerSwitchFor(id))) != 0) kept.insert(id);
+      if (keptOn_.count(keepSwitchFor(playerSwitchFor(id))) != 0) kept.insert(id);
     }
     // A stop matched to its knob by name has a chain of its own (Friesach).
     for (const auto& [stopId, knob] : stopKnob_)
-      if (keptOn_.count(midiSwitchFor(knob)) != 0)
+      if (keptOn_.count(keepSwitchFor(knob)) != 0)
         if (const auto s = model_.stops.find(stopId); s != model_.stops.end() && s->second.controllingSwitchId != 0)
           kept.insert(s->second.controllingSwitchId);
   }

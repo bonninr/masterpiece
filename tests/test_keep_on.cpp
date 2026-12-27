@@ -5,7 +5,10 @@
 
 #include "../src/mp_control/PlayerCombinations.h"
 
+#include <algorithm>
 #include <set>
+#include <string>
+#include <vector>
 
 using mp::test::Category;
 
@@ -355,6 +358,102 @@ public:
   }
 };
 static KeepOnOrganTest g_keepOnOrgan;
+
+// Caen, Azzio and Doesburg draw a coupler on several pages: each copy takes
+// MIDI of its own, works the coupler and follows it, and the organ's cancel
+// has an element for every one. With one of them left out, the cancel put a
+// copy in and the copy took the kept coupler with it.
+class KeepOnCopiesTest final : public mp::test::Test {
+public:
+  KeepOnCopiesTest() : Test("functional.control.keep-on-copies", Category::Functional) {}
+
+  static juce::String organ() {
+    juce::String text(kOrgan);
+    juce::String copies, links, elements;
+    int element = 100;
+    for (const int copy : {1120, 1220}) {
+      const juce::String id(copy);
+      copies << "<Switch><SwitchID>" << id << "</SwitchID><Name>Swell to Great page " << id
+             << "</Name><Latching>Y</Latching><Clickable>Y</Clickable></Switch>";
+      for (const auto& [from, to] : {std::pair<juce::String, juce::String>{"20", id}, {id, "20"}})
+        links << "<SwitchLinkage><SourceSwitchID>" << from << "</SourceSwitchID><DestSwitchID>" << to
+              << "</DestSwitchID><EngageLinkActionCode>1</EngageLinkActionCode>"
+                 "<DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>";
+      for (const char* combination : {"61", "65", "66"})
+        elements << "<CombinationElement><CombinationElementID>" << element++ << "</CombinationElementID><CombinationID>"
+                 << combination << "</CombinationID><ControlledSwitchID>" << id
+                 << "</ControlledSwitchID><InitialStoredStateIsEngaged>N</InitialStoredStateIsEngaged></CombinationElement>";
+    }
+    const auto into = [&](const char* list, const juce::String& rows) {
+      const juce::String open = "<ObjectList ObjectType=\"" + juce::String(list) + "\">";
+      text = text.replace(open, open + rows);
+    };
+    into("Switch", copies);
+    into("SwitchLinkage", links);
+    into("CombinationElement", elements);
+    return text;
+  }
+
+  void press(mp::MasterpieceProcessor& proc, mp::Id piston) {
+    proc.setSwitchEngaged(piston, true);
+    if (proc.switchEngaged(piston)) proc.setSwitchEngaged(piston, false);
+  }
+
+  void run() override {
+    const juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-keep-on-copies");
+    dir.getChildFile("OrganDefinitions").createDirectory();
+    const juce::File odf = dir.getChildFile("OrganDefinitions").getChildFile("copies.Organ_Hauptwerk_xml");
+    odf.replaceWithText(organ());
+    juce::File settings;
+    const std::vector<mp::Id> pages{20, 1120, 1220};
+    for (const mp::Id chosen : pages) {
+      const auto say = [&](const char* what) { return "kept on at " + std::to_string(chosen) + ": " + what; };
+      mp::MasterpieceProcessor proc;
+      settings = proc.settingsFileFor(odf);
+      settings.deleteFile();
+      MP_CHECK(proc.loadOrgan(odf, 0, /*graphicsOnly=*/true).ok, "the organ loads");
+      proc.setKeptOn(chosen, true);
+      const auto allIn = [&] {
+        return std::all_of(pages.begin(), pages.end(), [&](mp::Id id) { return proc.switchEngaged(id); });
+      };
+      const auto allSay = [&](bool kept) {
+        return std::all_of(pages.begin(), pages.end(), [&](mp::Id id) { return proc.keptOn(id) == kept; });
+      };
+      MP_CHECK(allIn() && allSay(true), say("every page shows it, drawn and ticked"));
+      for (const mp::Id piston : {66, 61, 65}) {
+        press(proc, piston);
+        MP_CHECK(allIn(), say("the organ's own pistons leave it in"));
+      }
+      proc.pressGeneralCancel();
+      MP_CHECK(allIn(), say("and the program's cancel"));
+      // The player's own hand still moves it, on any page.
+      proc.setSwitchEngaged(1220, false);
+      MP_CHECK(!proc.switchEngaged(20) && !proc.switchEngaged(1120), say("a click on any page puts it off"));
+      // Unticked on another page than it was ticked on.
+      proc.setKeptOn(chosen == 20 ? 1120 : 20, false);
+      MP_CHECK(allSay(false), say("one untick unticks every page"));
+      proc.setSwitchEngaged(20, true);
+      press(proc, 66);
+      MP_CHECK(!proc.switchEngaged(20) && !proc.switchEngaged(1120) && !proc.switchEngaged(1220),
+               say("and the cancel takes it again"));
+      proc.setKeptOn(chosen, true);
+      MP_CHECK(proc.saveOrganSettings(), "the settings save");
+    }
+    // A file that names a copy, saved before the pages counted as one.
+    settings.replaceWithText(settings.loadFileAsString().replace("keepon 20", "keepon 1220"));
+    MP_CHECK(settings.loadFileAsString().contains("keepon 1220"), "the file names the copy");
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the organ loads again");
+      MP_CHECK(proc.switchEngaged(20) && proc.keptOn(20) && proc.keptOn(1120), "the control is in and ticked");
+      press(proc, 66);
+      MP_CHECK(proc.switchEngaged(20), "and the cancel leaves it");
+    }
+    settings.deleteFile();
+    dir.deleteRecursively();
+  }
+};
+static KeepOnCopiesTest g_keepOnCopies;
 
 }  // namespace
 #endif  // MP_TEST_HAS_AUDIO

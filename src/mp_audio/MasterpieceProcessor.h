@@ -696,7 +696,7 @@ public:
   // sequencer or crescendo step, the organ's own or the program's, and by no
   // score mark. A click, a key or a MIDI message still moves it. Saved with
   // the organ. Any copy of a control on another page stands for it.
-  bool keptOn(Id switchId) const { return keptOn_.count(midiSwitchFor(switchId)) != 0; }
+  bool keptOn(Id switchId) const { return keptOn_.count(keepSwitchFor(switchId)) != 0; }
   // Whether it can be: a button springs back, and a switch the organ computes
   // follows its inputs. Message thread.
   bool canKeepOn(Id switchId) const;
@@ -4142,6 +4142,7 @@ private:
   // Each copy of a stop drawn on another page, to the stop (#870). Built with
   // the MIDI map at load.
   std::unordered_map<Id, Id> switchMidiOwner_;
+  std::unordered_map<Id, Id> switchTogether_;  // switchesTogether(model_)
   // The organ's switch wiring, and its resolved output. A drawstop rarely
   // drives anything directly: it drives an internal node, and everything else
   // reads that. `engagedSwitches_` is the network's answer, kept as a set
@@ -4728,6 +4729,12 @@ private:
   std::unordered_set<Id> keptSwitches_;
   bool keptSwitch(Id switchId) const { return !keptSwitches_.empty() && keptSwitches_.count(switchId) != 0; }
   void followKeptOn();
+  // The one switch that stands for a control and all its copies here.
+  Id keepSwitchFor(Id switchId) const {
+    const Id id = midiSwitchFor(switchId);
+    const auto it = switchTogether_.find(id);
+    return it == switchTogether_.end() ? id : it->second;
+  }
   // Whether this organ remembers anything at all; most do not, and they never
   // pay for a write.
   bool hasRememberedState_ = false;

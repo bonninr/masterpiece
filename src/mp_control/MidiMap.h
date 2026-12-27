@@ -1079,6 +1079,13 @@ private:
 // single stop to follow is left out and keeps its own.
 std::unordered_map<Id, Id> switchMidiOwners(const OrganModel& model);
 
+// The switches that always move together: each follows the other through a
+// plain linkage, straight or by way of a third. Caen draws a coupler on three
+// pages and lets every copy take MIDI, so none is another's copy above. Maps
+// each to one of its group, the lowest that latches; a switch on its own is
+// left out.
+std::unordered_map<Id, Id> switchesTogether(const OrganModel& model);
+
 // Moves whatever a saved map holds for a copy onto its stop: the events it
 // answers, what it sends, its computer keys. A stop that already has its own
 // keeps them, beside the copy's. Returns how many rows moved.
