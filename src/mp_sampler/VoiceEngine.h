@@ -2149,6 +2149,10 @@ public:
   static size_t fixedBlockCacheBytes();
   int groupReads_ = -1;     // see setGroupReads(): -1 by the thread count
   bool groupTails_ = true;  // see DecodeScratch::groupTails
+  // What applyGroupReads() gave every thread's scratch. Written before playing
+  // starts, read by all the render threads.
+  bool groupReadsNow_ = true;
+  bool adaptiveReadsNow_ = false;
   void applyGroupReads();
   // The most the cache may grow to; set before prepare(). 1 GB by default:
   // a cache that thrashes never runs away with the memory the samples need.

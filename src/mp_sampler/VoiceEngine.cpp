@@ -414,10 +414,12 @@ void VoiceEngine::setGroupReads(bool on, bool tails) {
 void VoiceEngine::applyGroupReads() {
   const bool on = groupReads_ >= 0 ? groupReads_ == 1
                                    : lastThreads_ >= kGroupReadThreads && featureOn("group-reads", true);
+  groupReadsNow_ = on;
+  adaptiveReadsNow_ = groupReads_ < 0 && lastThreads_ >= static_cast<int>(kAdaptiveReadThreads) && featureOn("adaptive-pieces", true);
   for (auto& s : decodeScratch_)
     if (s != nullptr) {
       s->groupReads = on;
-      s->adaptiveReads = groupReads_ < 0 && lastThreads_ >= static_cast<int>(kAdaptiveReadThreads) && featureOn("adaptive-pieces", true);
+      s->adaptiveReads = adaptiveReadsNow_;
       s->groupTails = groupTails_;
     }
 }
@@ -1425,8 +1427,11 @@ void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, ui
   // groups needs none of it: a tail decodes what its first block plays, and
   // a chord's thousands of requests, each under the cache's one lock, held
   // the render threads up (#1676).
+  // Asked of the engine, never of a thread's scratch: that thread changes its
+  // own while it lines a release up (alignPendingRelease).
   const bool byGroups = !decodeScratch_.empty() && decodeScratch_[0] != nullptr && groupTails_ &&
-                        buf->coded != nullptr && decodeScratch_[0]->byGroups(*buf->coded) &&
+                        buf->coded != nullptr && splitRiceHasGroups(*buf->coded) &&
+                        (groupReadsNow_ || (adaptiveReadsNow_ && splitRiceIsAdaptive(*buf->coded))) &&
                         !alignTable_.load(std::memory_order_relaxed);
   if (!byGroups && start.layer != nullptr && provider_ && blockCache_.active())
     for (const auto& r : start.layer->releases)
