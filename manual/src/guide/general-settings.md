@@ -86,6 +86,27 @@ The console of an organ keeps its own pictures in every style. The player bar un
 
 **Stored.** In the global file: `displaymode`, `reopenlastorgan`, `loadticks`, `cachedir`, `packagedir`, `samplecache` and `cachewhileplaying`; `language <code>` (`en`, `cs`, `de`, `es`, `fr`, `hu`, `it`, `nl` or `pl`; absent for **System default**), `textsize` (absent at 100) and `textfont` (absent for the program's own); `style` (absent for **Standard**) and a `styleuser` line for each style you saved.
 
+### Lock {#lock}
+
+A lock keeps the settings of an organ with many players as they are, in a
+church or a school. Playing stays free: keys, stops, couplers, pistons, the
+sequencer, the volume and the choice of an organ.
+
+| Setting | What it does |
+|---|---|
+| **Lock settings** | Asks for a code of four characters or more and puts the lock on. It covers **Settings**, **Organ settings**, the right-click MIDI menus, MIDI learning, the panels' **Edit**, **Arrange top bar**, the import of settings and the removal of an organ. |
+| **Lock combinations** | Covers the combinations too: **Set**, clearing, naming, and the frames and sets of the Combinations window. Recalling stays free. |
+| **Change code** | Asks for a new code. |
+
+A padlock in the top bar shows the state. With the lock closed, a press asks
+for the code. With the lock open, a press closes it. Masterpiece starts with
+the lock closed.
+
+The lock keeps hands off the settings. It is no protection against somebody
+with access to the computer's files. For a forgotten code, close Masterpiece
+and delete `settings-lock.txt` in the [settings folder](files.md#the-settings-folder).
+The lock is then off and every setting stays.
+
 ## Audio
 
 ### Device {#device}

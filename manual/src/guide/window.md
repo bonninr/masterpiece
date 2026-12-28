@@ -157,6 +157,7 @@ steps**, **Tuning**, **Save** and **Panic**) the bar can hold:
 | **Metronome** | Starts and stops the metronome; lit while it runs. A right-click opens its window. |
 | **MIDI light** | Lights up on each MIDI message that arrives. |
 | **Full screen** | Goes in and out of full screen. Present where the system allows it. |
+| **Lock** | The padlock of the [settings lock](general-settings.md#lock). Present while there is a lock, also on a bar arranged without it. |
 | **Space** | Room between two controls. It takes the width left over, so what follows it moves to the end of the row. More than one can stand in the bar. |
 
 A right-click or a long press on **GC**, **Record**, **Show scope** or **Set
