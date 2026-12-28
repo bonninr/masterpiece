@@ -61,6 +61,7 @@ public:
   TopBarExtras(MasterpieceProcessor& p, juce::Component& owner) : proc_(p), owner_(owner) {}
   std::function<void(const juce::String&)> onStatus;
   std::function<void()> onFullScreenPressed;
+  std::function<void()> onMinimise;
   std::function<void()> onMetronomeWindow;
   // Makes what `keys` asks for and hides the rest.
   void show(const std::vector<std::string>& keys);

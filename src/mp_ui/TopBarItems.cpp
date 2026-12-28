@@ -1,6 +1,7 @@
 #include "TopBarItems.h"
 #include "LockUi.h"
 
+#include "HeldButton.h"
 #include "Mobile.h"
 
 #include <algorithm>
@@ -32,6 +33,9 @@ const Known kKnown[] = {
     {"metronome", [] { return TRANS("Metronome"); }, 84, 92},
     {"midi", [] { return TRANS("MIDI light"); }, 52, 60},
     {"fullscreen", [] { return TRANS("Full screen"); }, 84, 92},
+    {"minimise", [] { return TRANS("Minimise"); }, 84, 92},
+    {"quit", [] { return TRANS("Quit"); }, 60, 68},
+    {"poweroff", [] { return TRANS("Power off"); }, 84, 92},
     {"lock", [] { return TRANS("Lock"); }, 38, 46},
     {kTopBarSpace, [] { return TRANS("Space"); }, 12, 12},
 };
@@ -170,6 +174,25 @@ std::unique_ptr<juce::Component> TopBarExtras::make(const std::string& key) {
     b->onRightClick = [this, raw = b.get()] { showBarMidiMenu(proc_, *raw, MidiTargetKind::RecorderRecord, 0); };
     return b;
   }
+  if (key == "quit" || key == "poweroff") {
+    const bool off = key == "poweroff";
+    auto b = std::make_unique<HeldButton>(topBarItemName(key), MasterpieceProcessor::kPowerHoldSeconds);
+    b->setTooltip(off ? TRANS("Held for three seconds, it saves everything and shuts the computer down")
+                      : TRANS("Held for three seconds, it saves everything and quits Masterpiece"));
+    b->onTooShort = [this] {
+      if (onStatus) onStatus(TRANS("Hold the quit or power-off button three seconds"));
+    };
+    b->onHeld = [this, off] {
+      // The permission the MIDI button and the web console need too.
+      if (off && !proc_.remoteSettings().allowPowerOff) {
+        if (onStatus)
+          onStatus(TRANS("Shutting the computer down is not allowed: turn it on in Settings, Remote control"));
+        return;
+      }
+      if (proc_.onPowerRequest) proc_.onPowerRequest(off);
+    };
+    return b;
+  }
   auto b = std::make_unique<PistonButton>(key == "cancel" ? TRANS("GC") : topBarItemName(key));
   auto* raw = b.get();
   if (key == "cancel") {
@@ -193,6 +216,11 @@ std::unique_ptr<juce::Component> TopBarExtras::make(const std::string& key) {
     };
     b->onRightClick = [this] {
       if (onMetronomeWindow) onMetronomeWindow();
+    };
+  } else if (key == "minimise") {
+    b->setTooltip(TRANS("Masterpiece goes to the taskbar and keeps playing"));
+    b->onClick = [this] {
+      if (onMinimise) onMinimise();
     };
   } else if (key == "fullscreen") {
     b->setTooltip(TRANS("The console alone on the whole screen, and back (F11)"));
@@ -247,6 +275,9 @@ void TopBarExtras::refresh(bool fullScreen) {
   look("setscope", proc_.scopeArmed(), true);
   look("metronome", proc_.metronome().enabled(), false);
   look("fullscreen", fullScreen, false);
+  look("minimise", false, false);
+  look("quit", false, false);
+  look("poweroff", false, false);
   if (auto* b = dynamic_cast<PadlockButton*>(find("lock"))) b->look();
   if (auto* b = dynamic_cast<RecordButton*>(find("record"))) showRecording(*b, proc_.recorder().isRecording());
 }

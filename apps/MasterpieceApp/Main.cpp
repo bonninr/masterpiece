@@ -1253,6 +1253,7 @@ private:
       };
       // View > Full screen, on a desktop: the window over the whole display
       // with no title bar, and back where it was.
+      if (!mp::ui::kMobile) ed->onMinimise = [this] { setMinimised(true); };
       if (!mp::ui::kMobile)
         ed->onFullScreen = [this](bool on) {
          #if JUCE_MAC

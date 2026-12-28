@@ -1,0 +1,4 @@
+"Minimise" = "Minimizar"
+"Masterpiece goes to the taskbar and keeps playing" = "Masterpiece pasa a la barra de tareas y sigue sonando"
+"Held for three seconds, it saves everything and quits Masterpiece" = "Pulsado durante tres segundos, guarda todo y cierra Masterpiece"
+"Held for three seconds, it saves everything and shuts the computer down" = "Pulsado durante tres segundos, guarda todo y apaga el ordenador"
