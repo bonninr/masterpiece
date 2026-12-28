@@ -508,37 +508,15 @@ bool installComponents(const OrganArchive& archive, const std::vector<InstallCom
 
   if (progress && !progress(0.0)) return fail("cancelled");
 
-  // Shares of the work, each read by one thread. A solid archive is one
-  // share: every file in it needs the ones before. The files of any other
-  // archive are compressed on their own, so several threads each walk its
-  // headers and unpack a run of files of their own.
+  // Runs of files, each read by one thread.
   struct Share {
     size_t archive = 0;
     std::unordered_set<std::string> wanted;
   };
   const size_t threads = std::clamp<size_t>(std::thread::hardware_concurrency(), 1, kInstallThreads);
   std::vector<Share> shares;
-  for (size_t i = 0; i < wanted.size(); ++i) {
-    if (wanted[i].empty()) continue;
-    const auto kind = inspectArchive(archive.archives()[i].front());
-    const bool one = kind.solid || kind.format == ArchiveKind::Format::Unknown || threads < 2;
-    int64_t bytes = 0;
-    for (const auto& e : archive.entries())
-      if (e.archive == i && wanted[i].count(OrganArchive::key(e.path))) bytes += e.size;
-    const int64_t each = one ? bytes : bytes / static_cast<int64_t>(threads) + 1;
-    int64_t held = 0;
-    shares.push_back({i, {}});
-    for (const auto& e : archive.entries()) {  // in the archive's order
-      const std::string k = OrganArchive::key(e.path);
-      if (e.archive != i || !wanted[i].count(k)) continue;
-      if (!one && held >= each) {
-        shares.push_back({i, {}});
-        held = 0;
-      }
-      shares.back().wanted.insert(k);
-      held += e.size;
-    }
-  }
+  for (size_t i = 0; i < wanted.size(); ++i)
+    for (auto& run : archive.runs(i, wanted[i], threads)) shares.push_back({i, std::move(run)});
 
   std::mutex lock;  // guards `why`, and wakes the caller
   std::condition_variable moved;

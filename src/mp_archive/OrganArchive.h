@@ -145,6 +145,13 @@ public:
   bool read(size_t archive, const std::unordered_set<std::string>& wanted,
             const Deliver& deliver, std::string& error, const Stopped& stopped = {}) const;
 
+  // `wanted` of one archive, in up to `parts` runs of about the same size, for
+  // as many threads to read() side by side. The files of a RAR that is not
+  // solid are compressed on their own. A solid archive is one run: each file
+  // in it needs the ones before.
+  std::vector<std::unordered_set<std::string>> runs(size_t archive, const std::unordered_set<std::string>& wanted,
+                                                    size_t parts) const;
+
   // The key find() and read() use for a path.
   static std::string key(const std::string& path);
 
