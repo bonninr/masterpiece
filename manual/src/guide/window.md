@@ -157,7 +157,12 @@ steps**, **Tuning**, **Save** and **Panic**) the bar can hold:
 | **Metronome** | Starts and stops the metronome; lit while it runs. A right-click opens its window. |
 | **MIDI light** | Lights up on each MIDI message that arrives. |
 | **Full screen** | Goes in and out of full screen. Present where the system allows it. |
+| **Minimise** | Sends the window to the taskbar. The organ keeps playing. |
+| **Quit** | Held for three seconds, saves everything and quits Masterpiece. The button fills while it is held. |
+| **Power off** | Held for three seconds, saves everything and shuts the computer down. It needs the permission in [Remote control](general-settings.md#remote-control). |
 | **Space** | Room between two controls. It takes the width left over, so what follows it moves to the end of the row. More than one can stand in the bar. |
+
+**Minimise**, **Quit** and **Power off** are present on a computer, in the standalone program.
 
 A right-click or a long press on **GC**, **Record**, **Show scope** or **Set
 scope** opens its MIDI menu. When the controls need more than one row, the menus
