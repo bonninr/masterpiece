@@ -44,6 +44,8 @@ public:
 class StepReadout : public juce::Component, public juce::SettableTooltipClient {
 public:
   void setStep(int step);
+  // The height of its text in the room it has.
+  float textHeight() const;
   int step() const { return step_; }
   void paint(juce::Graphics& g) override;
 

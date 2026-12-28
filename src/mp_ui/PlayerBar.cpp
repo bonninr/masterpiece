@@ -98,12 +98,20 @@ void StepReadout::setStep(int step) {
   repaint();
 }
 
+float StepReadout::textHeight() const {
+  // Smaller where a narrow bar leaves too little room for "Cr 05".
+  const float full = static_cast<float>(getHeight()) * 0.64f;
+  const float wide = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(full, juce::Font::bold)), "Cr 00");
+  const float room = static_cast<float>(getWidth()) - 6.0f;
+  return wide > room ? full * juce::jmax(0.0f, room) / wide : full;
+}
+
 void StepReadout::paint(juce::Graphics& g) {
   auto r = getLocalBounds().toFloat();
   g.setColour(kReadout);
   g.fillRoundedRectangle(r, 5.0f);
   // "Cr 05", as large as the frame's number beside it.
-  const juce::Font font(juce::FontOptions(r.getHeight() * 0.64f, juce::Font::bold));
+  const juce::Font font(juce::FontOptions(textHeight(), juce::Font::bold));
   juce::AttributedString text;
   text.append("Cr ", font, juce::Colour(0xffb9c2d0));
   text.append(juce::String(step_).paddedLeft('0', 2), font, juce::Colour(0xffffe8cf));
