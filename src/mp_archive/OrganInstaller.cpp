@@ -2,16 +2,21 @@
 #include "../mp_core/Utf8Path.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <regex>
 #include <set>
 #include <sstream>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -24,6 +29,8 @@ namespace {
 constexpr const char* kDefinitions = "OrganDefinitions";
 constexpr const char* kPackages = "OrganInstallationPackages";
 constexpr const char* kGrandOrgue = "GrandOrgue";
+// More threads than this wait for the disk.
+constexpr size_t kInstallThreads = 4;
 // Where an install is assembled before it is moved into place, and where
 // the files of the components that are neither organs nor packages are
 // listed, so they can be removed again.
@@ -499,17 +506,61 @@ bool installComponents(const OrganArchive& archive, const std::vector<InstallCom
     return false;
   };
 
-  int64_t done = 0;
-  bool cancelled = false;
   if (progress && !progress(0.0)) return fail("cancelled");
+
+  // Shares of the work, each read by one thread. A solid archive is one
+  // share: every file in it needs the ones before. The files of any other
+  // archive are compressed on their own, so several threads each walk its
+  // headers and unpack a run of files of their own.
+  struct Share {
+    size_t archive = 0;
+    std::unordered_set<std::string> wanted;
+  };
+  const size_t threads = std::clamp<size_t>(std::thread::hardware_concurrency(), 1, kInstallThreads);
+  std::vector<Share> shares;
   for (size_t i = 0; i < wanted.size(); ++i) {
     if (wanted[i].empty()) continue;
-    size_t arrived = 0;
-    std::string writeError;
+    const auto kind = inspectArchive(archive.archives()[i].front());
+    const bool one = kind.solid || kind.format == ArchiveKind::Format::Unknown || threads < 2;
+    int64_t bytes = 0;
+    for (const auto& e : archive.entries())
+      if (e.archive == i && wanted[i].count(OrganArchive::key(e.path))) bytes += e.size;
+    const int64_t each = one ? bytes : bytes / static_cast<int64_t>(threads) + 1;
+    int64_t held = 0;
+    shares.push_back({i, {}});
+    for (const auto& e : archive.entries()) {  // in the archive's order
+      const std::string k = OrganArchive::key(e.path);
+      if (e.archive != i || !wanted[i].count(k)) continue;
+      if (!one && held >= each) {
+        shares.push_back({i, {}});
+        held = 0;
+      }
+      shares.back().wanted.insert(k);
+      held += e.size;
+    }
+  }
+
+  std::mutex lock;  // guards `why`, and wakes the caller
+  std::condition_variable moved;
+  std::string why;  // the first thing that went wrong
+  size_t working = 0;
+  std::atomic<int64_t> done{0};
+  std::atomic<size_t> next{0};
+  std::atomic<bool> stop{false};
+  std::vector<std::atomic<size_t>> arrived(wanted.size());
+  const auto gaveUp = [&](std::string text) {
+    while (!text.empty() && text.back() == '\n') text.pop_back();
+    const std::lock_guard<std::mutex> hold(lock);
+    if (why.empty()) why = std::move(text);
+    stop = true;
+  };
+  const auto unpack = [&](const Share& share) {
+    const size_t i = share.archive;
     std::string readError;
     const bool read = archive.read(
-        i, wanted[i],
+        i, share.wanted,
         [&](const std::string& k, std::vector<char>&& bytes) {
+          if (stop) return false;
           const auto t = targets[i].find(k);
           if (t == targets[i].end()) return true;
           const fs::path file = staging / mp::pathOf(t->second);
@@ -519,28 +570,53 @@ bool installComponents(const OrganArchive& archive, const std::vector<InstallCom
           out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
           out.close();
           if (!out) {
-            writeError = "cannot write " + mp::utf8Of(file);
+            gaveUp("cannot write " + mp::utf8Of(file));
             return false;
           }
-          ++arrived;
+          ++arrived[i];
           done += static_cast<int64_t>(bytes.size());
-          if (progress && !progress(total > 0 ? static_cast<double>(done) / static_cast<double>(total) : 1.0)) {
-            cancelled = true;
-            return false;
-          }
           return true;
         },
-        readError);
-    if (cancelled) return fail("cancelled");
-    if (!writeError.empty()) return fail(writeError);
-    if (!read || !readError.empty()) {
-      while (!readError.empty() && readError.back() == '\n') readError.pop_back();
-      return fail(readError.empty() ? archive.archiveName(i) + " could not be read" : readError);
+        readError, [&stop] { return stop.load(); });
+    if (stop) return;
+    if (!read || !readError.empty())
+      gaveUp(readError.empty() ? archive.archiveName(i) + " could not be read" : readError);
+  };
+  std::vector<std::thread> pool;
+  working = std::min(threads, shares.size());
+  for (size_t n = working; n > 0; --n)
+    pool.emplace_back([&] {
+      try {
+        for (size_t s; !stop && (s = next++) < shares.size();) unpack(shares[s]);
+      } catch (const std::exception& e) {
+        gaveUp(e.what());
+      }
+      const std::lock_guard<std::mutex> hold(lock);
+      --working;
+      moved.notify_one();
+    });
+  // The caller is told from its own thread.
+  bool cancelled = false;
+  {
+    std::unique_lock<std::mutex> hold(lock);
+    while (!moved.wait_for(hold, std::chrono::milliseconds(50), [&] { return working == 0; })) {
+      if (!progress || cancelled) continue;
+      hold.unlock();
+      if (!progress(total > 0 ? static_cast<double>(done) / static_cast<double>(total) : 1.0)) {
+        cancelled = true;
+        stop = true;
+      }
+      hold.lock();
     }
-    if (arrived < wanted[i].size())
-      return fail(archive.archiveName(i) + ": " + std::to_string(wanted[i].size() - arrived) +
-                  " file(s) did not arrive; the package may be cut short. Download it again.");
   }
+  for (auto& t : pool) t.join();
+  if (cancelled || (progress && !progress(total > 0 ? static_cast<double>(done) / static_cast<double>(total) : 1.0)))
+    return fail("cancelled");
+  if (!why.empty()) return fail(why);
+  for (size_t i = 0; i < wanted.size(); ++i)
+    if (arrived[i] < wanted[i].size())
+      return fail(archive.archiveName(i) + ": " + std::to_string(wanted[i].size() - arrived[i]) +
+                  " file(s) did not arrive; the package may be cut short. Download it again.");
   for (const auto& t : empty) {
     const fs::path file = staging / mp::pathOf(t);
     fs::create_directories(file.parent_path(), ec);

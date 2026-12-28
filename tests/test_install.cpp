@@ -40,9 +40,9 @@ std::string le(uint32_t v, int bytes) {
 std::string header(const std::string& body) { return le(crc32(body) & 0xffff, 2) + body; }
 
 // A RAR 4 archive with its files stored, as a package is laid out.
-std::string rar4(const Files& files) {
+std::string rar4(const Files& files, bool solid = false) {
   std::string b("Rar!\x1a\x07\x00", 7);
-  b += header(std::string("\x73", 1) + le(0, 2) + le(13, 2) + std::string(6, '\0'));
+  b += header(std::string("\x73", 1) + le(solid ? 8 : 0, 2) + le(13, 2) + std::string(6, '\0'));
   for (const auto& [name, data] : files) {
     b += header(std::string("\x74", 1) + le(0x8000, 2) + le(32 + static_cast<uint32_t>(name.size()), 2) +
                 le(static_cast<uint32_t>(data.size()), 4) + le(static_cast<uint32_t>(data.size()), 4) +
@@ -99,6 +99,67 @@ const mp::InstallComponent* byId(const std::vector<mp::InstallComponent>& list, 
 }
 
 }  // namespace
+
+// Hundreds of files, unpacked by several threads at once (#1846), arrive each
+// in its place and whole; a damaged one stops the install and is named.
+class InstallManyFilesTest final : public mp::test::Test {
+public:
+  InstallManyFilesTest() : Test("functional.install.many-files", Category::Functional) {}
+  void run() override {
+    const fs::path dir = fs::temp_directory_path() / "mp-install-many";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    Files files{{"OrganInstallationPackages\\000777\\PackageID000777.InstallationPackageDefinition_Hauptwerk_xml",
+                 packageXml("777", "Many", "1.00")}};
+    for (int i = 0; i < 400; ++i)
+      files.push_back({"OrganInstallationPackages\\000777\\rank" + std::to_string(i % 7) + "\\pipe" + std::to_string(i) + ".wav",
+                       pattern(i, 500 + (i * 977) % 9000)});
+    for (const bool solid : {false, true}) {
+      const std::string which = solid ? " (solid)" : "";
+      const std::string bytes = rar4(files, solid);
+      mp::OrganArchive a;
+      std::string small, error;
+      if (!openPackage(dir, solid ? "s.rar" : "p.rar", bytes, a, small)) {
+        // A solid RAR 4 package may be refused before any file is read.
+        MP_CHECK(solid, "the package opens");
+        continue;
+      }
+      const fs::path root = dir / (solid ? "solid" : "organs");
+      double last = 0.0;
+      bool back = false;
+      MP_CHECK(mp::installComponents(a, mp::packageComponents(a, small), mp::utf8Of(root), error,
+                                     [&](double f) {
+                                       back = back || f < last;
+                                       last = f;
+                                       return true;
+                                     }),
+               "installs" + which + ": " + error);
+      MP_CHECK(!back && last == 1.0, "the progress goes forward to the end" + which);
+      int whole = 0;
+      for (int i = 0; i < 400; ++i)
+        whole += slurp(root / "OrganInstallationPackages" / "000777" / ("rank" + std::to_string(i % 7)) /
+                       ("pipe" + std::to_string(i) + ".wav")) == pattern(i, 500 + (i * 977) % 9000);
+      MP_CHECK(whole == 400, "every file is whole and in its place" + which + ": " + std::to_string(whole));
+    }
+    // One byte of one file changed.
+    std::string bytes = rar4(files);
+    const std::string named = "pipe299.wav";  // its data follows its name
+    const size_t at = bytes.find(named);
+    MP_CHECK(at != std::string::npos, "the file is found in the package");
+    bytes[at + named.size() + 100] = static_cast<char>(bytes[at + named.size() + 100] ^ 0x55);
+    mp::OrganArchive a;
+    std::string small, error;
+    MP_CHECK(openPackage(dir, "d.rar", bytes, a, small), "the damaged package opens");
+    const fs::path root = dir / "damaged";
+    const bool installed = mp::installComponents(a, mp::packageComponents(a, small), mp::utf8Of(root), error);
+    MP_CHECK(!installed && error.find("pipe299") != std::string::npos, "the damaged file is named: " + error);
+    MP_CHECK(!fs::exists(root / "OrganInstallationPackages") && !fs::exists(root / ".masterpiece-installing"),
+             "and the organs folder stays as it was");
+    fs::remove_all(dir, ec);
+  }
+};
+static InstallManyFilesTest g_installManyFiles;
 
 class OrganInstallerTest final : public mp::test::Test {
 public:
