@@ -47,6 +47,7 @@
 #include "AudioRecorder.h"
 #include "MidiArchive.h"
 #include "MidiRecorder.h"
+#include "MidiWatch.h"
 #include "ScorePlayer.h"
 #include "SplitKeyboardHost.h"
 #include "SampleLibrary.h"
@@ -2688,6 +2689,13 @@ public:
   // MIDI messages in from every device since the start: the MIDI light looks
   // whether it moved.
   uint32_t midiInCount() const { return midiInCount_.load(std::memory_order_relaxed); }
+  // The messages themselves, for the MIDI monitor while its window shows.
+  MidiWatch& midiWatch() { return midiWatch_; }
+  // The open output port `i`, by its name; empty past the last.
+  juce::String midiOutLabel(int i) const {
+    return i >= 0 && i < static_cast<int>(outPortLabels_.size()) ? juce::String::fromUTF8(outPortLabels_[static_cast<size_t>(i)].c_str())
+                                                               : juce::String();
+  }
   // MIDI messages sent to an open port so far, for the other light.
   uint32_t midiOutCount() const { return midiOutCount_.load(std::memory_order_relaxed); }
   bool bigFrameNumber() const { return bigFrameNumber_; }
@@ -4319,6 +4327,8 @@ private:
   // Every open port, the same messages.
   void sendOut(const juce::MidiBuffer& messages) {
     if (!outPorts_.empty()) midiOutCount_.fetch_add(static_cast<uint32_t>(messages.getNumEvents()), std::memory_order_relaxed);
+    if (!outPorts_.empty() && midiWatch_.on())
+      for (const auto meta : messages) midiWatch_.add(meta.getMessage(), 0, true);
     for (auto* out : outPorts_)
       if (out != nullptr) out->sendBlockOfMessagesNow(messages);
   }
@@ -4355,6 +4365,7 @@ private:
   SettingsLock settingsLock_{mp::dataFolder().getChildFile("settings-lock.txt")};
   std::atomic<uint32_t> midiInCount_{0};
   std::atomic<uint32_t> midiOutCount_{0};
+  MidiWatch midiWatch_;
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and
   // 0..127 or -1 for a Note Off.
