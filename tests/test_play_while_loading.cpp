@@ -774,6 +774,7 @@ public:
     p.holdSampleFill(true);
     const auto loaded = start(p);
     MP_CHECK(loaded.ok && p.samplesFilling().samples > 0, "the organ opens with samples still to come");
+    const int full = p.enginePolyphonyForTests();
     block(p, juce::MidiMessage::noteOn(1, 38, 0.8f));
     MP_CHECK(p.enginePolyphonyForTests() == mp::MasterpieceProcessor::kVoicesWhileLoading, "the load comes first: fewer voices until it is done");
     block(p, juce::MidiMessage::noteOff(1, 38));
@@ -791,6 +792,8 @@ public:
     }
     p.holdSampleFill(false);
     p.finishLoadingSamples();
+    block(p, juce::MidiMessage::noteOn(1, 40, 0.8f));
+    MP_CHECK(p.enginePolyphonyForTests() == full, "then as many as before");
     p.forgetPlayedPipes();
   }
 };
