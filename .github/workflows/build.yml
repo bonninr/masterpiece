@@ -68,6 +68,9 @@ on:
 # built again with the profile. A push to dev waits a while first (see targets),
 # so of several merges made together only the last is built.
 env:
+  # The compiler cache keeps nothing built with a precompiled header (all the
+  # tests) unless it may trust the header's own macros and file times.
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
   PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') }}
 
 # Pushing twice in a minute should not pay for two builds of the older commit.

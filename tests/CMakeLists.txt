@@ -83,6 +83,11 @@ if(TARGET mp_audio)
         list(APPEND _mp_todo ${_links})
       endif()
     endwhile()
+    # A time stamp in the header would make every build's a new one, and the
+    # compiler cache would find none of the tests again.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
+      target_compile_options(mp_tests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -fno-pch-timestamp>")
+    endif()
     # Its own options (above) don't fit the shared header.
     set_source_files_properties(test_eight_taps.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
   endif()
