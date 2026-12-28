@@ -439,7 +439,9 @@ public:
   void showConsolePage(int oneBased);
 
 private:
-  void showLoadingDialog(const juce::File& file);
+  // `playable`: the organ plays already and the rest of its samples come in.
+  // The window then stands beside the console and takes no click from it.
+  void showLoadingDialog(const juce::File& file, bool playable = false);
   // The message-thread half of a load, run once the loader thread is done.
   void finishLoad(const juce::File& odf, bool graphicsOnly,
                   const MasterpieceProcessor::LoadResult& result);
@@ -568,6 +570,9 @@ public:
   void organLoadedForTest(const MasterpieceProcessor::LoadResult& loaded, bool graphicsOnly) {
     finishLoad(proc_.loadedOrganFile(), graphicsOnly, loaded);
   }
+  // The window a load shows, as it opens; and the one there is now.
+  void showLoadingForTest() { showLoadingDialog(proc_.loadedOrganFile()); }
+  juce::DialogWindow* loadWindowForTest() const { return loadWindow_.getComponent(); }
   MainView viewForTest() const { return view_; }
   int currentTabForTest() const { return pageTabs_.getCurrentTabIndex(); }
   int tabCountForTest() const { return pageTabs_.getNumTabs(); }

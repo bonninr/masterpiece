@@ -160,6 +160,7 @@ MasterpieceProcessor::MasterpieceProcessor()
   (void)tails;
   // A cache written while the organ plays waits for silence.
   samples_.setCacheBusy([this] { return soundingVoices_.load(std::memory_order_relaxed) > 0; });
+  samples_.setPlaying([this] { return beingPlayed(); });
   // Memory given back with the organ playing (LoadOrder::keepMostUsed).
   samples_.setBlockCount([this] { return blocksBegun_.load(); });
   samples_.setBeforeFree([this] { voices_.dropWants(); });
@@ -9254,6 +9255,16 @@ void MasterpieceProcessor::setKeyDown(Id keyboard, int note, bool down) {
   } else {
     word.fetch_and(~bit, std::memory_order_relaxed);
   }
+}
+
+bool MasterpieceProcessor::beingPlayed() const {
+  const auto now = static_cast<int64_t>(juce::Time::getMillisecondCounterHiRes());
+  for (const auto& word : keysDown_)
+    if (word.load(std::memory_order_relaxed) != 0) {
+      lastPlayedMs_.store(now, std::memory_order_relaxed);
+      return true;
+    }
+  return now - lastPlayedMs_.load(std::memory_order_relaxed) < kPlayedForMs;
 }
 
 void MasterpieceProcessor::updateCoupledKeys() {

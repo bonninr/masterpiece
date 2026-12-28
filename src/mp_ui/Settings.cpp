@@ -7254,7 +7254,8 @@ void MixerPanel::timerCallback() {
     if (w != nullptr && w->isShowing()) showing = true;
   proc_.setStripMeters(showing);
   if (!showing || proc_.organLoading()) return;
-  if (isShowing() && signature() != made_) refresh();
+  // Never under a button held down: a fader being moved stays the same one.
+  if (isShowing() && !settled() && !isMouseButtonDownAnywhere()) refresh();
   for (auto* list : {&pairFaders_, &divisionFaders_, &groupFaders_, &mixFaders_})
     for (auto& f : *list) {
       ChannelStrip& strip = *f.strip;
@@ -7554,7 +7555,6 @@ void MixerPanel::refresh() {
   mixDests_.clear();
   mixIdOf_.clear();
 
-  made_ = signature();
   // The outputs' strips here, or this organ's: its own master volume, and
   // below its divisions, perspectives and mixes.
   if (part_ == Part::Outputs) {
@@ -7649,6 +7649,10 @@ void MixerPanel::refresh() {
   pushRouting();
   fillSourceTabs();
   resized();
+  // Last: it names the ranks too, listed only now. Taken before them it never
+  // matched, and the strips were built again at every tick, under the hand
+  // that moved them (#1859).
+  made_ = signature();
 }
 
 std::vector<MixerPanel::Fader>& MixerPanel::sourceFaders(Source s) {

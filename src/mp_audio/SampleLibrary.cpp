@@ -81,6 +81,20 @@ void runInTheBackground() {
 #endif
 }
 
+// The extra threads of a load, once the organ plays: after every other thread
+// for the processor, and at the disk as any other. The background classes slow
+// the disk down too, and a first load is mostly reading (#1861).
+void runBehindTheVoices() {
+#if defined(__APPLE__)
+  pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+#elif defined(_WIN32)
+  constexpr int kThreadPriorityLowest = -2;
+  SetThreadPriority(GetCurrentThread(), kThreadPriorityLowest);
+#else
+  runInTheBackground();
+#endif
+}
+
 // A file decoded into the organ's own memory has no further use for its pages
 // in the system's file cache. Left there, a load fills that cache with
 // gigabytes of samples and the kernel evicts what it holds of everything else
@@ -3986,7 +4000,7 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       }
       // While the organ plays, the write waits for silence: it is not let near
       // the sound at all.
-      while (cacheWhilePlaying_ && cacheBusy_ && cacheBusy_() && !cacheStop_.load())
+      while (cacheWhilePlaying_ && playing() && !cacheStop_.load())
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
       // One still on its way in is written as it arrives. The load that ends
       // without it leaves no cache.
@@ -4621,7 +4635,7 @@ bool SampleLibrary::startFill(const std::shared_ptr<Fill>& fill, const Store& ou
   if (fill->left.load() > 0)
     for (int t = 0; t < most; ++t)
       fill->threads.emplace_back([this, f = fill.get(), spare = t >= few] {
-        if (spare) runInTheBackground();
+        if (spare) runBehindTheVoices();
         try {
           runFill(*f, false, spare);
         } catch (...) {
@@ -4828,7 +4842,7 @@ void SampleLibrary::runFill(Fill& fill, bool firstOnly, bool spare) {
   for (;;) {
     while ((firstOnly ? fill.held.load() : fillHeld_.load()) && !fill.stop.load() && !fill.full.load())
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    while (spare && cacheBusy_ && cacheBusy_() && !fill.stop.load() && !fill.full.load() && fill.left.load() > 0)
+    while (spare && playing() && !fill.stop.load() && !fill.full.load() && fill.left.load() > 0)
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
     if (firstOnly && fill.progress != nullptr && fill.progress->isCancelled()) fill.stop.store(true);
     if (fill.stop.load()) return;

@@ -412,6 +412,10 @@ public:
   // as takeAudioLoad() does.
   int64_t lateBlocksTotal() const { return lateBlocks_.load(std::memory_order_relaxed); }
   int soundingVoices() const { return soundingVoices_.load(std::memory_order_relaxed); }
+  // A key is down, or was a moment ago. Any thread. Unlike soundingVoices() it
+  // leaves out what sounds by itself, such as a blower.
+  bool beingPlayed() const;
+  static constexpr int64_t kPlayedForMs = 2000;
   // The most voices sounding at once since the organ was loaded or the
   // counters were reset (#1370).
   int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
@@ -5030,6 +5034,7 @@ private:
   // How many voices sounded in the last block, for the cache write that waits
   // for silence.
   std::atomic<int> soundingVoices_{0};
+  mutable std::atomic<int64_t> lastPlayedMs_{-kPlayedForMs};  // beingPlayed()
   std::atomic<int> highestVoices_{0};
   // The voice limit that follows the computer (#1388): the controller is the
   // audio thread's; the rest is read by the window.

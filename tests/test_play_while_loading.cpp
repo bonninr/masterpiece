@@ -137,6 +137,8 @@ static LoadingOrderTest g_loadingOrder;
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/SampleLibrary.h"
+#include "../src/mp_ui/Settings.h"
+#include "../src/mp_ui/Ui.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -723,6 +725,109 @@ public:
   }
 };
 static KeyBeforeItsPipeTest g_keyBeforeItsPipe;
+
+// While the rest of the samples come in, the console is the player's: the
+// window that says so takes no click from it (#1862), the mixer keeps its
+// strips (#1859), and a blower left running does not count as playing (#1861).
+class ConsoleWhileLoadingTest final : public mp::test::Test {
+public:
+  ConsoleWhileLoadingTest() : Test("functional.load.console-while-loading", Category::Functional) {}
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    Room room;
+    const auto odf = writeEight(room.dir);
+    const auto start = [&](mp::MasterpieceProcessor& p) {
+      p.setCacheDirectory(room.dir.getChildFile("cache"));
+      p.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      p.setPlayWhileLoading(true);
+      p.prepareToPlay(48000.0, 256);
+      return p.loadOrgan(odf, 0, false);
+    };
+    const auto block = [](mp::MasterpieceProcessor& p, const juce::MidiMessage& m) {
+      juce::AudioBuffer<float> buf(2, 256);
+      buf.clear();
+      juce::MidiBuffer midi;
+      midi.addEvent(m, 0);
+      p.processBlock(buf, midi);
+    };
+    {
+      // Two keys played, so the next load has pipes to bring in first.
+      mp::MasterpieceProcessor p;
+      MP_CHECK(start(p).ok, "the first load");
+      p.setStopEngaged(901, true);
+      MP_CHECK(!p.beingPlayed(), "no key was touched: not being played");
+      block(p, juce::MidiMessage::noteOn(1, 38, 0.8f));
+      MP_CHECK(p.beingPlayed(), "a key down: being played");
+      block(p, juce::MidiMessage::noteOff(1, 38));
+      MP_CHECK(p.beingPlayed(), "and for a moment after");
+      juce::Thread::sleep(static_cast<int>(mp::MasterpieceProcessor::kPlayedForMs) + 100);
+      MP_CHECK(!p.beingPlayed(), "then no longer");
+      p.savePlayedPipes(true);
+
+      mp::ui::MixerPanel strips(p);
+      MP_CHECK(strips.settled(), "the organ's strips stay as built");
+      mp::ui::MixerPanel outputs(p, mp::ui::MixerPanel::Part::Outputs);
+      MP_CHECK(outputs.settled(), "and the outputs' strips");
+    }
+    mp::MasterpieceProcessor p;
+    p.holdSampleFill(true);
+    const auto loaded = start(p);
+    MP_CHECK(loaded.ok && p.samplesFilling().samples > 0, "the organ opens with samples still to come");
+    {
+      mp::ui::MasterpieceEditor editor(p);
+      editor.setSize(1200, 700);
+      const auto modal = [] { return juce::ModalComponentManager::getInstance()->getNumModalComponents(); };
+      const int before = modal();
+      editor.showLoadingForTest();
+      MP_CHECK(modal() == before + 1, "the load itself keeps the console from being touched");
+      editor.organLoadedForTest(loaded, false);
+      MP_CHECK(editor.loadWindowForTest() != nullptr, "the window stays while samples come in");
+      MP_CHECK(modal() == before, "and the console takes clicks");
+      delete editor.loadWindowForTest();
+    }
+    p.holdSampleFill(false);
+    p.finishLoadingSamples();
+    p.forgetPlayedPipes();
+  }
+};
+static ConsoleWhileLoadingTest g_consoleWhileLoading;
+
+// A sound that never stops, such as a blower, with no key down: the cache is
+// written all the same (#1861).
+class CacheBesideBlowerTest final : public mp::test::Test {
+public:
+  CacheBesideBlowerTest() : Test("functional.load.cache-beside-blower", Category::Functional) {}
+
+  void run() override {
+    Room room;
+    mp::OrganModel model;
+    for (int i = 1; i <= 12; ++i) {
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = "s" + std::to_string(i) + ".wav";
+      writeLoop(room.dir.getChildFile(ref.fileName), 100.0 + 7.0 * i, 6000, 24);
+      model.samples[i] = ref;
+    }
+    std::atomic<bool> playing{true};
+    mp::SampleLibrary l;
+    l.setCacheDir(room.dir.getChildFile("cache").getFullPathName().toStdString());
+    l.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+    l.setCacheIdentity("Blower-1", "definition 01|100");
+    l.setCacheWhilePlaying(true);
+    l.setCacheBusy([] { return true; });
+    l.setPlaying([&playing] { return playing.load(); });
+    MP_CHECK(l.loadAll(model, room.dir.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest).loaded == 12, "the files load");
+    juce::Thread::sleep(300);
+    MP_CHECK(l.cacheWriting(), "the cache waits while keys are down");
+    playing = false;
+    for (int i = 0; i < 1000 && l.cacheWriting(); ++i) juce::Thread::sleep(10);
+    MP_CHECK(!l.cacheWriting(), "and is written once they are up, with the blower running");
+    l.finishCacheWrite(true);
+    MP_CHECK(room.dir.getChildFile("cache").findChildFiles(juce::File::findFiles, false, "*.mpcache").size() == 1, "the cache is there");
+  }
+};
+static CacheBesideBlowerTest g_cacheBesideBlower;
 
 // The whole program with a memory that holds part of the organ: a key on a
 // pipe left on the disk sounds, at the first load and from the cache.
