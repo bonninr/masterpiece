@@ -73,6 +73,9 @@ struct PanelLayout {
   // Names the player gave elements, by element key: a switch the organ names
   // "SW_GO_TRMLT" can read "Tremulant" (#276). The organ's own name otherwise.
   std::map<std::string, std::string> names;
+  // Sections whose elements the player moved: the keys in the order chosen,
+  // by section key. An element not listed comes after them, as the organ has it.
+  std::map<std::string, std::vector<std::string>> order;
   // The panel's own name, on its tab and its window; "Panel 1" when empty.
   std::string title;
   bool detached = false;
@@ -94,6 +97,12 @@ struct PanelLayout {
   bool fromText(const std::string& text);
   bool operator==(const PanelLayout& o) const;
 };
+
+// The sections' elements in the order the layout gives them.
+void orderSections(std::vector<PanelSection>& sections, const PanelLayout& layout);
+// Moves the element `from` to the place of `to`, in one section, and writes
+// the section's order into the layout. False when either is not in it.
+bool moveElement(PanelSection& section, PanelLayout& layout, const std::string& from, const std::string& to);
 
 // Up to ten panels per organ, in Masterpiece/organs/<organ>.mppanels. The
 // View menu numbers them in blocks of a hundred, so the count stays below that.
@@ -202,6 +211,9 @@ private:
   // The element the drag is on: set once as the pointer enters it, since the
   // state shown lags a moment behind a change.
   const juce::Component* dragOn_ = nullptr;
+  // Edit mode: the element whose place the one being dragged would take.
+  juce::Component::SafePointer<juce::Component> dropOn_;
+  void setDropOn(juce::Component* c);
 
   // Tick boxes: each shows or hides its section, and read as switches where
   // buttons were taken for tabs (#634).

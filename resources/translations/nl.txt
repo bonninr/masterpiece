@@ -386,7 +386,7 @@ countries: nl be sr
 "Light" = "Licht"
 "High contrast" = "Hoog contrast"
 "By division" = "Per werk"
-"Tick the elements this panel shows; touch a name to change it" = "Vink de elementen aan die dit paneel toont; raak een naam aan om hem te wijzigen"
+"Tick the elements this panel shows; touch a name to change it, drag it to move it" = "Vink de elementen aan die dit paneel toont; raak een naam aan om hem te wijzigen, sleep hem om hem te verplaatsen"
 "Give this panel a name of its own" = "Dit paneel een eigen naam geven"
 "Keep the sections, hidden elements, window and colours" = "De secties, verborgen elementen, het venster en de kleuren bewaren"
 "Show this panel in a window of its own, or back among the tabs" = "Dit paneel in een eigen venster tonen, of terug tussen de tabbladen"

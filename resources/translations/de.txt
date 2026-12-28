@@ -387,7 +387,7 @@ countries: de at ch li lu
 "Light" = "Hell"
 "High contrast" = "Hoher Kontrast"
 "By division" = "Nach Werken"
-"Tick the elements this panel shows; touch a name to change it" = "Haken setzen bei den Elementen, die dieses Panel zeigt; einen Namen antippen, um ihn zu ändern"
+"Tick the elements this panel shows; touch a name to change it, drag it to move it" = "Haken setzen bei den Elementen, die dieses Panel zeigt; einen Namen antippen, um ihn zu ändern, und ihn ziehen, um ihn zu verschieben"
 "Give this panel a name of its own" = "Diesem Panel einen eigenen Namen geben"
 "Keep the sections, hidden elements, window and colours" = "Bereiche, ausgeblendete Elemente, Fenster und Farben behalten"
 "Show this panel in a window of its own, or back among the tabs" = "Dieses Panel in einem eigenen Fenster zeigen oder zurück zu den Reitern"

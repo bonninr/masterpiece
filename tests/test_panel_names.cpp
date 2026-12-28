@@ -35,6 +35,35 @@ public:
     MP_CHECK(name == "Trompete" && foot == "8' B", "a bass half's mark: " + name + " / " + foot);
     mp::ui::splitFootage("Cornet V (Dessus)", name, foot);
     MP_CHECK(name == "Cornet" && foot == "V (Dessus)", "a mark in brackets: " + name + " / " + foot);
+
+    // Moved by the player (Discussion #1860): written with the panel, and
+    // what the organ gains later comes after.
+    mp::ui::PanelSection great;
+    great.key = "d801";
+    for (int id : {1, 2, 3, 4}) {
+      mp::ui::PanelElement e;
+      e.id = id;
+      great.elements.push_back(e);
+    }
+    const auto ids = [](const mp::ui::PanelSection& s) {
+      std::string t;
+      for (const auto& e : s.elements) t += std::to_string(e.id);
+      return t;
+    };
+    mp::ui::PanelLayout layout;
+    auto moved = great;
+    MP_CHECK(mp::ui::moveElement(moved, layout, "s4", "s1") && ids(moved) == "4123", "the last to the front: " + ids(moved));
+    MP_CHECK(mp::ui::moveElement(moved, layout, "s4", "s2") && ids(moved) == "1243", "and on to the third place: " + ids(moved));
+    MP_CHECK(!mp::ui::moveElement(moved, layout, "s4", "s9") && !mp::ui::moveElement(moved, layout, "s4", "s4"), "nowhere to go");
+    mp::ui::PanelLayout back;
+    back.fromText(layout.toText());
+    MP_CHECK(back == layout, "the order is written and read back");
+    mp::ui::PanelElement added;
+    added.id = 5;
+    great.elements.insert(great.elements.begin(), added);
+    std::vector<mp::ui::PanelSection> sections{great};
+    mp::ui::orderSections(sections, back);
+    MP_CHECK(ids(sections[0]) == "12435", "a new stop comes last: " + ids(sections[0]));
   }
 };
 static PanelNamesTest g_panelNames;

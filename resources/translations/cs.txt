@@ -387,7 +387,7 @@ countries: cz
 "Light" = "Světlé"
 "High contrast" = "Vysoký kontrast"
 "By division" = "Podle děl"
-"Tick the elements this panel shows; touch a name to change it" = "Zaškrtněte prvky, které tento panel zobrazuje; dotykem na název jej změníte"
+"Tick the elements this panel shows; touch a name to change it, drag it to move it" = "Zaškrtněte prvky, které tento panel zobrazuje; dotykem na název jej změníte, tažením jej přesunete"
 "Give this panel a name of its own" = "Dát tomuto panelu vlastní název"
 "Keep the sections, hidden elements, window and colours" = "Ponechat sekce, skryté prvky, okno a barvy"
 "Show this panel in a window of its own, or back among the tabs" = "Zobrazit tento panel ve vlastním okně, nebo zpět mezi kartami"

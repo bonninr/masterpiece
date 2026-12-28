@@ -45,7 +45,7 @@ public:
       // the View menu brings the tab back (#1857).
       {
         mp::ui::MasterpieceEditor editor(proc);
-        editor.loadPanelsForTest();
+        editor.organLoadedForTest();
         const int tabs = editor.tabCountForTest();
         editor.chooseViewItemForTest(1302);
         MP_CHECK(editor.drawnForTest() == "panel 2", "the third panel shows");
@@ -55,7 +55,7 @@ public:
       }
       {
         mp::ui::MasterpieceEditor editor(proc);
-        editor.loadPanelsForTest();
+        editor.organLoadedForTest();
         const int tabs = editor.tabCountForTest();
         MP_CHECK(mp::ui::loadPanelLayouts(proc)[2].tabHidden, "hidden is saved");
         editor.chooseViewItemForTest(1302);
