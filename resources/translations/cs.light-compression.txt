@@ -1,3 +1,2 @@
-"Light compression" = "Lehká komprese"
+"Adaptive compression" = "Adaptivní komprese"
 "Medium compression" = "Střední komprese"
-"Maximum compression" = "Maximální komprese"

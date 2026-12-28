@@ -1,5 +1,5 @@
 "The pistons in the sample set's own definition" = "De drukknoppen uit de eigen definitie van de sampleset"
-"The program's generals, divisionals, Set, General cancel and sequencer steps" = "De generaals, deelcombinaties, Set, Generaal af en sequencerstappen van het programma"
+"The program's generals, divisionals, reversibles, scoped pistons, Set, General cancel and sequencer steps" = "De generaals, deelcombinaties, wisselknoppen, pistons met bereik, Set, Generaal af en sequencerstappen van het programma"
 "A device file describes a controller the program does not know yet: its pads, buttons, faders and colours. The devices in the list need none." = "Een apparaatbestand beschrijft een controller die het programma nog niet kent: zijn pads, knoppen, faders en kleuren. De apparaten in de lijst hebben er geen nodig."
 "Undo" = "Ongedaan maken"
 "Puts every pad and fader back as it was when this window opened" = "Zet elke pad en fader terug zoals ze waren toen dit venster openging"

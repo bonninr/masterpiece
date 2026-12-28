@@ -91,8 +91,8 @@ is loaded.
 | **Licence accepted** | Present when the organ's samples need the publisher's licence. Ticked once the licence is confirmed. Choosing it while ticked withdraws the confirmation and loads the organ again without the licensed samples; choosing it while unticked asks the licence question. See [Licences](opening.md#licences). |
 | **All notes off** | Releases every key on every channel. |
 
-The program's own couplers between the manuals are on the **Loading** tab of
-Organ settings and in **Window > Couplers**. See
+The program's own couplers between the manuals are in
+**Organ > Loading > Load...** and in **Window > Couplers**. See
 [Extra couplers](playing.md#extra-couplers).
 
 ### View
@@ -125,7 +125,7 @@ What the main window shows.
 | **Full screen** | Fills the screen with the window (F11). Esc or F11 leaves it. On macOS it enters the system's full-screen space, as the window's green button and Ctrl-Cmd-F do. Present where the system allows it. |
 | **Console layout** | A submenu with the console's layouts, the one in use ticked. Present when the console is shown and the organ offers more than one layout. See [Layouts](#layouts). |
 
-![The stop list of the Nancy demo, four stops drawn](../images/stop-list.png)
+![The stop list of the Nancy demo, five stops drawn](../images/stop-list.png)
 
 The expression pedals, the keyboard and the page windows are described in the
 sections below. **Highlight played keys** is described under
@@ -147,7 +147,7 @@ menus and lists the others under it. The menus keep their place.
 | **Done** or Esc | Ends the arranging. |
 
 Besides the standard controls (**Volume and meter**, **Set**, **Frame and
-steps**, **Tuning**, **Save state** and **Panic**) the bar can hold:
+steps**, **Tuning**, **Save** and **Panic**) the bar can hold:
 
 | Control | What it does |
 |---|---|
@@ -166,7 +166,8 @@ and the volume keep the first and the others take a second.
 ### The player bar
 
 **View > Player bar** keeps the combination controls in reach in every
-view, as round pistons sized for a finger on a touch screen. While it is on,
+view, as round pistons sized for a finger on a touch screen. A window 900 px
+tall or more has larger pistons. While it is on,
 **Set**, the frame number and the crescendo's step show here and leave the top
 bar.
 
@@ -257,11 +258,12 @@ four times a second. The engine counts only while the window shows.
 **Window > Performance check** measures how many voices the loaded organ plays
 on this computer. It draws every stop and coupler, with the couplers, ventils
 and stop gates the organ's Tutti draws, and strikes a chord again and again,
-one key larger each time, until an audio block comes late. It measures the
-player's settings first, then each engine option turned the other way, then
-the best combination. A run that comes late with a small chord draws the stops
-one at a time. The whole check takes at most ten minutes. Turn the volume down
-first: the check plays the organ aloud.
+one key larger each time, until an audio block comes late. A computer that
+plays every key gets the chord struck sooner each time, so more releases sound
+at once. It measures the player's settings first, then each engine option
+turned the other way, then the best combination. A run that comes late with a
+small chord draws the stops one at a time. The whole check takes at most ten
+minutes. Turn the volume down first: the check plays the organ aloud.
 
 | Control | What it does |
 |---|---|
@@ -324,7 +326,7 @@ Click a pad, a button or a fader to select it. Ctrl+click adds a pad to the sele
 
 A right-click on a pad gives the same commands.
 
-The picker lists the organ's stops, couplers, tremulants and pistons on four tabs, with a chip for each division and a filter box: type a few letters of a stop's name and press Enter. The pad gets the stop, in the colour of its family, and the picker moves on to the next pad, so a whole row goes in one pass. A stop clicked on the console while the picker is open goes to the pad too. For a fader, the picker lists the organ's continuous controls.
+The picker lists the organ's controls on five tabs, **Stops**, **Couplers**, **Tremulants**, **Pistons** and **Combinations**, with a chip for each division and a filter box: type a few letters of a stop's name and press Enter. The pad gets the stop, in the colour of its family, and the picker moves on to the next pad, so a whole row goes in one pass. A stop clicked on the console while the picker is open goes to the pad too. The program's own buttons are on the same tabs: the generals, divisionals, reversibles and scoped pistons shown in the Combinations window, **Show scope**, **Set scope**, **Set**, **General cancel**, the sequencer's steps and the numbered **Frames** buttons. For a fader, the picker lists the organ's continuous controls.
 
 **Automatic layout** gives every stop a pad at once. **PADS** puts one division on each row or fills the pads in order. **COLOURS** colours the pads by family (principals blue, flutes green, strings yellow, reeds red, woodwinds such as oboes and bassoons orange, mixtures and mutations violet), by division or in one colour. **Assign every stop** applies the choice.
 
@@ -376,7 +378,7 @@ The older text profiles, one setting per line, still load.
 |---|---|
 | **Documentation** | Opens this manual in the browser. |
 | **Release notes** | Opens the releases page on GitHub in the browser. |
-| **Check for updates...** | Asks GitHub for the newest release's version number at once. The status line then reads **Masterpiece \<version\> is the latest version.**, or **No answer from the update server. Check the network and try again.**, or the update notice appears. |
+| **Check for updates...** | Asks GitHub for the newest release's version number at once. A dialog answers **Masterpiece \<version\> is the latest version.**, or **Masterpiece \<version\> is out** with a **Download** button, or **No answer from the update server. Check the network and try again.** |
 | **Diagnostics...** | Opens the Settings window on its **Diagnostics** tab: the log, the checks and the diagnostics report. Present in the standalone application. |
 | **About Masterpiece** | The version or build, and the licence. |
 
@@ -388,7 +390,8 @@ end of their tab bar. It opens this manual at the section of the tab in front.
 The standalone program asks GitHub once a day for the newest release's version
 number, ten seconds after it starts. The request carries no account and nothing
 about the player. When a newer release is out, a notice at the right of the
-status line reads **Masterpiece \<version\> is out**, with three buttons:
+status line reads **Masterpiece \<version\> is out**. In full screen it shows
+at the top right, over the console. It has three buttons:
 
 | Button | What it does |
 |---|---|
@@ -407,11 +410,11 @@ start with the environment variable `MASTERPIECE_UPDATE_CHECK=0`.
 | Control | What it does | Default and range |
 |---|---|---|
 | Volume slider | The master volume, with a readout in dB to its right. It widens with the window, from 160 px to 320 px. The bottom of the slider, -40 dB, is silence. Each organ keeps its own volume. | 0 dB; -40 to +24 dB in steps of 0.1 dB |
-| Level meter | Two rows of 14 lamps, left and right, showing the output level after the master fader. The scale starts at -48 dB; lamps 10 to 12 are amber and lamps 13 and 14 are red. The meter is hidden when less than 40 px remain for it. | |
+| Level meter | Two rows of 14 lamps, left and right, showing the output level after the master fader. The scale starts at -48 dB; lamps 10 to 12 are amber and lamps 13 and 14 are red. The 14th lamp lights when an output goes over full scale, and stays lit for two seconds. The meter is hidden when less than 40 px remain for it. | |
 | **Set** | Stores what is drawn into the piston or step chosen last. See [Capture](playing.md#capture). | |
 | **<**, frame readout, **>** | The sequencer. The readout shows the current frame, **003**, large in pale orange, and **---** before the first frame. With the sequencer set to levels of generals, and always in the **Simple** display mode, it shows two large numbers, the level in pale green and the general in pale orange, and the level with a dash (**1 -**) before the first general. A click on the readout asks for a frame number. See [The sequencer](playing.md#the-sequencer-and-its-frames). | Frames 000 to 998 |
 | Tuning button | Shows the temperament, the pitch of A and the transposition, for example `Equal  A 439.8`, or `Equal  A 440.0  +2` with a transposition. A click opens the tuning panel. See [Transposer, temperament and pitch](playing.md#transposer-temperament-and-pitch). | |
-| Save button (a disk icon; its name is **Save state**) | Records the stops as they are now as the organ's starting state. See [Remembered between sessions](playing.md#remembered-between-sessions). | |
+| Save button (a disk icon) | Saves every setting now: the program's and all of this organ's. See [Remembered between sessions](playing.md#remembered-between-sessions). | |
 | **Panic** (a yellow warning triangle, last in the bar) | Releases every key on every channel, silences every note still sounding, and opens the MIDI inputs again. | |
 
 The bar is one row from a window 1024 px wide, in every language. It shortens
@@ -421,12 +424,12 @@ then the level meter gives way. Each menu button is as wide as its name, from
 the fader move to a row of their own.
 
 Plain sample playback, with the wind model, tremulants, enclosure shading,
-voicing and the room reverb bypassed, is the **Bypass all effects** box on the
-**Loading** tab of Organ settings, in the **Advanced** display mode. It is saved
-per organ.
+voicing and the room reverb bypassed, is the **Bypass all effects** box in
+**Settings > Sample loading...**, in the **Advanced** display mode, for every
+organ or for one.
 
 On a phone or tablet the sequencer buttons are 44 px wide, the **Panic** and
-**Save state** buttons 46 px, **Set** 64 px and each menu button at least 84 px.
+**Save** buttons 46 px, **Set** 64 px and each menu button at least 84 px.
 On a computer they are 30 px, 38 px, 56 px and 52 px.
 
 ### The status line
@@ -450,7 +453,7 @@ The strip along the bottom edge shows, from left to right and separated by
    free voice), `no audio N` (starts whose samples were not in memory),
    `late blocks N` (audio blocks that took longer than the audio they produced)
    and, with streamed release tails, `streamed releases fell behind Nx: turn
-   off "Stream releases from disk" in Organ settings`.
+   off "Releases from disk" in Sample loading`.
 
 **Reset**, at the left end of the line, clears the highest voice count, the late
 blocks, the dropped notes and the automatic voice limit, so the effect of a
@@ -503,7 +506,7 @@ pages stay tabs and the icon and menu are absent.
 
 Where an organ ships console artwork, the console is the organ's own: the
 bitmaps of its drawstops, pistons, couplers, shoes, manuals and engraved
-labels, placed as the set places them. A click on a drawstop moves the switch
+labels, placed as the set places them. The standard knobs of GrandOrgue organs show a light behind the cap while drawn. A click on a drawstop moves the switch
 the drawstop is bound to and changes its picture in one step.
 
 ### Scaling
@@ -553,7 +556,7 @@ drawn in the main layout, whole.
 |---|---|
 | Drawstop, rocker, coupler, tremulant | A click toggles the switch. A drag that starts on one and crosses others sets each one it enters to the state the first took, so one stroke along a row draws or retires the whole row. |
 | Piston, setter, or any button the organ marks as momentary | The button is pressed while the mouse button is down and released with it. A piston fires on the press. |
-| Drawn key of a drawn manual | A click plays the key, on the channel of the keyboard that the manual belongs to, through the same path as a MIDI key. The key sounds while the button is held. Sliding along the manual plays the keys under the pointer in turn; sliding from one manual onto another moves the note to the other manual. With the pointer at rest on a manual, a tooltip names the keyboard, the MIDI device that plays it and its channel: `Great: Fatar, channel 2`; the device is the one bound to the keyboard, or the one that last played that channel, and is left out until one has. A manual that no MIDI channel reaches plays directly when its keys are clicked, and its tooltip reads `Great: no channel set, set it in Settings > MIDI` once channels have been set for other keyboards. |
+| Drawn key of a drawn manual | A click plays the key, on the channel of the keyboard that the manual belongs to, through the same path as a MIDI key. The key sounds while the button is held. Sliding along the manual plays the keys under the pointer in turn; sliding from one manual onto another moves the note to the other manual. With the pointer at rest on a manual, a tooltip names the keyboard, the MIDI device that plays it and its channel: `Great: Fatar, channel 2`; the device is the one bound to the keyboard, or the one that last played that channel, and is left out until one has. A manual that no MIDI channel reaches plays directly when its keys are clicked, and its tooltip reads `Great: no channel set, set it in Settings > MIDI > Keyboards` once channels have been set for other keyboards. |
 | Swell shoe, crescendo pedal, dial or slider | A press takes hold of the control and moves nothing. A drag then moves the value from where it was. |
 | Stop with no pipes in the set | A click on it is refused while it is pushed in. See [Stops that make no sound](#stops-that-make-no-sound). |
 
@@ -585,7 +588,7 @@ cause when the pointer rests on the drawstop for 700 ms.
 
 | Cause | On the console | Tooltip |
 |---|---|---|
-| The stop was left out of the load in **Organ > Stops, ranks and perspectives...** | The drawstop is veiled: the picture is darkened by 55 % black, in the shape of the picture. The stop still draws and is stored in pistons; it makes no sound. Copies of the drawstop on other pages are veiled too. Every other picture is drawn at full strength. | **\<stop\> is not loaded: chosen in Organ settings, Stops** |
+| The stop was left out of the load in **Organ > Loading > Stops, ranks and perspectives...** | The drawstop is veiled: the picture is darkened by 55 % black, in the shape of the picture. The stop still draws and is stored in pistons; it makes no sound. Copies of the drawstop on other pages are veiled too. Every other picture is drawn at full strength. | **\<stop\> is not loaded: chosen in Organ settings, Stops** |
 | The stop's ranks ship no pipes in this sample set (a demo set's locked stops) | The drawstop is drawn as the set draws it, with no veil. A click on it is refused. | **\<stop\> is not available** |
 
 A stop with no pipes is also held in. A general, the crescendo, a tutti, a MIDI
@@ -605,7 +608,7 @@ themselves are described on [MIDI and consoles](midi.md).
 
 | Object | Menu |
 |---|---|
-| Drawstop, coupler, piston | The object's name, then its current MIDI mappings (`Note 36 ch 1  (toggle)`, `CC 20  (while held)`, `(draw only)`, `(cancel only)`), what it sends and its computer key, or **Not mapped**; **Learn** (**Learn (while held)** for a piston or another held button); **MIDI window...**, which holds **Learn on and off** and the behaviours **Toggle**, **While held**, **Draw only** and **Cancel only**; and **Clear mapping**. A stop that sounds at least one rank also offers **Voicing...**: a small window with **Volume**, **Treble** and **Bass** for every rank the stop sounds, the same values as the **Voicing** tab of Organ settings, saved with the organ. |
+| Drawstop, coupler, piston | The object's name, then its current MIDI mappings (`Note 36 ch 1  (toggle)`, `CC 20  (while held)`, `(draw only)`, `(cancel only)`), what it sends and its computer key, or **Not mapped**; **Learn** (**Learn (while held)** for a piston or another held button); **MIDI window...**, which holds **Learn on and off** and the behaviours **Toggle**, **While held**, **Draw only** and **Cancel only**; and **Clear mapping**. A stop that sounds at least one rank also offers **Voicing...**: a small window with **Volume**, **Treble** and **Bass** for every rank the stop sounds, the same values as the **Voicing** tab of Organ settings, saved with the organ. A drawstop or coupler also has **Keep on**, which holds it through pistons and cancels ([Keep on](playing.md#keep-on)). |
 | Swell shoe, crescendo, dial, slider; expression pedal fader | The control's name, its mappings (`CC 7 ch 1  (closed at 0, open at 127)`) or **Not mapped**, **MIDI window...**, **Learn: move a pedal, knob or fader**, **Closed position: where the pedal is now**, **Open position: where the pedal is now**, **Use the pedal's whole travel** and **Clear mapping**. |
 | Key of a drawn manual | The MIDI window of that manual: which keyboard plays it and the controls that bring it to a keyboard. |
 | Stop, coupler, tremulant, piston, shoe or slider on a panel; stop in the plain stop list | The same menu as the object on the console. A stop reaches the drawstop the console draws for it. |
@@ -767,6 +770,10 @@ many columns as fit, with a slim scroll bar. A drawn stop is ivory with dark
 lettering; a pushed-in stop is dark. The list follows the engine, so a stop
 drawn by a piston, a combination or MIDI shows drawn here too.
 
+Some organs have a reed call, such as an *appel d'anches*. A reed drawn while
+its call is in shows drawn here and stays silent, as on the console. It speaks
+once you draw the call.
+
 A stop that was left out of the load is dimmed and carries the tooltip **Not
 loaded: chosen in Organ settings, Stops**. A stop whose ranks ship no pipes is
 disabled and carries the tooltip **This stop's ranks ship no pipes in this
@@ -802,7 +809,8 @@ listening.
 
 **View > Expression pedals** shows a strip 120 px wide at the right of the window
 with one vertical fader for each swell shoe of the organ. The item is present
-when the organ has at least one shoe. The strip is off at every start.
+when the organ has at least one shoe. The program remembers the strip from one
+start to the next.
 
 - Each fader runs from 0 (closed) to 127 (open) in steps of 1. Every fader
   starts open, at 127, when an organ is loaded.
@@ -832,7 +840,7 @@ When the organ has more than one playable keyboard, a selector above the
 keyboard names the manual that the keys play. It starts on the organ's
 preferred manual, which is the widest compass when declared and otherwise the
 unenclosed manual with the most pipework. The keys play on the channel assigned
-to that manual on the **MIDI** tab of Organ settings, and follow a change
+to that manual in **Organ > MIDI > Keyboards...**, and follow a change
 of channel made there while the organ is loaded. The keyboard is off at every
 start. The keys are played with the mouse.
 
@@ -863,14 +871,14 @@ A tooltip appears after the pointer rests on a control for 700 ms.
 | Where | Tooltip |
 |---|---|
 | Console drawstop with no sound | **\<stop\> is not available** or **\<stop\> is not loaded: chosen in Organ settings, Stops** |
-| Drawn manual | The keyboard that plays it, its MIDI device and its channel: **\<keyboard\>: \<device\>, channel \<n\>**, or **\<keyboard\>: channel \<n\>** before a device has played it, or **\<keyboard\>: no channel set, set it in Settings > MIDI** |
+| Drawn manual | The keyboard that plays it, its MIDI device and its channel: **\<keyboard\>: \<device\>, channel \<n\>**, or **\<keyboard\>: channel \<n\>** before a device has played it, or **\<keyboard\>: no channel set, set it in Settings > MIDI > Keyboards** |
 | Plain stop list tile | **This stop's ranks ship no pipes in this sample set** or **Not loaded: chosen in Organ settings, Stops** |
 | Tab icon | **Open this page in its own window, to move to another screen** or **Close this page's window and bring it back here** |
 | **Set** | Names the target: **Set: store what is drawn into \<name\>**, or **Set: choose a piston or a step, draw the stops, then press Set to store them there**. While Set is held from the console or the Combinations window: **Set is on from the console or the combinations window: pistons store. Press to let it go.** |
 | Frame readout | **The sequencer's frame, out of the frames that hold a registration. Click to go to a frame by its number** |
 | Tuning button | **Temperament, pitch and transposer for this organ** |
 | **Panic** | **Panic: silence every note still sounding** |
-| **Save state** | **Save the stops as they are now: the organ starts with them** |
+| **Save** | **Save all settings: the program's and this organ's** |
 | Expression pedal fader | The organ's full name for the shoe |
 | Panel bar | **Make the stops smaller**, **Make the stops bigger**, **Fit the stops to the window**, **Give this panel a name of its own**, **Tick the elements this panel shows; touch a name to change it**, **Keep the sections, hidden elements, window and colours**, **Show this panel in a window of its own, or back among the tabs** |
 | Status line | The whole text of the line |

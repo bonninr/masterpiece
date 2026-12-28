@@ -14,11 +14,16 @@
 //   - Stealing is musical, never random: sounding releases go first, then the
 //     oldest quietest attack, and a note that just started is never stolen.
 #pragma once
+#include "../mp_core/Features.h"
 #include "../mp_core/OrganModel.h"
 #include "StreamingEngine.h" // NoteStrike / NoteRelease + the selection matrices
 #include "SimdRun.h"
 #include "DecodedWindow.h"
 #include "ZeroPages.h"
+#include "TailsAhead.h"
+#include "TouchPages.h"
+#include "SampleMemory.h"
+#include "ReleaseStart.h"
 #include "NoiseFloor.h"
 #include "Spread.h"
 
@@ -32,6 +37,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -162,21 +168,34 @@ struct SampleTail {
 // it: b0, b1, b2, a1, a2 for `sampleRate`. Used to filter a sample at load.
 void layerShelfFigures(double sampleRate, double kHz, double widthPct, double db, float out[5]);
 
-struct SampleBuffer {
-  std::vector<float> frames;   // Float32 storage
-  std::vector<int16_t> pcm16;  // Int16 storage
-  std::vector<Pcm24> pcm24;    // Int24 storage
-  std::vector<Pcm20> pcm20;    // Int20 storage: packed, two and a half bytes a sample
+struct alignas(64) SampleBuffer {
+  // What a voice asks of it in every block comes first, in two cache lines: a
+  // full organ sounds from thousands of these, and each line is a wait for
+  // memory (VoiceEngine::prefetchSample).
+  int64_t numFrames = 0;
+  int numChannels = 1;
   // What an int16 count is worth as a float. Carries both the 1/32767 and the
   // per-file peak, so a sample that peaked at -20 dBFS still uses every bit.
   float pcmScale = 1.0f;
-  int numChannels = 1;
+  // The rest of the file, when only the head is resident. Null means what is
+  // here is all there is, which is what every preloaded sample looks like.
+  std::shared_ptr<const SampleTail> tail;
+  // The resident frames held split Rice coded (#447), in place of pcm16 or
+  // pcm24: the same counts, at the same pcmScale, a third of the bytes. A
+  // voice reads them through its windows (DecodedWindow.h). Null for a
+  // sample held as plain counts.
+  std::shared_ptr<const SplitRiceStream> coded;
   double sampleRate = 48000.0;
   // The tuning resampled into the frames at load (BakeResampler.h): they
   // sound this many times higher than the file did, a frame for a frame. A
   // voice divides the ratio it wants by it, and one that wants exactly this
   // plays its frames with no interpolation. 1 for a sample held as recorded.
   double bakedRatio = 1.0;
+  // The frames themselves, in one of these: the second line, but for the last.
+  std::vector<int16_t, SampleMemory<int16_t>> pcm16;  // Int16 storage
+  std::vector<Pcm24, SampleMemory<Pcm24>> pcm24;    // Int24 storage
+  std::vector<Pcm20, SampleMemory<Pcm20>> pcm20;    // Int20 storage: packed, two and a half bytes a sample
+  std::vector<float, SampleMemory<float>> frames;   // Float32 storage
   // The loop's fade written into the frames at load, this many frames before
   // the loop's end: each is the blend of itself and the frame a loop earlier
   // that a voice makes while it plays. A voice on the buffer's own loop then
@@ -185,7 +204,26 @@ struct SampleBuffer {
   // The pipe's own voicing shelf and harmonic level, filtered into the frames
   // at load: a voice on this buffer runs neither, only the player's shelves.
   bool shelfBaked = false;
-  int64_t numFrames = 0;
+  // Whether the frames are in memory. A sample on its way in while the organ
+  // can already be played says all of the above and has no frames yet: they
+  // are put in place first, and this is set after (SampleLibrary::Fill).
+  struct Arrival {
+    std::atomic<bool> here{true};
+    Arrival() = default;
+    Arrival(const Arrival& o) : here(o.here.load(std::memory_order_acquire)) {}
+    Arrival& operator=(const Arrival& o) {
+      here.store(o.here.load(std::memory_order_acquire), std::memory_order_release);
+      return *this;
+    }
+  };
+  Arrival arrival;
+  bool here() const { return arrival.here.load(std::memory_order_acquire); }
+  uint32_t coming = 0;       // its place among the samples on their way in
+  int64_t comingBytes = 0;   // what its frames will take
+  bool comingCoded = false;  // and whether they are coded
+  // releaseHoldsNothing as the file's header answers it, asked while the
+  // sample may be on its way in; -1 when read whole.
+  int emptyRelease = -1;
   // Where the release begins inside THIS file, in frames; -1 when the file
   // holds no such marker. Some sets ship one recording per pipe holding the
   // attack, the sustain loop AND the release, and mark the release with a cue
@@ -219,14 +257,8 @@ struct SampleBuffer {
   double tailSrcRate = 0.0;
   double tailDstRate = 0.0;
 
-  // The rest of the file, when only the head is resident. Null means what is
-  // here is all there is, which is what every preloaded sample looks like.
-  std::shared_ptr<const SampleTail> tail;
-  // The resident frames held split Rice coded (#447), in place of pcm16 or
-  // pcm24: the same counts, at the same pcmScale, a third of the bytes. A
-  // voice reads them through its windows (DecodedWindow.h). Null for a
-  // sample held as plain counts.
-  std::shared_ptr<const SplitRiceStream> coded;
+  // For a release: what the match with its attack needs of it, once known.
+  mutable KnownStart releaseStart;
   // Length of the WHOLE file. Equal to numFrames when nothing is streamed.
   int64_t totalFrames() const {
     return tail ? tail->totalFrames : numFrames;
@@ -248,6 +280,10 @@ struct SampleBuffer {
   // cannot answer this any more: it is true of both integer widths. Twenty
   // bits is two and a half bytes, so the answer is not a whole number.
   double bytesPerSampleExact() const {
+    if (!here())
+      return numFrames > 0 && numChannels > 0
+                 ? static_cast<double>(comingBytes) / static_cast<double>(numFrames * numChannels)
+                 : 0.0;
     if (coded != nullptr)
       return numFrames > 0 && numChannels > 0
                  ? static_cast<double>(coded->bytes()) /
@@ -257,6 +293,7 @@ struct SampleBuffer {
     return wide() ? 3.0 : compact() ? 2.0 : 4.0;
   }
   int64_t residentBytes() const {
+    if (!here()) return comingBytes;
     return static_cast<int64_t>(frames.size() * sizeof(float) +
                                 pcm16.size() * sizeof(int16_t) +
                                 pcm24.size() * sizeof(Pcm24) +
@@ -273,6 +310,7 @@ struct SampleBuffer {
   // recorded release and holds all of it: Sonus Paradisi's separate release
   // files are that, and 0.7.6 left all 3847 of Friesach's out (#218).
   bool releaseHoldsNothing() const {
+    if (emptyRelease >= 0) return emptyRelease != 0;
     return releaseCue <= 0 && loopEnd > 0 && loopEnd >= totalFrames();
   }
   // A coded sample decodes the frame here, which allocates: off the audio
@@ -313,6 +351,10 @@ bool narrowSampleBuffer(SampleBuffer& buf);
 // (still streaming in, or missing on disk) — the voice then stays silent
 // rather than the engine blocking or faulting.
 using SampleProvider = std::function<const SampleBuffer*(Id sampleId)>;
+
+// Whether a sample the provider has none of yet is on its way in, with the
+// organ already playable.
+using SampleArriving = std::function<bool(Id sampleId)>;
 
 // What a continuous control reads now: a layer can choose its release by one,
 // and only the engine knows which layers a note reached.
@@ -416,6 +458,8 @@ struct Voice {
   // level and the voicing together. The next block ramps from it. -1 before
   // the voice's first block, which starts at its own level.
   float blockLevel = -1.0f;
+  // The same level behind the shades of its enclosure, as it is heard.
+  float heardLevel = -1.0f;
   // The attack's emphasis: a level that starts at 1 + attackBoost and falls
   // in a straight line to 1 over attackTotal frames, attackLeft of them to
   // go. 0 left is no emphasis, and then nothing is done for it.
@@ -461,9 +505,18 @@ struct Voice {
   // What the voice's first render still has to do (kPendingStart,
   // kPendingRelease): the setup of its start and of its release, run on the
   // thread that renders it (VoiceEngine::setLazyStarts).
+  // The layer chooses its release by a control (releaseSelectControlId).
+  bool releaseAsksControl = false;
   static constexpr uint8_t kPendingStart = 1;
   static constexpr uint8_t kPendingRelease = 2;
   uint8_t pending = 0;
+  // Tails ahead of time (setTailsAhead). `rests`: the level heard stood still
+  // in the last block. `ahead`: this tail goes into its bus's stretch.
+  // `fromRest`: it comes out of there under a tremulant that has started
+  // since, and swings from rest.
+  bool rests = false;
+  bool ahead = false;
+  bool fromRest = false;
   // The wind's tilt on this pipe's upper harmonics last block, and its
   // low-pass state per channel (#1322).
   float windTiltWas = 0.0f;
@@ -507,18 +560,11 @@ struct Voice {
   // after a held one.
   int64_t startedAtFrame = 0;
   const PipeLayer* layer = nullptr;
-  // What this pipe draws from its chest while it is speaking, in kilograms per
-  // second. Carried on the voice because the engine is what knows which pipes
-  // are actually sounding, and the wind model is what knows what that costs.
-  float windFlow = 0.0f;
   float tremAmpDepth = 0.0f;   // linear gain swing, already out of decibels
   double tremPitchDepth = 0.0; // semitones
   // The slow drift of this pipe's share of the tremulant (#806), stepped
   // once a block; off for every pipe whose set states none.
   RandomWalkState tremWalk;
-  // The drift of the air it draws (#807), stepped once a block when the
-  // demand is gathered; off for every pipe whose set states none.
-  RandomWalkState flowWalk;
   int pitchFrom = 0;
   double pitchPerUnit = 0.0;
   double pitchFloor = 0.0;
@@ -559,8 +605,9 @@ struct Voice {
     return loopStart >= 0 && loopEnd > loopStart && buffer != nullptr &&
            loopEnd <= buffer->numFrames;
   }
-  // Where a straight run stops: short of the loop's seam and of its fade.
-  int64_t loopRunEnd() const { return loopEnd - std::max<int64_t>(3, loopFade); }
+  // Where a straight run stops: short of the loop's seam, by the frames a run
+  // reads past its last position, and of its fade.
+  int64_t loopRunEnd(int64_t seam) const { return loopEnd - std::max<int64_t>(seam, loopFade); }
 };
 // The fields every block reads stay in the four lines renderList fetches.
 static_assert(offsetof(Voice, driftWalk) < 256, "the hot fields of Voice fit four cache lines");
@@ -583,7 +630,9 @@ struct VoiceStart {
   double loopCrossfadeMs = 0.0;
   // See Voice::releaseTailMs.
   int releaseTailMs = 0;
-  // Windchest index and air draw; see Voice::windIndex and Voice::windFlow.
+  // Windchest index, and the air it draws from the chest while it speaks, in
+  // kilograms per second: the engine knows which pipes sound, the wind model
+  // what that costs.
   int windIndex = -1;
   float windFlowKgPerSec = 0.0f;
   // This pipe's share of the wind's movement; see Voice::windAmpDepth.
@@ -662,6 +711,9 @@ public:
   void setSampleProvider(SampleProvider provider) { provider_ = std::move(provider); }
   void setControlReader(ControlReader reader) { controlReader_ = std::move(reader); }
   void reset();
+  // Forgets the blocks asked to be decoded ahead, before samples are freed.
+  // Any thread but the audio's.
+  void dropWants() { blockCache_.dropWants(); }
   // The engine at rest: the render workers and the streaming thread stopped
   // and joined, every voice silent. For a device that is about to change, so
   // nothing is half way through a block when prepare() rebuilds the pools
@@ -672,7 +724,56 @@ public:
   // (no free voice and nothing stealable, or the audio is not resident).
   // With VoiceStart::joinSpeaking, a pipe already speaking this layer is not
   // started again: the key press joins that voice, and its index is returned.
+  // A pipe whose sample is on its way in returns kAwaited, no voice's index:
+  // it starts by itself in the block after the sample arrives, unless its
+  // key is let go first.
   int startVoice(const VoiceStart& start, uint64_t noteId);
+  // A chord's pipes started, or let go, together: a full registration moves
+  // two thousand of them in one block, and what each one reads and writes of
+  // its own is shared out among the render threads (runTasks). The audio
+  // thread keeps what they share -- the slots, the lists of held and speaking
+  // pipes, the order of the tails -- in the order the pipes come, so the
+  // voices stand in the same slots, and sound the same to the bit, as with
+  // startVoice() and noteOffPipe() called for one pipe after another.
+  //
+  // Whether it can be done now: not with a release sounding as a voice of its
+  // own.
+  bool chordsTogether() const;
+  // Any thread, while no voice starts: the sample this layer starts with, or
+  // null when startVoice() has to see to it -- a sample not in memory, a pipe
+  // that speaks already.
+  const SampleBuffer* chordSample(Id pipeId, const PipeLayer& layer, int attackIndex) const;
+  // Audio thread: the slot of the next of them, or that startVoice() goes on
+  // once those that have one are written. kReadsVoices: the pool is full, and
+  // only the voices themselves say which to take, for every one from here on.
+  // kJoins: the pipe has just started for another rank, which it holds too.
+  static constexpr int kReadsVoices = -2, kJoins = -3;
+  int takeStart(Id pipeId, const PipeLayer& layer, uint64_t noteId, int bus, int mixBus);
+  // What takeStart() leaves for after it: the pipe's place among the held
+  // ones. One thread for all of a chord, in the pipes' order, while the
+  // others write the voices.
+  void chainStart(Id pipeId, int slot);
+  // Any thread, each slot on one: the start is made in place, then the voice.
+  VoiceStart& chordStart(int slot) { return pendingStart_[static_cast<size_t>(slot)].start; }
+  void writeChordStart(int slot, const SampleBuffer& buf, uint64_t noteId) {
+    const auto s = static_cast<size_t>(slot);
+    writeStart(s, pendingStart_[s].start, buf, noteId, false);
+  }
+  // Any thread, each pipe on one: the pipe's held voices go into their
+  // releases. Their slots, for takeRelease(), and how many; one that only
+  // stood in the list still comes as its complement. -1, and nothing done,
+  // when noteOffPipe() has to see to it.
+  int writeChordRelease(uint64_t noteId, Id pipeId, const NoteRelease& release, int32_t* slots, int room);
+  // Then the lists follow, in the pipes' order: one thread for each of them,
+  // or the audio thread for all.
+  static constexpr int kReleaseLists = 4;
+  void takeRelease(Id pipeId, const int32_t* slots, int count, int list);
+  static constexpr int kAwaited = 1 << 30;
+  void setSampleArriving(SampleArriving arriving) { arriving_ = std::move(arriving); }
+  // On while samples are on their way in; any thread. Off, a start asks
+  // nothing more than it always did.
+  void setFilling(bool on) { filling_.store(on, std::memory_order_relaxed); }
+  int awaitedCount() const { return static_cast<int>(awaited_.size()); }
 
   // The vector unit the straight runs use, found when the engine is prepared
   // (see SimdRun.h). Off renders every frame on the per-frame path, which is
@@ -750,6 +851,13 @@ public:
   // Whether the per-frame path reads a streamed voice's ring a run of frames
   // at a time (the default) or one sample at a time, for the equivalence test.
   void setRingRunReads(bool on) { ringRunReads_ = on; }
+  // Whether a voice that reads between the sample's frames -- under a
+  // tremulant, at another pitch or rate than the recorded one -- makes each
+  // from eight of them rather than four (simd::Taps). A bright pipe keeps its
+  // sound to 14 kHz that way. A voice at the recorded pitch plays its frames
+  // as they are, either way.
+  void setEightTaps(bool on) { eightTaps_.store(on, std::memory_order_relaxed); }
+  bool eightTaps() const { return eightTaps_.load(std::memory_order_relaxed); }
   // Voice-frames rendered by the vector code since prepare(). Counted once
   // per run, not per frame, so it costs nothing to keep.
   uint64_t simdFrames() const { return simdFrames_.load(std::memory_order_relaxed); }
@@ -764,6 +872,9 @@ public:
   // motor noise, which would otherwise stay silent until the switch moved.
   template <class Keep>
   void releaseAll(Keep keep) {
+    for (size_t i = 0; i < awaited_.size();)
+      if (keep(awaited_[i].noteId)) ++i;
+      else dropAwaited(i);
     // A pipe whose release is independent and that no kept key holds lets go
     // in silence: Panic sounds no key noises.
     for (size_t e = 0; e < heldReleaseCount_;) {
@@ -803,6 +914,12 @@ private:
   // voice of its own (PipeLayer::independentRelease): from its head, at full
   // level, with no attack to fade from or to align with.
   void releaseVoice(Voice& v, const NoteRelease& release, bool independent = false);
+  // The two parts of a start and of a release: the audio thread's lists, and
+  // the voice's own, which any render thread may write.
+  void listStart(size_t slot, Id pipeId, const PipeLayer* speaking, uint64_t noteId);
+  void writeStart(size_t slot, const VoiceStart& start, const SampleBuffer& buf, uint64_t noteId, bool now);
+  NoteRelease releaseAsLetGo(const Voice& v, const NoteRelease& release, bool independent) const;
+  void writeRelease(Voice& v, size_t slot, const NoteRelease& rel);
   // The rest of a start: the voice's own setup, from its start and the note.
   void finishStart(Voice& v, size_t slot, const VoiceStart& start, uint64_t noteId);
   // The rest of a release: the release sample, its alignment and crossfade.
@@ -829,7 +946,7 @@ private:
   // render finishes.
   std::vector<PendingStart> pendingStart_;
   std::vector<NoteRelease> pendingRelease_;
-  std::vector<int32_t> pendingChosen_;  // the release chosen at the note-off
+  std::vector<int32_t> pendingChosen_;  // the release chosen at the note-off, or kChooseHere
   // Crossfades begun by settleVoice since the block's count was taken.
   std::atomic<int> lateCrossfades_{0};
   // At the end of a render: the crossfades settleVoice began join the count.
@@ -876,6 +993,8 @@ private:
            (speakingHead_.size() - 1);
   }
   void setSpeaking(size_t slot, SpeakingPipe s);
+  // Whether a key holds this pipe's layer, as the glances tell it.
+  bool speaks(Id pipeId, const PipeLayer& layer) const;
   // The slots a key may still hold, so a key-up and the wind demand read a
   // few hundred voices, not every release tail. A slot joins when its voice
   // starts and leaves when a reader finds it released or quiet.
@@ -902,8 +1021,7 @@ private:
     if (next >= 0) heldPipePrev_[static_cast<size_t>(next)] = prev;
     heldPipeNext_[slot] = heldPipePrev_[slot] = -1;
   }
-  void addHeld(size_t slot) {
-    const Id pipeId = voices_[slot].pipeId;
+  void addHeld(size_t slot, Id pipeId) {
     if (heldAt_[slot] >= 0) {
       if (heldPipe_[slot] != pipeId) {
         unlinkHeldPipe(slot);
@@ -911,9 +1029,14 @@ private:
       }
       return;
     }
+    placeHeld(slot);
+    linkHeldPipe(slot, pipeId);
+  }
+  static constexpr Id kNoPipe = static_cast<Id>(-1);
+  void placeHeld(size_t slot) {
     heldAt_[slot] = static_cast<int32_t>(heldSlots_.size());
     heldSlots_.push_back(static_cast<int32_t>(slot));
-    linkHeldPipe(slot, pipeId);
+    heldAir_.push_back(HeldAir{});
   }
   void dropHeldAt(size_t i) {
     const int32_t slot = heldSlots_[i], last = heldSlots_.back();
@@ -921,9 +1044,64 @@ private:
     heldSlots_[i] = last;
     heldAt_[static_cast<size_t>(last)] = static_cast<int32_t>(i);
     heldSlots_.pop_back();
+    heldAir_[i] = heldAir_.back();
+    heldAir_.pop_back();
     heldAt_[static_cast<size_t>(slot)] = -1;
   }
   std::vector<int32_t> heldPipeScratch_;
+  // What the passes over every voice read of it, eight bytes a slot beside
+  // the voices: whether it sounds, held or let go, and its buses. The render
+  // threads write the voices, so the audio thread's passes met each one's
+  // lines in another core's cache, before the threads had anything to do.
+  // Written with the voice: at its start, at its release and when the thread
+  // that rendered it is done with it.
+  // For the tails ahead of time: kFree, nothing the player does reaches what
+  // it sounds next; kAhead, it goes into its bus's stretch, up to
+  // soundsUntil_; kEnded, its slot is free and the last of it still sounds
+  // from there; kFading, so does its crossfade, up to fadesUntil_.
+  struct Glance {
+    static constexpr uint8_t kActive = 1, kRelease = 2, kCrossfading = 4, kPlayable = 8;
+    static constexpr uint8_t kFree = 16, kAhead = 32, kEnded = 64, kFading = 128;
+    uint8_t flags = 0;
+    uint8_t trem = 0;  // its tremulant's index and one, 255 for any past 253
+    int16_t bus = 0;
+    int16_t mixBus = 0;
+    bool operator==(const Glance&) const = default;
+  };
+  std::vector<Glance> glances_;
+  static bool freeToGoAhead(const Voice& v) {
+    return v.phase == VoicePhase::Release && v.pending == 0 && v.rests && !v.alignPending && v.delayFrames <= 0 &&
+           v.attackLeft <= 0 && v.buffer != nullptr && !v.buffer->streams() &&
+           (v.xfadeBuf == nullptr || !v.xfadeBuf->streams());
+  }
+  static Glance glanceOf(const Voice& v) {
+    Glance g;
+    if (!v.active()) return g;
+    g.flags = static_cast<uint8_t>(Glance::kActive | (v.phase == VoicePhase::Release ? Glance::kRelease : 0) |
+                                   (v.xfadeBuf != nullptr && v.relXfadeLeft > 0 ? Glance::kCrossfading : 0) |
+                                   (v.buffer != nullptr ? Glance::kPlayable : 0) |
+                                   (freeToGoAhead(v) ? Glance::kFree : 0) | (v.ahead ? Glance::kAhead : 0));
+    g.trem = static_cast<uint8_t>(std::clamp(v.tremIndex + 1, 0, 255));
+    g.bus = static_cast<int16_t>(v.busIndex);
+    g.mixBus = static_cast<int16_t>(v.mixBus);
+    return g;
+  }
+  // Written only when it changes: a voice that goes on sounding leaves the line
+  // in the caches of all the threads.
+  void noteGlance(size_t slot) {
+    if (const Glance g = glanceOf(voices_[slot]); !(g == glances_[slot])) glances_[slot] = g;
+  }
+  // The air each held voice draws, in the order of heldSlots_, so the wind's
+  // demand reads one short list from end to end. The drift of a pipe whose set
+  // states one (#807) is kept by slot and steps once a block as the demand is
+  // gathered.
+  struct HeldAir {
+    float flow = 0.0f;  // kg/s
+    int32_t windIndex = -1;
+    bool drifts = false;
+  };
+  std::vector<HeldAir> heldAir_;
+  std::vector<RandomWalkState> airWalk_;
   // The key each held slot answers to, beside the slots: a key-up for a whole
   // note reads eight bytes a held voice and opens only its own (#1582). It
   // read every held voice, 2,800 of them for each of 16 keys let go at once.
@@ -957,6 +1135,30 @@ public:
   // block, where a call per pair made one each.
   void renderBuses(float* const* const* busOut, int numBuses, int numChannels, int numFrames,
                    int mixBus = -1, int mixBuses = 0);
+  // Every voice, or those of one mixer bus, whatever enclosure they stand in,
+  // into one output: renderBuses() for an organ with nothing to tell apart.
+  void renderEvery(float* const* out, int numChannels, int numFrames, int mixBus = -1);
+  // Release tails ahead of time (TailsAhead.h): renderBuses() and
+  // renderEvery() render a tail for several blocks at one visit, as far ahead
+  // as the block has room for, and play what is done from a stretch of its bus.
+  // A tail under a moving tremulant, with a level that moves, or read from the
+  // disk goes block by block, and so do all while the meters measure. Whether
+  // the next prepare() makes the stretches; without them, nothing changes.
+  void setTailStretches(bool on) { tailStretches_ = on; }
+  // On the audio thread, before a block: whether tails go ahead in it. What is
+  // done already is played either way.
+  void setTailsAhead(bool on) { tailsAhead_ = on; }
+  // Frames of tails rendered past the end of their block so far, for tests.
+  int64_t framesAhead() const { return framesAhead_; }
+  // Whether the next prepare() lets tails at their recorded pitch be read
+  // straight into a sum (TailRun), and the frames read so, for tests.
+  void setTailRuns(bool on) { tailRuns_ = on; }
+  // The slots each thread takes at a time of the pass over the pool, from the
+  // next prepare() on; 0 leaves it to one thread. And how often it was shared,
+  // for tests.
+  void setWalkSlots(size_t slots) { walkSlots_ = slots > 0 ? slots : kNoWalk; }
+  uint64_t sharedWalks() const { return sharedWalks_; }
+  uint64_t framesInRuns() const { return runFrames_.load(std::memory_order_relaxed); }
   // How many buses renderBuses() is given, so each thread has room for a
   // share of every one. Off the audio thread; restarts the threads.
   void setBusCount(int buses);
@@ -971,6 +1173,8 @@ public:
     callerCountsBlocks_ = true;
     ++blockCounter_;
     framesRendered_ += numFrames;
+    blockCache_.advance(numFrames);
+    if (!awaited_.empty()) startAwaited();
   }
 
   // Milliseconds since a pipe last let go -- its voice went into release --
@@ -1104,8 +1308,12 @@ public:
   template <class F>
   void retargetVoicing(float step, F&& gainOf) {
     voicingStep_ = step;
-    for (Voice& v : voices_)
-      if (v.phase != VoicePhase::Idle) v.voicingTarget = gainOf(v.pipeId);
+    for (size_t i = 0; i < voices_.size(); ++i) {
+      Voice& v = voices_[i];
+      if (v.phase == VoicePhase::Idle) continue;
+      v.voicingTarget = gainOf(v.pipeId);
+      if (v.ahead && v.voicingTarget != v.voicingGain) closeRun(i);
+    }
   }
   // The pipe of each voice sounding, for a count by kind. Read between
   // blocks: the tests and probes.
@@ -1264,7 +1472,11 @@ public:
   // the harmonics above about 1.5 kHz. 0 turns it off, and off it costs
   // nothing: on, every pipe on a moving chest renders through its own filter.
   static constexpr float kWindBrightnessOn = 3.0f;
-  void setWindBrightness(float perDeviation) { windBrightness_ = std::max(0.0f, perDeviation); }
+  void setWindBrightness(float perDeviation) {
+    const float now = std::max(0.0f, perDeviation);
+    if (now != windBrightness_) ++tiltSetting_;
+    windBrightness_ = now;
+  }
   float windBrightness_ = 0.0f;
   // One tilt filter for every pipe sounding into a bus (#1569), in place of one
   // for each pipe. The tilt is a fixed one-pole low-pass and a gain
@@ -1319,6 +1531,8 @@ public:
   };
   // The sounding voices by phase: on the audio thread, or between blocks.
   PhaseCount countPhases() const;
+  // Whether the table beside the voices says what the voices say. For tests.
+  bool glancesTrue() const;
 
   // How a block's voices are shared out among the render threads. Fixed
   // shares give each thread an equal slice of the list; dynamic chunks let
@@ -1363,12 +1577,18 @@ public:
   void wakeForStarts(int spinUs);
   // What starting this pipe reads of the engine's own tables, fetched ahead.
   void prefetchStart(Id pipeId) const;
+  // And what its note-off reads: in stage 0 the list it is found by, in 1 and
+  // 2 the voice found there.
+  void prefetchStop(Id pipeId, int stage) const;
   // Samples coded in groups read group by group where a voice plays them
   // once (DecodeScratch::groupReads). Left alone, on from kGroupReadThreads
   // render threads up: that many wait for memory when a chord's blocks are
   // decoded whole. Fewer wait for their own arithmetic, and whole blocks take
   // less of it. The switch MP_FEAT_GROUP_READS=0 keeps it off.
   // The sound is the same to the bit. Before playing starts.
+  // Adaptive samples are read so from this many on: with fewer, the memory
+  // keeps up with whole blocks, which serve the next strike of the same pipe.
+  static constexpr size_t kAdaptiveReadThreads = 6;
   static constexpr int kGroupReadThreads = 17;
   void setGroupReads(bool on, bool tails = true);
   bool groupReads() const { return !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads; }
@@ -1386,11 +1606,12 @@ public:
   // worker wakes, and waits on no thread the system holds back.
   static constexpr int kEveryWorker = 1 << 20;
   void runTasks(int count, void (*fn)(void*, int), void* ctx, int maxHelpers = kEveryWorker);
-  // The voices of one bus at the last renderBuses(). Where that rendered bus
-  // by bus and made no lists, every bus counts as playing.
+  // The voices of one bus at the last renderBuses(), and one more for its
+  // stretch of tails when that sounded. Where the call rendered bus by bus and
+  // made no lists, every bus counts as playing.
   size_t voicesListed(int bus) const {
     if (!listsMade_ || bus < 0 || bus >= static_cast<int>(busLists_.size())) return 1;
-    return busLists_[static_cast<size_t>(bus)].size();
+    return busLists_[static_cast<size_t>(bus)].size() + tailsPlayed_[static_cast<size_t>(bus)];
   }
   // Whether the voices counted at the last render are enough for a second
   // thread, as render() itself decides.
@@ -1444,7 +1665,9 @@ public:
   int voicesOnBus(int bus) const {
     int n = 0;
     for (size_t i = 0; i < scanEnd_ && i < voices_.size(); ++i)
-      if (voices_[i].active() && voices_[i].busIndex == bus) ++n;
+      if ((glances_[i].flags & Glance::kActive) != 0 && glances_[i].bus == bus) ++n;
+    for (int r = 0; r < rings_.count(); ++r)
+      if (rings_.sounds(r) && rings_.bus(r) == bus) ++n;
     return n;
   }
   int activeVoiceCount() const;
@@ -1454,6 +1677,7 @@ public:
   const Voice& voice(int index) const {
     Voice& v = const_cast<Voice&>(voices_[static_cast<size_t>(index)]);
     if (v.pending != 0) const_cast<VoiceEngine*>(this)->settleVoice(v, false);
+    if (v.ahead) const_cast<VoiceEngine*>(this)->closeRun(static_cast<size_t>(index));
     return v;
   }
   // Voice starts and releases leave the audio thread's serial key block: it
@@ -1476,7 +1700,8 @@ public:
 
 private:
   // Free slot, else the least musically costly voice to cut short.
-  int allocateVoice();
+  // `readVoices` false: kReadsVoices where only the voices say which.
+  int allocateVoice(bool readVoices = true);
   // `thread` is the render thread: 0 the audio thread, k + 1 worker k. It
   // picks the scratch a coded sample is decoded with.
   // `frameOffset` is where `out` starts inside the block when a late note-on
@@ -1487,22 +1712,27 @@ private:
   // tests which one it is reading, and for a sample held coded or not, so a
   // plain sample's loop is the one it always was. Defined in the .cpp; every
   // instantiation is reached through renderVoice().
+  // `at` is the place of the first of these frames in the block the mixer
+  // asked for, from which the tremulant's ramp is counted: a shelved or
+  // metered voice comes in pieces, and a late note-on part-way in.
   template <typename T, bool Coded>
   void renderVoiceFrom(Voice& v, size_t voiceIndex, float* const* out,
-                       int numChannels, int numFrames, DecodeScratch* scratch);
+                       int numChannels, int numFrames, DecodeScratch* scratch, int at);
   // The voice as it reaches the output, once its start in the block is
   // placed: through its layer's shelf when it has one.
   void renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
                       int thread, DecodeScratch* scratch, bool meter, float tilt, int tiltGroup,
-                      int frameOffset);
+                      int frameOffset, float* const* tiltInto = nullptr);
   // How far the wind tilts this pipe's upper harmonics (#1322): below 0 a
   // sagging chest darkens them, above 0 a rising one brightens them. 0 off
   // the wind model and while the chest holds its pressure.
   float windTiltFor(const Voice& v) const;
   void renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
-                      DecodeScratch* scratch);
+                      DecodeScratch* scratch, int at);
   // A release to or from a coded sample, started in phase (Voice::alignPending).
   void alignPendingRelease(Voice& v, DecodeScratch& scratch);
+  // The frames until a tail heard at `level` has its level looked at again.
+  int loudRest(float level) const;
   // A falling release level (the staccato fade) after a block: the voice ends
   // when it reaches silence.
   void fallReleaseLevel(Voice& v, size_t index, int numFrames);
@@ -1512,8 +1742,208 @@ private:
   // twice and no locking is needed on the voices themselves.
   void renderList(const uint32_t* list, size_t count, float* const* out, int numChannels,
                   int numFrames, int thread);
+  // Voice slotAt(0), slotAt(1) and on, each given to render() with those after
+  // it fetched ahead.
+  template <typename SlotAt, typename Render>
+  void visitInOrder(size_t count, SlotAt slotAt, Render render);
+  // The pipe's harmonics knob, when it moved since the last block (#1626).
+  void followHarmonics(Voice& v, size_t index);
+
+  // --- tails ahead of time (setTailsAhead) ---
+  // A tail this block visits: its frames [from, to) past the block's start,
+  // into a stretch.
+  struct TailVisit {
+    uint32_t slot = 0;
+    uint16_t from = 0, to = 0;
+    uint8_t ring = 0;
+    bool twice = false;  // its crossfade still sounds: two samples a frame
+    bool again = false;  // it has gone ahead before: its run is its own
+    double cost() const {
+      return AheadPlan::kVisit + static_cast<double>(to - from) * (twice ? AheadPlan::kFadeFrame : 1.0);
+    }
+  };
+  // Where a run of them goes: a plane a channel from the block's start on, and
+  // two for the wind's tilt, clear up to `end`.
+  struct TailInto {
+    float* const* planes = nullptr;
+    float* const* tilt = nullptr;
+    bool tilted = false;
+    int end = 0;  // how far they went
+  };
+  bool tailStretches_ = false, stretchesMade_ = false;
+  bool tailsAhead_ = true;
+  TailRings rings_;
+  AheadPlan plan_;
+  int64_t framesAhead_ = 0;
+  static constexpr int kMostRings = 64;
+  static constexpr int kMostReach = 4096;
+  static constexpr int kTailChannels = 16;
+  // A visit goes this many frames at a time, the largest block most play in.
+  static constexpr int kTailPiece = 1024;
+  // The frame a block starts at, on a clock that wraps, and how far past it
+  // another frame of that clock lies.
+  uint32_t blockAt_ = 0;
+  int pastBlock(uint32_t frame) const { return static_cast<int32_t>(frame - blockAt_); }
+  std::vector<uint32_t> soundsUntil_, fadesUntil_;  // by slot, see Glance
+  // Of this call: whether tails go ahead, how far, and from how much left on.
+  bool aheadNow_ = false;
+  bool tailsApart_ = false;     // each mixer bus's tails in stretches of their own
+  bool tailsTogether_ = false;  // every bus's in one
+  int aheadReach_ = 0, aheadMargin_ = 0, tailStep_ = 0;
+  std::array<bool, 256> tremMoves_{};
+  int tremSeen_ = 0;
+  // The enclosures' levels in the block before and in this one.
+  std::vector<float> boxWas_, boxNow_;
+  uint64_t blockNoted_ = ~uint64_t{0};
+  static float overBox(const std::vector<float>& level, int bus) {
+    if (bus < 0 || bus >= static_cast<int>(level.size()) || level[static_cast<size_t>(bus)] <= 1.0e-4f) return 1.0f;
+    return 1.0f / level[static_cast<size_t>(bus)];
+  }
+  // Tails with sound left for less than this block; those with more, by how
+  // many blocks; and the visits the plan makes of them, stretch by stretch.
+  std::vector<TailVisit> due_, visits_;
+  static constexpr int kWaits = 5;
+  std::array<std::vector<TailVisit>, kWaits> waiting_;
+  // Where the pass over the pool puts a tail: with the block's own voices, or
+  // nowhere, done far enough; with those due, or those waiting, in kWaits
+  // steps. NoStretch: its bus has none to go to yet.
+  enum class TailPlace : uint8_t { NotAhead, Done, NoStretch, Due, Waiting };
+  TailPlace placeTail(size_t slot, const Glance& g, int list, int numFrames, TailVisit& t) const;
+  // The pass over the pool (renderPool): what it is made for, and what it finds.
+  struct WalkFor {
+    int numBuses, numFrames, mixBus, mixBuses, perPair;
+    bool every, tails;
+  };
+  struct WalkCount {
+    int active = 0, crossfading = 0, ringingOn = 0;
+    size_t firstFree = 0, lastActive = 0, listed = 0, twice = 0;
+    void add(const WalkCount& o, size_t none) {
+      active += o.active;
+      crossfading += o.crossfading;
+      ringingOn += o.ringingOn;
+      if (firstFree == none) firstFree = o.firstFree;
+      lastActive = std::max(lastActive, o.lastActive);
+      listed += o.listed;
+      twice += o.twice;
+    }
+  };
+  // One stretch of it, by whichever thread takes it.
+  size_t walkSlots_ = featureOn("walk-shared", true) ? 2048 : kNoWalk;
+  static constexpr size_t kNoWalk = std::numeric_limits<size_t>::max();
+  uint64_t sharedWalks_ = 0;
+  struct WalkPart {
+    struct Listed {
+      uint32_t slot;
+      int32_t list;
+    };
+    std::vector<Listed> voices;
+    std::vector<TailVisit> due;
+    std::array<std::vector<TailVisit>, kWaits> waiting;
+    WalkCount found;
+    bool lacksStretch = false;
+    void makeRoom(size_t slots, bool tails) {
+      voices.reserve(slots);
+      touchReserved(voices);
+      if (!tails) return;
+      due.reserve(slots);
+      touchReserved(due);
+      for (auto& w : waiting) {
+        w.reserve(slots);
+        touchReserved(w);
+      }
+    }
+    void clear() {
+      voices.clear();
+      due.clear();
+      for (auto& w : waiting) w.clear();
+      found = WalkCount{};
+      lacksStretch = false;
+    }
+  };
+  std::vector<WalkPart> walkParts_;
+  template <typename Place, typename Tail>
+  void walkSlots(size_t from, size_t to, const WalkFor& how, WalkCount& found, Place&& place, Tail&& tail);
+  bool walkShared(const WalkFor& how, WalkCount& found);
+  std::vector<int16_t> ringOf_;    // by list, the stretch its tails go into, -1 for none yet
+  std::vector<int16_t> listOf_;    // by stretch, the list this call plays it with, -1 for none
+  std::vector<uint8_t> tailsPlayed_;  // by list, whether a stretch sounded in it
+  int startsNow_ = 0, releasesNow_ = 0;  // since the last block
+  size_t tailsWorth_ = 0;  // the visits, counted in ordinary voices
+  // The tails' chunks come first, each into a slot of its own.
+  size_t tailChunks_ = 0;
+  size_t tailSlots_ = 0;
+  ZeroPages tailBytes_;
+  struct TailDone {
+    int end = 0;
+    bool tilted = false;
+  };
+  std::vector<TailDone> tailDone_;
+  int tailPlanes() const { return numChannels_ + TailRings::kTilts; }
+  float* tailPlane(size_t slot, int plane) const {
+    const size_t at = slot * static_cast<size_t>(tailPlanes()) + static_cast<size_t>(plane);
+    return reinterpret_cast<float*>(tailBytes_.data()) + at * static_cast<size_t>(rings_.reach());
+  }
+  void makeTails();
+  void makeTailSlots(size_t threads);
+  void forgetTails();
+  // Before anything of a block: where it starts, the enclosures' levels, and
+  // which tremulants move something in it.
+  void noteBlock(int numFrames);
+  // One mixer bus a call: its own stretches, and with the first those that
+  // hold every one's.
+  bool ringIsOf(int ring, int mixBus) const {
+    const int mix = rings_.mixBus(ring);
+    return mixBus < 0 || (mix < 0 ? mixBus == 0 : mix == mixBus);
+  }
+  // Before the pass over the voices, for this layout of lists: the stretches
+  // this call plays, and whether tails go ahead in it.
+  bool beginTails(int lists, int numFrames, int numChannels, int mixBus, int mixBuses, bool every);
+  // A voice of the pass that may go ahead or has: true when a stretch has it,
+  // false when it renders with the others.
+  bool sortTail(size_t slot, const Glance& g, int list, int numFrames);
+  void planTails(int numFrames, size_t ordinary, size_t twice);
+  // The visits cut into chunks of a share of `left`, the largest first.
+  void cutTails(size_t left, size_t smallest, size_t parts, int numFrames);
+  void renderChunk(size_t k, int numChannels, int numFrames, int thread);
+  void renderTails(const TailVisit* list, size_t count, TailInto& into, int numChannels, int thread);
+  void renderTail(const TailVisit& visit, TailInto& into, RunSums* sums, int numChannels, int thread);
+  // The tails that only have to be read and added (TailRun), by slot; made with
+  // the stretches. MP_FEAT_TAIL_RUNS=0 keeps every tail on the common route.
+  std::vector<TailRun> runs_;
+  bool tailRuns_ = featureOn("tail-runs", true);
+  ZeroPages runSumBytes_;
+  std::vector<RunSums> runSums_;  // by thread
+  std::atomic<uint64_t> runFrames_{0};
+  // Counts the changes to what a run's tilt was worked out from.
+  uint16_t tiltSetting_ = 0;
+  // Whether a voice's tail can be a run from its next frame on, or from the
+  // next group's: `lead` frames of it come first then.
+  bool runFits(const Voice& v, int& lead) const;
+  void openRun(const Voice& v, size_t slot);
+  void closeRun(size_t slot);
+  void closeQuiet(size_t slot, int frames);
+  // A run's frames from `at` on, past the block's start: up to `to` or, in whole
+  // groups, up to a group past it. Where they end; the run is closed when it
+  // comes to its end, or something moved that a run does not follow.
+  int playRun(size_t slot, int at, int to, RunSums& sums);
+  // One read between the frames, exactly to `to`; `level` is what a count is worth.
+  int playShifted(size_t slot, int at, int to, float level, RunSums& sums);
+  bool shiftedRuns_ = featureOn("shifted-runs", true);
+  void prefetchRun(const TailRun& r, int lines) const;
+  // Back among the others: what is done of it already is waited for.
+  void comeBack(uint32_t slot);
+  void scaleFilters(Voice& v, size_t slot, float by);
+  void playTails(float* const* const* busOut, int numChannels, int numFrames);
+  void renderPool(float* const* const* busOut, int numBuses, int numChannels, int numFrames, int mixBus,
+                  int mixBuses, bool every);
+  void renderListed(float* const* const* busOut, int numBuses, int numChannels, int numFrames);
   // The voice's state and first sample lines fetched ahead (ParallelTuning::prefetch).
   void prefetchVoice(const Voice& v, int lines) const;
+  // The same in three steps, for the voices at three distances down the list.
+  void prefetchState(uint32_t index) const;
+  void prefetchSample(uint32_t index) const;
+  void prefetchFrames(uint32_t index, int lines) const;
+  bool stagedPrefetch_ = featureOn("staged-prefetch", true);
   void stopWorkers();
 
   std::vector<Voice> voices_;
@@ -1546,11 +1976,34 @@ private:
   std::vector<uint32_t> releasedTag_;
   uint32_t releasedSerial_ = 0;
   void queueReleased(size_t slot);
+  // The free slots from freeHint_ on, found so many at a time (allocateVoice).
+  static constexpr size_t kFreeFound = 64;
+  std::array<uint32_t, kFreeFound> freeSlots_{};
+  size_t freeTaken_ = 0, freeFound_ = 0, freeGoesOn_ = 0;
+  void findFree();
   std::vector<uint32_t> stealList_;
   size_t stealNext_ = 0;
   int stealStage_ = 0;
   uint64_t stealBlock_ = 0;
   SampleProvider provider_;
+  SampleArriving arriving_;
+  std::atomic<bool> filling_{false};
+  // The held keys whose pipe's sample is on its way in. The audio thread's
+  // own; room made in prepare().
+  struct Awaited {
+    VoiceStart start;
+    uint64_t noteId = 0;
+  };
+  static constexpr size_t kMaxAwaited = 2048;
+  std::vector<Awaited> awaited_;
+  void dropAwaited(size_t i) {
+    awaited_[i] = awaited_.back();
+    awaited_.pop_back();
+  }
+  // Those whose sample is in start here, at the head of the block.
+  void startAwaited();
+  // Asks for the releases a pipe may end on, while samples are on their way.
+  void askReleases(const PipeLayer& layer) const;
   ControlReader controlReader_;
   double sampleRate_ = 48000.0;
   int numChannels_ = 2;
@@ -1638,8 +2091,8 @@ private:
     // Set by the audio thread when it starts a streaming voice, cleared when
     // the voice ends. The streamer only touches armed slots.
     std::atomic<bool> armed{false};
-    // A new generation with nothing written: the slot changes hands. Audio
-    // thread, the only one that arms and disarms.
+    // A new generation with nothing written: the slot changes hands. Only on
+    // the thread that starts or releases the slot's voice.
     void nextGeneration() {
       const uint64_t gen = (fill.load(std::memory_order_relaxed) >> kFillBits) + 1;
       fill.store(gen << kFillBits, std::memory_order_release);
@@ -1662,7 +2115,9 @@ private:
   DecodeScratch aheadScratch_;
   double streamSeconds_ = 2.0;
   bool streamRings_ = true;
+  bool ringsMade_ = false;  // what the pool was prepared with
   bool ringRunReads_ = true;
+  std::atomic<bool> eightTaps_{false};
   // Samples held coded: two windows a voice, their bytes in one block, and a
   // scratch for each render thread. All empty unless setCodedWindows().
   bool codedWindows_ = false;
@@ -1670,6 +2125,19 @@ private:
   // free slots are taken from the lowest, so the windows held are about the
   // most voices that sounded at once.
   ZeroPages windowBytes_;
+  // The first pages of the windows of the slots a chord may take next: the
+  // streamer's thread takes them from the system ahead of the voices, so a
+  // chord larger than any before it meets no page fault for each of its pipes.
+  static constexpr size_t kWindowHead = 8192;
+  size_t windowSlotsAhead_ = 0;
+  size_t windowSlotsTouched_ = 0;  // the streamer's own while it runs
+  std::atomic<size_t> windowSlotsWanted_{0};
+  void wantWindows() {
+    const size_t want = std::min(scanEnd_ + windowSlotsAhead_, windows_.size() / 2);
+    if (want > windowSlotsWanted_.load(std::memory_order_relaxed))
+      windowSlotsWanted_.store(want, std::memory_order_relaxed);
+  }
+  void touchWindows();
   std::vector<DecodedWindow> windows_;
   // Decoded blocks every voice reads, so a held note's loop is decoded once
   // (#1343). Made with the windows.
@@ -1682,6 +2150,10 @@ public:
   static size_t fixedBlockCacheBytes();
   int groupReads_ = -1;     // see setGroupReads(): -1 by the thread count
   bool groupTails_ = true;  // see DecodeScratch::groupTails
+  // What applyGroupReads() gave every thread's scratch. Written before playing
+  // starts, read by all the render threads.
+  bool groupReadsNow_ = true;
+  bool adaptiveReadsNow_ = false;
   void applyGroupReads();
   // The most the cache may grow to; set before prepare(). 1 GB by default:
   // a cache that thrashes never runs away with the memory the samples need.
@@ -1738,7 +2210,9 @@ private:
   // Armed by render() and renderBuses() before any voice renders.
   // `buses` is how many destinations renderBuses() has, for Paired.
   void beginTilt(TiltMode mode, int stride, int numFrames, int buses);
-  // The group a voice's tilt sums into, or -1 when it filters for itself.
+  // The group a voice's tilt sums into, or -1 when it filters for itself; For()
+  // readies the thread's planes for it.
+  int tiltGroupOf(const Voice& v) const;
   int tiltGroupFor(const Voice& v, int thread, int framesNeeded);
   float* tiltPlane(int thread, int group, int stream, int channel) {
     return tiltScratch_[static_cast<size_t>(thread)]->planes.data() +
@@ -1896,43 +2370,58 @@ private:
   // each other more closely than a thread can be put to sleep and woken.
   std::mutex jobMutex_;
   std::condition_variable doneCv_;
-  // The job in hand, in one word: its number, whether each worker called has a
-  // share of its own, and how many threads hold it, the audio thread among
-  // them. Work taken a piece at a time needs no set number of threads: a
-  // worker enters the job it was called for only while it is open, and the
-  // audio thread, once no piece is left, closes it and waits for the workers
-  // inside alone. One the system wakes late finds the job closed and sleeps
-  // again, and the block ends without it. With shares of its own every worker
-  // called is counted from the start.
-  static constexpr int kJobNumberShift = 11;
-  static constexpr uint32_t kJobShares = 1u << 10;
-  static constexpr uint32_t kJobHolders = kJobShares - 1;
+  // A job with a share for each worker called, in one word: its number, and how
+  // many threads hold it, the audio thread among them.
+  static constexpr int kJobNumberBits = 21;
+  static constexpr int kJobNumberShift = 32 - kJobNumberBits;
+  static constexpr uint32_t kJobHolders = (1u << kJobNumberShift) - 1;
   std::atomic<uint32_t> job_{0};
   uint32_t jobNumber_ = 0;  // audio thread only
+  // Work taken a piece at a time needs no set number of threads. The job's
+  // number, how many pieces it has and the next to take, in one word: a piece
+  // is only ever taken of the job a worker was called for. And how many are
+  // done. The audio thread waits for the pieces in hand, not for the threads: a
+  // worker the system wakes late, or takes away between two pieces, holds
+  // nothing, and the block ends without it. The job's fields are read with a
+  // piece in hand alone, while they cannot change.
+  static constexpr int kPieceBits = 21;
+  static constexpr uint64_t kPieceMask = (uint64_t{1} << kPieceBits) - 1;
+  alignas(64) std::atomic<uint64_t> pieces_{0};
+  alignas(64) std::atomic<uint32_t> piecesDone_{0};
   // Under jobMutex_, the job's fields set: opens it to the first `helpers`
-  // workers.
-  void openJob(size_t helpers, bool shares);
-  // On a worker: whether it takes part in that job.
-  bool enterJob(uint32_t number);
+  // workers, a share for each of them, or `count` pieces for whoever comes.
+  void openShares(size_t helpers);
+  void openPieces(size_t count, size_t helpers);
+  uint32_t nextJobNumber();
+  // The next piece of that job, -1 when it has none left or is over.
+  int takePiece(uint32_t number);
+  void renderPiece(size_t k, int thread);
+  // On a worker, from its first piece of a job on.
+  void workPieces(uint32_t number, int piece, int thread);
+  // On the audio thread: pieces while there are any, then the wait for those
+  // the workers have in hand.
+  void finishPieces(size_t helpers);
   std::atomic<bool> shuttingDown_{false};
   int jobChannels_ = 0;
   int jobFrames_ = 0;
   // A renderBuses() job: how many buses, each with its own list.
   int jobBuses_ = 0;
-  // Dynamic chunks: the next voice (or, for buses, the next chunk) to take,
-  // and how many there are this job.
   ParallelTuning tuning_;
-  bool jobDynamic_ = false;
   int64_t sharedTaskRuns_ = 0;
   // A runTasks() job: the function and its argument.
   void (*jobTask_)(void*, int) = nullptr;
   void* jobTaskCtx_ = nullptr;
-  size_t jobCount_ = 0;
-  alignas(64) std::atomic<size_t> cursor_{0};
-  std::atomic<uint32_t> alertSeq_{0};
-  // How long an alerted worker looks for its job: alertSpinUs, or a block's
-  // time after wakeForStarts().
+  uint32_t jobCount_ = 0;
+  // runTasks() with at least one helper.
+  void shareTasks(int count, void (*fn)(void*, int), void* ctx, size_t helpers);
+  alignas(64) std::atomic<uint32_t> alertSeq_{0};
+  // How long a worker looks for its job after alertWorkers(): alertSpinUs.
+  // After wakeForStarts() it looks until the time below, and this is 0.
   std::atomic<int> alertSpinNowUs_{1000};
+  // Until when the workers stay up between the jobs of a block that starts a
+  // chord, on the steady clock; 0 once its voices are handed out, or the audio
+  // thread takes them alone.
+  std::atomic<int64_t> upUntilNs_{0};
   int64_t startWakes_ = 0;  // audio thread only
   size_t audioShareVoices_ = 0;  // audio thread only
   // When the last job was handed out and the block's period, for prewakeUs.
@@ -1959,14 +2448,26 @@ private:
     for (int c = 0; c < channels; ++c)
       for (int i = 0; i < frames; ++i) out[c][i] += planes[c][i];
   }
+  // Every chunk's sound into its bus and every tail chunk's into its stretch,
+  // chunk by chunk in order. A large sum on up to `helpers` threads more.
+  void addChunks(float* const* const* busOut, int numChannels, int numFrames, size_t helpers);
   std::vector<std::vector<uint32_t>> busLists_;
   int busCount_ = 1;
   int lastThreads_ = 1;
-  // The audio thread lets go of the job and waits for the workers inside.
+  // The audio thread lets go of a job of shares and waits for the workers.
   void waitForWorkers();
-  // A worker's end of a job, and the audio thread's wake of its helpers, by
-  // the lock and condition variables or by the atomics themselves.
+  // The wait itself: a look at `done` first, then asleep until `word` says so.
+  template <typename Done, typename Word>
+  void waitUntil(bool already, Done done, const Word& word);
+  // Late-block tracing on a worker: a job's start and its end.
+  void openTrace();
+  void closeTrace();
+  // A worker's end of a job of shares, the wake of the audio thread by whoever
+  // ends a job, and the audio thread's wake of its helpers, by the lock and
+  // condition variables or by the atomics themselves.
   void finishJob();
+  template <typename Word>
+  void wakeAudio(Word& word);
   void wakeWorkers(size_t helpers);
   // Every worker up to look for a job: alertWorkers() and wakeForStarts().
   void signalWorkers();

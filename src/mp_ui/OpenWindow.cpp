@@ -4,6 +4,7 @@
 #include "InstallWindow.h"
 #include "Mobile.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 #include <algorithm>
 #include <map>
@@ -28,7 +29,7 @@ juce::String formatOf(const juce::File& f) {
 }  // namespace
 
 // One favourite: its name and file, opened by a touch anywhere on it.
-class OpenPanel::Row : public juce::Component {
+class OpenPanel::Row : public juce::Component, public juce::SettableTooltipClient {
 public:
   Row(OpenPanel& owner, int slot, juce::String name, juce::String detail, bool canUp, bool canDown)
       : owner_(owner), slot_(slot), name_(std::move(name)), detail_(std::move(detail)) {
@@ -251,6 +252,7 @@ void OpenPanel::refresh() {
   uninstall_.setVisible(installed && !kMobile);
   search_.setTextToShowWhenEmpty(installed ? TRANS("Search the installed organs") : TRANS("Search the favourites"),
                                  kDim);
+  search_.repaint();  // JUCE leaves the old words on the screen
   if (installed) {
     installed_ = proc_.installedOrgans();
     const auto query = search_.getText().trim().toLowerCase();
@@ -266,6 +268,7 @@ void OpenPanel::refresh() {
                                                     : f.getParentDirectory().getParentDirectory().getFullPathName();
       if (const auto kind = formatOf(f); kind.isNotEmpty()) detail = kind + ": " + detail;
       auto row = std::make_unique<Row>(*this, -(i + 1), name, detail, false, false);
+      row->setTooltip(name + "\n" + (archive != juce::File() ? archive : f).getFullPathName());
       rows_.addAndMakeVisible(*row);
       row->setBounds(0, y, 10, kRowH);
       y += kRowH;
@@ -303,6 +306,9 @@ void OpenPanel::refresh() {
     const bool canMove = canDrag();
     auto row = std::make_unique<Row>(*this, slot, name, detail, canMove && i > 0,
                                      canMove && i + 1 < slots.size());
+    // A long name is cut where the row ends; the whole of it, and which file
+    // it is, under the pointer (#1836).
+    row->setTooltip(name + "\n" + f.getFullPathName());
     rows_.addAndMakeVisible(*row);
     row->setBounds(0, y, 10, kRowH);
     y += kRowH;
@@ -418,7 +424,7 @@ void OpenPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBg)); }
 void OpenPanel::resized() {
   auto r = getLocalBounds().reduced(14);
   auto top = r.removeFromTop(kMobile ? 44 : 34);
-  sort_.setBounds(top.removeFromRight(130));
+  sort_.setBounds(top.removeFromRight(roomFor(sort_, 130, top.getHeight())));
   top.removeFromRight(8);
   search_.setBounds(top);
   r.removeFromTop(10);

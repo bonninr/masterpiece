@@ -1,3 +1,2 @@
-"Light compression" = "Compressione leggera"
+"Adaptive compression" = "Compressione adattiva"
 "Medium compression" = "Compressione media"
-"Maximum compression" = "Compressione massima"

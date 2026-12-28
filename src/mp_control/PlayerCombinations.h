@@ -50,8 +50,14 @@ public:
     // A unison off: drawn, it silences its division's own keys (#1515). No
     // ready-made Tutti or crescendo step draws one.
     bool unisonOff = false;
+    // Chooses what other stops sound (#1805): a score mark sets it before
+    // them, and no ready-made registration draws it.
+    bool selects = false;
     // What a cancel does to it, from its switch: 0 off, 1 drawn, -1 left.
     int cancelState = 0;
+    // The player keeps it on (#1832): no piston, cancel, sequencer step or
+    // crescendo step here moves it. Set with setKeptOn.
+    bool keptOn = false;
   };
   struct Division {
     Id divisionId = 0;
@@ -87,6 +93,21 @@ public:
   // Reversible pistons (#1329): enough for a Launchpad's 80 pads and a
   // console's toe studs.
   static constexpr int kMaxReversibles = 100;
+
+  // A knob that chooses what other stops sound (#1805): Hereford's Clarinet
+  // has a "16" beside it, and draws the 8' or the 16' ranks by it. It works no
+  // stop, coupler or tremulant of its own; the wires of a stop wait on it.
+  struct Selector {
+    Id switchId = 0;
+    Id stopId = 0;       // one of the stops it chooses among
+    int stops = 0;       // how many wait on it
+    bool both = false;   // some play while it is off and others while it is on
+    bool stored = false; // the organ's own generals store it
+  };
+  static constexpr int kMaxSelectedStops = 3;
+  // Every switch wired so, before collect() keeps those that choose for a few
+  // stops: a microphone or a compass switch gates most of an organ.
+  static std::vector<Selector> selectors(const OrganModel& model, const std::function<Id(Id)>& playerSwitch);
 
   // What the organ offers to register. `playerSwitch` maps an internal switch
   // to the one a player moves (identity when there is none).
@@ -124,6 +145,9 @@ public:
   // to the player's hands. The cancels still push them in. Off by default.
   void setLeaveBassAndMelody(bool on) { leaveBassAndMelody_ = on; }
   bool leaveBassAndMelody() const { return leaveBassAndMelody_; }
+  // Which elements the player keeps on (#1832), such as a Barker machine: a
+  // piston stores where they stand, and nothing here moves them.
+  void setKeptOn(const std::function<bool(const Element&)>& kept);
 
   int generalCount() const { return generalCount_; }
   int divisionalCount() const { return divisionalCount_; }
@@ -244,6 +268,13 @@ public:
   bool frameRecalled() const { return frame_ >= 1 && !levelOnly_; }
   int lastUsedFrame() const;
   bool frameSet(int oneBased) const;
+  // Back to before the first frame; no stop moves (#1818). False when there.
+  bool leaveFrames() {
+    if (frame_ == 0) return false;
+    frame_ = 0;
+    levelOnly_ = false;
+    return true;
+  }
   bool stepNext(bool capturing, const Reader& isEngaged, std::vector<Change>& out);
   bool stepPrev(bool capturing, const Reader& isEngaged, std::vector<Change>& out);
   bool gotoFrame(int oneBased, bool capturing, const Reader& isEngaged,
@@ -415,7 +446,10 @@ private:
   bool leaveBassAndMelody_ = false;
   bool keepLit_ = false;
   void unlightDivisions(Id divisionId);
-  bool left(const Element& e) const { return leaveBassAndMelody_ && e.bassOrMelody; }
+  // Not stored: a piston holds nothing for it.
+  bool unstored(const Element& e) const { return leaveBassAndMelody_ && e.bassOrMelody; }
+  // Not moved by a piston, a step or the crescendo.
+  bool left(const Element& e) const { return e.keptOn || unstored(e); }
 
   int divisionIndex(Id divisionId) const;
   Registration* divisional(Id divisionId, int n);

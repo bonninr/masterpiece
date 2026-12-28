@@ -27,36 +27,33 @@ The figures are the project's own measurements, made with Masterpiece 0.3.3. The
 
 ## Techniques
 
-The settings are on the **Loading** tab of **Organ settings**, and each takes effect at the next load of the organ.
+The settings are in **Settings > Sample loading...**, and each takes effect at the next load of the organ.
 
 | Technique | Setting | What it does |
 |---|---|---|
-| **Release streaming** | **Stream releases from disk** | A release tail is several seconds of room sound, played once from its start and never looped. Masterpiece keeps only its first frames in memory and streams the rest from disk into a per-voice ring buffer while it sounds. Attacks and sustain loops stay in memory. |
+| **Release streaming** | **Releases from disk** | A release tail is several seconds of room sound, played once from its start and never looped. Masterpiece keeps only its first frames in memory and streams the rest from disk into a per-voice ring buffer while it sounds. Attacks and sustain loops stay in memory. |
 | **24-bit storage** | **Bits per sample**: **As recorded** | The source files are 24-bit. Samples are held as 24-bit integers, so the audio in memory is bit-for-bit identical to the file. A 16-bit file is held as 16-bit integers, also bit-for-bit. The 32-bit float baseline widens every sample. |
 | **20-bit storage** | **Bits per sample**: **20-bit - a sixth less than the source** | Samples are requantised to 20 bits against each file's own peak and packed so two samples take five bytes: two and a half bytes a sample. |
 | **16-bit storage** | **Bits per sample**: **16-bit - two thirds of that, inaudible** | Samples are requantised to 16 bits against each file's own peak, so a quiet stop still uses every bit. |
 | **Lossless compression** | **Compression in memory** | 16-bit and 24-bit samples are held split Rice coded and decoded as they play, bit for bit what the file holds. See [Compression](#compression). Greyed out for 20-bit and 32-bit float storage. |
-| **Mono folding** | **Load in mono (halves memory, gives up the stereo image)** | A stereo sample set is folded to mono as it loads. |
+| **Mono folding** | **All mono** | A stereo sample set is folded to mono as it loads. |
 | **Sample cache** | **Sample cache** | The decoded, converted samples are written to one file, so the next load of the same organ with the same settings is one sequential read in place of 12,148 decodes. |
 | **Load-time rate conversion** | **Sample rate** | Samples are converted to the chosen rate as they load (**As recorded**, **48 kHz** or **44.1 kHz**), so playback needs no per-voice rate conversion. |
 
-The **Quality** list sets several of these at once:
+Two lists and two switches at the top of the page set these for most organs:
 
-| Quality | What it sets |
+| Control | Choices |
 |---|---|
-| **Best** | As recorded, every sample in memory |
-| **High** | As recorded, compressed, release tails streamed |
-| **Recommended** | 16-bit, release tails streamed |
-| **Compact** | 16-bit, compressed, release tails streamed |
-| **Small** | 16-bit mono, compressed, release tails streamed |
-| **Smallest** | As Small, with the shortest release of each pipe alone |
-| **Custom** | Shown when the settings below it match none of the above |
+| **Memory** | **Uncompressed**, **Adaptive compression**, **Full compression**, **Lossy compression**, each with the samples as recorded; **Custom** when the settings match none of them |
+| **Sound** | **Full stereo**, **Mono pedal** (the pedal and the noises folded to mono), **All mono** |
+| **Releases from disk** | Release streaming |
+| **Short releases** | The release for the shortest key press, cut 40 dB below its start and at 2 s |
 
 ## Compression
 
 With **Compression in memory** on, each sample is cut into blocks of 4,096 frames, each block predicted and its residuals Rice coded, and the voices decode the blocks they play as they play them. The samples a voice plays are bit for bit the file's samples. Measured on a tenth of the Friesach set on a two-core Intel Core i3, the coded samples take a third of the bytes of plain 24-bit storage, and they decode at 224 million frames a second. On the whole Friesach set with the 0.9.0 build, the coded samples take 5,394.5 MB at 24 bits (0.333 of plain), 3,301.5 MB at 16 bits (0.306) and 1,661.9 MB at 16 bits mono (0.308).
 
-The box beside **Compression in memory** chooses the level: **Light compression** (about two thirds of plain at 24 bits and three quarters at 16 bits, at almost no processor cost), **Medium compression** (about half) and **Maximum compression** (the figures above). The experimental **Lossy light** and **Lossy max** first round away the low bits under each recording's own noise floor, then code as **Maximum compression**.
+The box beside **Compression in memory** chooses the level: **Adaptive compression** (31 to 42 % of plain on three complete sets, with the least processor time), **Medium compression** (about half) and **Full compression** (the figures above). **Lossy compression** first rounds away the low bits under each recording's own noise floor, then codes as **Full compression**.
 
 The decoding is done on the render threads, so a compressed organ takes more processor time per voice than a plain one. The benchmarks `perf.voice.coded-playback` and `perf.codec.split-rice-decode` measure it on the machine they run on. See [Architecture](architecture.md#samples-held-compressed).
 
@@ -139,7 +136,7 @@ Pitch and level are unchanged at every rate. A converted attack joined to a conv
 
 The **Sample rate** list offers **As recorded**, **48 kHz** and **44.1 kHz**.
 
-At **As recorded**, each sample is retuned once at load to its pipe's pitch and the device rate, so a voice plays its samples without interpolation while its pitch holds still. A pitch that moves while sounding, and every pipe after a temperament or pitch change until the organ is loaded again, is interpolated during play. On a device at exactly twice the rate of every sample held, the voices render at the samples' rate and each output is raised to the device rate once by a half-band upsampler; the latency it adds is reported to a plugin host. The environment variable `MP_FEAT_NATIVE_RATE=0` turns that path off.
+At **As recorded**, each sample is retuned once at load to its pipe's pitch and the device rate, so a voice plays its samples without interpolation while its pitch holds still. A pitch that moves while sounding, and every pipe after a temperament or pitch change until the organ is loaded again, is interpolated during play. Where the samples are at half the device's rate, such as 48 kHz on a 96 kHz device, the voices render at that rate, with half the work, and each output is raised to the device rate once by a half-band upsampler; the latency it adds is reported to a plugin host. Pipes recorded at a lower rate are brought to it as they load, and up to one sample in ten may stay lower, so a noise at 44.1 kHz does not hold the organ back. The environment variable `MP_FEAT_NATIVE_RATE=0` turns that path off.
 
 ## Audio fidelity
 

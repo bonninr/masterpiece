@@ -4,6 +4,7 @@
 // the audio thread.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -31,8 +32,10 @@ struct TailToTime {
 // Times reads of up to `maxFiles` of these tails, past their heads, where
 // loading has read nothing: three rounds over the files, so each read is a
 // seek to another file, as streaming makes them. A few tenths of a second on
-// a hard disk, a few milliseconds on a solid-state one.
-TailReadCost measureTailReads(const std::vector<TailToTime>& tails, int maxFiles = 16);
+// a hard disk, a few milliseconds on a solid-state one. `nowMs` is the clock
+// the reads are timed by, in milliseconds; none is the system's.
+TailReadCost measureTailReads(const std::vector<TailToTime>& tails, int maxFiles = 16,
+                              const std::function<double()>& nowMs = {});
 
 // The shortest ring, in seconds, with which one streamer keeps `voices`
 // streaming voices fed on a disk of this cost, using at most half its time.

@@ -59,15 +59,16 @@ on:
       pgo:
         description: Profile-guided
         type: boolean
-        default: true
+        default: false
 
-# Profile-guided builds take twice as long, so they run when asked for: a
-# release, a run started by hand with the box ticked, a pull request labelled
-# "pgo", and a push to dev. The build job is then built instrumented, trained
-# and built again with the profile. A push to dev waits a while first (see
-# targets), so of several merges made together only the last is built.
+# Profile-guided builds take twice as long and play no more voices: with the
+# profile a voice took 11 % longer on Windows and 5 % longer on a Raspberry Pi 5.
+# They run when asked for: a run started by hand with the box ticked, and a pull
+# request labelled "pgo". The build job is then built instrumented, trained and
+# built again with the profile. A push to dev waits a while first (see targets),
+# so of several merges made together only the last is built.
 env:
-  PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+  PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') }}
 
 # Pushing twice in a minute should not pay for two builds of the older commit.
 # A label run has a group of its own, so labelling a pull request does not
@@ -97,7 +98,7 @@ jobs:
       # Merges into dev come in series. Each push cancels the run before it
       # (the concurrency group above), so waiting here lets the merges of a
       # series cancel one another before any runner is taken: only the last
-      # merge is built, profile-guided, and published.
+      # merge is built and published.
       - name: Wait for the rest of a series of merges
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         run: sleep 60
@@ -823,7 +824,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 180 || 90 }}
+    timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo')) && 180 || 90 }}
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged

@@ -6,6 +6,7 @@
 
 #include "../mp_core/Temperament.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +26,7 @@ void styleHeading(juce::Label& l, const juce::String& text) {
   l.setColour(juce::Label::textColourId, juce::Colours::orange);
 }
 
-constexpr int kWideWidth = 580, kPanelHeight = 424, kRowHeight = 28;
+constexpr int kWideWidth = 580, kPanelHeight = 452, kRowHeight = 28;
 
 // The panel's width: a phone held upright is narrower than the wide layout,
 // and the call-out draws its border, 20 a side, around the panel.
@@ -225,7 +226,7 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   wind_.addItem(TRANS("Most realistic"), 3);
   wind_.setTooltip(TRANS("What the wind of a chest moves in its pipes while it sags and rises. Fastest: their "
                          "level. Balanced: also their pitch, a little flat. Most realistic: also their "
-                         "harmonics, darker and brighter. Each step plays fewer voices under a full organ."));
+                         "harmonics, darker and brighter, with fewer voices on a small computer."));
   wind_.onChange = [this] { proc_.setWindRealism(wind_.getSelectedId()); };
   addAndMakeVisible(flowLabel_);
   flowLabel_.setColour(juce::Label::textColourId, kText);
@@ -244,13 +245,30 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   flowReset_.setButtonText(TRANS("Reset"));
   flowReset_.setTooltip(TRANS("Back to 100%, the organ's own figures."));
   flowReset_.onClick = [this] { proc_.setPipeFlow(1.0f); };
+  addAndMakeVisible(darkLabel_);
+  darkLabel_.setColour(juce::Label::textColourId, kText);
+  darkLabel_.setText(TRANS("Wind darkening"), juce::dontSendNotification);
+  addAndMakeVisible(dark_);
+  dark_.setRange(0.0, 100.0 * MasterpieceProcessor::kMaxWindDarkening, 5.0);
+  dark_.setDoubleClickReturnValue(true, 100.0);
+  styleFader(dark_, fader::evenTicks(0.0, 100.0 * MasterpieceProcessor::kMaxWindDarkening), 100.0);
+  dark_.textFromValueFunction = flow_.textFromValueFunction;
+  dark_.valueFromTextFunction = flow_.valueFromTextFunction;
+  dark_.setTooltip(TRANS("How much darker the pipes sound while their wind sags, as a share of the organ's own "
+                         "figures. A larger share softens the high stops at full organ. Works with Sound "
+                         "realism at Most realistic. Saved for this organ."));
+  dark_.onValueChange = [this] { proc_.setWindDarkening(static_cast<float>(dark_.getValue() / 100.0)); };
+  addAndMakeVisible(darkReset_);
+  darkReset_.setButtonText(TRANS("Reset"));
+  darkReset_.setTooltip(TRANS("Back to 100%, the organ's own figures."));
+  darkReset_.onClick = [this] { proc_.setWindDarkening(1.0f); };
 
   addAndMakeVisible(note_);
   note_.setColour(juce::Label::textColourId, kTextDim);
   note_.setJustificationType(juce::Justification::topLeft);
 
   const int width = widthForScreen();
-  setSize(width, width < kWideWidth ? kPanelHeight + kRowHeight : kPanelHeight);
+  setSize(width, buttonsBelow(width) ? kPanelHeight + kRowHeight : kPanelHeight);
   refresh();
   startTimerHz(4);
 }
@@ -334,6 +352,11 @@ void TuningPanel::refresh() {
   if (!flow_.isMouseButtonDown())
     flow_.setValue(100.0 * proc_.pipeFlow(), juce::dontSendNotification);
   flowReset_.setEnabled(proc_.pipeFlow() != 1.0f);
+  if (!dark_.isMouseButtonDown())
+    dark_.setValue(100.0 * proc_.windDarkening(), juce::dontSendNotification);
+  const bool harmonics = proc_.windRealism() >= 3;
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&darkLabel_, &dark_}) c->setEnabled(harmonics);
+  darkReset_.setEnabled(harmonics && proc_.windDarkening() != 1.0f);
   down_.setEnabled(proc_.transpose() > -12);
   up_.setEnabled(proc_.transpose() < 12);
 }
@@ -400,7 +423,7 @@ void TuningPanel::showRows() {
   }
   for (juce::Component* c : std::initializer_list<juce::Component*>{
            &unevennessLabel_, &detuneLabel_, &detune_, &swayLabel_, &sway_, &driftLabel_, &drift_, &windLabel_, &wind_,
-           &flowLabel_, &flow_, &flowReset_})
+           &flowLabel_, &flow_, &flowReset_, &darkLabel_, &dark_, &darkReset_})
     c->setVisible(!editing_);
   resized();
 }
@@ -529,51 +552,66 @@ void TuningPanel::showMidiMenu() {
   });
 }
 
+// The column of the names, as wide as the longest.
+int TuningPanel::nameWidth(int width) const {
+  return columnFor({&temperamentLabel_, &pitchLabel_, &transposeLabel_, &detuneLabel_, &swayLabel_, &driftLabel_,
+                    &windLabel_, &darkLabel_, &flowLabel_},
+                   110, width < kWideWidth ? 130 : 200);
+}
+
+// The temperament's buttons on a row of their own: in a narrow window, and
+// where long words would leave its list too little.
+bool TuningPanel::buttonsBelow(int width) const {
+  const int buttons = roomFor(edit_, 64, kRowHeight - 4) + roomFor(scala_, 100, kRowHeight - 4) + 54 + 3 * 6;
+  return width < kWideWidth || width - 24 - nameWidth(width) - buttons < 170;
+}
+
 void TuningPanel::resized() {
   auto r = getLocalBounds().reduced(12);
-  constexpr int kLabel = 110, kRow = kRowHeight, kGap = 8;
-  // Narrow: the temperament's buttons take a row of their own, and the pitch
-  // buttons start at the left edge.
-  const bool narrow = getWidth() < kWideWidth;
+  constexpr int kRow = kRowHeight, kGap = 8;
+  // Narrow: the pitch buttons start at the left edge.
+  const bool narrow = getWidth() < kWideWidth, below = buttonsBelow(getWidth());
+  const int label = nameWidth(getWidth());
 
   auto row = r.removeFromTop(kRow);
-  temperamentLabel_.setBounds(row.removeFromLeft(kLabel));
-  if (narrow) {
+  temperamentLabel_.setBounds(row.removeFromLeft(label));
+  if (below) {
     temperament_.setBounds(row.reduced(0, 2));
     row = r.removeFromTop(kRow);
   }
   midi_.setBounds(row.removeFromRight(54).reduced(0, 2));
   row.removeFromRight(6);
-  scala_.setBounds(row.removeFromRight(100).reduced(0, 2));
+  scala_.setBounds(row.removeFromRight(roomFor(scala_, 100, kRow - 4)).reduced(0, 2));
   row.removeFromRight(6);
-  edit_.setBounds(row.removeFromRight(64).reduced(0, 2));
+  edit_.setBounds(row.removeFromRight(roomFor(edit_, 64, kRow - 4)).reduced(0, 2));
   row.removeFromRight(6);
-  if (!narrow) temperament_.setBounds(row.reduced(0, 2));
+  if (!below) temperament_.setBounds(row.reduced(0, 2));
   r.removeFromTop(kGap);
 
   row = r.removeFromTop(kRow);
-  pitchLabel_.setBounds(row.removeFromLeft(kLabel));
+  pitchLabel_.setBounds(row.removeFromLeft(label));
   fixedNote_.setBounds(row.removeFromLeft(56).reduced(0, 2));
   row.removeFromLeft(6);
   pitchHz_.setBounds(row.removeFromRight(80).reduced(0, 2));
   row.removeFromRight(6);
   pitch_.setBounds(row);
   row = r.removeFromTop(kRow);
-  if (!narrow) row.removeFromLeft(kLabel);
-  const int each = narrow ? juce::jmin(48, (row.getWidth() - 20) / 7) : 52;
-  native_.setBounds(row.removeFromLeft(narrow ? row.getWidth() - 5 * (each + 4) - 4 : 140).reduced(0, 2));
+  if (!narrow) row.removeFromLeft(label);
+  const int each = narrow ? juce::jmin(48, (row.getWidth() - 20) / 7) : row.getWidth() >= 140 + 4 + 5 * (52 + 4) ? 52 : 46;
+  const int left = row.getWidth() - 5 * (each + 4) - 4;
+  native_.setBounds(row.removeFromLeft(narrow ? left : juce::jmin(140, left)).reduced(0, 2));
   row.removeFromLeft(4);
   for (auto* b : {&a392_, &a415_, &a440_, &a442_, &a466_}) {
     b->setBounds(row.removeFromLeft(each).reduced(0, 2));
     row.removeFromLeft(4);
   }
   row = r.removeFromTop(22);
-  row.removeFromLeft(kLabel);
+  row.removeFromLeft(label);
   pitchNote_.setBounds(row);
   r.removeFromTop(kGap);
 
   row = r.removeFromTop(kRow);
-  transposeLabel_.setBounds(row.removeFromLeft(kLabel));
+  transposeLabel_.setBounds(row.removeFromLeft(label));
   down_.setBounds(row.removeFromLeft(32).reduced(0, 2));
   transposeValue_.setBounds(row.removeFromLeft(48));
   up_.setBounds(row.removeFromLeft(32).reduced(0, 2));
@@ -583,7 +621,7 @@ void TuningPanel::resized() {
 
   if (editing_) {
     row = r.removeFromTop(kRow);
-    nameLabel_.setBounds(row.removeFromLeft(kLabel));
+    nameLabel_.setBounds(row.removeFromLeft(label));
     name_.setBounds(row.reduced(0, 2));
     centsHint_.setBounds(r.removeFromTop(22));
     for (size_t line = 0; line < 2; ++line) {
@@ -597,28 +635,32 @@ void TuningPanel::resized() {
     }
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    save_.setBounds(row.removeFromLeft(90).reduced(0, 2));
+    save_.setBounds(row.removeFromLeft(roomFor(save_, 90, kRow - 4)).reduced(0, 2));
     row.removeFromLeft(6);
-    cancel_.setBounds(row.removeFromLeft(90).reduced(0, 2));
-    delete_.setBounds(row.removeFromRight(90).reduced(0, 2));
+    cancel_.setBounds(row.removeFromLeft(roomFor(cancel_, 90, kRow - 4)).reduced(0, 2));
+    delete_.setBounds(row.removeFromRight(roomFor(delete_, 90, kRow - 4)).reduced(0, 2));
     note_.setBounds(r);
     return;
   }
   unevennessLabel_.setBounds(r.removeFromTop(kRow));
-  for (auto [label, slider] : {std::pair{&detuneLabel_, &detune_}, std::pair{&swayLabel_, &sway_},
-                                    std::pair{&driftLabel_, &drift_}}) {
+  for (auto [name, slider] : {std::pair{&detuneLabel_, &detune_}, std::pair{&swayLabel_, &sway_},
+                              std::pair{&driftLabel_, &drift_}}) {
     row = r.removeFromTop(kRow);
-    label->setBounds(row.removeFromLeft(kLabel));
+    name->setBounds(row.removeFromLeft(label));
     slider->setBounds(row.reduced(0, 2));
   }
   row = r.removeFromTop(kRow);
-  windLabel_.setBounds(row.removeFromLeft(kLabel));
+  windLabel_.setBounds(row.removeFromLeft(label));
   wind_.setBounds(row.reduced(0, 2));
-  row = r.removeFromTop(kRow);
-  flowLabel_.setBounds(row.removeFromLeft(kLabel));
-  flowReset_.setBounds(row.removeFromRight(64).reduced(0, 2));
-  row.removeFromRight(8);
-  flow_.setBounds(row.reduced(0, 2));
+  const auto withReset = [&](juce::Label& name, juce::Slider& slider, juce::TextButton& reset) {
+    row = r.removeFromTop(kRow);
+    name.setBounds(row.removeFromLeft(label));
+    reset.setBounds(row.removeFromRight(roomFor(reset, 64, kRow - 4)).reduced(0, 2));
+    row.removeFromRight(8);
+    slider.setBounds(row.reduced(0, 2));
+  };
+  withReset(darkLabel_, dark_, darkReset_);
+  withReset(flowLabel_, flow_, flowReset_);
   r.removeFromTop(kGap);
 
   note_.setBounds(r);

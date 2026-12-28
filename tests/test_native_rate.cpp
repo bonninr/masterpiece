@@ -85,9 +85,11 @@ struct Heard {
 // The organ on a 96 kHz device, the stop drawn, a key held from the first
 // block, `total` frames played in blocks of `frames`. With several outputs the
 // rank plays on the second, and what that one gives is heard.
-Heard play(const juce::File& odf, bool native, int frames, int total, int outputs = 1) {
+Heard play(const juce::File& odf, bool native, int frames, int total, int outputs = 1, int key = 72,
+           bool retune = true) {
   Heard h;
   mp::MasterpieceProcessor proc;
+  proc.setTuneAtLoad(retune);
   proc.setNativeRate(native);
   if (outputs > 1) {
     juce::AudioProcessor::BusesLayout layout;
@@ -107,7 +109,7 @@ Heard play(const juce::File& odf, bool native, int frames, int total, int output
   juce::AudioBuffer<float> buf(2 * outputs, frames);
   for (int done = 0; done < total; done += frames) {
     juce::MidiBuffer m;
-    if (done == 0) m.addEvent(juce::MidiMessage::noteOn(1, 72, 0.8f), 0);
+    if (done == 0) m.addEvent(juce::MidiMessage::noteOn(1, key, 0.8f), 0);
     buf.clear();
     proc.processBlock(buf, m);
     for (int s = 0; s < frames; ++s) h.left.push_back(buf.getSample(outputs > 1 ? 2 : 0, s));
@@ -166,6 +168,91 @@ public:
   }
 };
 static NativeRateTest g_nativeRate;
+
+// Files at a lower rate than the others: a pipe's are brought to the others'
+// rate as they load, and a few that stay as recorded do not hold the set
+// back. The odd file plays at its own pitch.
+class OddRateTest final : public mp::test::Test {
+public:
+  OddRateTest() : Test("functional.voice.odd-sample-rate", Category::Functional) {}
+
+  static void writeTone(const juce::File& f, double rate) {
+    juce::WavAudioFormat fmt;
+    std::unique_ptr<juce::FileOutputStream> os(f.createOutputStream());
+    const int frames = static_cast<int>(rate);
+    juce::StringPairArray meta;
+    meta.set("NumSampleLoops", "1");
+    // From 1/30 s to 29.9/30 s: at 44.1, 48 and 96 kHz both ends are whole
+    // frames. Between frames, a retuned loop stretches to the next one, and the
+    // same tone at two rates drifts apart by as much.
+    meta.set("Loop0Start", juce::String(static_cast<int>(std::lround(rate / 30.0))));
+    meta.set("Loop0End", juce::String(static_cast<int>(std::lround(rate * 29.9 / 30.0)) - 1));
+    std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), rate, 1, 24, meta, 0));
+    juce::AudioBuffer<float> tone(1, frames);
+    for (int i = 0; i < frames; ++i)
+      tone.setSample(0, i, static_cast<float>(0.2 * std::sin(2.0 * 3.14159265358979 * 660.0 * i / rate) +
+                                              0.05 * std::sin(2.0 * 3.14159265358979 * 1980.0 * i / rate)));
+    w->writeFromAudioSampleBuffer(tone, 0, frames);
+  }
+
+  // The rate organ with `others` more pipes at 48 kHz, and pipe 303 on key 76
+  // at `rate`.
+  static juce::File writeOrgan(const juce::File& root, double rate, int others) {
+    const auto odf = writeRateOrgan(root);
+    const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
+    writeTone(pkg.getChildFile("odd.wav"), rate);
+    juce::String samples, pipes, layers, attacks;
+    for (int i = 0; i <= others; ++i) {
+      const juce::String pipe(303 + i), layer(1403 + i), sample(2000 + i);
+      const juce::String file = i == 0 ? "odd.wav" : "more" + juce::String(i) + ".wav";
+      if (i > 0) pkg.getChildFile("tone.wav").copyFileTo(pkg.getChildFile(file));
+      samples << "<Sample><SampleID>" << sample << "</SampleID><InstallationPackageID>1</InstallationPackageID><SampleFilename>"
+              << file << "</SampleFilename></Sample>";
+      pipes << "<Pipe_SoundEngine01><PipeID>" << pipe << "</PipeID><RankID>201</RankID><NormalMIDINoteNumber>"
+            << (i == 0 ? 76 : 36 + (i - 1) % 36) << "</NormalMIDINoteNumber></Pipe_SoundEngine01>";
+      layers << "<Pipe_SoundEngine01_Layer><LayerID>" << layer << "</LayerID><PipeID>" << pipe
+             << "</PipeID></Pipe_SoundEngine01_Layer>";
+      attacks << "<Pipe_SoundEngine01_AttackSample><UniqueID>" << (3000 + i) << "</UniqueID><LayerID>" << layer
+              << "</LayerID><SampleID>" << sample << "</SampleID></Pipe_SoundEngine01_AttackSample>";
+    }
+    odf.replaceWithText(odf.loadFileAsString()
+                            .replace("</Sample></ObjectList>", "</Sample>" + samples + "</ObjectList>")
+                            .replace("</Pipe_SoundEngine01></ObjectList>", "</Pipe_SoundEngine01>" + pipes + "</ObjectList>")
+                            .replace("</Pipe_SoundEngine01_Layer></ObjectList>",
+                                     "</Pipe_SoundEngine01_Layer>" + layers + "</ObjectList>")
+                            .replace("</Pipe_SoundEngine01_AttackSample></ObjectList>",
+                                     "</Pipe_SoundEngine01_AttackSample>" + attacks + "</ObjectList>"));
+    return odf;
+  }
+
+  void run() override {
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_odd_rate_test");
+    for (const bool retune : {true, false}) {
+      const auto odf = writeOrgan(root, 44100.0, 60);
+      const Heard device = play(odf, false, 256, 256 * 300, 1, 76, retune),
+                  native = play(odf, true, 256, 256 * 300, 1, 76, retune);
+      const std::string name = retune ? "retuned at load" : "as recorded";
+      MP_CHECK(!device.left.empty() && device.left.size() == native.left.size(), name + ": both runs sound");
+      MP_CHECK(native.active, name + ": one file at 44.1 kHz among 61 at 48, the voices render at the samples' rate");
+      if (device.left.empty() || device.left.size() != native.left.size()) return;
+      float peak = 0.0f;
+      for (const float v : device.left) peak = std::max(peak, std::fabs(v));
+      MP_CHECK(peak > 0.01f, name + ": the odd file sounds");
+      double gap = 0.0, level = 0.0;
+      gapOf(native.left, device.left, native.latency, 9600, gap, level);
+      std::printf("        %s: the odd file differs %.1f dB below its sound, level %+.2f dB\n", name.c_str(), gap,
+                  level);
+      MP_CHECK(std::fabs(level) < 0.1 && gap < -40.0, name + ": and it sounds as at the device's rate: " + std::to_string(gap) + " dB");
+    }
+    MP_CHECK(play(writeOrgan(root, 44100.0, 4), true, 256, 256).active, "pipes retuned at load count at any share");
+    // Too many as recorded, or one at a higher rate: every voice at the device's.
+    MP_CHECK(!play(writeOrgan(root, 44100.0, 4), true, 256, 256, 1, 72, false).active,
+             "as recorded, one in seven is too many");
+    MP_CHECK(!play(writeOrgan(root, 88200.0, 60), true, 256, 256).active, "a file at a higher rate keeps its top");
+    root.deleteRecursively();
+  }
+};
+static OddRateTest g_oddRate;
 
 // Outputs that play into the first one: the threads share what each output
 // does on its own, and the first still hears every output that feeds it.

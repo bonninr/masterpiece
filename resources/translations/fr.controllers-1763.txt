@@ -1,5 +1,5 @@
 "The pistons in the sample set's own definition" = "Les pistons de la définition propre au jeu d'échantillons"
-"The program's generals, divisionals, Set, General cancel and sequencer steps" = "Les combinaisons générales, les divisionnaires, Set, l'annulateur général et les étapes du séquenceur du programme"
+"The program's generals, divisionals, reversibles, scoped pistons, Set, General cancel and sequencer steps" = "Les combinaisons générales, les divisionnaires, les réversibles, les pistons à portée, Set, l'annulateur général et les étapes du séquenceur du programme"
 "A device file describes a controller the program does not know yet: its pads, buttons, faders and colours. The devices in the list need none." = "Un fichier d'appareil décrit un contrôleur que le programme ne connaît pas encore : ses pads, boutons, faders et couleurs. Les appareils de la liste n'en ont pas besoin."
 "Undo" = "Défaire"
 "Puts every pad and fader back as it was when this window opened" = "Remet chaque pad et chaque fader comme à l'ouverture de cette fenêtre"

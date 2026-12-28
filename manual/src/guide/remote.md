@@ -17,7 +17,7 @@ Available in the standalone program on Windows, macOS, Linux and the Raspberry P
 | **Allow quitting Masterpiece and shutting the computer down** | The `quit` and `powerOff` commands, for a console with no screen. Masterpiece saves and quits; `powerOff` then shuts the computer down a few seconds later: ten on Windows, five on macOS and Linux. Both are refused in the first two minutes after Masterpiece starts, so a faulty button cannot shut the computer down at every start. | Off |
 | **This computer only** | The page, the API and OSC answer at `127.0.0.1` only: a browser or a program on this computer reaches them, and no other device on the network does. Windows asks for no firewall rule. | Off |
 | **Port** | The TCP port of the page and the API. Another program already using it shows **Not running** with the reason. | 8080 |
-| **Answer the same requests over MIDI (System Exclusive)** | For a console with a MIDI cable and no network: requests are read on the MIDI inputs, and replies and changes go out on the console's MIDI output, chosen on the **MIDI** tab. | Off |
+| **Answer the same requests over MIDI (System Exclusive)** | For a console with a MIDI cable and no network: requests are read on the MIDI inputs, and replies and changes go out on the console's MIDI output, chosen in **Settings > MIDI > Keyboards...**. | Off |
 | **Answer the same requests over OSC** | For control surfaces and apps that speak OSC, such as TouchOSC and Open Stage Control, on the UDP port beside it. | Off, port 9000 |
 | **Token** | When set, every change needs it. Reading needs none. | Empty |
 | **Open in the browser** | Opens the page on this computer. | |

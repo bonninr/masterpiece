@@ -128,10 +128,42 @@ public:
                              [&asked](const juce::File& f) { asked = f; });
       auto* settingsButton = rowButton(with);
       MP_CHECK(settingsButton != nullptr, "each organ has a Settings button");
+      // The row tells the whole name and the file under the pointer (#1836).
+      auto* row = settingsButton != nullptr
+                      ? dynamic_cast<juce::SettableTooltipClient*>(settingsButton->getParentComponent())
+                      : nullptr;
+      const juce::String tip = row != nullptr ? row->getTooltip() : juce::String();
+      MP_CHECK(tip.endsWith("\n" + odf.getFullPathName()) && !tip.startsWith("\n"),
+               "a row's tooltip holds its name and its file, got " + tip.toStdString());
       if (settingsButton != nullptr) settingsButton->onClick();
       MP_CHECK(asked == odf && opened == juce::File(), "it opens that organ's settings and does not load it");
       mp::ui::OpenPanel without(proc, [](const juce::File&) {}, [] {});
       MP_CHECK(rowButton(without) == nullptr, "a plugin, which has no such step, shows none");
+
+      // The search box names the list it searches, and draws its new words as
+      // the list changes.
+      struct Drawn final : juce::CachedComponentImage {
+        explicit Drawn(int& n) : times(n) {}
+        void paint(juce::Graphics&) override {}
+        bool invalidateAll() override { return ++times > 0; }
+        bool invalidate(const juce::Rectangle<int>&) override { return true; }
+        void releaseResources() override {}
+        int& times;
+      };
+      juce::TextEditor* search = nullptr;
+      juce::ComboBox* list = nullptr;
+      for (auto* c : with.getChildren()) {
+        if (auto* e = dynamic_cast<juce::TextEditor*>(c)) search = e;
+        if (auto* b = dynamic_cast<juce::ComboBox*>(c)) list = b;
+      }
+      MP_CHECK(search != nullptr && list != nullptr, "the Open window has its search box and its list");
+      int times = 0;
+      search->setCachedComponentImage(new Drawn(times));
+      list->setSelectedItemIndex(list->getNumItems() - 1, juce::sendNotificationSync);
+      MP_CHECK(list->getText() == TRANS("Installed") && search->getTextToShowWhenEmpty() == TRANS("Search the installed organs"),
+               "the box names the installed organs");
+      MP_CHECK(times > 0, "and shows it at once");
+      search->setCachedComponentImage(nullptr);
     }
     {
       mp::MasterpieceProcessor proc;

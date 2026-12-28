@@ -66,7 +66,7 @@ void drawRound(juce::Graphics& g, const juce::TextButton& b, juce::Colour colour
   g.drawRoundedRectangle(shape, corner, 1.0f);
 }
 
-juce::Font roundFont(float height) { return juce::Font(juce::FontOptions(juce::jmin(15.0f, height * 0.4f))); }
+juce::Font roundFont(float height) { return juce::Font(juce::FontOptions(juce::jmin(18.0f, height * 0.385f))); }
 
 } // namespace
 
@@ -328,19 +328,19 @@ void PlayerBar::resized() {
     bool gapBefore;
   };
   std::vector<Part> parts;
-  constexpr int kPiston = 44;
-  const auto wide = [](const juce::TextButton& b) {
+  const int piston = getHeight() - 4;
+  const auto wide = [piston](const juce::TextButton& b) {
     const int text = juce::roundToInt(
-        juce::GlyphArrangement::getStringWidth(roundFont(static_cast<float>(kHeight - 9)), b.getButtonText()));
-    return text <= kPiston - 12 ? kPiston : text + 32;
+        juce::GlyphArrangement::getStringWidth(roundFont(static_cast<float>(piston - 5)), b.getButtonText()));
+    return text <= piston - 12 ? piston : text + 32;
   };
   parts.push_back({&set_, wide(set_), false});
   for (int i = 0; i < 10; ++i)
-    if (digits_[static_cast<size_t>(i)]->isVisible()) parts.push_back({digits_[static_cast<size_t>(i)].get(), kPiston, i == 0});
-  parts.push_back({&prev_, kPiston, true});
-  parts.push_back({&next_, kPiston, false});
-  parts.push_back({&back_, kPiston, true});
-  parts.push_back({&forward_, kPiston, false});
+    if (digits_[static_cast<size_t>(i)]->isVisible()) parts.push_back({digits_[static_cast<size_t>(i)].get(), piston, i == 0});
+  parts.push_back({&prev_, piston, true});
+  parts.push_back({&next_, piston, false});
+  parts.push_back({&back_, piston, true});
+  parts.push_back({&forward_, piston, false});
   parts.push_back({&cancel_, wide(cancel_), true});
   parts.push_back({&frame_, 100, true});
   if (crescendo_.isVisible()) parts.push_back({&crescendo_, 100, false});
@@ -348,7 +348,7 @@ void PlayerBar::resized() {
     parts.push_back({&showScope_, wide(showScope_), true});
     parts.push_back({&setScope_, wide(setScope_), false});
   }
-  parts.push_back({&record_, kPiston, true});
+  parts.push_back({&record_, piston, true});
 
   constexpr int kGroupGap = 12;
   auto r = getLocalBounds().reduced(6, 4);
@@ -357,8 +357,11 @@ void PlayerBar::resized() {
   int natural = 0;
   for (const auto& p : parts) natural += p.width + (p.gapBefore ? kGroupGap : 0);
   const float scale = natural > r.getWidth() ? static_cast<float>(r.getWidth()) / static_cast<float>(natural) : 1.0f;
+  // Room to spare goes between the pistons first, and stays clear of the edges.
+  const int air = juce::jlimit(0, 14, (r.getWidth() - natural) * 2 / 3 / static_cast<int>(parts.size()));
+  natural += air * static_cast<int>(parts.size());
   // In the middle of the window, as far as Record at the right end allows.
-  const int rest = natural - kPiston - kGroupGap;
+  const int rest = natural - piston - air - kGroupGap;
   r.removeFromLeft(juce::jlimit(0, std::max(0, r.getWidth() - natural), (r.getWidth() - rest) / 2));
   for (const auto& p : parts) {
     if (p.gapBefore) r.removeFromLeft(juce::roundToInt(kGroupGap * scale));
@@ -367,7 +370,8 @@ void PlayerBar::resized() {
       p.c->setBounds(r.removeFromRight(p.width).reduced(2, 0));
       continue;
     }
-    p.c->setBounds(r.removeFromLeft(std::max(16, juce::roundToInt(static_cast<float>(p.width) * scale))).reduced(2, 0));
+    p.c->setBounds(r.removeFromLeft(std::max(16, juce::roundToInt(static_cast<float>(p.width) * scale)) + air)
+                       .reduced(2 + air / 2, 0));
   }
 }
 

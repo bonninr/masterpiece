@@ -2,6 +2,7 @@
 #include "CalloutGrip.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "TextRoom.h"
 
 #include <algorithm>
 
@@ -171,6 +172,10 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   stepFirst_.onRightClick = [this] {
     showMidiMenu(stepFirst_, MidiTargetKind::StepperFirst, 0, false);
   };
+  addAndMakeVisible(stepOff_);
+  stepOff_.setTooltip(TRANS("No frame: the sequencer back before frame 000, with the stops left as they are"));
+  stepOff_.onClick = [this] { proc_.stepperOff(); };
+  stepOff_.onRightClick = [this] { showMidiMenu(stepOff_, MidiTargetKind::StepperOff, 0, false); };
   addAndMakeVisible(stepLast_);
   stepLast_.setTooltip(TRANS("The last frame that holds anything"));
   stepLast_.onClick = [this] { proc_.stepperLast(); };
@@ -208,6 +213,27 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
       showMidiMenu(b, MidiTargetKind::StepperDigit, static_cast<Id>(digit), false);
     };
   }
+  addAndMakeVisible(framesLabel_);
+  styleHeading(framesLabel_, TRANS("Frames"));
+  for (auto* b : {&fewerFrames_, &moreFrames_}) addAndMakeVisible(*b);
+  fewerFrames_.setTooltip(TRANS("Show ten frames fewer"));
+  moreFrames_.setTooltip(TRANS("Show ten frames more"));
+  fewerFrames_.onClick = [this] {
+    proc_.setFrameButtons(proc_.frameButtons() - 10);
+    rebuild();
+  };
+  moreFrames_.onClick = [this] {
+    proc_.setFrameButtons(proc_.frameButtons() + 10);
+    rebuild();
+  };
+  addAndMakeVisible(stepBack100_);
+  stepBack100_.setTooltip(TRANS("A hundred frames back"));
+  stepBack100_.onClick = [this] { proc_.stepperJump(-100); };
+  stepBack100_.onRightClick = [this] { showMidiMenu(stepBack100_, MidiTargetKind::StepperBack100, 0, false); };
+  addAndMakeVisible(stepForward100_);
+  stepForward100_.setTooltip(TRANS("A hundred frames on"));
+  stepForward100_.onClick = [this] { proc_.stepperJump(100); };
+  stepForward100_.onRightClick = [this] { showMidiMenu(stepForward100_, MidiTargetKind::StepperForward100, 0, false); };
   addAndMakeVisible(frame_);
   frame_.setJustificationType(juce::Justification::centred);
   frame_.setColour(juce::Label::textColourId, kText);
@@ -440,7 +466,7 @@ void CombinationsPanel::applyView() {
   moreLevel_.setEnabled(proc_.levelSize() < MasterpieceProcessor::kMaxLevelSize);
   const bool frames = !levels_ && sequencerShown();
   for (juce::Component* c :
-       std::initializer_list<juce::Component*>{&stepFirst_, &stepLast_, &stepAgain_, &frame_, &insertFrame_, &deleteFrame_})
+       std::initializer_list<juce::Component*>{&stepFirst_, &stepOff_, &stepLast_, &stepAgain_, &frame_, &insertFrame_, &deleteFrame_})
     c->setVisible(frames);
   for (juce::Component* c :
        std::initializer_list<juce::Component*>{&stepPrev_, &stepNext_, &stepBack10_, &stepForward10_})
@@ -448,6 +474,12 @@ void CombinationsPanel::applyView() {
   for (size_t i = 0; i < digits_.size(); ++i)
     digits_[i]->setVisible(sequencerShown() && static_cast<int>(i) < perLevel);
   level_.setVisible(levels_ && sequencerShown());
+  for (juce::Component* c :
+       std::initializer_list<juce::Component*>{&framesLabel_, &fewerFrames_, &moreFrames_, &stepBack100_, &stepForward100_})
+    c->setVisible(framesShown());
+  fewerFrames_.setEnabled(!hundred_.empty());
+  moreFrames_.setEnabled(hundred_.size() < 100);
+  for (auto& b : hundred_) b->setVisible(framesShown());
   // The generals in their own rows in both views, as before the levels came.
   const bool generals = combinationsShown();
   const bool generalsOpen = generals && !folded(kFoldGenerals);
@@ -536,6 +568,18 @@ void CombinationsPanel::rebuild() {
     generals_.push_back(std::move(b));
   }
 
+  hundred_.clear();
+  for (int n = 0; n < proc_.frameButtons(); ++n) {
+    const auto figures = juce::String::formatted("%02d", n);
+    auto b = std::make_unique<PistonButton>(figures);
+    b->setLookAndFeel(&pistonLook_);
+    b->setTooltip(TRANS("The frame ending in %1, among the hundred shown").replace("%1", figures));
+    b->onClick = [this, n] { proc_.stepperHundred(n); };
+    auto* raw = b.get();
+    b->onRightClick = [this, raw, n] { showMidiMenu(*raw, MidiTargetKind::StepperHundred, n, false); };
+    addAndMakeVisible(*b);
+    hundred_.push_back(std::move(b));
+  }
   reversibles_.clear();
   for (int n = 1; n <= pc.reversibleCount(); ++n) {
     auto b = std::make_unique<PistonButton>(juce::String(n));
@@ -663,6 +707,7 @@ int CombinationsPanel::preferredHeight(int /*width*/) const {
   const auto& pc = proc_.playerCombinations();
   int h = kMargin + kRow + kSection;
   if (sequencerShown()) h += kGap + kRow;
+  if (framesShown()) h += kGap + kHeading + frameRows() * (scaled(kRow) + kGap);
   if (combinationsShown()) {
     h += kHeading + kSection;
     if (!folded(kFoldGenerals)) h += kGap + generalRows(pc.generalCount()) * (generalH() + kGap);
@@ -685,27 +730,41 @@ int CombinationsPanel::preferredHeight(int /*width*/) const {
   return h;
 }
 
+namespace {
+// A button as wide as its word, and `least` at least.
+int wordW(const juce::TextButton& b, int least = 56) { return roomFor(b, least - 2, kRow - 2) + 2; }
+// Two buttons that belong together, as wide as the longer word.
+int pairW(const juce::TextButton& a, const juce::TextButton& b, int least) { return std::max(wordW(a, least), wordW(b, least)); }
+}  // namespace
+
+int CombinationsPanel::nameW() const {
+  return columnFor({&framesLabel_, &generalsLabel_, &divisionalsLabel_, &reversiblesLabel_, &scopedLabel_, &crescendoLabel_, &setLabel_},
+                   kDivisionLabelW, 260);
+}
+
 // The widths resized() lays out, row by row.
 int CombinationsPanel::preferredWidth() const {
   const auto& pc = proc_.playerCombinations();
-  int w = levels_ ? 56 + kGap + 56 + 12 + 48 + 48 + 110 + 48 + 48
-                  : 56 + kGap + 56 + 12 + 34 + 40 + 34 + 110 + 34 + 40 + 34 + kGap * 2 + 56 + 56;
+  const int names = nameW(), tens = pairW(stepBack10_, stepForward10_, levels_ ? 48 : 40);
+  int w = levels_ ? 56 + kGap + 56 + 12 + tens + 48 + 110 + 48 + tens
+                  : 56 + kGap + 56 + 12 + 40 + 34 + tens + 34 + 110 + 34 + tens + 34 + wordW(stepAgain_) + kGap * 2 +
+                        wordW(insertFrame_) + wordW(deleteFrame_);
   if (!simple_) w += kGap * 2 + kStyleW;
   if (!simple_ && proc_.stepperLevels()) w += 26 + 26 + 70;
-  w = std::max(w, kDivisionLabelW + std::min(pc.generalCount(), generalsPerRow()) * (generalW() + kGap));
+  w = std::max(w, names + std::min(pc.generalCount(), generalsPerRow()) * (generalW() + kGap));
   if (!reversibles_.empty())
-    w = std::max(w, kDivisionLabelW + std::min(static_cast<int>(reversibles_.size()), reversiblesPerRow()) *
+    w = std::max(w, names + std::min(static_cast<int>(reversibles_.size()), reversiblesPerRow()) *
                                           (scaled(namedReversibles() ? kNamedPistonW : kPistonW) + kGap));
   if (!scoped_.empty())
-    w = std::max(w, kDivisionLabelW + std::min(static_cast<int>(scoped_.size()), scopedPerRow()) *
+    w = std::max(w, names + std::min(static_cast<int>(scoped_.size()), scopedPerRow()) *
                                           (scaled(namedScoped() ? kNamedPistonW : kPistonW) + kGap));
-  if (!simple_) w = std::max(w, kDivisionLabelW + 26 + 26 + kGap * 2 + 100 + 90);
+  if (!simple_) w = std::max(w, names + 26 + 26 + kGap * 2 + wordW(showScope_, 100) + wordW(setScope_, 90));
   if (!divisions_.empty()) {
-    w = std::max(w, kDivisionLabelW + 26 + 26 + kGap * 2 + 170 +
+    w = std::max(w, names + 26 + 26 + kGap * 2 + 170 +
                         (!simple_ && proc_.stepperLevels() ? 90 + 150 + 26 + 70 + 26 : 0));
-    w = std::max(w, kDivisionLabelW + divisionalsPerRow() * (divisionalW() + kGap) + kGap * 2 + scaled(kPistonW));
+    w = std::max(w, names + divisionalsPerRow() * (divisionalW() + kGap) + kGap * 2 + scaled(kPistonW));
   }
-  w = std::max(w, kDivisionLabelW + 200 + kGap + 90 + 70);
+  w = std::max(w, names + 200 + kGap + wordW(setNew_, 90) + wordW(setDelete_, 70));
   return w + 2 * kMargin;
 }
 
@@ -725,24 +784,26 @@ void CombinationsPanel::resized() {
     levelSize_.setBounds(row.removeFromRight(70));
     fewerLevel_.setBounds(row.removeFromRight(26).reduced(1));
   }
+  const int names = nameW(), tens = pairW(stepBack10_, stepForward10_, levels_ ? 48 : 40);
   if (levels_) {
-    stepBack10_.setBounds(row.removeFromLeft(48).reduced(1));
+    stepBack10_.setBounds(row.removeFromLeft(tens).reduced(1));
     stepPrev_.setBounds(row.removeFromLeft(48).reduced(1));
     level_.setBounds(row.removeFromLeft(110));
     stepNext_.setBounds(row.removeFromLeft(48).reduced(1));
-    stepForward10_.setBounds(row.removeFromLeft(48).reduced(1));
+    stepForward10_.setBounds(row.removeFromLeft(tens).reduced(1));
   } else {
+    stepOff_.setBounds(row.removeFromLeft(40).reduced(1));
     stepFirst_.setBounds(row.removeFromLeft(34).reduced(1));
-    stepBack10_.setBounds(row.removeFromLeft(40).reduced(1));
+    stepBack10_.setBounds(row.removeFromLeft(tens).reduced(1));
     stepPrev_.setBounds(row.removeFromLeft(34).reduced(1));
     frame_.setBounds(row.removeFromLeft(110));
     stepNext_.setBounds(row.removeFromLeft(34).reduced(1));
-    stepForward10_.setBounds(row.removeFromLeft(40).reduced(1));
+    stepForward10_.setBounds(row.removeFromLeft(tens).reduced(1));
     stepLast_.setBounds(row.removeFromLeft(34).reduced(1));
-    stepAgain_.setBounds(row.removeFromLeft(56).reduced(1));
+    stepAgain_.setBounds(row.removeFromLeft(wordW(stepAgain_)).reduced(1));
     row.removeFromLeft(kGap * 2);
-    insertFrame_.setBounds(row.removeFromLeft(56).reduced(1));
-    deleteFrame_.setBounds(row.removeFromLeft(56).reduced(1));
+    insertFrame_.setBounds(row.removeFromLeft(wordW(insertFrame_)).reduced(1));
+    deleteFrame_.setBounds(row.removeFromLeft(wordW(deleteFrame_)).reduced(1));
   }
 
   // The digits take the row's width in ten equal cells.
@@ -753,14 +814,31 @@ void CombinationsPanel::resized() {
     for (int i = 0; i < perLevel && i < static_cast<int>(digits_.size()); ++i)
       digits_[static_cast<size_t>(i)]->setBounds(row.removeFromLeft(cell).reduced(1));
   }
+  if (framesShown()) {
+    r.removeFromTop(kGap);
+    row = r.removeFromTop(kHeading);
+    framesLabel_.setBounds(row.removeFromLeft(names));
+    fewerFrames_.setBounds(row.removeFromLeft(26).reduced(1));
+    moreFrames_.setBounds(row.removeFromLeft(26).reduced(1));
+    row.removeFromLeft(kGap * 2);
+    stepBack100_.setBounds(row.removeFromLeft(56).reduced(1));
+    stepForward100_.setBounds(row.removeFromLeft(56).reduced(1));
+    // Under the digits, a column for each.
+    const int cell = r.getWidth() / 10, h = scaled(kRow);
+    for (size_t i = 0; i < hundred_.size(); ++i)
+      hundred_[i]->setBounds(juce::Rectangle<int>(r.getX() + static_cast<int>(i % 10) * cell,
+                                                  r.getY() + kGap + static_cast<int>(i / 10) * (h + kGap), cell, h)
+                                 .reduced(1));
+    r.removeFromTop(frameRows() * (h + kGap));
+  }
   r.removeFromTop(kSection);
 
   if (combinationsShown() && folded(kFoldGenerals)) {
-    generalsLabel_.setBounds(r.removeFromTop(kHeading).removeFromLeft(kDivisionLabelW));
+    generalsLabel_.setBounds(r.removeFromTop(kHeading).removeFromLeft(names));
     r.removeFromTop(kSection);
   } else if (combinationsShown()) {
     row = r.removeFromTop(kHeading);
-    generalsLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+    generalsLabel_.setBounds(row.removeFromLeft(names));
     fewerGenerals_.setBounds(row.removeFromLeft(26).reduced(1));
     moreGenerals_.setBounds(row.removeFromLeft(26).reduced(1));
     row.removeFromLeft(kGap);
@@ -770,18 +848,18 @@ void CombinationsPanel::resized() {
     for (size_t i = 0; i < generals_.size(); ++i) {
       const int col = static_cast<int>(i) % per;
       const int line = static_cast<int>(i) / per;
-      generals_[i]->setBounds(r.getX() + kDivisionLabelW + col * (gw + kGap), r.getY() + line * (gh + kGap), gw, gh);
+      generals_[i]->setBounds(r.getX() + names + col * (gw + kGap), r.getY() + line * (gh + kGap), gw, gh);
     }
     r.removeFromTop(generalRows(static_cast<int>(generals_.size())) * (gh + kGap));
     r.removeFromTop(kSection);
   }
 
   if (combinationsShown() && !divisions_.empty() && folded(kFoldDivisionals)) {
-    divisionalsLabel_.setBounds(r.removeFromTop(kHeading).removeFromLeft(kDivisionLabelW));
+    divisionalsLabel_.setBounds(r.removeFromTop(kHeading).removeFromLeft(names));
     r.removeFromTop(kSection);
   } else if (combinationsShown() && !divisions_.empty()) {
     row = r.removeFromTop(kHeading);
-    divisionalsLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+    divisionalsLabel_.setBounds(row.removeFromLeft(names));
     fewerDivisionals_.setBounds(row.removeFromLeft(26).reduced(1));
     moreDivisionals_.setBounds(row.removeFromLeft(26).reduced(1));
     row.removeFromLeft(kGap * 2);
@@ -797,8 +875,8 @@ void CombinationsPanel::resized() {
     const int dw = divisionalW(), dh = divisionalH(), per = divisionalsPerRow(), lines = divisionalRows();
     for (auto& d : divisions_) {
       auto block = r.removeFromTop(lines * (dh + kGap));
-      d.name->setBounds(block.getX(), block.getY(), kDivisionLabelW, dh);
-      const int left = block.getX() + kDivisionLabelW;
+      d.name->setBounds(block.getX(), block.getY(), names, dh);
+      const int left = block.getX() + names;
       for (size_t i = 0; i < d.pistons.size(); ++i) {
         const int col = static_cast<int>(i) % per;
         const int line = static_cast<int>(i) / per;
@@ -812,7 +890,7 @@ void CombinationsPanel::resized() {
 
   if (!simple_ && combinationsShown()) {
     row = r.removeFromTop(kHeading);
-    reversiblesLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+    reversiblesLabel_.setBounds(row.removeFromLeft(names));
     if (!folded(kFoldReversibles)) {
       fewerReversibles_.setBounds(row.removeFromLeft(26).reduced(1));
       moreReversibles_.setBounds(row.removeFromLeft(26).reduced(1));
@@ -824,7 +902,7 @@ void CombinationsPanel::resized() {
         for (size_t i = 0; i < reversibles_.size(); ++i) {
           const int col = static_cast<int>(i) % per;
           const int line = static_cast<int>(i) / per;
-          reversibles_[i]->setBounds(r.getX() + kDivisionLabelW + col * (w + kGap), r.getY() + line * (h + kGap), w, h);
+          reversibles_[i]->setBounds(r.getX() + names + col * (w + kGap), r.getY() + line * (h + kGap), w, h);
         }
         r.removeFromTop(reversibleRows() * (h + kGap));
       }
@@ -832,13 +910,13 @@ void CombinationsPanel::resized() {
     r.removeFromTop(kSection);
 
     row = r.removeFromTop(kHeading);
-    scopedLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+    scopedLabel_.setBounds(row.removeFromLeft(names));
     if (!folded(kFoldScoped)) {
       fewerScoped_.setBounds(row.removeFromLeft(26).reduced(1));
       moreScoped_.setBounds(row.removeFromLeft(26).reduced(1));
       row.removeFromLeft(kGap * 2);
-      showScope_.setBounds(row.removeFromLeft(100).reduced(1));
-      setScope_.setBounds(row.removeFromLeft(90).reduced(1));
+      showScope_.setBounds(row.removeFromLeft(wordW(showScope_, 100)).reduced(1));
+      setScope_.setBounds(row.removeFromLeft(wordW(setScope_, 90)).reduced(1));
       if (!scoped_.empty()) {
         r.removeFromTop(kGap);
         const bool named = namedScoped();
@@ -847,13 +925,13 @@ void CombinationsPanel::resized() {
         for (size_t i = 0; i < scoped_.size(); ++i) {
           const int col = static_cast<int>(i) % per;
           const int line = static_cast<int>(i) / per;
-          scoped_[i]->setBounds(r.getX() + kDivisionLabelW + col * (w + kGap), r.getY() + line * (h + kGap), w, h);
+          scoped_[i]->setBounds(r.getX() + names + col * (w + kGap), r.getY() + line * (h + kGap), w, h);
         }
         // Each row's label beside the first line of its ten.
         const int linesPerRow = kScopedPerRow / per;
         for (size_t row = 0; row < scopedRowNames_.size(); ++row)
           scopedRowNames_[row]->setBounds(r.getX(), r.getY() + static_cast<int>(row) * linesPerRow * (h + kGap),
-                                          kDivisionLabelW - kGap, h);
+                                          names - kGap, h);
         r.removeFromTop(scopedRows() * (h + kGap));
       }
     }
@@ -862,22 +940,22 @@ void CombinationsPanel::resized() {
 
   if (crescendoShown()) {
     row = r.removeFromTop(kRow);
-    crescendoLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+    crescendoLabel_.setBounds(row.removeFromLeft(names));
     crescendoDown_.setBounds(row.removeFromLeft(34).reduced(1));
     crescendoStep_.setBounds(row.removeFromLeft(150));
     crescendoUp_.setBounds(row.removeFromLeft(34).reduced(1));
     row.removeFromLeft(kGap * 2);
-    crescendoClear_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), 90)).reduced(1));
-    crescendoFill_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), 110)).reduced(1));
+    crescendoClear_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), wordW(crescendoClear_, 90))).reduced(1));
+    crescendoFill_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), wordW(crescendoFill_, 110))).reduced(1));
     r.removeFromTop(kSection);
   }
 
   row = r.removeFromTop(kRow);
-  setLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+  setLabel_.setBounds(row.removeFromLeft(names));
   setBox_.setBounds(row.removeFromLeft(200).reduced(1));
   row.removeFromLeft(kGap);
-  setNew_.setBounds(row.removeFromLeft(90).reduced(1));
-  setDelete_.setBounds(row.removeFromLeft(70).reduced(1));
+  setNew_.setBounds(row.removeFromLeft(wordW(setNew_, 90)).reduced(1));
+  setDelete_.setBounds(row.removeFromLeft(wordW(setDelete_, 70)).reduced(1));
   r.removeFromTop(kGap);
   note_.setBounds(r.removeFromTop(kNoteH));
 }
@@ -925,6 +1003,7 @@ void CombinationsPanel::refreshState() {
   // Another organ, with or without a crescendo of its own.
   if (crescendoLabel_.isVisible() != crescendoShown()) applyView();
   if (static_cast<int>(generals_.size()) != pc.generalCount() ||
+      static_cast<int>(hundred_.size()) != proc_.frameButtons() ||
       static_cast<int>(reversibles_.size()) != pc.reversibleCount() ||
       static_cast<int>(scoped_.size()) != pc.scopedCount() ||
       divisions_.size() != pc.divisions().size() ||
@@ -1009,6 +1088,13 @@ void CombinationsPanel::refreshState() {
     paintPiston(*digits_[static_cast<size_t>(i)], f <= PlayerCombinations::kMaxFrames && pc.frameSet(f),
                 pc.frameRecalled() && pc.frame() == f);
   }
+  const int hundredBase = PlayerCombinations::shownNumber(std::max(pc.frame(), 1)) / 100 * 100;
+  for (size_t i = 0; i < hundred_.size(); ++i) {
+    const int f = hundredBase + static_cast<int>(i) + 1;
+    paintPiston(*hundred_[i], f <= PlayerCombinations::kMaxFrames && pc.frameSet(f), pc.frameRecalled() && pc.frame() == f);
+  }
+  stepBack100_.setEnabled(pc.frame() > 1);
+  stepForward100_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
   // A divisional leaves the general's place as it is (#1655), unless the
   // divisionals have a level of their own.
   const bool divisionalLast = pc.lastDivisional() > 0 && pc.ownDivisionalLevels() &&
@@ -1025,6 +1111,7 @@ void CombinationsPanel::refreshState() {
   stepPrev_.setEnabled(pc.frame() > 1);
   stepNext_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
   stepFirst_.setEnabled(pc.frame() != 1 || !pc.frameRecalled());
+  stepOff_.setEnabled(pc.frame() > 0);
   stepBack10_.setEnabled(levels_ ? pc.frame() > perLevel : pc.frame() > 1);
   stepForward10_.setEnabled(levels_ ? (std::max(pc.frame(), 1) - 1) / perLevel * perLevel + perLevel < PlayerCombinations::kMaxFrames
                                     : pc.frame() < PlayerCombinations::kMaxFrames);

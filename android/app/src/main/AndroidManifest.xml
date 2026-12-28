@@ -31,7 +31,7 @@
          Application class, and JuceActivity's native callbacks exist only in
          builds with notifications. -->
     <activity android:name="android.app.Activity"
-              android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation|smallestScreenSize|screenLayout|uiMode"
+              android:configChanges="@integer/window_changes"
               android:launchMode="singleTask" android:hardwareAccelerated="true" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>

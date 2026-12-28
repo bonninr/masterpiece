@@ -1,8 +1,5 @@
 "All organs" = "Alle Orgeln"
-"New organs" = "Neue Orgeln"
 "The same on every organ" = "Bei jeder Orgel gleich"
-"The starting point for an organ with no settings of its own" = "Der Ausgangspunkt für eine Orgel ohne eigene Einstellungen"
 "Saved for the organ loaded" = "Für die geladene Orgel gespeichert"
-"Save for new organs" = "Für neue Orgeln speichern"
 "Save for all organs" = "Für alle Orgeln speichern"
 "Saved for the organ loaded; an organ with no mapping of its own here uses it too" = "Für die geladene Orgel gespeichert; eine Orgel ohne eigene Zuordnung hier verwendet sie auch"

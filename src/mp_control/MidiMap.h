@@ -164,6 +164,17 @@ enum class MidiTargetKind {
   // Show scope and Set scope, held or toggled as the setter is.
   ScopeShow,
   ScopeSet,
+  // The master volume a step up or down on a button (#1810).
+  VolumeUp,
+  VolumeDown,
+  // No frame: the place before the first, with every stop left as it is (#1818).
+  StepperOff,
+  // Two digits of a frame on one button (#1795): id = 0 to 99, the frame of
+  // the hundred shown whose number ends in them; and a hundred frames on or
+  // back.
+  StepperHundred,
+  StepperForward100,
+  StepperBack100,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -183,7 +194,8 @@ inline constexpr int kScoreCommandCount = 7;
 inline bool showsFrame(MidiTargetKind k) {
   return k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev || k == MidiTargetKind::StepperFirst ||
          k == MidiTargetKind::StepperLast || k == MidiTargetKind::StepperForward10 ||
-         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent;
+         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent || k == MidiTargetKind::StepperOff ||
+         k == MidiTargetKind::StepperForward100 || k == MidiTargetKind::StepperBack100;
 }
 
 // What a ConsoleDisplay shows.
@@ -608,10 +620,14 @@ public:
       case MidiTargetKind::StepperNext:
       case MidiTargetKind::StepperPrev:
       case MidiTargetKind::StepperFirst:
+      case MidiTargetKind::StepperOff:
       case MidiTargetKind::StepperLast:
       case MidiTargetKind::StepperForward10:
       case MidiTargetKind::StepperBack10:
       case MidiTargetKind::StepperDigit:
+      case MidiTargetKind::StepperHundred:
+      case MidiTargetKind::StepperForward100:
+      case MidiTargetKind::StepperBack100:
       case MidiTargetKind::StepperCurrent:
       case MidiTargetKind::StepperFrame:
       case MidiTargetKind::DivisionalLevelUp:
@@ -657,10 +673,44 @@ public:
       case MidiTargetKind::MetronomeBeats:
       case MidiTargetKind::PitchStep:
       case MidiTargetKind::Panic:
+      case MidiTargetKind::VolumeUp:
+      case MidiTargetKind::VolumeDown:
       case MidiTargetKind::ConsoleDisplay:
         return true;
       default:
         return false;
+    }
+  }
+  // The combination buttons (Settings > MIDI > Combination buttons), which an
+  // organ can have a copy of its own of.
+  static bool isCombinationTarget(MidiTargetKind k) {
+    switch (k) {
+      case MidiTargetKind::StepperHundred:
+      case MidiTargetKind::StepperForward100:
+      case MidiTargetKind::StepperBack100:
+      case MidiTargetKind::StepperNext:
+      case MidiTargetKind::StepperPrev:
+      case MidiTargetKind::StepperFirst:
+      case MidiTargetKind::StepperOff:
+      case MidiTargetKind::StepperLast:
+      case MidiTargetKind::StepperForward10:
+      case MidiTargetKind::StepperBack10:
+      case MidiTargetKind::StepperDigit:
+      case MidiTargetKind::StepperCurrent:
+      case MidiTargetKind::StepperFrame:
+      case MidiTargetKind::DivisionalLevelUp:
+      case MidiTargetKind::DivisionalLevelDown:
+      case MidiTargetKind::PlayerGeneral:
+      case MidiTargetKind::PlayerGeneralCancel:
+      case MidiTargetKind::PlayerDivisional:
+      case MidiTargetKind::PlayerDivisionalCancel:
+      case MidiTargetKind::PlayerReversible:
+      case MidiTargetKind::PlayerScoped:
+      case MidiTargetKind::ScopeShow:
+      case MidiTargetKind::ScopeSet:
+      case MidiTargetKind::Setter:
+      case MidiTargetKind::PedalCombinationsCoupled: return true;
+      default: return false;
     }
   }
   // Targets moved across a range, as a shoe is: a learned controller sets
@@ -696,7 +746,9 @@ public:
            k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel ||
            k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev ||
            k == MidiTargetKind::StepperFirst || k == MidiTargetKind::StepperLast ||
-           k == MidiTargetKind::StepperForward10 || k == MidiTargetKind::StepperBack10;
+           k == MidiTargetKind::StepperForward10 || k == MidiTargetKind::StepperBack10 ||
+           k == MidiTargetKind::StepperOff || k == MidiTargetKind::StepperForward100 ||
+           k == MidiTargetKind::StepperBack100;
   }
   // A raw controller value through a binding's window and sense, 0..127.
   static int controlValue(const MidiBinding& b, int raw) {
@@ -1026,6 +1078,13 @@ private:
 // either page (#870). Maps each such copy to its stop; a switch with no
 // single stop to follow is left out and keeps its own.
 std::unordered_map<Id, Id> switchMidiOwners(const OrganModel& model);
+
+// The switches that always move together: each follows the other through a
+// plain linkage, straight or by way of a third. Caen draws a coupler on three
+// pages and lets every copy take MIDI, so none is another's copy above. Maps
+// each to one of its group, the lowest that latches; a switch on its own is
+// left out.
+std::unordered_map<Id, Id> switchesTogether(const OrganModel& model);
 
 // Moves whatever a saved map holds for a copy onto its stop: the events it
 // answers, what it sends, its computer keys. A stop that already has its own

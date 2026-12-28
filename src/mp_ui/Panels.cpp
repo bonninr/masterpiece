@@ -537,9 +537,12 @@ std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
       crescendo = id;
     }
   if (steps >= 3) addControl(crescendo, TRANS("Crescendo").toStdString());
-  // The player's own, on an organ with none (#1221).
-  else if (p.playerCrescendoControl() != 0)
+  // The player's own, on an organ with none (#1221), or beside the organ's
+  // when the player wants it on every one (D#1812).
+  if (p.playerCrescendoControl() != 0) {
     addControl(p.playerCrescendoControl(), TRANS("Crescendo").toStdString());
+    if (p.organCrescendoControl() != 0) controls.elements.back().name = TRANS("Player's crescendo").toStdString();
+  }
 
   for (auto& sec : divisions) dropSharedPrefix(sec);
 
@@ -697,7 +700,7 @@ public:
   bool engaged() const {
     auto& p = owner_.proc_;
     switch (e_.kind) {
-      case PanelElement::Kind::Stop: return p.shownStopEngaged(e_.id);
+      case PanelElement::Kind::Stop: return p.shownStopOut(e_.id);
       case PanelElement::Kind::Switch: return p.shownSwitchEngaged(e_.id);
       case PanelElement::Kind::Piston: return pressed_;
       case PanelElement::Kind::Control: return false;
@@ -730,8 +733,9 @@ public:
     // The size drops only when the wrapped text still does not fit.
     const PanelElement e = owner_.shown(e_);
     auto text = r.reduced(6.0f, 4.0f);
-    const float h = std::min(20.0f * owner_.scale() / 100.0f,
-                           text.getHeight() * (e.footage.empty() ? 0.42f : 0.34f));
+    // One size on every button, whether it has a footage or not: a tremulant's
+    // or a coupler's name stood larger than the stops beside it.
+    const float h = std::min(20.0f * owner_.scale() / 100.0f, text.getHeight() * 0.34f);
     juce::Font font(juce::FontOptions(h, juce::Font::bold));
     if (!e.footage.empty()) {
       auto foot = text.removeFromBottom(text.getHeight() * 0.36f);
@@ -856,7 +860,7 @@ public:
 private:
   void toggle() {
     auto& p = owner_.proc_;
-    if (e_.kind == PanelElement::Kind::Stop) p.setStopEngaged(e_.id, !p.shownStopEngaged(e_.id));
+    if (e_.kind == PanelElement::Kind::Stop) p.setStopEngaged(e_.id, !p.shownStopOut(e_.id));
     if (e_.kind == PanelElement::Kind::Switch) p.setSwitchEngaged(e_.id, !p.shownSwitchEngaged(e_.id));
     repaint();
   }

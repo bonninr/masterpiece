@@ -4,5 +4,3 @@
 "The division's bass, below 200 Hz, added to each rank's: heard at once" = "Bas manuału poniżej 200 Hz, dodany do basu każdego szeregu: słychać od razu"
 "Where the division stands, from full left to full right: heard at once" = "Gdzie stoi manuał, od skrajnie lewej do skrajnie prawej: słychać od razu"
 "The division's stereo width: 0% mono, 100% as recorded, 200% twice as wide" = "Szerokość stereo manuału: 0% mono, 100% jak nagrano, 200% dwa razy szerzej"
-"Each division's treble, bass, pan and width, which every rank of it hears" = "Wysokie tony, bas, panorama i szerokość każdej manuału, które słyszą wszystkie jej szeregi"
-"Division EQ..." = "Korektor manuału..."

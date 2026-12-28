@@ -2,18 +2,21 @@
 // definition's figures. At 100% the wind is the definition's; more flow sags
 // the chest further under a held note, none leaves it at its pressure. The
 // share is saved with the organ, held to 0-500%, and a new organ starts at
-// 100%.
+// 100%. And wind darkening: how much of its upper harmonics a pipe loses while
+// that chest sags, as a share of the definition's.
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "MpTest.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_ui/TuningPanel.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -37,7 +40,8 @@ juce::File writeOrgan(const juce::File& root) {
     std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), 48000.0, 1, 16, meta, 0));
     juce::AudioBuffer<float> tone(1, 96000);
     for (int i = 0; i < 96000; ++i)
-      tone.setSample(0, i, static_cast<float>(0.3 * std::sin(2.0 * 3.14159265358979 * 130.81 * i / 48000.0)));
+      tone.setSample(0, i, static_cast<float>(0.3 * std::sin(2.0 * 3.14159265358979 * 130.81 * i / 48000.0) +
+                                              0.1 * std::sin(2.0 * 3.14159265358979 * 32.0 * 130.81 * i / 48000.0)));
     w->writeFromAudioSampleBuffer(tone, 0, 96000);
   }
   const auto odf = defs.getChildFile("flow.Organ_Hauptwerk_xml");
@@ -170,6 +174,91 @@ public:
 };
 static PipeFlowTest g_pipeFlow;
 
+// The upper partial of a held note against its fundamental, in decibels, once
+// the chest has sagged under it. The key plays the file an octave down, and at
+// Most realistic the pitch sags with the wind: each partial is looked for
+// from its place to 5% below it.
+double brightness(Rig& r) {
+  juce::AudioBuffer<float> buf(2, 256);
+  constexpr int kBlocks = 200, kFrom = 100;
+  std::vector<double> heard;
+  for (int b = 0; b < kBlocks; ++b) {
+    juce::MidiBuffer m;
+    if (b == 0) m.addEvent(juce::MidiMessage::noteOn(1, 36, 0.8f), 0);
+    buf.clear();
+    r.proc->processBlock(buf, m);
+    if (b < kFrom) continue;
+    for (int i = 0; i < 256; ++i) heard.push_back(buf.getSample(0, i));
+  }
+  // A Hann window over the frames heard, so one partial says nothing of the other.
+  for (size_t i = 0; i < heard.size(); ++i)
+    heard[i] *= 0.5 - 0.5 * std::cos(2.0 * 3.14159265358979 * static_cast<double>(i) / static_cast<double>(heard.size()));
+  const auto level = [&](double partial) {
+    double most = 0.0;
+    for (int step = -10; step <= 500; ++step) {
+      const double w = 2.0 * 3.14159265358979 * 65.4064 * partial * (1.0 - 0.0001 * step) / 48000.0, c = 2.0 * std::cos(w);
+      double a = 0.0, b = 0.0;  // Goertzel's
+      for (const double x : heard) {
+        const double now = x + c * a - b;
+        b = a;
+        a = now;
+      }
+      most = std::max(most, a * a + b * b - c * a * b);
+    }
+    return most;
+  };
+  return 10.0 * std::log10(level(32.0) / level(1.0));
+}
+
+class WindDarkeningTest final : public mp::test::Test {
+public:
+  WindDarkeningTest() : Test("functional.control.wind-darkening", Category::Functional) {}
+  void run() override {
+    const juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-wind-darkening");
+    const juce::File odf = writeOrgan(root);
+
+    Rig none(odf), own(odf), triple(odf), fastest(odf);
+    MP_CHECK(none.loaded && own.loaded && triple.loaded && fastest.loaded, "the organ loads");
+    MP_CHECK(own.proc->windDarkening() == 1.0f, "a new organ starts at 100%");
+    for (Rig* r : {&none, &own, &triple}) r->proc->setWindRealism(3);
+    none.proc->setWindDarkening(0.0f);
+    triple.proc->setWindDarkening(3.0f);
+    fastest.proc->setWindDarkening(3.0f);
+    const double atNone = brightness(none), atOwn = brightness(own), atTriple = brightness(triple),
+                 atFastest = brightness(fastest);
+    std::printf("    upper partial against the fundamental: %.2f dB at 0%%, %.2f at 100%%, %.2f at 300%%; %.2f at Fastest\n",
+                atNone, atOwn, atTriple, atFastest);
+    const double lost = atNone - atOwn;
+    MP_CHECK(lost > 0.2, "at 100% a pipe on sagging wind is darker: " + num(lost) + " dB");
+    MP_CHECK(atNone - atTriple > 2.0 * lost, "at 300% it is darker still: " + num(atNone - atTriple) + " dB");
+    MP_CHECK(std::fabs(atFastest - atNone) < 0.15, "at Fastest the harmonics stay: " + num(atFastest - atNone) + " dB");
+
+    // Held to 0-500%.
+    triple.proc->setWindDarkening(9.0f);
+    MP_CHECK(triple.proc->windDarkening() == mp::MasterpieceProcessor::kMaxWindDarkening, "500% at most");
+    triple.proc->setWindDarkening(-1.0f);
+    MP_CHECK(triple.proc->windDarkening() == 0.0f, "0% at least");
+
+    // Saved with the organ and read back; back at 100%, nothing is written.
+    triple.proc->setWindDarkening(2.5f);
+    MP_CHECK(triple.proc->saveSettings(), "saved");
+    {
+      Rig again(odf);
+      MP_CHECK(std::fabs(again.proc->windDarkening() - 2.5f) < 1.0e-4f && again.proc->windRealism() == 3,
+               "read back with the organ: " + num(again.proc->windDarkening()));
+      const double read = brightness(again);
+      MP_CHECK(atNone - read > 1.5 * lost, "and heard: " + num(atNone - read) + " dB");
+      again.proc->setWindDarkening(1.0f);
+      MP_CHECK(again.proc->saveSettings(), "saved at 100%");
+      MP_CHECK(!again.proc->settingsFileFor(odf).loadFileAsString().contains("winddarkening"),
+               "at 100% the organ's file names no wind darkening");
+    }
+    own.proc->settingsFileFor(odf).deleteFile();
+    root.deleteRecursively();
+  }
+};
+static WindDarkeningTest g_windDarkening;
+
 // The tuning window with the organ's pipe flow at 300%, as a picture in
 // MP_SHOTS (a folder) when it is set.
 struct PipeFlowShotProbe final : mp::test::Test {
@@ -187,6 +276,8 @@ struct PipeFlowShotProbe final : mp::test::Test {
       Rig rig(odf);
       MP_CHECK(rig.loaded, "the organ loads");
       rig.proc->setPipeFlow(3.0f);
+      rig.proc->setWindRealism(3);
+      rig.proc->setWindDarkening(2.5f);
       mp::ui::TuningPanel tuning(*rig.proc);
       const juce::Image img = tuning.createComponentSnapshot(tuning.getLocalBounds(), true, 2.0f);
       juce::FileOutputStream s(out.getChildFile("tuning-pipe-flow.png"));

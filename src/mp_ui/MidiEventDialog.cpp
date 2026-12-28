@@ -1588,8 +1588,8 @@ private:
 class MidiEventContent : public juce::Component {
 public:
   MidiEventContent(MasterpieceProcessor& p, MidiTargetKind kind, Id id)
-      : tabs_(juce::TabbedButtonBar::TabsAtTop),
-        scoped_(tabs_, MidiMap::isConsoleTarget(kind) ? SettingScope::AllOrgans : SettingScope::ThisOrgan,
+      : tabs_(body_.tabs),
+        scoped_(body_, MidiMap::isConsoleTarget(kind) ? SettingScope::AllOrgans : SettingScope::ThisOrgan,
                 kind == MidiTargetKind::PlayerDivisional || kind == MidiTargetKind::PlayerDivisionalCancel
                     ? TRANS("Saved for the organ loaded; an organ with no mapping of its own here uses it too")
                     : juce::String()) {
@@ -1601,11 +1601,34 @@ public:
     if (MidiMap::hasSendState(kind))
       addStyledTab(tabs_, TRANS("Send"), kBg, new SendPanel(p, kind, id), true);
     addStyledTab(tabs_, TRANS("Shortcut"), kBg, new ShortcutPanel(p, kind, id), true);
+    // The control's own window has no other place for it (#1832).
+    if (kind == MidiTargetKind::Switch && p.canKeepOn(id)) {
+      auto& keep = body_.keepOn;
+      keep.setToggleState(p.keptOn(id), juce::dontSendNotification);
+      keep.setColour(juce::ToggleButton::textColourId, kText);
+      keep.setTooltip(TRANS("Drawn at every load. Pistons, cancels and the crescendo leave it alone; "
+                            "a click, a key or a MIDI message still moves it."));
+      keep.onClick = [&p, &keep, id] { p.setKeptOn(id, keep.getToggleState()); };
+      body_.addAndMakeVisible(keep);
+    }
   }
   void resized() override { scoped_.setBounds(getLocalBounds()); }
 
 private:
-  juce::TabbedComponent tabs_;
+  // The tabs, and under them the one setting a switch has beside its MIDI.
+  struct Body : juce::Component {
+    juce::TabbedComponent tabs{juce::TabbedButtonBar::TabsAtTop};
+    juce::ToggleButton keepOn{TRANS("Keep on")};
+    Body() { addAndMakeVisible(tabs); }
+    void resized() override {
+      auto r = getLocalBounds();
+      if (keepOn.getParentComponent() == this)
+        keepOn.setBounds(r.removeFromBottom(kRow + kGap).reduced(12, 0).withHeight(kRow));
+      tabs.setBounds(r);
+    }
+  };
+  Body body_;
+  juce::TabbedComponent& tabs_;
   // Whether the mapping works on every organ or on this one (D#1214).
   ScopedTab scoped_;
 };

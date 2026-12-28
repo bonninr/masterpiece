@@ -94,7 +94,7 @@ struct SampleLoadReport {
 // A compression level as the organ's settings file and the sample cache
 // number it: 1 medium, which is what compression was before there were
 // levels, 2 light, 3 high, 4 max, 5 ultra light (#1343), 6 lossy light and
-// 7 lossy max (#1477), each over kLossyCodecLevel.
+// 7 lossy max (#1477), each over kLossyCodecLevel, 8 adaptive.
 inline int compressSetting(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) {
   if (lossy == LossyLevel::Light) return 6;
   if (lossy == LossyLevel::Max) return 7;
@@ -103,16 +103,17 @@ inline int compressSetting(SplitRiceLevel level, LossyLevel lossy = LossyLevel::
     case SplitRiceLevel::High: return 3;
     case SplitRiceLevel::Max: return 4;
     case SplitRiceLevel::UltraLight: return 5;
+    case SplitRiceLevel::Adaptive: return 8;
     default: return 1;
   }
 }
-// The presets the player chooses from (#1343): light about 1.5x at almost no
-// processor cost, medium about 2x, maximum about 3x; then the lossy ones
+// The presets the player chooses from (#1343): adaptive 2.4x to 3.3x on the
+// sets measured, medium about 2x, maximum about 3x; then the lossy ones
 // (#1477), which round away the bits under the recording's noise first.
-enum class CompressPreset { Light, Medium, Maximum, LossyLight, LossyMax };
+enum class CompressPreset { Adaptive, Medium, Maximum, LossyLight, LossyMax };
 inline SplitRiceLevel presetLevel(CompressPreset p) {
   switch (p) {
-    case CompressPreset::Light: return SplitRiceLevel::UltraLight;
+    case CompressPreset::Adaptive: return SplitRiceLevel::Adaptive;
     case CompressPreset::Medium: return SplitRiceLevel::Light;
     case CompressPreset::LossyLight:
     case CompressPreset::LossyMax: return kLossyCodecLevel;
@@ -125,20 +126,23 @@ inline LossyLevel presetLossy(CompressPreset p) {
                                          : LossyLevel::None;
 }
 inline CompressPreset compressPreset(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) {
-  if (lossy == LossyLevel::Light) return CompressPreset::LossyLight;
-  if (lossy == LossyLevel::Max) return CompressPreset::LossyMax;
+  // Lossy max is no longer offered: an organ saved at it keeps it, shown as lossy.
+  if (lossy != LossyLevel::None) return CompressPreset::LossyLight;
   switch (level) {
-    case SplitRiceLevel::UltraLight: return CompressPreset::Light;
+    case SplitRiceLevel::Adaptive: return CompressPreset::Adaptive;
     case SplitRiceLevel::Light: return CompressPreset::Medium;
     default: return CompressPreset::Maximum;
   }
 }
 // A settings file's number to a level, as it was saved. High and max are no
 // longer offered but still decode: an organ saved at one keeps it, and with it
-// the sample cache written at it, until the player chooses another.
+// the sample cache written at it, until the player chooses another. Ultra
+// light, the Light of 0.11, opens as adaptive, which took its place: the same
+// sound in about 40 % less memory, its cache written again once.
 inline SplitRiceLevel levelFromCompressSetting(int setting) {
   switch (setting) {
-    case 5: return SplitRiceLevel::UltraLight;
+    case 5:
+    case 8: return SplitRiceLevel::Adaptive;
     case 2: return SplitRiceLevel::Light;
     case 3: return SplitRiceLevel::High;
     case 4: return SplitRiceLevel::Max;
@@ -202,6 +206,16 @@ public:
   // to a bare left channel.
   void setLoadMono(bool on) { loadMono_ = on; }
   bool loadMono() const { return loadMono_; }
+  // Single ranks held in mono (#1807), when the whole organ is not. A file
+  // that a rank outside `ranks` plays too stays stereo for both, so no rank
+  // loses its stereo to another's choice. Takes effect at the next load.
+  void setMonoRanks(std::set<Id> ranks) { monoRanks_ = std::move(ranks); }
+  const std::set<Id>& monoRanks() const { return monoRanks_; }
+  // Ranks held in mono on top of those: the pedal's and the noises', when the
+  // sound choice asks for them. Kept apart, so the player's own list stays.
+  void setMoreMonoRanks(std::set<Id> ranks) { moreMonoRanks_ = std::move(ranks); }
+  // The samples those ranks hold in mono.
+  static std::unordered_set<Id> monoSamplesOf(const OrganModel& model, const std::set<Id>& ranks);
 
   // Which of each pipe's releases are loaded. Many sets record a short and a
   // long release per pipe, chosen by how long the key was held; one of them
@@ -217,6 +231,21 @@ public:
   // a shortened release is held in memory, never streamed.
   void setReleaseMaxMs(int ms) { releaseMaxMs_ = std::max(0, ms); }
   int releaseMaxMs() const { return releaseMaxMs_; }
+  // Short releases: of each pipe's releases the one for the shortest key
+  // press, cut where it has fallen far below its start (shortReleaseEnd) and
+  // held in memory. A noise keeps its own.
+  static constexpr int kShortReleaseMs = 2000;
+  void setShortReleases(bool on) { shortReleases_ = on; }
+  bool shortReleases() const { return shortReleases_; }
+  // The releases loaded: what the player chose, unless short ones are asked for.
+  ReleaseChoice releasesLoaded() const {
+    return shortReleases_ && releaseChoice_ != ReleaseChoice::None ? ReleaseChoice::Shortest : releaseChoice_;
+  }
+  // Where a release, `frames` long from its start, has fallen 40 dB below the
+  // loudest of its first 200 ms and stays there; `frames` when it never does.
+  static int64_t shortReleaseEnd(const juce::AudioBuffer<float>& audio, int64_t start, int64_t frames, double rate);
+  // The samples with a release that short releases cut: not a noise's.
+  static std::unordered_set<Id> shortReleaseSamplesOf(const OrganModel& model);
 
   // Convert sample data to this rate as it is read. 0 keeps whatever rate
   // each file already has, which is what every set did before this existed.
@@ -225,7 +254,9 @@ public:
   // needs and resampled once per voice per note; converting at load pays for
   // it once. It is a real conversion, so it is also a real decision: nothing
   // above the target's Nyquist survives it.
-  void setLoadSampleRate(double hz) { loadRate_ = hz > 0.0 ? hz : 0.0; }
+  // Outside 8 to 192 kHz, as in a damaged settings file, the files keep their
+  // own: a rate of 1 GHz takes the memory of the whole computer.
+  void setLoadSampleRate(double hz) { loadRate_ = hz >= 8000.0 && hz <= 192000.0 ? hz : 0.0; }
   // Samples retuned at load (BakeResampler.h): each sample held whole is
   // resampled to the pitch it will play at and to the device's rate, and a
   // voice then plays its frames with no interpolation. `ratio` gives the
@@ -243,6 +274,10 @@ public:
   // milliseconds, from its id: what its pipe's layer asks of a voice, so the
   // voice has none to render. 0 keeps the loop as recorded.
   void setBakeLoopFade(std::function<double(Id)> ms) { bakeFadeMs_ = std::move(ms); }
+  // The fade a voice makes at the wrap of each sample's loop, in
+  // milliseconds, from its id: what a loop is judged by as its file is read
+  // (alignLoops in SampleLibrary.cpp). 0 leaves the loop where the file has it.
+  void setLoopFade(std::function<double(Id)> ms) { loopFadeMs_ = std::move(ms); }
   // The shelves each retuned sample's pipe layer runs, from its id and its
   // file's note, to filter into its frames at load (SampleBuffer::shelfBaked).
   // None keeps the frames unfiltered and leaves the shelves to the voices.
@@ -256,11 +291,21 @@ public:
   }
   bool bakes() const { return static_cast<bool>(bakeRatio_); }
   // A file recorded at half the device's rate keeps that rate when it is
-  // retuned at load, so the voices can render at the samples' rate and the
+  // retuned at load, and one recorded lower is brought to that rate, so the voices can render at the samples' rate and the
   // processor raise each bus once (#1591). The pitch is baked as before.
   void setBakeKeepsHalfRate(bool on) { bakeHalfRate_ = on; }
-  // The one rate every sample held has, false for none loaded or for a mix:
-  // the rate the voices can render at.
+  // The rate a file is held at when it is retuned at load: the device's, or
+  // half of it for a file no higher (setBakeKeepsHalfRate).
+  static double retunedRate(double fileRate, double deviceRate, bool keepHalfRate) {
+    return !keepHalfRate || fileRate > 0.5 * deviceRate + 1.0 ? deviceRate
+           : std::abs(deviceRate - 2.0 * fileRate) <= 2.0     ? fileRate
+                                                              : 0.5 * deviceRate;
+  }
+  // The rate the samples held have, the rate the voices can render at. A few
+  // at a lower rate, up to one in ten, do not count: many sets have noises at
+  // 44.1 kHz among thousands of files at 48, and the voices read those
+  // between their frames at any rate. False for none loaded, for a
+  // wider mix, and for any sample at a higher rate, whose top would be lost.
   bool uniformRate(double& hz) const;
   // How many samples the last load retuned.
   size_t bakedCount() const;
@@ -271,7 +316,7 @@ public:
     double rate = 0.0;                     // the device's, 0 to keep the file's
     std::function<double(double)> ratio;   // from the file's note
     double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
-    bool keepHalfRate = false;             // a file at half the device's rate keeps its rate
+    bool keepHalfRate = false;             // a file at half the device's rate or lower is held at half
     // The pipe's own shelves to filter into the frames, from the file's note:
     // transition kHz, width in percent of it, and dB, each a high shelf
     // (layerShelfFigures).
@@ -288,6 +333,10 @@ public:
   // bit. The sample cache holds them coded too. Takes effect on the next load.
   void setCodeSamples(bool on) { codeSamples_ = on; }
   bool codeSamples() const { return codeSamples_; }
+  // The size of the cache this load would open when an earlier version wrote
+  // it with the samples not compressed; 0 for any other, or none. Every cache
+  // written or read since has an index at its end, and those had none.
+  int64_t earlierPlainCacheBytes() const;
   // How hard the samples are packed: Light decodes with the least work and
   // takes a little more memory, High and Max take less memory and more work.
   // Read only while the samples are coded.
@@ -357,7 +406,11 @@ public:
   enum class CacheMode { Off, Single, PerOrgan };
 
   // Where cache files live. Empty disables caching however CacheMode is set.
-  void setCacheDir(const std::string& dir) { cacheDir_ = dir; }
+  // Under the lock: a cache still being written notes its end in this folder.
+  void setCacheDir(const std::string& dir) {
+    const std::lock_guard<std::mutex> lock(historyMutex_);
+    cacheDir_ = dir;
+  }
   const std::string& cacheDir() const { return cacheDir_; }
 
   // Off, one cache replaced as organs change, or one per organ. Single is the
@@ -408,6 +461,51 @@ public:
   // written. Asks it to stop first when `abandon` (quitting, or another
   // load starting); the old cache, if any, is then left as it was.
   void finishCacheWrite(bool abandon);
+
+  // The organ played while its samples load, from a cache or from their own
+  // files: which come in first. `tiers` names samples, the most wanted first; those in none come
+  // last. The load returns once the first `beforePlaying` tiers are in, and
+  // the rest follow while the organ plays. A sample a key asks for before
+  // its turn goes ahead of them all. The tiers also order a cache as it is
+  // written, so the next load reads its file straight on.
+  struct LoadOrder {
+    bool playWhileLoading = false;
+    std::vector<std::vector<Id>> tiers;
+    size_t beforePlaying = 1;
+    // The memory full before all are in: the samples in so far stay, and one
+    // still on the disk is read when a key asks for it. Off, the load stops.
+    bool keepMostUsed = false;
+  };
+  void setLoadOrder(LoadOrder order) { loadOrder_ = std::move(order); }
+  // The samples still on their way in, and their bytes; none once all are in.
+  struct Filling {
+    int samples = 0, samplesTotal = 0;
+    int64_t bytes = 0, bytesTotal = 0;
+  };
+  Filling filling() const;
+  // With the memory full (LoadOrder::keepMostUsed): the samples left on the
+  // disk, and how much of all the samples' bytes is in memory. None before.
+  Filling leftOnDisk() const;
+  // Whether a sample not in memory may still come: on its way, or on the
+  // disk for a key to ask for.
+  bool mayStillCome() const;
+  // The audio's blocks so far, counted as each begins. Memory is given back
+  // only once two have passed in silence, so no voice reads what goes.
+  void setBlockCount(std::function<uint64_t()> count) { blockCount_ = std::move(count); }
+  // Called in silence, before memory is given back: nothing decoding ahead
+  // may still hold a sample that goes.
+  void setBeforeFree(std::function<void()> drop) { beforeFree_ = std::move(drop); }
+  // The memory ran out with LoadOrder::keepMostUsed off: some pipes are silent.
+  bool fillOutOfMemory() const;
+  // How the last such load ended: false when a sample was damaged on the
+  // disk, or the memory ran out. The pipes of those samples stay silent.
+  bool fillFailed() const { return fillFailed_.load(); }
+  // Waits for the samples on their way in, or with `abandon` stops them
+  // where they are, for another load or at quit.
+  void finishFill(bool abandon);
+  // Nothing more is read while `on`: the program is in the background on a
+  // phone that ends an app busy there.
+  void holdFill(bool on) { fillHeld_.store(on); }
 
   // The archives an organ is played from, when it is not unpacked. A sample
   // that is not on disk under the organ's root is read from them instead:
@@ -485,7 +583,7 @@ public:
                                   const OrganArchive* archive,
                                   const SparseSamples* wanted = nullptr) const;
   static SampleShape readShape(const ShapeJob& job);
-  int64_t residentBytes(const SampleShape& shape) const;
+  int64_t residentBytes(const SampleShape& shape, bool mono = false) const;
   const std::shared_ptr<const OrganArchive>& archive() const { return archive_; }
 
   // Whether any pipe of the rank has an attack sample that can be read: held
@@ -533,8 +631,11 @@ public:
                                                          const OrganArchive::Stopped& stopped = {}) const;
 
   // A provider to hand VoiceEngine::setSampleProvider. Lock-free and
-  // allocation-free: safe to call from the audio thread.
+  // allocation-free: safe to call from the audio thread. Null for a sample
+  // still on its way in, which it asks for.
   SampleProvider provider() const;
+  // What a sample is, its frames in memory or still on their way.
+  const SampleBuffer* describe(Id sampleId) const;
 
   // How many worker threads decode in parallel. Loading is I/O bound, so more
   // threads than cores still helps; 0 picks a sensible default.
@@ -579,6 +680,10 @@ public:
   // sample folders, as earlier releases stamped their caches.
   std::string sampleFilesStamp(const OrganModel& model, const std::string& organRootDir,
                                bool namedOnly = true) const;
+  // None of the sample files the definition names is there: the drive that
+  // holds them is unplugged, or they were deleted. False for an organ whose
+  // samples are read from its archives.
+  bool sampleFilesAway(const OrganModel& model, const std::string& organRootDir) const;
 
 private:
   // `why`, when given, says why a cache was passed over before its samples
@@ -588,7 +693,60 @@ private:
   // the same load, asked only when the cache holds another one.
   bool readCache(Store& out, const std::string& fingerprint,
                  LoadProgress* progress = nullptr, std::string* why = nullptr,
-                 const std::function<std::string()>& earlier = {}) const;
+                 const std::function<std::string()>& earlier = {}, bool filesAway = false);
+  // The samples read while the organ plays (SampleLibrary.cpp). Opens the
+  // cache by its index: every sample described, the first ones read.
+  struct Fill;
+  bool openFill(Store& out, const std::string& index, uint64_t count, uint32_t version, const std::string& path,
+                uint64_t fileBytes, LoadProgress* progress, bool counted);
+  // The same from the sample files, on an organ's first load: their headers
+  // read first, then the first samples. False when it cannot be played early.
+  bool openFromFiles(Store& out, const std::vector<Id>& wanted,
+                     const std::unordered_map<Id, std::vector<Id>>& sharers, const std::unordered_set<Id>& releaseIds,
+                     const OrganModel& model, int64_t maxFrames, LoopSelection loops, int threads,
+                     const std::function<bool(Id, const SampleRef&, std::filesystem::path&)>& locate,
+                     SampleLoadReport& report, std::mutex& reportMutex, LoadProgress* progress);
+  struct FileJob;
+  // The settings a load reads its files with. Kept with the samples still to
+  // be read: the player may change them for the next load meanwhile.
+  struct Reading {
+    SampleStorage storage = SampleStorage::Int24;
+    bool codeSamples = false, loadMono = false, streamReleases = false, grandOrgueLoops = false;
+    bool bakeHalfRate = false, retunes = false, shelves = false;
+    mp::SplitRiceLevel codingLevel = mp::SplitRiceLevel::Medium;
+    mp::LossyLevel codeLossy = mp::LossyLevel::None;
+    double loadRate = 0.0;
+    int releaseMaxMs = 0, streamHeadPercent = 0;
+    int64_t streamHead = 0;
+  };
+  Reading reading() const {
+    return {storage_, codeSamples_, loadMono_, streamReleases_, grandOrgueLoops_, bakeHalfRate_,
+            static_cast<bool>(bakeRatio_), static_cast<bool>(bakeShelves_), codingLevel(), codeLossy_,
+            loadRate_, releaseMaxMs_, streamHeadPercent_, streamHead_};
+  }
+  bool readFile(const FileJob& job, const Reading& as, const Bake& bake, int64_t maxFrames, LoopSelection loops,
+                juce::AudioFormatManager& formats, std::shared_ptr<SampleBuffer>& out, bool factsOnly,
+                int64_t* bytes) const;
+  bool startFill(const std::shared_ptr<Fill>& fill, const Store& out, LoadProgress* progress, LoadProgress::Phase phase);
+  // `spare`: a thread that works only while nothing sounds.
+  void runFill(Fill& fill, bool first, bool spare = false);
+  // Writes the cache on a thread of its own, each sample once it is in.
+  void startCacheWrite(std::shared_ptr<const Store> written, const std::string& fingerprint);
+  LoadOrder loadOrder_;
+  // Held as the generations are, for the audio thread's requests.
+  std::vector<std::shared_ptr<Fill>> fills_;
+  std::atomic<Fill*> fill_{nullptr};
+  // A sample's own file, read and made as this load makes them.
+  bool readJob(const Fill& fill, size_t slot, juce::AudioFormatManager& formats, std::shared_ptr<SampleBuffer>& out) const;
+  // The threads that stay with an organ larger than the memory.
+  void keepMostUsed(Fill& fill, juce::AudioFormatManager& formats);
+  bool makeRoom(Fill& fill, int64_t bytes);
+  std::function<uint64_t()> blockCount_;
+  std::function<void()> beforeFree_;
+  // The samples still on their way, for the cache being written.
+  std::shared_ptr<Fill> cacheFill_;
+  std::atomic<bool> fillFailed_{false};
+  std::atomic<bool> fillHeld_{false};
 
   std::shared_ptr<const OrganArchive> archive_;
   std::string archivePrefix_;
@@ -610,7 +768,7 @@ private:
   // cacheFile: the cache the line is about, by default the current one.
   void noteCacheEvent(const std::string& what, const std::string& cacheFile = {}) const;
   mutable std::mutex historyMutex_;
-  CacheMode cacheMode_ = CacheMode::Single;
+  std::atomic<CacheMode> cacheMode_{CacheMode::Single};  // read as a cache write ends
   mutable int64_t cacheRead_ = 0;
   mutable std::atomic<int64_t> cacheWritten_{0};
   // Sample bytes the cache write has to do, and has done: its progress.
@@ -631,7 +789,8 @@ private:
                        SampleStorage storage, bool loadMono,
                        double targetRate, bool releaseOnly = false,
                        int releaseMaxMs = 0, bool grandOrgueLoops = false,
-                       const Bake* bake = nullptr);
+                       const Bake* bake = nullptr, bool shortRelease = false,
+                       double loopFadeMs = 0.0, bool factsOnly = false);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -639,7 +798,7 @@ private:
   // frames the voice engine asks for. srcRate/dstRate tell it how to get back
   // to the file.
   void attachTail(SampleBuffer& out, const std::string& path,
-                  int64_t totalFrames, double srcRate, double dstRate) const;
+                  int64_t totalFrames, double srcRate, double dstRate, bool foldToMono) const;
   // Sustain loop from the WAV 'smpl' chunk, applied to what is resident.
   // Where the release begins inside a file that also holds the attack, in
   // FILE frames, or -1 when the file marks no such point.
@@ -686,16 +845,23 @@ private:
     return codeLossy_ != mp::LossyLevel::None ? mp::kLossyCodecLevel : codeLevel_;
   }
   bool loadMono_ = false;
+  std::set<Id> monoRanks_;
+  std::unordered_set<Id> monoSamples_;  // of monoRanks_, worked out as a load begins
+  bool heldMono(Id sampleId) const { return loadMono_ || monoSamples_.count(sampleId) != 0; }
   // How many notes of a rank are loaded: 1 for every note, 2 for every
   // second, 3 for every third.
   int sparseEvery_ = 1;
   ReleaseChoice releaseChoice_ = ReleaseChoice::All;
   int releaseMaxMs_ = 0;
+  bool shortReleases_ = false;
+  std::unordered_set<Id> shortSamples_;  // this load's, empty when it is off
+  std::set<Id> moreMonoRanks_;
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
   double bakeRate_ = 0.0;
   bool bakeHalfRate_ = false;
   std::function<double(Id, double)> bakeRatio_;
   std::function<double(Id)> bakeFadeMs_;
+  std::function<double(Id)> loopFadeMs_;
   std::function<std::vector<std::array<double, 3>>(Id, double)> bakeShelves_;
   std::string shelfStamp_;
   // One sample's request, in `one`; null while nothing is retuned.

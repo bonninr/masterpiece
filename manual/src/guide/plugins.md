@@ -64,7 +64,7 @@ A host project reopens the organ that its instance played; see [What the plugin 
 
 ### Prepare the organ in the standalone program
 
-The plugin reads the settings that the standalone program saved: the global defaults in `settings.mpglobal` and each organ's file in `organs/`. See [Files and folders](files.md). Open each organ once in the standalone program, choose its memory settings in **Organ settings > Loading** (see [Memory, loading and streaming](memory.md)), save them with **Save for this organ**, and the plugin loads the organ with them.
+The plugin reads the settings that the standalone program saved: the global defaults in `settings.mpglobal` and each organ's file in `organs/`. See [Files and folders](files.md). Open each organ once in the standalone program, choose its memory settings in **Settings > Sample loading...** (see [Memory, loading and streaming](memory.md)), save them with **Save for this organ**, and the plugin loads the organ with them.
 
 The plugin has no first-load settings step. The standalone program opens **Organ settings** before the first load of an organ; the plugin starts the load at once with the global defaults. An organ that has no settings file loads with 24-bit samples held resident, the format that needs the most memory, under a memory limit of 95% of the computer's memory.
 
@@ -83,7 +83,7 @@ An instance that already holds that organ does not load it again. A state with n
 |---|---|
 | The organ's path | In the host's project. The organ opens again when the project opens. |
 | Master gain | In the organ's file `organs/<organ>.mporgan`, line `gain`. It returns when the organ is opened again. |
-| Stops drawn, couplers, pistons | Combinations in `combinations/<organ>.mpcomb`; the starting registration with the **Save state** button, which writes the organ's file. |
+| Stops drawn, couplers, pistons | Combinations in `combinations/<organ>.mpcomb`; the starting registration with **Organ > Save starting stops**, which writes the organ's file. |
 | MIDI mapping | `midi/<organ>.mpmidi` and `midi/console.mpmidi` |
 | Last organ used | `lastorgan` in `settings.mpglobal`. The plugin writes this line on every successful load. |
 
@@ -96,7 +96,7 @@ The plugin offers two parameters of its own for automation, and a pool of parame
 | Name | What it does | Default | Range | Takes effect |
 |---|---|---|---|---|
 | **Master Gain** | The master fader, after the organ's own output trim. | 1.0 (unity, 0 dB) | 0.0 to 16.0 as a linear gain; 16.0 is +24 dB | At once |
-| **Simple WAV (no DSP)** | Bypasses all DSP, including the Organ EQ and the rooms. Same switch as **Bypass all effects** in **Organ settings > Loading**. | Off | Off, on | At once |
+| **Simple WAV (no DSP)** | Bypasses all DSP, including the Organ EQ and the rooms. Same switch as **Bypass all effects** in **Settings > Sample loading...**. | Off | Off, on | At once |
 
 The volume slider in the console's top bar moves **Master Gain** and covers -40 dB to +24 dB; -40 dB is silence. Loading an organ applies the `gain` saved for that organ; an organ without one starts at the volume in force, at most 0 dB or the starting volume set in the standalone program.
 
@@ -133,7 +133,7 @@ The plugin declares a MIDI input and produces no MIDI output.
 | Reported tail length | 5 seconds |
 | MIDI in / out | In only |
 
-The engine renders the organ to this bus. The outputs set on the **Outputs** tab of Organ settings play in pairs on the buses: the first pair on **Out**, the next on **Pair 2**, and so on; a pair whose bus is off plays on **Out**. A host that adds and removes buses (Audio Unit hosts on macOS) may keep any number of pair buses from one to 16. With the perspectives on outputs of their own, a host can process each one apart: a surround or ambisonic encoder after the plugin places them in space.
+The engine renders the organ to this bus. The outputs set in **Settings > Audio > Outputs...** play in pairs on the buses: the first pair on **Out**, the next on **Pair 2**, and so on; a pair whose bus is off plays on **Out**. A host that adds and removes buses (Audio Unit hosts on macOS) may keep any number of pair buses from one to 16. With the perspectives on outputs of their own, a host can process each one apart: a surround or ambisonic encoder after the plugin places them in space.
 
 The plugin takes the sample rate and the block size from the host. A rate change in the host rebuilds the voice pool.
 
@@ -141,11 +141,11 @@ The plugin takes the sample rate and the block size from the host. A rate change
 
 | Area | Standalone program | Plugin |
 |---|---|---|
-| Audio device, rate, buffer | Chosen in **Settings > Audio...** | Owned by the host |
-| MIDI inputs | All enabled by default; selectable in **Settings > MIDI...** | The host's MIDI stream only |
-| MIDI output | Chosen in **Settings > MIDI...** | None |
-| Output compressor and limiter | On the **Audio** tab, with the output presets | Left to the host's own effects: the plugin never runs them, whatever the saved settings hold |
-| Settings windows | The **Organ** menu with one item per tab of Organ settings, and the **Settings** menu with one item per tab of the settings window | The **Organ** menu opens Organ settings without its **MIDI** tab. The **Settings** menu lists **General...**, **Performance...** and **Console display...**: the settings window has no **Audio**, **MIDI**, **Console MIDI** or **Remote control** tab, because the host owns the audio device and the MIDI ports. |
+| Audio device, rate, buffer | Chosen in **Settings > Audio > Device...** | Owned by the host |
+| MIDI inputs | All enabled by default; selectable in **Settings > MIDI > Keyboards...** | The host's MIDI stream only |
+| MIDI output | Chosen in **Settings > MIDI > Keyboards...** | None |
+| Output compressor and limiter | On the **Device** page, with the output presets | Left to the host's own effects: the plugin never runs them, whatever the saved settings hold |
+| Settings windows | The **Organ** menu with one item per tab of Organ settings, and the **Settings** menu with one item per tab of the settings window | The **Organ** menu opens Organ settings without its **Keyboards** page. The **Settings** menu lists **General...**, **Performance...** and **Console display...**: the settings window has no **Audio**, **MIDI**, **Console MIDI** or **Remote control** tab, because the host owns the audio device and the MIDI ports. |
 | Remote control and the web console | **Settings > Remote control...** | Absent |
 | **Help > Diagnostics...** | Available | Greyed out |
 | First-run wizard | Shown at the first start | Not shown |
@@ -169,7 +169,7 @@ All instances share the files in the settings folder. With **Sample cache** **On
 ## Limitations
 
 - The host's project stores the organ's path and nothing else; the stops drawn and the settings come from the files in the settings folder.
-- The settings window has no **Audio**, **MIDI**, **Console MIDI** or **Remote control** tab and Organ settings has no **MIDI** tab, because the host owns the audio and MIDI devices.
+- The settings window has no **Device**, **Keyboards**, **Pedals**, **Console MIDI** or **Remote control** page and Organ settings has no **Keyboards** page, because the host owns the audio and MIDI devices.
 - The output compressor and the output limiter are left to the host, which chains its own effects. The Organ EQ and the voicing work as in the standalone program.
 - No log is written, so a fault inside a host leaves no `masterpiece.log`. Reproduce it in the standalone program and attach that log, as described in [Troubleshooting and caveats](troubleshooting.md).
 - A console's lights and displays need the standalone program, which opens the MIDI output.

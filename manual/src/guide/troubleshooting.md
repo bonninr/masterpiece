@@ -70,9 +70,9 @@ Check these in order.
 | The status line says **No organ loaded.** | Open an organ with **File > Open organ...**. |
 | The status line says **graphics only - no audio loaded**, or **Load cancelled - no organ is loaded** | A console-only load reads no audio. It also follows a Cancel or a memory stop before any sample was read. Reload the organ with **Organ > Reload organ** or open it again. |
 | No stop is drawn | Draw a stop on a division that a manual plays. The stop list marks stops that cannot sound (see [A stop that does not sound](#a-stop-that-does-not-sound)). |
-| The meters stay flat while keys sound on screen | The audio device. The log line `audio device:` names it. Pick another device or driver under **Settings > Audio...**. A saved setup that has no live output falls back to the defaults at the next start, and the log says so. |
+| The meters stay flat while keys sound on screen | The audio device. The log line `audio device:` names it. Pick another device or driver under **Settings > Audio > Device...**. A saved setup that has no live output falls back to the defaults at the next start, and the log says so. |
 | The volume slider is at the bottom | The slider covers -40 dB to +24 dB and -40 dB is silence. |
-| Keys on a MIDI keyboard do nothing, the on-screen keyboard works | The input is switched off or the channel plays no manual. Tick the keyboard under **Settings > MIDI...** and check the manual's channel. A drawn manual without a channel says so in its tooltip: **NAME: no channel set, set it in Settings > MIDI**. For eight seconds after such a note the status line reads **\<device\> plays no manual on channel N: set its channel in Settings > MIDI**. Start with `--log-midi`: the log names the cause, for example `channel 2 plays no manual`. |
+| Keys on a MIDI keyboard do nothing, the on-screen keyboard works | The input is switched off or the channel plays no manual. Tick the keyboard under **Settings > MIDI > Keyboards...** and check the manual's channel. A drawn manual without a channel says so in its tooltip: **NAME: no channel set, set it in Settings > MIDI > Keyboards**. For eight seconds after such a note the status line reads **\<device\> plays no manual on channel N: set its channel in Settings > MIDI > Keyboards**. Start with `--log-midi`: the log names the cause, for example `channel 2 plays no manual`. |
 | A MIDI input shows **in use by another program; opened when it is free** | See [A MIDI input is held by another program](#a-midi-input-is-held-by-another-program). |
 | The status line shows **N awaiting a licence** or **licensed samples not loaded** | The set needs its publisher's licence confirmed. Choose **Organ > Licence accepted** and answer **Load the samples**. |
 | The dialog **This organ's samples are encrypted** appears | The samples are in the encrypted `.hbw` or `.hbx` form. Masterpiece skips them and cannot play them. |
@@ -80,8 +80,8 @@ Check these in order.
 | **N missing (named in the log)** | Sample files are absent. See [A package cannot be found](#a-package-cannot-be-found). |
 | Only some pipes are silent | Samples are missing, unreadable, or left out. See [A stop that does not sound](#a-stop-that-does-not-sound). |
 | The load is still running | The engine is silent during the load, and notes played meanwhile are dropped. |
-| A battery speaker wakes late and swallows the first notes | Switch on **Keep portable speakers awake** in **Settings > Audio...**. It plays a 20 Hz tone at the chosen level, -80 dB to -40 dB. |
-| Level or pitch sags as stops are drawn | The wind model lowers the pressure of a full registration, and pitch and level follow it. **Wind model** in **Organ settings > Loading** switches it off. |
+| A battery speaker wakes late and swallows the first notes | Switch on **Keep portable speakers awake** in **Settings > Audio > Device...**. It plays a 20 Hz tone at the chosen level, -80 dB to -40 dB. |
+| Level or pitch sags as stops are drawn | The wind model lowers the pressure of a full registration, and pitch and level follow it. **Wind model** in **Settings > Sample loading...** switches it off. |
 
 ## Dropouts and clicks
 
@@ -89,18 +89,22 @@ Masterpiece counts blocks that took longer to render than the audio they make. T
 
 | Cause | Remedy |
 |---|---|
-| Audio buffer too small | Raise the buffer under **Settings > Audio...**. The line **Note delay: X ms (buffer Y ms, output Z ms)** shows the delay it costs. A first start picks about 20 ms. |
+| Audio buffer too small | Raise the buffer under **Settings > Audio > Device...**. The line **Note delay: X ms (buffer Y ms, output Z ms)** shows the delay it costs. A first start picks about 20 ms. |
 | A sample rate below 44.1 kHz | The program moves such a device to 48 kHz, or 44.1 kHz, at startup and logs it. |
-| Too many voices for the processor | Choose a lower **Performance** preset, lower **Polyphony limit**, or turn on **Automatic limit**, in **Settings > Performance...**; **Automatic setup** on the **Audio** tab finds the settings that give the most voices. A new pipe takes the place of a dying one past the limit. |
+| Too many voices for the processor | Choose a lower **Performance** preset, lower **Polyphony limit**, or turn on **Automatic limit**, in **Settings > Performance...**; **Automatic setup** on the **Device** page finds the settings that give the most voices. A new pipe takes the place of a dying one past the limit. |
 | The engine setting | **Faster audio engine** is on by default and renders several samples at a time on AVX2 or NEON processors. Switch it off to test whether it is the cause. |
-| Convolution reverb | **Impulse-response reverb** (**Organ > Reverb...**) is the most expensive stage of the audio callback. Switch it off, or tick **Bypass all effects** in **Organ settings > Loading**. |
-| Release tails read from a slow disk | The status line shows **streamed releases fell behind Nx: turn off "Stream release tails" in Organ settings**. The box is **Stream releases from disk** on the **Loading** tab of Organ settings. Switch it off, choose a longer **Release buffer**, choose **First 50%** or **First 75%**, or move the samples to an SSD. Streaming needs SSD-class storage. |
+| Convolution reverb | **Impulse-response reverb** (**Organ > Reverb...**) is the most expensive stage of the audio callback. Switch it off, or tick **Bypass all effects** in **Settings > Sample loading...**. |
+| Release tails read from a slow disk | The status line shows **streamed releases fell behind Nx: turn off "Releases from disk" in Sample loading**. The box is **Releases from disk** in **Settings > Sample loading...**. Switch it off, choose a longer **Release buffer**, choose **First 50%** or **First 75%**, or move the samples to an SSD. Streaming needs SSD-class storage. |
 | The cache is written while playing | With **Cache saving** set to **During silences**, the write waits for silence. **Before playing** moves it before playing. |
-| Memory exhausted and the system swaps | Use a smaller **Quality** preset: 16-bit, compressed, streamed releases. See [Memory, loading and streaming](memory.md). |
+| Memory exhausted and the system swaps | Choose **Full compression** and **Releases from disk** in **Settings > Sample loading...**. See [Memory, loading and streaming](memory.md). |
 | Windows shared audio mode | Shared mode adds delay. Use WASAPI exclusive or ASIO for low latency. |
 | Linux drivers | The list holds ALSA and, when a JACK library is installed, JACK (including PipeWire's JACK). Try another type under **Audio**. |
 
 Two more status-line items mark lost sound. **dropped N** counts note-ons that found no free voice. **no audio N** counts note starts whose audio was not in memory.
+
+A rattle in loud registrations only, with no late blocks, is the output going over full scale, where the sound card cuts it. The last lamp of the level meter on the top bar lights for two seconds each time. Lower the master volume, or switch on the [output limiter](audio.md#output-compressor-and-limiter).
+
+A held note repeats a loop of its recording, with a fade from the end of the loop into its start. In some recordings the two ends are half a wave apart. They cancel each other in the fade, so the note drops out for a moment each time round. Masterpiece moves the start of such a loop by up to 16 ms as it reads the file, which keeps the note at its level. A sample cache from an earlier version still holds the old loops. A cache that moves to **Adaptive compression** at its first load takes the new ones by itself. For any other cache, **Delete all caches** on the **General** tab of the settings window brings them in at the next load.
 
 A click or noise when keys are released can come from the release samples. Start with `--log-releases` or switch on the release log, then play the passage; the log describes each release. **Tail cutoff** (default **-90 dB**) ends a tail when it has stayed under that level for a twentieth of a second. A value of **-80 dB** can end the last decay of a large chord early.
 
@@ -137,7 +141,7 @@ Masterpiece looks in the organ's folder, in the folders directly in it, in the *
 
 The standard components of the format (package 1) come with no sample set. Masterpiece makes stand-ins for their key, stop and blower noises and does not ask for them.
 
-If the samples are in a different place from the definition, set **Organ folder** on the **Loading** tab of Organ settings (or `--organ-root`) to the folder that holds `OrganInstallationPackages`.
+If the samples are in a different place from the definition, set **Organ folder** in **Organ > Loading > Load...** (or `--organ-root`) to the folder that holds `OrganInstallationPackages`.
 
 ## A RAR package does not open
 
@@ -180,12 +184,11 @@ The dialog shows the phase (**Opening the archive**, **Reading the archive**, **
 | Cause | Remedy |
 |---|---|
 | First load of an organ | Decoding the samples takes most of the time. The cache makes the next load a single read. |
-| The cache is off or replaced | Under **Sample cache**, on the **General** tab of the settings window, use **One cache per organ (uses more disk)** when you alternate between organs. |
+| The cache is off | Set **Sample cache** to **On**, on the **General** tab of the settings window, and check **Organ cache** in **Organ > Loading > Load...**. |
 | Settings changed since the cache was written | Any change to the stored samples (storage, compression, mono, rate, releases, streaming, notes loaded, the ranks) rebuilds the cache. The dialog **Rebuild the sample cache?** appears when you close **Organ settings** after such a change. |
 | First open of a package | Indexing and unpacking the archives takes minutes for a large set (**This may take a few minutes**). The result stays in `Packaged`, so the next open skips it. |
 | Samples on a hard disk or a network drive | Move the set, and the cache folder, to an SSD. |
-| Large release tails | **Stream releases from disk** skips reading the tails, which were 56% of the sample data on the measured set. |
-| Quality preset | **Recommended** and the presets below it stream the releases, which shortens loads. |
+| Large release tails | **Releases from disk** skips reading the tails, which were 56% of the sample data on the measured set. |
 | Cache write after loading | **Cache saving** set to **During silences** opens the organ first. |
 
 Follow the progress by ear with **Click at each 10% while loading**, on the **General** tab of the settings window.
@@ -194,7 +197,7 @@ On iPhone and iPad a load holds while Masterpiece is in the background and goes 
 
 ## Memory is full
 
-Masterpiece stops a load at the memory limit (default: 95% of the computer's memory; the voice pool counts against it), and before the system runs short of free memory, keeping 200 MB free; a sample cache larger than the memory free is passed over and the samples are read from their files. Two dialogs follow.
+Masterpiece stops a load at the memory limit (default: 95% of the computer's memory; the voice pool counts against it), and before the system runs short of free memory, keeping 300 MB free on a computer (**Memory kept free (MB)** changes it); a sample cache larger than the memory free is passed over and the samples are read from their files. Two dialogs follow.
 
 - **Not enough memory for this organ**: nothing loaded. The console shows silent so that Organ settings can be opened from the **Organ** menu.
 - **Only part of this organ fits**: the samples read so far play, other stops or notes are silent, and the status line shows **INCOMPLETE (memory limit)** or **INCOMPLETE (memory low)**. At the limit the message ends by pointing to **Memory limit**; for low memory it starts with closing other programs.
@@ -203,22 +206,22 @@ After a load, the voice pool is built in the memory left. When fewer voices fit 
 
 Remedies, in the order of their effect:
 
-1. **Stream releases from disk** (needs an SSD).
+1. **Releases from disk** (needs an SSD).
 2. **Compression in memory** (24-bit and 16-bit).
 3. **Bits per sample**: 16-bit.
 4. **Notes loaded**: **Every 2nd** or **Every 3rd**.
-5. **Load in mono (halves memory, gives up the stereo image)**.
+5. **All mono**.
 6. **Sample rate**: 48 kHz or 44.1 kHz for sets recorded at 96 kHz.
 7. **Preload**: **First loop**.
 8. Leave out perspectives, stops or ranks on the **Stops, ranks and perspectives** tab of Organ settings. The tab shows the memory each choice takes.
 9. **Releases** and **Release length**: keep one release, or shorter ones.
 10. Raise **Memory limit** (50% to 90% of memory), in **Settings > Performance...**, only when the computer has the memory to spare.
 
-The **Quality** presets apply the first steps in order. Settings take effect at the next load; **Load the organ to apply** loads at once. See [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md). Plugin instances each hold their own copy; see [Plugins in a DAW](plugins.md).
+Settings take effect at the next load; **Load the organ to apply** loads at once. See [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md). Plugin instances each hold their own copy; see [Plugins in a DAW](plugins.md).
 
 ## A MIDI input is held by another program
 
-Windows gives a MIDI port to one program at a time. When another program holds a keyboard, Masterpiece cannot open it. The list under **Settings > MIDI...** shows the input ticked with the text **in use by another program; opened when it is free**, and a box **&lt;name&gt; could not be opened** appears when you tick it. Masterpiece tries again every 3 seconds and opens the input when the other program lets it go. The log writes `midi: <name> could not be opened (another program may be using it); it is tried again every few seconds` and later `midi: <name> is free now and has been opened`.
+Windows gives a MIDI port to one program at a time. When another program holds a keyboard, Masterpiece cannot open it. The list under **Settings > MIDI > Keyboards...** shows the input ticked with the text **in use by another program; opened when it is free**, and a box **&lt;name&gt; could not be opened** appears when you tick it. Masterpiece tries again every 3 seconds and opens the input when the other program lets it go. The log writes `midi: <name> could not be opened (another program may be using it); it is tried again every few seconds` and later `midi: <name> is free now and has been opened`.
 
 Close the other program, or send its MIDI to Masterpiece through a loopback port such as loopMIDI. On macOS and Linux, `--virtual-midi` publishes a port for other programs to send to.
 
@@ -276,7 +279,7 @@ Platforms:
 Plugins:
 
 - A host project stores the path of the organ the instance played and reopens it when the project opens. The stops drawn come from the files in the settings folder.
-- In a plugin, the settings window opens without the **Audio**, **MIDI**, **Console MIDI** and **Remote control** tabs and Organ settings without its **MIDI** tab, because the host owns the audio device and the MIDI ports.
+- In a plugin, the settings window opens without the **Device**, **Keyboards**, **Pedals**, **Console MIDI** and **Remote control** pages and Organ settings without its **Keyboards** page, because the host owns the audio device and the MIDI ports.
 - The plugin has no MIDI output, no log and no crash guard.
 - Each instance holds its own copy of the samples.
 

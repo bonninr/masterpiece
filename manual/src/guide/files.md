@@ -36,7 +36,7 @@ Masterpiece/
   midi/                        <organ>.mpmidi, console.mpmidi
   combinations/                <organ>.mpcomb, <organ>.<set>.mpcomb
   split/                       <organ>.mpsplit
-  cache/                       samples.mpcache, samples-<organ>.mpcache
+  cache/                       samples-<organ>.mpcache
   Packaged/<id>/               organs unpacked from their archives
   Artwork/<id>/                console images from archives joined to an organ
   Portable/                    copies that keep an organ playable without its files
@@ -87,7 +87,7 @@ All files below are in the settings folder, named `<organ>` as described above.
 
 | File | Holds | Written |
 |---|---|---|
-| `organs/<organ>.mporgan` | The organ's settings: loading choices, engine switches, master gain, reverb impulse response, voicing and the organ's own voicing EQ (the `eq` line, present once **Save for this organ** has been pressed on the **Organ EQ** tab), mixer routes, stops, ranks and perspectives left out, the notes loaded, tuning, window places, the registration saved with **Save state**, and the controls and switches the organ marks to be remembered. | **Save for this organ**, **Save state**, the volume slider, and when controls move |
+| `organs/<organ>.mporgan` | The organ's settings: loading choices, engine switches, master gain, reverb impulse response, voicing and the organ's own voicing EQ (the `eq` line, present once **Save** has been pressed on the **Organ EQ** page), mixer routes, stops, ranks and perspectives left out, the notes loaded, tuning, window places, the registration saved with **Organ > Save starting stops**, and the controls and switches the organ marks to be remembered. | **Save** in the top bar or on a page of Organ settings, **Save starting stops**, the volume slider, and when controls move |
 | `organs/<organ>.mppanels` | The organ's panels (**View** menu panels). | When a panel changes |
 | `midi/<organ>.mpmidi` | The organ's MIDI mapping: manuals, stops, shoes, divisionals. | When the mapping changes |
 | `midi/console.mpmidi` | The player's console on every organ: stepper, generals, setter, **Again**, the crescendo's **<** and **>**, the reversibles and the expression pedals. | With the organ's MIDI mapping |
@@ -111,9 +111,9 @@ Deleting them makes the next load search again and, if needed, ask for the packa
 
 ## The sample cache
 
-`cache/samples.mpcache` is the decoded samples of the last organ loaded. With **Sample cache** set to **One cache per organ (uses more disk)**, each organ has `samples-<organ>.mpcache`. A cache is read only when the organ's definition (size and modification time) and every loading setting that changes the stored bytes match; any difference rebuilds it. A file ending in `.part` is a cache being written; the program moves it into place when it is whole.
+With **Sample cache** **On**, each organ has `cache/samples-<organ>.mpcache`, its decoded samples. `cache/samples.mpcache` is the one shared file of `--cache single`. A cache is read only when the organ's definition (size and modification time) and every loading setting that changes the stored bytes match; any difference rebuilds it. A file ending in `.part` is a cache being written; the program moves it into place when it is whole.
 
-The folder is the `cache` folder of the settings folder, or the **Cache folder** chosen on the **General** tab of the settings window. If the chosen folder cannot be created, the usual folder is used and **Run the checks** reports it. A cache is written only when the disk has room for it and a margin, a twentieth of the disk between 64 MB and 512 MB; the cache it replaces counts as room. **Delete the cache**, beside **Cache folder**, removes the cache files.
+The folder is the `cache` folder of the settings folder, or the **Cache folder** chosen on the **General** tab of the settings window. If the chosen folder cannot be created, the usual folder is used and **Run the checks** reports it. A cache is written only when the disk has room for it and a margin, a twentieth of the disk between 64 MB and 512 MB; the cache it replaces counts as room. **Delete all caches**, beside **Cache folder**, removes the cache files.
 
 Deleting a cache file is safe: the next load of the organ decodes the samples again and writes a new cache, which takes as long as the first load. Caches can reach several gigabytes. An organ set to **Keep a portable copy of this organ** depends on its cache when its drive is unplugged; deleting that cache ends this until the organ loads completely again with its drive connected.
 
@@ -182,7 +182,7 @@ Two outputs go to a fixed folder, `Documents/Masterpiece/Recordings` in the user
 | Folder | Holds |
 |---|---|
 | `Recordings/` | The takes saved by the console's Record button, one MIDI file each, named `<organ> <date> <time>.mid`. |
-| `Recordings/Archive/<date>/` | With **Archive everything played** on (**MIDI** tab), every take, one MIDI file each, named by its time and organ. A take begins with the first note and ends after the silence chosen. The oldest files go first when the folder passes its size or age. |
+| `Recordings/Archive/<date>/` | With **Archive everything played** on (**Settings > MIDI > Keyboards...**), every take, one MIDI file each, named by its time and organ. A take begins with the first note and ends after the silence chosen. The oldest files go first when the folder passes its size or age. |
 
 ## Settings exported to a file
 

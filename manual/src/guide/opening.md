@@ -30,7 +30,7 @@ GrandOrgue files may be encoded in UTF-8 or in the Western code page of their au
 | `.hbw`, `.hbx` | Encrypted. Never decoded. See [Encrypted samples](#encrypted-samples). |
 | `.wav` in another program's compressed format | Counted, never decoded; their pipes are silent, and a dialog titled **This organ's samples are in another program's format** says how many. Samples installed as uncompressed WAV files play. |
 
-Samples may have any sample rate. They are held at the rate they were recorded in unless the **Sample rate** option on the **Loading** tab of Organ settings is set to **48 kHz** or **44.1 kHz**; a file whose rate differs from the chosen one is then converted at load time with Lagrange interpolation, and its loop points and release marker move with the audio. The option takes effect at the next load. A file that several pipes name, as in a GrandOrgue rank whose keys all sound one file, is read once and held once. See [Memory, loading and streaming](memory.md).
+Samples may have any sample rate. They are held at the rate they were recorded in unless the **Sample rate** option in **Settings > Sample loading...** is set to **48 kHz** or **44.1 kHz**; a file whose rate differs from the chosen one is then converted at load time with Lagrange interpolation, and its loop points and release marker move with the audio. The option takes effect at the next load. A file that several pipes name, as in a GrandOrgue rank whose keys all sound one file, is read once and held once. See [Memory, loading and streaming](memory.md).
 
 ## Ways to open an organ
 
@@ -96,7 +96,7 @@ Libraries come from two places:
 
 Libraries are collected automatically. Masterpiece has no setting that lists them by hand.
 
-For a layout that cannot be worked out from the path, the **Organ folder** row on the **Loading** tab of Organ settings, shown in the Advanced display mode, names the folder that holds `OrganInstallationPackages`. It is stored with the organ, takes effect at the next load, and has **Choose...** and **Default** buttons. By default it reads `From the definition (<folder>)`.
+For a layout that cannot be worked out from the path, the **Organ folder** row in **Organ > Loading > Load...**, shown in the Advanced display mode, names the folder that holds `OrganInstallationPackages`. It is stored with the organ, takes effect at the next load, and has **Choose...** and **Default** buttons. By default it reads `From the definition (<folder>)`.
 
 ### GrandOrgue definitions for Hauptwerk sets
 
@@ -160,7 +160,7 @@ Open any one file of a set. Masterpiece finds the others in the same folder.
 | One archive | `Name.CompPkg.Hauptwerk.rar` | Read alone. |
 | Numbered parts | `01_Name...rar`, `02_Name...rar`, `03_Name...rar` | Each part is an archive of its own. Parts that start with the same organ word (three letters or more) and carry distinct numbers are joined as one set. |
 | Parts by suffix | `Name_part01.rar`, `Name_part02.rar` | Archives of the same organ in the same folder are joined. |
-| Multi-volume RAR | `Name.part1.rar`, `Name.part2.rar`; or `Name.rar`, `Name.r00`, `Name.r01` | The volumes form one archive. Every volume from the first to the last must be in the folder. A missing volume is named in the error message. |
+| Multi-volume RAR | `Name.part1.rar`, `Name.part2.rar`; `Name_Data.part01.CompPkg_Hauptwerk_rar` with `Name_Organ.CompPkg_Hauptwerk_rar`; or `Name.rar`, `Name.r00`, `Name.r01` | The volumes form one archive. Every volume from the first to the last must be in the folder. A missing volume is named in the error message. |
 | Definition in a package of its own | A definitions-only archive beside the archives that hold its samples | Archives beside it whose names share five letters with the organ's and carry a package the definition needs are joined. |
 | GrandOrgue package | `.orgue` | Its `organindex.ini` lists dependencies by package id; a package whose file name contains that id must be in the same folder. |
 
@@ -341,7 +341,7 @@ Masterpiece saves **Load the rest** with the organ, as the key `encryptedok`, ho
 
 **File > Open organ...** shows the window titled **Open**. It lists the favourites, up to 64 organs in numbered slots, or the organs installed in the organs folder, and is resizable.
 
-![The Open window, listing the organs installed](../images/open-window.png)
+![The Open window with four favourites](../images/open-window.png)
 
 Started with no organ to open, the program shows this window at once, its search box ready for typing, when there is a favourite or an installed organ to choose from. With no favourite yet and organs installed, the window opens on **Installed**.
 
@@ -349,7 +349,7 @@ Started with no organ to open, the program shows this window at once, its search
 |---|---|
 | List box | What the window lists: the favourites in **Slot order**, by **Last used** or by **Most used**; or **Installed**: the organs in the organs folder and in the sample libraries Masterpiece knows, and the organs played from their RAR packages while the package is still there. The folders Masterpiece unpacks packages into are never counted as a library. The order of the favourites is kept. |
 | Search field | Placeholder **Search the favourites**, or **Search the installed organs**. Filters the list by a case-insensitive part of the name or of the file name. **Return** opens the first organ shown. **Escape** closes the window. On computers the field has the keyboard focus when the window opens. |
-| A row | Shows the slot number, the name, and the file name below it. A click anywhere on the row opens the organ. When two favourites have the same name, the file name is prefixed with the format of the file. |
+| A row | Shows the slot number, the name, and the file name below it. The tooltip of the row holds the whole name and the full path. A click anywhere on the row opens the organ. When two favourites have the same name, the file name is prefixed with the format of the file. |
 | Up and down arrows | Swap the favourite with its neighbour in the list. The two slots swap numbers, so gaps left on purpose stay. The arrows are active only while the search field is empty. The status line reports `<name> is on slot N`. |
 | **Settings** | Opens the organ's console without its samples, and [Organ settings](organ-settings.md) on it, so what loads can be chosen first: stops, perspectives, **Bits per sample**, streaming. Closing Organ settings loads the organ. In the standalone program. |
 | **Rename** | Opens a dialog titled **Rename** with the text **The name this favourite shows.** An empty name is ignored. |
@@ -360,7 +360,7 @@ Started with no organ to open, the program shows this window at once, its search
 
 Quitting with an organ that is not among the favourites asks once, for that organ, **Add to the favourites?**, with **Add and quit** and **Quit**. The question is not asked again for that organ, whatever the answer. The organs asked about are kept as `favouriteoffered` lines in `settings.mpglobal`.
 
-A favourite whose file is gone shows **not found: `<path>`** on its row. Clicking it shows **Not found: `<path>`** in the status line, and the favourite is kept, so a set on a drive that is not plugged in is still listed. When the organ has a kept copy (**Keep a portable copy of this organ** on the **Loading** tab of Organ settings), a click opens the copy.
+A favourite whose file is gone shows **not found: `<path>`** on its row. Clicking it shows **Not found: `<path>`** in the status line, and the favourite is kept, so a set on a drive that is not plugged in is still listed. When the organ has a kept copy (**Keep a portable copy of this organ** in **Organ > Loading > Load...**), a click opens the copy.
 
 The list is stored in `settings.mpglobal` as `favourite organ <slot> <name> | <file>` lines and is written at once. One list serves the program and every plugin instance on the computer; an instance reads it again when another has written it. The same file holds favourites of temperaments and combination sets. An organ is listed once: the list is matched by file path.
 
@@ -390,7 +390,7 @@ start: the last session did not end cleanly while <file> was loaded
 with `; reopened` appended when that organ was opened again by **Reopen the last organ when Masterpiece starts**. The crash writes this log line and changes nothing else: no dialog is shown, and the setting reopens the last organ as after a clean exit.
 ## First load of an organ
 
-The first time an organ loads (it has no settings file yet), Masterpiece reads the definition and draws the console without audio. Organ settings then opens on the organ, so you can choose **Bits per sample**, streaming, mono and which stops to load before any memory is spent. Closing Organ settings, with **Keep changes** or otherwise, loads the audio. Later loads of the same organ use the stored choices. **Settings**, beside the organ in the [Open window](#the-favourites-window), opens them again before a later load. See [Organ settings](organ-settings.md).
+The first time an organ loads (it has no settings file yet), Masterpiece reads the definition and draws the console without audio. Organ settings then opens on the organ, so you can choose **Bits per sample**, streaming, mono and which stops to load before any memory is spent. Closing Organ settings loads the audio. Later loads of the same organ use the stored choices. **Settings**, beside the organ in the [Open window](#the-favourites-window), opens them again before a later load. See [Organ settings](organ-settings.md).
 
 Organ settings and the other settings files are stored by the organ's identity (its name and unique id; for a definition with no id, its name and a hash of its path), so renaming or moving the set keeps its settings.
 

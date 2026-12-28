@@ -6,6 +6,7 @@
 #include "Mobile.h"
 #include "Panels.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 namespace mp::ui {
 
@@ -348,13 +349,15 @@ void LearnInTurnPanel::resized() {
   auto buttons = r.removeFromBottom(kButtonH);
   r.removeFromBottom(8);
   list_.setBounds(r);
-  for (auto* b : {&start_, &back_, &skip_, &stop_}) {
-    b->setBounds(buttons.removeFromLeft(112));
-    buttons.removeFromLeft(6);
-  }
-  pistons_.setBounds(options.removeFromLeft(100));
-  unmappedOnly_.setBounds(options.removeFromLeft(220));
-  drawCancel_.setBounds(options.removeFromLeft(200));
+  layAcross(buttons, 6,
+            {{&start_, roomFor(start_, 112, kButtonH)},
+             {&back_, roomFor(back_, 112, kButtonH)},
+             {&skip_, roomFor(skip_, 112, kButtonH)},
+             {&stop_, roomFor(stop_, 112, kButtonH)}});
+  layAcross(options, 0,
+            {{&pistons_, roomFor(pistons_, 100, kButtonH)},
+             {&unmappedOnly_, roomFor(unmappedOnly_, 220, kButtonH)},
+             {&drawCancel_, roomFor(drawCancel_, 200, kButtonH)}});
 }
 
 LearnInTurnWindow::LearnInTurnWindow(MasterpieceProcessor& p)

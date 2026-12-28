@@ -1,0 +1,3 @@
+# The C and C# sides apart, in Voicing
+"C / C#" = "Ut / Ut#"
+"The two sides of the chest apart: the C side to the left and the C# side to the right. Below 0, the other way round. Opens up a mono rank; heard from the next note." = "Écarte les deux côtés du sommier : le côté ut à gauche, le côté ut# à droite. En dessous de 0, l’inverse. Ouvre un rang mono ; audible dès la note suivante."

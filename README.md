@@ -75,8 +75,8 @@ and JUCE, licensed GPL-3.0-only.
   and level follow the registration
 - **Tremulants:** recorded waveforms; rate and depth drift; per pipe and per chest
 - **Enclosures:** level and filter per box
-- **Voices:** Hermite interpolation; 725 voices a processor thread (at least
-  1,536); steals longest-fading releases first
+- **Voices:** Hermite interpolation; 1,450 voices a processor thread (at
+  least 1,536); steals longest-fading releases first
 - **Vector engine:** AVX2, SSE2 or NEON, 3 to 5 times faster on 512 voices, on by default
 
 **Outputs and mixer**

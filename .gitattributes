@@ -17,6 +17,7 @@
 *.jpg   binary
 *.jpeg  binary
 *.png   binary
+*.mpcache binary
 *.gif   binary
 *.ico   binary
 *.wav   binary

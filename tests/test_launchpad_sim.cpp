@@ -73,19 +73,31 @@ public:
       };
       MP_CHECK(!panel.canUndo(), "nothing to undo at first");
 
+      // Ten reversibles and ten scoped pistons, one of them named (D#1721).
+      proc.setReversibleCount(10);
+      proc.setScopedCount(10);
+      proc.setReversibleName(2, "Tirasse I");
+
       // The picker offers the program's buttons beside the organ's.
       panel.selectPads({indexOf(r, 1)});
       if (auto picker = panel.makePicker()) {
-        int generals = 0, set = 0, cancel = 0, steps = 0;
+        int generals = 0, set = 0, cancel = 0, steps = 0, reversibles = 0, scoped = 0, scopes = 0, named = 0;
         for (const auto& it : picker->items()) {
           generals += it.kind == K::PlayerGeneral;
           set += it.kind == K::Setter;
           cancel += it.kind == K::PlayerGeneralCancel;
           steps += it.kind == K::StepperNext;
+          reversibles += it.kind == K::PlayerReversible;
+          scoped += it.kind == K::PlayerScoped;
+          scopes += it.kind == K::ScopeShow || it.kind == K::ScopeSet;
+          named += it.kind == K::PlayerReversible && it.name == "Tirasse I";
         }
         MP_CHECK(generals == proc.playerCombinations().generalCount() && set == 1 && cancel == 1 && steps == 1,
                  "the picker lists the generals, Set, General cancel and the sequencer: " +
                      std::to_string(generals) + " generals");
+        MP_CHECK(reversibles == 10 && scoped == 10 && scopes == 2 && named == 1,
+                 "and the reversibles, the scoped pistons and their two buttons, a named one by its name: " +
+                     std::to_string(reversibles) + ", " + std::to_string(scoped) + ", " + std::to_string(scopes));
       } else {
         MP_CHECK(false, "a selected pad opens the picker");
       }
@@ -127,6 +139,40 @@ public:
       MP_CHECK(sim.lamp(r, 1).value == 0 && sim.lamp(r, 2).value == 13, "the lamp moves to general 2");
       sim.tap(r, 5);
       MP_CHECK(lp.targetOf(proc.midiMap(), *lp.padAt(r, 5)).kind == K::StepperNext, "a pad works the sequencer");
+
+      // A reversible stores the stop, and its pad draws it, lights, and pushes
+      // it in again.
+      give(6, {K::PlayerReversible, 2});
+      give(7, {K::PlayerScoped, 1});
+      if (!proc.switchEngaged(1101)) sim.tap(r, 0);
+      sim.tap(r, 3);
+      sim.tap(r, 6);
+      sim.tap(r, 3);
+      sim.tap(r, 4);
+      sim.tap(r, 6);
+      sim.block();
+      MP_CHECK(proc.switchEngaged(1101) && sim.lamp(r, 6).value > 0, "the reversible's pad draws its stop and lights");
+      sim.tap(r, 6);
+      sim.block();
+      MP_CHECK(!proc.switchEngaged(1101) && sim.lamp(r, 6).value == 0, "and pushes it in, dark");
+
+      // A scoped piston: Set scope from a pad takes the stop as its scope, Set
+      // stores it drawn, and the pad draws it.
+      give(0, {K::ScopeSet, 0});
+      proc.setSwitchEngaged(1101, true);
+      sim.block();
+      sim.tap(r, 0);
+      MP_CHECK(proc.scopeArmed(), "Set scope turns on from its pad and stays on");
+      sim.tap(r, 7);
+      if (proc.scopeArmed()) sim.tap(r, 0);
+      sim.tap(r, 3);
+      sim.tap(r, 7);
+      sim.tap(r, 3);
+      sim.tap(r, 4);
+      sim.tap(r, 7);
+      sim.block();
+      MP_CHECK(proc.switchEngaged(1101) && sim.lamp(r, 7).value > 0, "the scoped piston's pad draws its stop and lights");
+      sim.tap(r, 4);
 
       // A general learned in the combinations window, from the device's own
       // input, shows on its pad here.

@@ -31,4 +31,14 @@ inline int32_t roundToCounts(float x, int32_t lo, int32_t hi) {
   return finite ? i : 0;
 }
 
+// A sample at the nearest whole 16-bit count, a half at the even one beside
+// it. Half the frames of a stereo file mixed to mono fall on a half, and a rule
+// that sends them all away from zero would lift the quietest of them. Above
+// 1.5 * 2^23 a float holds whole numbers only: the addition does the rounding.
+inline float wholeSixteenBits(float x) {
+  constexpr float kWhole = 12582912.0f;
+  const float v = std::fabs(x) <= 2.0f ? x * 32768.0f : x > 0.0f ? 32767.0f : x < 0.0f ? -32768.0f : 0.0f;
+  return std::min(std::max((v + kWhole) - kWhole, -32768.0f), 32767.0f) * (1.0f / 32768.0f);
+}
+
 }  // namespace mp

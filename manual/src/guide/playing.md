@@ -41,7 +41,7 @@ coupler drawn or pushed in while keys are held reaches, or stops reaching, the
 divisions it couples at once. A coupler reaches every division the coupled keyboard's keys play through the wiring: a tirasse to a manual whose keys also open a division of reeds, behind an appel d'anches, plays those reeds too while the appel is drawn. A tremulant switch that swaps a stop's rank for
 its alternate recording sounds the held notes again on the other rank. With
 **Stop changes leave the notes already held alone** ticked in
-**Settings > MIDI...**, held notes keep what they started with and only the
+**Settings > MIDI > Keyboards...**, held notes keep what they started with and only the
 keys pressed afterwards play the new registration. Off by default.
 
 **Sustain pedal: controller 64 holds the notes let go**, on the same tab, keeps
@@ -49,7 +49,7 @@ released keys sounding while a sustain pedal is down, for directing a choir from
 the bench. Off by default. See [MIDI and consoles](midi.md#echo-playing-and-learn-options).
 
 A tremulant shakes the pipes only when the engine runs its detailed path. The
-**Tremulants** box on the **Loading** tab of Organ settings, is on by
+**Tremulants** box in **Settings > Sample loading...** is on by
 default, and the **Bypass all effects** box on the same tab bypasses tremulants together with
 the wind model, enclosure shading and voicing. Both boxes are shown in the
 **Advanced** display mode.
@@ -69,8 +69,8 @@ division, and two boxes for couplers of the program's own.
 source division at the key's note an octave down, at the same note, or an
 octave up. They do not chain, as a console's couplers do not. Turning them on
 or off saves the setting for the organ and loads the organ again with it. It is
-the same setting as the **Extra couplers** box on the **Loading** tab of
-Organ settings. Off by default; while it is off, nothing is added.
+the same setting as the **Extra couplers** box in
+**Organ > Loading > Load...**. Off by default; while it is off, nothing is added.
 
 **Bass and melody couplers** adds those alone: the lowest key held on a manual
 plays the pedal, and the highest key held plays another manual. They are part
@@ -134,7 +134,7 @@ draws the ones the set draws. They work as follows.
   work from the drawn picture.
 - The General cancel of GrandOrgue organs is the player's own general cancel.
 - Option **General Cancel also puts the keyboards back on their own manuals**
-  (**Settings > MIDI...**, off by default): the cancel then also returns every
+  (**Settings > MIDI > Keyboards...**, off by default): the cancel then also returns every
   keyboard moved by a manual button to the manual it started on.
 - **Set turns off after storing** (see [The Combinations window](#the-combinations-window))
   applies to the organ's own pistons too, pressed on the console, in a panel or
@@ -152,8 +152,12 @@ same setter as the organ's pistons, and are saved per organ in the player's data
 
 ### What a registration holds
 
-A registration holds the drawn state of stops, couplers and tremulants and
-nothing else. The blower, noises, action sounds and page switches are left out
+A registration holds the drawn state of stops, couplers and tremulants, and of
+the knobs that choose a stop's pitch or ranks, such as a **16** beside a
+Clarinet that plays at 8′ or 16′. A knob counts as one when up to three stops
+play by it, some with it on and others with it off, or when the organ's own
+generals store it. A combination or a score mark stored before 0.12 has that knob
+off; store it again to keep it on. The blower, noises, action sounds and page switches are left out
 of it, so a general cancel never stops the blower. A stop whose name contains
 `noise` or `blower`, a stop in a division with `noise` in its name, a stop that
 sounds only noise ranks and a stop worked from a switch named `blower` are left
@@ -194,10 +198,12 @@ shown, so they match the settings in force.
 | **Pistons leave the bass coupler** | The generals, divisionals and sequencer steps neither store nor recall the organ's bass and melody couplers, which stay as the player set them, as on consoles where they belong to the hands. The cancels still push them in. Off by default; kept for every organ. |
 | **Set** | A toggle. While on, a piston stores what is drawn and recalls nothing. It is lit red while capture is on. |
 | **GC** | The general cancel: pushes in every stop, coupler and tremulant of the registration, and the switches the organ's own cancels hold that no player control reaches. |
-| **\|<**, **-10**, **<**, readout, **>**, **+10**, **>\|** | The sequencer: first frame, ten frames back, previous, the frame readout, next, ten frames on, last frame that holds anything. |
+| **--**, **\|<**, **-10**, **<**, readout, **>**, **+10**, **>\|** | The sequencer: no frame, first frame, ten frames back, previous, the frame readout, next, ten frames on, last frame that holds anything. |
 | **Again** | Recalls the current frame: its registration comes back after a change by hand. Disabled while no frame is current. A right-click maps it to a console button. |
 | **Insert**, **Delete** | **Insert** copies the current frame into a new one after it, and the frames after it move up one. **Delete** takes the current frame out, and the frames after it move down one. |
 | Digits **0** to **9** | Go to the frame, among the ten the current frame belongs to, whose number ends in that digit: from frame 012, **5** goes to frame 015. |
+| **Frames** with **-** and **+** | Buttons **00** to **99**, ten to a row. Each goes to the frame, among the hundred the current frame belongs to, whose number ends in those two figures: from frame 212, **37** goes to frame 237. **-** and **+** show ten fewer or ten more (**Show ten frames fewer**, **Show ten frames more**). Shown with the sequencer, hidden while it walks levels. |
+| **-100**, **+100** | A hundred frames back and a hundred frames on, beside the **Frames** heading. |
 | Sequencer box | **Sequencer**: frames 000 to 998. **Levels from 1** or **Levels from 0**: the stepper walks levels of generals. See [Levels of generals](#levels-of-generals). Hidden in the **Simple** display mode, which always shows levels. |
 | **Generals** with **-** and **+** | One button per general, 10 to a row. **-** and **+** show one fewer or one more up to 10 generals, then ten fewer or ten more. Hidden in the **Simple** display mode. |
 | **Ready-made...** | Fills the generals not yet set with PP, P, MF, F, Plein jeu and Tutti, built from the organ's stop names, each named. After the question **Ready-made registrations**, **Fill** stores them; generals already set stay as they are. |
@@ -213,6 +219,7 @@ shown, so they match the settings in force.
 | Divisionals per division | 5 | 1 to 20 |
 | Reversibles | 0 | 0 to 100 in steps of 10 |
 | Frames of the sequencer | none stored | 000 to 998 |
+| Numbered frame buttons | 0 | 0 to 100 in steps of 10; the same on every organ, kept in `settings.mpglobal` as `framebuttons` |
 
 The headings **Generals**, **Divisionals** and **Reversibles** fold their
 section on a click (**Click to fold or open**); an arrow before the heading
@@ -220,7 +227,7 @@ shows whether it is open (▾) or folded (▸). The folding is kept for every or
 in `settings.mpglobal` (`combinationsfolded`).
 
 The counts are saved with the combination set. **Same combination buttons on
-every organ** (**Settings > MIDI**, off by default) keeps the numbers of
+every organ** (**Settings > MIDI > Combination buttons...**, off by default) keeps the numbers of
 generals, divisionals and reversibles the same on every organ, so a console's
 pistons are set up once; a change on one organ is every organ's. It is kept in
 `settings.mpglobal` as `sharedpistoncounts`. A piston button is dim when it
@@ -267,6 +274,24 @@ as a stop a divisional of the organ draws behind the console. Each division's
 **0** pushes in the elements of that division. A cancel leaves the blower,
 noises and page switches alone.
 
+### Keep on {#keep-on}
+
+A Barker machine, a ventil or a coupler can stay on while the registration
+changes. Right-click the control and tick **Keep on**. The control's MIDI window
+has the same box.
+
+- The control is on after every load of the organ.
+- No piston, cancel, sequencer step, crescendo step or score mark moves it. This
+  holds for the program's own and for the organ's.
+- A click, a key or a MIDI message still moves it. The pistons then leave it where
+  the player put it.
+- A piston stores where the control stands and recalls that once the tick is gone.
+- The copies of the control on other pages of the console stay on with it.
+
+Every control that stays where it is put has the item, such as a stop, a coupler,
+a tremulant or the blower. A piston has none. The choice belongs to the
+organ (`keepon` lines in its settings file).
+
 ### Reversibles
 
 A reversible piston of the player's own works one group of stops, couplers and
@@ -307,6 +332,8 @@ for the pistons of a piece: one press, no looking.
 - With **Set** on, stepping captures what is drawn into the frame it lands on,
   and may run past the last frame up to frame 998. Keep **Set** on, walk forwards
   and set each frame as you go: that is how a sequence for a piece is built.
+- **--** goes back before frame 000 and leaves the stops as they are. **>** then
+  recalls frame 000.
 - **\|<** goes to frame 000, **>\|** to the last frame that holds anything,
   **-10** and **+10** move by ten frames and stop at the ends.
 - The digits **0** to **9** pick among the ten frames the current one belongs
@@ -433,7 +460,7 @@ A swell box is an enclosure. Its shoe is a continuous control with values from
 
 Every shoe starts open, at 127, when an organ loads, and is forgotten at the next load. The
 effect of the box on the sound is the **Enclosures (swell shades)** box in
-the **Loading** tab of Organ settings, shown in Advanced mode; it is on
+**Settings > Sample loading...**, shown in Advanced mode; it is on
 by default, and the **Bypass all effects** box bypasses it.
 
 When a pedal does not send the whole of 0 to 127, put the pedal in the closed
@@ -471,6 +498,11 @@ The player's generals and the sequencer do not hold the crescendo.
 An organ with no crescendo of its own, as every GrandOrgue set, gets the
 player's: a **Crescendo** fader in a panel's **Expression** section, mapped to a
 pedal like a shoe, with 32 steps.
+
+An organ with a crescendo of its own can have the player's too: tick **Player's
+crescendo on every organ** in **Settings > MIDI > Pedals** and load the organ.
+The panel then shows both faders, the player's as **Player's crescendo**, and
+the console's crescendo pedal moves the player's.
 
 ![The Combinations window with its Crescendo row](../images/combinations.png)
 
@@ -656,14 +688,42 @@ pipes while it sags and rises under a full chord.
 | **Balanced** | Their level and pitch: a pipe goes a little flat while its wind sags. |
 | **Most realistic** | Their level, pitch and harmonics: a pipe sounds darker while its wind sags and brighter while it rises. |
 
-Each step plays fewer voices under a full organ. The setting applies at once
-and is saved per organ (`windrealism` in `organs/<organ>.mporgan`); an organ
-with no saved setting loads at the default: the wizard's choice, or the one kept
-with **Save for new organs** in the organ settings. **Fastest** until either sets one.
+**Balanced** and **Most realistic** also read a moving pitch more finely, from
+eight recorded frames in place of four. Bright pipes keep a clean treble under a
+tremulant and while the wind moves their pitch.
+
+On a desktop computer, **Balanced** plays as many voices as **Fastest**, and **Most
+realistic** nearly as many. A Raspberry Pi 5 plays about a twentieth fewer at
+**Balanced** and a sixth fewer at **Most realistic**.
+The setting applies at once and is saved per organ (`windrealism` in
+`organs/<organ>.mporgan`); an organ with no saved setting loads at the default:
+the wizard's choice, or the one kept with **Save for new organs** in the organ
+settings. **Fastest** until either sets one.
 
 At **Most realistic**, each pipe follows the wind curve its definition gives
 for the upper harmonics: the level they lose when its air flow drops to a
 stated share of its reference.
+
+### Wind darkening
+
+A full chord sags the wind, and pipes on sagging wind lose some of their upper
+harmonics. **Wind darkening** in the tuning panel sets how much, as a share of
+the organ's own figures. A larger share softens the high stops and the reeds at
+full organ and leaves a single stop as it was. On wind above its usual pressure
+the pipes gain upper harmonics by the same share.
+
+1. Set **Sound realism** to **Most realistic**. The slider is greyed on the
+   other two.
+2. Hold a full chord with the bright stops drawn.
+3. Raise **Wind darkening** until the top is as soft as you like it.
+
+| Control | What it does | Default | Range |
+|---|---|---|---|
+| **Wind darkening** | The share of the organ's own figures. A double click returns to 100%. | 100% | 0 to 500% in steps of 5% |
+| **Reset** | Returns to 100%, the organ's own figures. | | |
+
+The setting applies at once. Masterpiece saves it per organ as `winddarkening`
+in `organs/<organ>.mporgan` when it differs from 100%.
 
 ### Harmonics knobs
 
@@ -815,7 +875,7 @@ recorded into a take, and a take played back never presses them.
 
 ### Everything played
 
-**Archive everything played** in **Settings > MIDI...** records all the time, in
+**Archive everything played** in **Settings > MIDI > Keyboards...** records all the time, in
 the background, apart from the Recorder window. Off by default.
 
 | Setting | Choices | Default |
@@ -948,7 +1008,7 @@ With the score panel in front:
 **Buttons...** learns a console button for **Play / Stop**, **A measure back**,
 **A measure on**, **The jump mark before**, **The next jump mark**, **Page back**
 and **Page forward**, each with **Learn** and **Clear**. The two page buttons are
-the score-page buttons of the **Console MIDI** tab, so the same button turns the
+the score-page buttons of the **Console MIDI** page, so the same button turns the
 panel's page and a score app's page.
 
 ### Kept with the score
@@ -978,8 +1038,9 @@ identity, so a set moved to another drive or renamed keeps its settings.
 
 | What | Remembered | Kept in | Written |
 |---|---|---|---|
-| Stops, couplers and tremulants drawn | Only through **Save state** (below) | `organs/<organ>.mporgan` | When **Save state** is pressed |
+| Stops, couplers and tremulants drawn | Only through **Save starting stops** (below) | `organs/<organ>.mporgan` | When it is chosen |
 | Levels, noise and audio-group balance, and switches such as a blower that starts on load, which the organ marks to be remembered | Yes, each organ's own marked ones, and only where they differ from the organ's default | `organs/<organ>.mporgan`, `control` and `switch` lines | One second after the last change, and at once on closing or before another organ loads |
+| Controls ticked **Keep on** | Yes, per organ | `organs/<organ>.mporgan`, `keepon` lines | When changed |
 | Swell shoes and the crescendo | No; shoes start open | | |
 | Master volume | Yes, per organ; an organ opened for the first time starts at the volume in force, at most 0 dB | `organs/<organ>.mporgan` | While the fader is dragged |
 | Temperament, pitch, transposition, unevenness, **Sound realism** | Yes, per organ | `organs/<organ>.mporgan` | Within a quarter of a second of the change |
@@ -991,15 +1052,19 @@ identity, so a set moved to another drive or renamed keeps its settings.
 | Metronome tempo, beats per bar and level | Yes, for every organ | The global settings file, `metronome` line | When the Metronome tab closes |
 | Metronome running, recorded take | No; the metronome starts silent | | |
 
-### Save state
+### Save starting stops {#save-state}
 
-**Save state** in the top bar (the disk icon, between the tuning button and the
-Panic button) saves
-the organ's starting state. It records every latching switch that is not at its
+**Organ > Save starting stops** saves the organ's starting state. It records every latching switch that is not at its
 default, and the stops drawn, and writes them to the organ's settings file. The
 next time the organ loads, it comes up with those stops and switches drawn.
-Each press replaces the state saved before. The press also writes the organ's
-other per-organ settings as they stand, so the loading choices in force are saved
-with it.
+Each time replaces the state saved before.
 
-A locked stop of a demo set is pushed in again after the state is applied.
+### Save everything {#save-everything}
+
+**Save** in the top bar (the disk icon, between the tuning button and the Panic
+button) writes every setting at once: the program's, and this organ's settings,
+combinations, MIDI mapping and master volume. The status line reads **All
+settings saved**. The stops drawn are not part of it: they have **Save starting
+stops**.
+
+A locked stop of a demo set is pushed in again after the starting state is applied.

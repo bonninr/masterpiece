@@ -633,7 +633,10 @@ public:
       // Outputs 0 and 1 play into output 2 (#1368): with 2 soloed, they go on
       // playing into it, silent on their own outputs; output 4 sends nothing
       // and falls silent. A mute still silences a send.
-      l.setSendSources((1ull << 0) | (1ull << 1));
+      std::vector<char> sends(200, 0);
+      sends[0] = sends[1] = 1;
+      sends[140] = 1;
+      l.setSendSources(sends);
       l.setSoloed(Strip::Pair, 2, true);
       settle();
       MP_CHECK(l.pairGain(0) == 1.0f && l.pairGain(1) == 1.0f && l.pairSoloGain(0) == 0.0f &&
@@ -641,6 +644,12 @@ public:
                "a soloed output: those playing into it still send, silent on their own");
       MP_CHECK(l.pairGain(2) == 1.0f && l.pairSoloGain(2) == 1.0f && l.pairGain(4) == 0.0f,
                "the soloed one plays, one that sends nothing is silent");
+      // Past the sixty-fourth output each is its own too: 64 and 65 send
+      // nothing, though 0 and 1 do; 140 sends, though 12 and 76 do not.
+      MP_CHECK(l.pairGain(64) == 0.0f && l.pairGain(65) == 0.0f, "outputs 64 and 65 are silent under the solo");
+      MP_CHECK(l.pairGain(140) == 1.0f && l.pairSoloGain(140) == 0.0f, "output 140 plays into another and goes on");
+      MP_CHECK(l.pairGain(12) == 0.0f && l.pairGain(76) == 0.0f, "outputs 12 and 76 are silent under the solo");
+      MP_CHECK(l.pairGain(1000) == 0.0f, "an output past the end of the list sends nothing");
       l.setMuted(Strip::Pair, 0, true);
       settle();
       MP_CHECK(l.pairGain(0) == 0.0f, "a muted output sends nothing");
@@ -648,7 +657,7 @@ public:
       l.setSoloed(Strip::Pair, 2, false);
       settle();
       MP_CHECK(l.pairSoloGain(0) == 1.0f && l.pairGain(4) == 1.0f, "no solo: every output plays");
-      l.setSendSources(0);
+      l.setSendSources(std::vector<char>{});
       settle();
       MP_CHECK(!l.advance(256, 48000.0), "every button off: nothing to apply again");
       l.setMuted(Strip::Rank, 9, true);
@@ -783,6 +792,25 @@ public:
       MP_CHECK(p.liveSoloed(Strip::Pair, 0), "the solo button pressed: the first pair soloed");
       press(21, 127);
       MP_CHECK(!p.liveSoloed(Strip::Pair, 0), "pressed again: off");
+
+      // A pedal whose top sends 91: its open position learnt, then typed in.
+      bindCc(22, mp::MidiTargetKind::PairLevel, 1);
+      press(22, 91);
+      const int short91 = p.livePairLevel(0);
+      MP_CHECK(short91 == 91, "a pedal that stops at 91 leaves the fader below full");
+      MP_CHECK(p.setPedalEnd(mp::MidiTargetKind::PairLevel, 1, true) == 91, "its open position is where it stands");
+      press(22, 90);
+      press(22, 91);
+      MP_CHECK(p.livePairLevel(0) == 127, "from then on its top is the level as voiced");
+      press(22, 0);
+      MP_CHECK(p.livePairLevel(0) == 0, "and its bottom silence");
+      MP_CHECK(p.setPedalRange(mp::MidiTargetKind::PairLevel, 1, 100, 20), "a range typed in, for a pedal that counts down");
+      press(22, 20);
+      MP_CHECK(p.livePairLevel(0) == 127, "20 is open");
+      press(22, 100);
+      MP_CHECK(p.livePairLevel(0) == 0, "100 is closed");
+      MP_CHECK(!p.setPedalRange(mp::MidiTargetKind::PairLevel, 1, 64, 64), "two ends the same are refused");
+      MP_CHECK(!p.setPedalRange(mp::MidiTargetKind::PairLevel, 2, 0, 100), "and so is a fader with no pedal");
 
       const std::string text = p.midiMap().toText();
       MP_CHECK(text.find("strip-mute") != std::string::npos && text.find("strip-solo") != std::string::npos,

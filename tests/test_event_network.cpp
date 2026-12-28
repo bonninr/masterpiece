@@ -415,6 +415,82 @@ public:
 };
 EventHeldKeySettleTest g_eventHeldKeySettle;
 
+// One instant's pipes come whole to a listener that takes the list: those that
+// stop, then those that start, each named once.
+class EventPipesTogetherTest final : public mp::test::Test {
+public:
+  EventPipesTogetherTest() : Test("functional.network.event-pipes-together", Category::Functional) {}
+  void run() override {
+    struct Lists final : mp::NetworkListener {
+      std::vector<std::string> lists;
+      void pipesMoved(const mp::NetworkPipe* pipes, const int32_t* which, size_t count, bool on, double) override {
+        std::vector<std::string> names;
+        for (size_t k = 0; k < count; ++k) {
+          const mp::NetworkPipe& p = pipes[static_cast<size_t>(which[k])];
+          MP_CHECK(p.pipe != nullptr && p.pipe->pipeId == p.id, "a pipe comes with its name");
+          names.push_back(std::to_string(p.rank) + ":" + std::to_string(p.id));
+        }
+        std::sort(names.begin(), names.end());
+        std::string all = on ? "on" : "off";
+        for (const auto& n : names) all += " " + n;
+        lists.push_back(all);
+      }
+    };
+    const auto m = load(keysOrgan());
+    mp::EventNetwork n, single;
+    Lists lists;
+    Pipes one;
+    n.setListener(&lists);
+    single.setListener(&one);
+    for (auto* net : {&n, &single}) {
+      loadNetwork(*net, m);
+      net->set(31, true);
+      net->set(32, true);
+      net->set(30, true);
+    }
+    lists.lists.clear();
+    one.moved.clear();
+    const auto both = [&](auto&& play) {
+      for (auto* net : {&n, &single}) {
+        net->holdKeySettle(true);
+        play(*net);
+        net->settleKeys();
+        net->holdKeySettle(false);
+      }
+    };
+    both([](mp::EventNetwork& net) { net.keyDown(1, 60, 100); });
+    // Two through the stops; the pallet's own pipe follows its key's switch.
+    MP_CHECK(!lists.lists.empty() && lists.lists.front() == "on 1:101 2:201",
+             "a key's pipes in one list: " + (lists.lists.empty() ? std::string("none") : lists.lists.front()));
+    lists.lists.clear();
+    one.moved.clear();
+    both([](mp::EventNetwork& net) {
+      net.keyUp(1, 60);
+      net.keyDown(1, 60, 100);
+    });
+    const auto at = [&](const char* list) {
+      return std::find(lists.lists.begin(), lists.lists.end(), list) - lists.lists.begin();
+    };
+    MP_CHECK(at("off 1:101 2:201") < at("on 1:101 2:201") &&
+                 at("on 1:101 2:201") < static_cast<std::ptrdiff_t>(lists.lists.size()),
+             "struck again in one instant: they stop, then they start");
+    // The same pipes as one by one.
+    std::vector<std::string> listed;
+    for (const auto& l : lists.lists) {
+      const std::string way = l.substr(0, l.find(' '));
+      for (size_t at = way.size(); at < l.size();) {
+        const size_t next = std::min(l.find(' ', at + 1), l.size());
+        listed.push_back(l.substr(at + 1, next - at - 1) + " " + way);
+        at = next;
+      }
+    }
+    std::sort(listed.begin(), listed.end());
+    std::sort(one.moved.begin(), one.moved.end());
+    MP_CHECK(listed == one.moved, "the pipes that moved one by one, no more and no fewer");
+  }
+};
+EventPipesTogetherTest g_eventPipesTogether;
+
 // The program's own couplers: a key action the organ never declared, from the
 // keyboard played, behind a switch of the program's; a bass coupler carries
 // the lowest key held only, once the chord has settled (25 ms, as dev waits).

@@ -156,6 +156,7 @@ void ConsoleView::rebuild() {
   routingTick_ = kRoutingEvery;  // the new keys are routed on the next look
   pageIds_.clear();
   cache_.clear();
+  glows_.clear();
   hasArtwork_ = false;
   extent_ = {};
   organRoot_ = proc_.organRootDir();
@@ -177,6 +178,7 @@ void ConsoleView::rebuild() {
   for (const auto& [id, c] : model.continuousControls) {
     (void)id;
     if (c.imageSetInstanceId != 0) controlByInstance[c.imageSetInstanceId] = &c;
+    for (const Id other : c.otherInstanceIds) controlByInstance[other] = &c;
   }
 
   for (const auto& [pageId, page] : model.displayPages) {
@@ -265,6 +267,7 @@ void ConsoleView::rebuild() {
       item.engagedIndex = sit->second->dispIndexEngaged;
       item.disengagedIndex = sit->second->dispIndexDisengaged;
       item.clickable = sit->second->clickable;
+      item.glows = item.clickable && sit->second->latching;
     }
 
     if (const auto cit = controlByInstance.find(inst.instanceId);
@@ -326,7 +329,11 @@ void ConsoleView::rebuild() {
   std::stable_sort(items_.begin(), items_.end(),
                    [](const Item& a, const Item& b) { return a.layer < b.layer; });
   for (auto& item : items_)
-    if (item.switchId != 0) item.loadedIndex = frameIndexFor(item);
+    if (item.switchId != 0) {
+      item.loadedIndex = frameIndexFor(item);
+      if (item.tiled || item.bounds.getWidth() * 3 > extent_.getWidth() || item.bounds.getHeight() * 3 > extent_.getHeight())
+        item.glows = false;
+    }
 
   // Keys that came from drawn switches go in front of the assembled ones, and
   // the sharps in front of those, so a click lands on the narrowest thing
@@ -782,6 +789,7 @@ void ConsoleView::timerCallback() {
     return;
   }
   setControlsAccessible(true);
+  lookAtLoading();
 
   // Thirty looks a second while the organ is being played, ten once nothing
   // has moved for two seconds. The first key after a pause lights up to a
@@ -791,6 +799,31 @@ void ConsoleView::timerCallback() {
     if (getTimerInterval() != kPlayingMs) startTimer(kPlayingMs);
   } else if (getTimerInterval() != kRestingMs && ++quietTicks_ >= kQuietTicks) {
     startTimer(kRestingMs);
+  }
+}
+
+void ConsoleView::lookAtLoading() {
+  const bool coming = proc_.showLoadedStops() && proc_.samplesFilling().samples > 0;
+  if (!coming && loadedGlow_ <= 0.0f) return;
+  // Three looks a second: the shares move slowly, and a load has the
+  // processor's work to do.
+  const int every = juce::jmax(1, 330 / juce::jmax(1, getTimerInterval()));
+  if (coming && ++loadedTick_ % every != 0) return;
+  const auto before = loadedShare_;
+  if (coming) {
+    loadedShare_ = proc_.loadedShareOfStops();
+    loadedGlow_ = 1.0f;
+  } else {
+    loadedGlow_ = juce::jmax(0.0f, loadedGlow_ - 0.07f);
+    if (loadedGlow_ <= 0.0f) loadedShare_.clear();
+  }
+  for (const auto& item : items_) {
+    if (item.switchId == 0) continue;
+    const auto was = before.find(item.switchId);
+    if (was == before.end() && loadedShare_.count(item.switchId) == 0) continue;
+    const auto now = loadedShare_.find(item.switchId);
+    if (coming && was != before.end() && now != loadedShare_.end() && std::abs(now->second - was->second) < 0.02f) continue;
+    repaint(item.bounds.expanded(1));
   }
 }
 
@@ -872,9 +905,11 @@ bool ConsoleView::lookForChanges() {
   for (auto& item : items_) {
     if (item.switchId == 0 && item.controlId == 0) continue;
     const int frame = frameIndexFor(item);
-    if (frame == item.shownIndex) continue;
+    const bool on = shownGlow_ && item.glows && switchedOn(item);
+    if (frame == item.shownIndex && on == item.shownOn) continue;
     item.shownIndex = frame;
-    mark(item.bounds);
+    item.shownOn = on;
+    mark(shownGlow_ && item.glows ? item.bounds.expanded(glowReach(item)) : item.bounds);
   }
 
   // The screen reader is told the state of the drawn controls as well: the
@@ -889,7 +924,8 @@ bool ConsoleView::lookForChanges() {
                                ? (static_cast<int64_t>(map.learningKind()) << 40) ^
                                      static_cast<int64_t>(map.learningTarget())
                                : -1;
-  const bool learningMoved = learning != shownLearning_;
+  const bool learningMoved = learning != shownLearning_ || shownGlow_ != proc_.stopGlow();
+  shownGlow_ = proc_.stopGlow();
   shownLearning_ = learning;
 
   // Many at once -- a general piston, a cancel, the first tick of a page --
@@ -978,6 +1014,91 @@ int ConsoleView::frameIndexFor(const Item& item) const {
   // A set that names no frame for a state falls back to what the instance
   // declares, rather than drawing nothing.
   return chosen > 0 ? chosen : item.defaultIndex;
+}
+
+bool ConsoleView::switchedOn(const Item& item) const {
+  return item.switchId != 0 &&
+         proc_.shownSwitchEngaged(item.shownSwitchId != 0 ? item.shownSwitchId : item.switchId);
+}
+
+juce::Image ConsoleView::glowFor(const juce::Image& picture, juce::Rectangle<int> size, juce::Rectangle<int> area,
+                                 int reach) {
+  const int w = size.getWidth(), h = size.getHeight(), W = w + 2 * reach, H = h + 2 * reach;
+  // The shape, a byte a pixel.
+  std::vector<uint8_t> shape(static_cast<size_t>(W) * static_cast<size_t>(H), 0);
+  const auto at = [W](int x, int y) { return static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x); };
+  bool cut = false, any = false;
+  if (picture.isValid() && picture.hasAlphaChannel()) {
+    const juce::Image::BitmapData px(picture, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < juce::jmin(h, px.height); ++y)
+      for (int x = 0; x < juce::jmin(w, px.width); ++x) {
+        const bool in = px.getPixelColour(x, y).getAlpha() >= 128;
+        shape[at(x + reach, y + reach)] = in ? 1 : 0;
+        any = any || in;
+        cut = cut || !in;
+      }
+  }
+  if (!cut || !any) {
+    juce::Image mask(juce::Image::ARGB, W, H, true);
+    {
+      juce::Graphics g(mask);
+      g.setColour(juce::Colours::white);
+      const auto r = area.translated(reach, reach).toFloat();
+      g.fillRoundedRectangle(r, juce::jmin(r.getWidth(), r.getHeight()) * 0.15f);
+    }
+    const juce::Image::BitmapData px(mask, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) shape[at(x, y)] = px.getPixelColour(x, y).getAlpha() >= 128 ? 1 : 0;
+  }
+  // How far each pixel is from the shape along its row, then over the rows.
+  const int far = reach + 1;
+  std::vector<int> along(shape.size(), far);
+  for (int y = 0; y < H; ++y) {
+    for (int x = 0, d = far; x < W; ++x) along[at(x, y)] = d = shape[at(x, y)] ? 0 : juce::jmin(far, d + 1);
+    for (int x = W - 1, d = far; x >= 0; --x) {
+      d = juce::jmin(along[at(x, y)], d + 1);
+      along[at(x, y)] = d;
+    }
+  }
+  juce::Image out(juce::Image::ARGB, W, H, true);
+  juce::Image::BitmapData to(out, juce::Image::BitmapData::writeOnly);
+  const juce::Colour bright(0xffffd400), dark(0xff000000);
+  const float rim = juce::jmax(1.0f, static_cast<float>(reach) * 0.25f);  // the dark edge
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      if (shape[at(x, y)]) {
+        to.setPixelColour(x, y, bright.withAlpha(0.18f));
+        continue;
+      }
+      int best = far * far;
+      for (int dy = -reach; dy <= reach; ++dy)
+        if (y + dy >= 0 && y + dy < H) {
+          const int dx = along[at(x, y + dy)];
+          best = juce::jmin(best, dx * dx + dy * dy);
+        }
+      const float d = std::sqrt(static_cast<float>(best)), left = static_cast<float>(reach) + 0.5f - d;
+      if (left <= 0.0f) continue;
+      to.setPixelColour(x, y, left > rim ? bright : dark.withAlpha(0.8f * juce::jmin(1.0f, left)));
+    }
+  return out;
+}
+
+void ConsoleView::paintGlows(juce::Graphics& g) {
+  for (const auto& item : items_) {
+    if (!item.glows || !switchedOn(item)) continue;
+    const int reach = glowReach(item);
+    if (!g.clipRegionIntersects(item.bounds.expanded(reach))) continue;
+    const int frame = frameIndexFor(item);
+    const auto area = item.hitBounds.translated(-item.bounds.getX(), -item.bounds.getY());
+    auto& glow = glows_[{static_cast<int64_t>(item.imageSetId), frame, item.bounds.getWidth(), item.bounds.getHeight(),
+                         area.getX(), area.getY(), (static_cast<int64_t>(area.getWidth()) << 32) | area.getHeight()}];
+    if (glow.isNull()) {
+      const juce::Image* img = imageFor(item.imageSetId, frame);
+      glow = glowFor(img != nullptr ? *img : juce::Image(), item.bounds.withZeroOrigin(), area, reach);
+    }
+    g.setOpacity(1.0f);
+    g.drawImageAt(glow, item.bounds.getX() - reach, item.bounds.getY() - reach);
+  }
 }
 
 const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
@@ -1176,8 +1297,34 @@ void ConsoleView::paint(juce::Graphics& g) {
       else
         g.drawImageAt(*img, item.bounds.getX(), item.bounds.getY(), true);
     }
+    // Blue-green, far from the amber of a lit stop, in the picture's shape.
+    if (loadedGlow_ > 0.0f && item.switchId != 0)
+      if (const auto in = loadedShare_.find(item.switchId); in != loadedShare_.end() && in->second > 0.0f) {
+        const auto light = juce::Colour(0xff2fd6c3).withAlpha(loadedGlow_ * (0.10f + 0.32f * in->second));
+        const bool outlined = !item.tiled && generatedWood_.count(item.imageSetId) == 0 && img->hasAlphaChannel() &&
+                              img->getPixelAt(0, 0).getAlpha() < 128;
+        if (outlined) {
+          g.setColour(light);
+          g.drawImageAt(*img, item.bounds.getX(), item.bounds.getY(), true);
+        } else {
+          // A photograph with the wood round the knob in it: a round light
+          // that has faded out before the picture ends.
+          const auto area = item.bounds.toFloat();
+          const float across = area.getWidth() * 0.5f;
+          const auto middle = area.getCentre();
+          juce::ColourGradient fades(light.withMultipliedAlpha(1.4f), middle.x, middle.y, light.withAlpha(0.0f),
+                                     middle.x + across, middle.y, true);
+          fades.addColour(0.62, light.withMultipliedAlpha(1.2f));
+          const juce::Graphics::ScopedSaveState keep(g);
+          g.addTransform(juce::AffineTransform::scale(1.0f, area.getHeight() / juce::jmax(1.0f, area.getWidth()), middle.x, middle.y));
+          g.setGradientFill(fades);
+          g.fillEllipse(juce::Rectangle<float>(2.0f * across, 2.0f * across).withCentre(middle));
+        }
+      }
     ++drawn;
   }
+
+  if (proc_.stopGlow()) paintGlows(g);
 
   // Engraved text sits on the furniture it labels, so it is drawn after the
   // artwork and before the manuals.
@@ -1442,8 +1589,15 @@ void ConsoleView::showMidiMenu(Id switchId, juce::Rectangle<int> bounds) {
                      });
 }
 
-void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
-                        juce::Rectangle<int> area, std::function<void()> after) {
+namespace {
+// Whether a switch latches, as the organ means it: a stop does, a piston doesn't.
+bool latches(const MasterpieceProcessor& proc, Id switchId) {
+  const auto sw = proc.organModel().switches.find(switchId);
+  return sw == proc.organModel().switches.end() || sw->second.latching;
+}
+}  // namespace
+
+juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId) {
   // Right-click a drawstop to map it. One message that flips it is what most
   // consoles send, and a piston is held rather than latched, which the organ
   // itself says -- so Learn follows the organ. Plenty of consoles send a
@@ -1483,21 +1637,27 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
   // One Learn, as the organ means the switch: a drawstop or coupler latches,
   // a piston or Set button is held (#53). A tab's two messages and the other
   // behaviours live in the MIDI window's Listen and What it does (#1651).
-  const auto sw = proc.organModel().switches.find(switchId);
-  const bool latching = sw == proc.organModel().switches.end() || sw->second.latching;
-  menu.addItem(6, latching ? TRANS("Learn") : TRANS("Learn (while held)"));
+  menu.addItem(6, latches(proc, switchId) ? TRANS("Learn") : TRANS("Learn (while held)"));
   menu.addSeparator();
   // Everything at once: several messages, what the console is sent, a key.
   menu.addItem(7, TRANS("MIDI window..."));
   // The stop's level, treble and bass, without Organ settings (#1391).
   const bool sounds = !ranksOfSwitch(proc.organModel(), switchId).empty();
   if (sounds) menu.addItem(9, TRANS("Voicing..."));
+  // A Barker machine or a ventil no piston and no cancel should move (#1832).
+  if (proc.canKeepOn(switchId)) menu.addItem(10, TRANS("Keep on"), true, proc.keptOn(switchId));
   menu.addSeparator();
   menu.addItem(5, TRANS("Clear mapping"), mapped);
+  return menu;
+}
 
+void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
+                        juce::Rectangle<int> area, std::function<void()> after) {
+  switchId = proc.midiSwitchFor(switchId);
+  auto menu = switchMidiMenu(proc, switchId);
   showMenu(menu,
       juce::PopupMenu::Options().withTargetScreenArea(area),
-      [&proc, switchId, latching, area, after = std::move(after)](int choice) {
+      [&proc, switchId, latching = latches(proc, switchId), area, after = std::move(after)](int choice) {
         if (choice == 6) choice = latching ? 1 : 2;
         if (choice == 7) {
           MidiEventDialog::show(proc, MidiTargetKind::Switch, switchId);
@@ -1517,6 +1677,9 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
             break;
           case 5:
             proc.clearObjectMapping(MidiTargetKind::Switch, switchId);
+            break;
+          case 10:
+            proc.setKeptOn(switchId, !proc.keptOn(switchId));
             break;
           default:
             return;

@@ -5,6 +5,7 @@
 
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "../mp_audio/VoicingSelection.h"
+#include "Mobile.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -33,8 +34,7 @@ public:
   static void show(MasterpieceProcessor& proc, Id switchId, const juce::String& name, juce::Rectangle<int> area) {
     auto ranks = ranksOfSwitch(proc.organModel(), switchId);
     if (ranks.empty()) return;
-    juce::CallOutBox::launchAsynchronously(std::make_unique<StopVoicing>(proc, std::move(ranks), name), area,
-                                           nullptr);
+    popUp(std::make_unique<StopVoicing>(proc, std::move(ranks), name), area);
   }
 
   juce::Slider& level() { return level_; }

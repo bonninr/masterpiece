@@ -1,8 +1,5 @@
 "All organs" = "Wszystkie organy"
-"New organs" = "Nowe organy"
 "The same on every organ" = "Takie same dla wszystkich organów"
-"The starting point for an organ with no settings of its own" = "Punkt wyjścia dla organów bez własnych ustawień"
 "Saved for the organ loaded" = "Zapisane dla wczytanych organów"
-"Save for new organs" = "Zapisz dla nowych organów"
 "Save for all organs" = "Zapisz dla wszystkich organów"
 "Saved for the organ loaded; an organ with no mapping of its own here uses it too" = "Zapisane dla wczytanych organów; używają go też organy bez własnego przypisania tutaj"

@@ -117,6 +117,68 @@ std::string PlayerCombinations::keyOf(const Element& e) {
   return (e.kind == ElementKind::Stop ? "s" : "w") + std::to_string(e.id);
 }
 
+std::vector<PlayerCombinations::Selector> PlayerCombinations::selectors(const OrganModel& model,
+                                                                         const std::function<Id(Id)>& playerSwitch) {
+  auto player = [&](Id sw) { return playerSwitch ? playerSwitch(sw) : sw; };
+  const auto links = readableSwitchLinkages(model.switchLinkages);
+  // The switches that work a stop: its own, and those that hold it by a plain
+  // wire, a few steps back.
+  std::unordered_map<Id, Id> works;
+  std::unordered_set<Id> knobs;
+  for (const auto& [id, stop] : model.stops) {
+    if (stop.controllingSwitchId == 0 || isEffect(model, stop)) continue;
+    works.emplace(stop.controllingSwitchId, id);
+    knobs.insert(stop.controllingSwitchId);
+    knobs.insert(player(stop.controllingSwitchId));
+  }
+  for (int step = 0; step < 3; ++step) {
+    std::vector<std::pair<Id, Id>> more;
+    for (const auto& l : links)
+      if (l.conditionSwitchId == 0 && l.sourceWhenEngaged && l.engageAction == 1 && l.disengageAction == 2)
+        if (const auto d = works.find(l.destSwitchId); d != works.end() && works.count(l.sourceSwitchId) == 0)
+          more.emplace_back(l.sourceSwitchId, d->second);
+    for (const auto& m : more) works.insert(m);
+  }
+  struct Seen {
+    std::set<Id> on, off;
+  };
+  std::map<Id, Seen> seen;
+  for (const auto& l : links) {
+    if (l.conditionSwitchId == 0 || l.conditionSwitchId == l.sourceSwitchId) continue;
+    const auto d = works.find(l.destSwitchId);
+    if (d == works.end()) continue;
+    (l.conditionWhenEngaged ? seen[l.conditionSwitchId].on : seen[l.conditionSwitchId].off).insert(d->second);
+    (l.sourceWhenEngaged ? seen[l.sourceSwitchId].on : seen[l.sourceSwitchId].off).insert(d->second);
+  }
+  std::set<Id> stored;
+  for (const auto& [id, c] : model.combinations) {
+    if (c.isCancel() || !(c.type == 2 || (c.type > 100 && c.type < 200))) continue;
+    for (const auto& e : c.elements) stored.insert(e.capturedSwitchId != 0 ? e.capturedSwitchId : e.controlledSwitchId);
+  }
+  std::vector<Selector> out;
+  std::unordered_set<Id> taken;
+  for (const auto& [raw, s] : seen) {
+    const Id sw = player(raw);
+    if (knobs.count(raw) != 0 || knobs.count(sw) != 0) continue;
+    const auto it = model.switches.find(sw);
+    if (it == model.switches.end() || !it->second.latching || it->second.dispInstanceId == 0 ||
+        !(it->second.clickable || it->second.accessibleForInput))
+      continue;
+    if (mentions(it->second.name, "blower") || mentions(it->second.name, "noise")) continue;
+    if (!taken.insert(sw).second) continue;
+    std::set<Id> all = s.on;
+    all.insert(s.off.begin(), s.off.end());
+    Selector e;
+    e.switchId = sw;
+    e.stopId = *all.begin();
+    e.stops = static_cast<int>(all.size());
+    e.both = !s.on.empty() && !s.off.empty();
+    e.stored = stored.count(sw) != 0 || stored.count(raw) != 0;
+    out.push_back(e);
+  }
+  return out;
+}
+
 std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
     const OrganModel& model, const std::function<Id(Id)>& playerSwitch,
     const std::function<bool(const Element&)>& onConsole) {
@@ -373,6 +435,18 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   for (const auto& [sid, sw] : model.switches)
     if (sw.isCoupler && notRegistration.count(sid) == 0) addSwitch(sid, 0);
   for (const auto& [sw, vote] : tremulants) addSwitch(sw, vote.result());
+  // A knob that chooses the ranks of a stop (#1805), such as the "16" beside a
+  // Clarinet drawn at 8' or 16', is part of what the stop sounds: a general,
+  // a cancel and a mark in the score hold it. It plays some stops while it is
+  // off and others while it is on, and only a few. The organ's own generals
+  // tell any other: what they store is registration.
+  for (const auto& s : selectors(model, playerSwitch)) {
+    if (!(s.both && s.stops <= kMaxSelectedStops) && !s.stored) continue;
+    if (notRegistration.count(s.switchId) != 0) continue;
+    const size_t before = out.size();
+    addSwitch(s.switchId, playedDivision(model, model.stops.at(s.stopId).divisionId));
+    if (out.size() > before) out.back().selects = true;
+  }
 
   // A keyboard can play more than one division: Caen's Grand Orgue keys
   // play "GrandOrgue" (the fonds) and "GrandOrgueAnches" (the reeds), the
@@ -642,13 +716,24 @@ const PlayerCombinations::Registration* PlayerCombinations::divisional(Id divisi
   return const_cast<PlayerCombinations*>(this)->divisional(divisionId, n);
 }
 
+void PlayerCombinations::setKeptOn(const std::function<bool(const Element&)>& kept) {
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    elements_[i].keptOn = kept && kept(elements_[i]);
+    if (!elements_[i].keptOn) continue;
+    // The player's own from here on: no step and no reversible takes it back.
+    crescendoDrew_[i] = 0;
+    for (auto& drew : reversibleDrew_)
+      if (i < drew.size()) drew[i] = 0;
+  }
+}
+
 void PlayerCombinations::captureInto(Registration& r, Id divisionScope, bool all,
                                      const Reader& isEngaged) const {
   r.set = true;
   for (size_t i = 0; i < elements_.size(); ++i) {
     const Element& e = elements_[i];
     const bool inScope = all || e.divisionId == divisionScope;
-    r.drawn[i] = inScope && !left(e) && isEngaged && isEngaged(e) ? 1 : 0;
+    r.drawn[i] = inScope && !unstored(e) && isEngaged && isEngaged(e) ? 1 : 0;
   }
 }
 
@@ -718,15 +803,16 @@ void PlayerCombinations::recallDivisional(Id divisionId, int n,
 
 // A cancel puts every element off, draws those whose switch says so and
 // leaves alone those whose switch says leave it: a GrandOrgue set's GCState.
+// It leaves what the player keeps on as well.
 void PlayerCombinations::generalCancel(std::vector<Change>& out) const {
   for (const auto& e : elements_)
-    if (e.cancelState >= 0) out.push_back({e.kind, e.id, e.cancelState == 1});
+    if (e.cancelState >= 0 && !e.keptOn) out.push_back({e.kind, e.id, e.cancelState == 1});
 }
 
 void PlayerCombinations::divisionalCancel(Id divisionId,
                                           std::vector<Change>& out) const {
   for (const auto& e : elements_)
-    if (e.divisionId == divisionId && e.cancelState >= 0)
+    if (e.divisionId == divisionId && e.cancelState >= 0 && !e.keptOn)
       out.push_back({e.kind, e.id, e.cancelState == 1});
 }
 
@@ -747,14 +833,14 @@ void PlayerCombinations::fireReversible(int n, const Reader& isEngaged, std::vec
   size_t scope = 0;
   bool allOn = true;
   for (size_t i = 0; i < elements_.size(); ++i) {
-    if (!r.drawn[i]) continue;
+    if (!r.drawn[i] || elements_[i].keptOn) continue;
     ++scope;
     if (!isEngaged(elements_[i])) allOn = false;
   }
   if (scope == 0) return;
   for (size_t i = 0; i < elements_.size(); ++i) {
-    if (!r.drawn[i]) continue;
     const Element& e = elements_[i];
+    if (!r.drawn[i] || e.keptOn) continue;
     if (!allOn) {
       // Draw what is off, and remember it as the piston's.
       if (!isEngaged(e)) {
@@ -774,7 +860,7 @@ bool PlayerCombinations::reversibleLit(int n, const Reader& isEngaged) const {
   const Registration& r = reversibles_[static_cast<size_t>(n)];
   bool any = false;
   for (size_t i = 0; i < elements_.size(); ++i) {
-    if (!r.drawn[i]) continue;
+    if (!r.drawn[i] || elements_[i].keptOn) continue;
     if (!isEngaged(elements_[i])) return false;
     any = true;
   }
@@ -827,7 +913,7 @@ bool PlayerCombinations::captureScoped(int n, const Reader& isEngaged) {
   Registration& r = scoped_[static_cast<size_t>(n)];
   r.set = true;
   for (size_t i = 0; i < elements_.size(); ++i)
-    r.drawn[i] = inScope(n, i) && !left(elements_[i]) && isEngaged(elements_[i]) ? 1 : 0;
+    r.drawn[i] = inScope(n, i) && !unstored(elements_[i]) && isEngaged(elements_[i]) ? 1 : 0;
   lightScoped(n);
   return true;
 }
@@ -850,7 +936,7 @@ void PlayerCombinations::recallScoped(int n, std::vector<Change>& out) const {
 void PlayerCombinations::drawScope(int n, std::vector<Change>& out) const {
   if (!scopeSet(n)) return;
   for (size_t i = 0; i < elements_.size(); ++i)
-    out.push_back({elements_[i].kind, elements_[i].id, inScope(n, i)});
+    if (!elements_[i].keptOn) out.push_back({elements_[i].kind, elements_[i].id, inScope(n, i)});
 }
 
 void PlayerCombinations::clearScoped(int n) {
@@ -1042,7 +1128,7 @@ bool PlayerCombinations::captureCrescendo(int step, const Reader& isEngaged) {
   if (!storeCrescendo(step, isEngaged)) return false;
   const Registration& r = crescendo_[static_cast<size_t>(step)];
   for (size_t i = 0; i < elements_.size(); ++i)
-    if (r.drawn[i] != 0) crescendoDrew_[i] = 1;
+    if (r.drawn[i] != 0 && !elements_[i].keptOn) crescendoDrew_[i] = 1;
   crescendoStep_ = step;
   return true;
 }
@@ -1467,7 +1553,7 @@ std::vector<PlayerCombinations::Suggestion> PlayerCombinations::suggestRegistrat
     if (e.kind == ElementKind::Stop)
       tutti[i] = traits[i].family != ToneFamily::Celeste && traits[i].family != ToneFamily::Percussion;
     else
-      tutti[i] = !e.bassOrMelody && !e.unisonOff && !(isTremulant && isTremulant(e.id));
+      tutti[i] = !e.bassOrMelody && !e.unisonOff && !e.selects && !(isTremulant && isTremulant(e.id));
   }
   out.push_back({"Tutti", tutti, kept});
   return out;

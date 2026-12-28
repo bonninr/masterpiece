@@ -727,6 +727,9 @@ struct ContinuousControl {
   // one — an organ declares a control for every audio-group level and every
   // detuning parameter, and draws the handful it means you to touch.
   Id imageSetInstanceId = 0;
+  // Its other drawings, when a set shows the control on several panels
+  // (GrandOrgue). Every one moves with the control and moves it.
+  std::vector<Id> otherInstanceIds;
   bool clickable = true;
   // Which way along the image is "more". Stated by the organ rather than
   // inferred, because a swell shoe and a level slider do not agree about it.

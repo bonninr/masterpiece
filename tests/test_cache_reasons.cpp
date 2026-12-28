@@ -21,7 +21,11 @@ namespace {
 struct CapturedLog final : juce::Logger {
   CapturedLog() : previous(juce::Logger::getCurrentLogger()) { juce::Logger::setCurrentLogger(this); }
   ~CapturedLog() override { juce::Logger::setCurrentLogger(previous); }
-  void logMessage(const juce::String& message) override { lines.add(message); }
+  // The load's own threads write to the log too.
+  void logMessage(const juce::String& message) override {
+    const juce::ScopedLock lock(writing);
+    lines.add(message);
+  }
   bool has(const juce::String& text) const {
     for (const auto& line : lines)
       if (line.contains(text)) return true;
@@ -29,6 +33,7 @@ struct CapturedLog final : juce::Logger {
   }
   std::string all() const { return lines.joinIntoString(" | ").toStdString(); }
   juce::Logger* previous;
+  juce::CriticalSection writing;
   juce::StringArray lines;
 };
 

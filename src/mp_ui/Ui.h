@@ -261,11 +261,15 @@ private:
 // rather than a continuous bar because the eye reads a count at a glance and
 // has to measure a length; on an instrument whose loud registrations sit
 // pinned near the top, "how many lamps" is the useful question.
-class LevelMeter : public juce::Component, private juce::Timer {
+class LevelMeter : public juce::Component, public juce::SettableTooltipClient, private juce::Timer {
 public:
   explicit LevelMeter(MasterpieceProcessor& p);
   ~LevelMeter() override;
   void paint(juce::Graphics& g) override;
+  // One look at the levels, as its timer takes ten times a second.
+  void look();
+  // The last lamp of a channel: over full scale in the last two seconds.
+  bool over(int channel) const { return overTicks_[channel & 1] > 0; }
 
 private:
   void timerCallback() override;
@@ -273,6 +277,8 @@ private:
   // What was last painted, so a still meter does not repaint 30 times a
   // second behind a console that is doing real work.
   int lit_[2] = {-1, -1};
+  uint32_t oversSeen_[2] = {0, 0};
+  int overTicks_[2] = {0, 0};  // looks left with the last lamp lit
   int darkTicks_ = 0;
 };
 
@@ -322,9 +328,9 @@ constexpr int kFrameWidth = 96;
 // Around a menu's name: the button's 2 px margin and the text's own inset
 // on each side, with a little air.
 constexpr int kMenuPadding = 20;
-// The widest a menu button grows. A longer translated name is drawn
-// narrower to fit, and past that shortened with an ellipsis: the row holds
-// whatever length a language gives a word.
+// The widest a menu grows where the row has no room for every whole name. A
+// longer one is drawn narrower to fit, and past that shortened with an
+// ellipsis: the row holds whatever length a language gives a word.
 constexpr int kMenuMaxWidth = 88;
 // File, Organ, View, Settings, Window, Help.
 constexpr size_t kMenuCount = 6;
@@ -497,8 +503,25 @@ public:
     return menuBar_ != nullptr ? menuBar_->getBounds() : fileMenu_.getBounds();
   }
   juce::MenuBarModel* menuBarForTest() { return menuModel_.get(); }
+  // A menu taller than the room under its name opens over that name, and the
+  // release of the same click then chooses the item under the mouse (#1840).
+  // Splits it into columns that fit; returns how many.
+  static int fitMenu(juce::PopupMenu& menu, int room, juce::LookAndFeel& look);
+  // What the update check says of the newest version, empty without an answer.
+  static juce::String updateAnswer(const juce::String& latest);
+  juce::Rectangle<int> updateNoticeBoundsForTest() const { return updateNotice_.getBounds(); }
+  // For tests: a line for the player, and the line as the timer leaves it.
+  void showAnswerForTest(const juce::String& text) { showAnswer(text); }
+  void refreshForTest() { timerCallback(); }
+  juce::String statusForTest() { return top_.statusLabel().getText(); }
   juce::Rectangle<int> menuBarBoundsForTest() const {
     return menuBar_ != nullptr ? menuBar_->getBounds() : juce::Rectangle<int>();
+  }
+  // Where the last menu's name ends in the bar.
+  int menuBarNamesEndForTest() const {
+    return menuBar_ != nullptr && menuBar_->getNumChildComponents() > 0
+               ? menuBar_->getChildComponent(menuBar_->getNumChildComponents() - 1)->getRight()
+               : 0;
   }
   bool menuButtonsShownForTest() const { return fileMenu_.isVisible(); }
   bool exitFullScreenShownForTest() const { return exitFullScreen_.isVisible(); }
@@ -601,6 +624,9 @@ private:
   juce::uint32 unplayedUntil_ = 0;
   juce::String powerText_;
   juce::uint32 powerUntil_ = 0;
+  // A line for the player, in place of the live line until its time.
+  juce::String answerText_;
+  juce::uint32 answerUntil_ = 0;
   // The computer-keyboard shortcuts set in an object's MIDI window. Listened
   // for on the top-level window, so a key reaches them whatever has focus,
   // unless that thing uses the key itself.
@@ -694,6 +720,10 @@ private:
   MenuChoice settingsMenu();
   MenuChoice helpMenu();
   MenuChoice topMenu(size_t index);
+  // The room for a menu between the menus and the bottom of the screen.
+  int roomBelowMenus() const;
+  void showAnswer(const juce::String& text);
+  void showUpdateAnswer(const juce::String& latest);
   void showTopMenu(size_t index);
   class TopMenus;
   std::unique_ptr<juce::MenuBarModel> menuModel_;
@@ -827,9 +857,9 @@ private:
   IconButton panicButton_{Icon::Panic, TRANS("Panic"),
                           TRANS("Panic: silence every note still sounding. Right-click to map it to a piston"),
                           juce::Colour(0xfff2c94c)};
-  // Records the stops as they are now as the organ's starting state.
-  IconButton saveStateButton_{Icon::Save, TRANS("Save state"),
-                              TRANS("Save the stops as they are now: the organ starts with them"),
+  // Every setting written now, the program's and the organ's (#1777).
+  IconButton saveStateButton_{Icon::Save, TRANS("Save"),
+                              TRANS("Save all settings: the program's and this organ's"),
                               juce::Colour(0xffb8bcc4)};
   // The registration sequencer. Two thumb pistons and a frame number, which is
   // all an organist wants from it: the point of a sequencer is that you press

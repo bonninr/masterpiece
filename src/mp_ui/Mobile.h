@@ -144,6 +144,10 @@ juce::Rectangle<int> screenArea();
 // window goes, with its content placed in screenArea().
 juce::Rectangle<int> screenBounds();
 
+// Opens a panel in a box that points at `area`, in screen coordinates. A panel
+// too big for the screen scrolls in it.
+void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area);
+
 #if JUCE_IOS
 // The window scene's bounds now and its safe part, from UIKit (IosAccess.mm).
 // False before the app has a scene.
