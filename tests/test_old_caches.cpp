@@ -498,6 +498,7 @@ public:
     using Moves = EarlierCacheMovesTest;
     const auto nothing = [](mp::MasterpieceProcessor&) {};
     const auto previous = mp::dataFolder();
+    const auto suiteCache = mp::MasterpieceProcessor::defaultCacheDirectory();
     Room room;
     const auto data = room.dir.getChildFile("data");
     const auto odf = Moves::writeOrgan(room.dir.getChildFile("organ"));
@@ -551,7 +552,7 @@ public:
       const auto after = Moves::start(odf, as(true, to), nothing);
       MP_CHECK(after.log.find(said) == std::string::npos && after.samples == files.samples, "a lossy cache is passed over: " + after.log);
     }
-    mp::MasterpieceProcessor::setCacheDirectoryForTests(juce::File());
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(suiteCache);
     mp::setDataFolder(previous);
   }
 };
