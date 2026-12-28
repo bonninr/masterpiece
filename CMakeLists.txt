@@ -525,7 +525,13 @@ endif()
 # The network trace simulator, beside the test suite: mp_core and mp_control
 # only, no JUCE.
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/mp-trace")
-  add_subdirectory(tools/mp-trace)
+  # With link-time optimisation its link generates the whole engine's code
+  # again, beside the program's and the tests'. It is then built by name only.
+  if(MP_ENABLE_LTO)
+    add_subdirectory(tools/mp-trace EXCLUDE_FROM_ALL)
+  else()
+    add_subdirectory(tools/mp-trace)
+  endif()
 endif()
 
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
