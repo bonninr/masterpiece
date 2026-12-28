@@ -2048,7 +2048,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     auto cached = std::make_shared<Store>();
     // A cache that throws as it is read -- damaged, or more than memory
     // allows -- is passed over, and the samples are read from their files.
-    bool fromCache = false;
+    bool fromCache = false, recoded = false;
     std::string why;
     try {
       const auto earlier = [&] {
@@ -2059,7 +2059,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
         return e;
       };
       const bool filesAway = archive_ == nullptr && samplesStamp_.rfind("0-", 0) == 0;
-      fromCache = readCache(*cached, fingerprint, progress, &why, earlier, filesAway);
+      fromCache = readCache(*cached, fingerprint, progress, &why, earlier, filesAway, &recoded);
       if (fromCache && filesAway)
         juce::Logger::writeToLog("cache: the organ's sample files are not there; it plays from its cache");
       // Said in the log: a cache passed over looks, from outside, like a cache
@@ -2083,11 +2083,13 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       // is in it.
       report.loaded = static_cast<int>(cached->size());
       report.wanted = report.loaded;
+      std::shared_ptr<const Store> written = cached;
       publish(std::move(cached));
       if (progress != nullptr) {
         progress->total.store(report.loaded, std::memory_order_release);
         progress->done.store(report.loaded, std::memory_order_release);
       }
+      if (recoded) startCacheWrite(std::move(written), fingerprint);
       return report;
     }
     // Over the ceiling on the cache's own size: stopped before reading it.
@@ -4128,7 +4130,7 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
 
 bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
                               LoadProgress* progress, std::string* why,
-                              const std::function<std::string()>& earlier, bool filesAway) {
+                              const std::function<std::string()>& earlier, bool filesAway, bool* recoded) {
   const auto passedOver = [why](std::string reason) {
     if (why != nullptr) *why = std::move(reason);
     return false;
@@ -4163,9 +4165,31 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
       }
     return s;
   };
-  if (got != fingerprint && !(filesAway && butFiles(got) == butFiles(fingerprint)) &&
-      !(earlier && got.find("|f") != std::string::npos && got == earlier()))
-    return passedOver(path + " " + cacheDifference(got, fingerprint));
+  // The compression's own mark, "|z8", and the rest of the fingerprint.
+  const auto compression = [](const std::string& s) {
+    const auto at = s.find("|z");
+    return at == std::string::npos ? std::string() : s.substr(at, std::min(s.find('|', at + 1), s.size()) - at);
+  };
+  const auto same = [&](const auto& but) {
+    const std::string a = but(got), b = but(fingerprint);
+    return a == b || (filesAway && butFiles(a) == butFiles(b)) ||
+           (earlier && got.find("|f") != std::string::npos && a == but(earlier()));
+  };
+  // The same samples in another compression, or in none: read from here and
+  // compressed anew, to the bit what their files would give. The cache is
+  // often on a faster disk than they are (#1861). Not from a lossy one.
+  bool recode = false;
+  if (!same([](const std::string& s) { return s; })) {
+    const std::string was = compression(got);
+    recode = recoded != nullptr && codeSamples_ && codeLossy_ == LossyLevel::None && was != "|z6" && was != "|z7" &&
+             same([&](std::string s) {
+               const auto mark = compression(s);
+               if (!mark.empty()) s.erase(s.find(mark), mark.size());
+               return s;
+             });
+    if (!recode) return passedOver(path + " " + cacheDifference(got, fingerprint));
+    juce::Logger::writeToLog("cache: the same samples in another compression; compressed anew from the cache");
+  }
 
   // This cache is this load's, and it is the organ's resident audio written
   // out, so its size is what reading it back would cost. Past the memory
@@ -4185,7 +4209,13 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   const bool larger = !sizeError && progress != nullptr && loadOrder_.keepMostUsed &&
                       ((ceiling > 0 && progress->usedBytes.load(std::memory_order_relaxed) + static_cast<int64_t>(cacheBytes) > ceiling) ||
                        !progress->fitsFree(static_cast<int64_t>(cacheBytes)));
-  if (!sizeError && progress != nullptr && !larger) {
+  // Compressed anew it takes other memory than its own size, counted sample by
+  // sample below. One that would not fit as it is is left to the files.
+  if (recode && progress != nullptr &&
+      (sizeError || (ceiling > 0 && progress->usedBytes.load(std::memory_order_relaxed) + static_cast<int64_t>(cacheBytes) > ceiling) ||
+       !progress->fitsFree(static_cast<int64_t>(cacheBytes))))
+    return passedOver(path + " is larger than the memory");
+  if (!sizeError && progress != nullptr && !larger && !recode) {
     if (!progress->chargeCeiling(static_cast<int64_t>(cacheBytes)))
       return passedOver(path + " holds " + std::to_string(cacheBytes / 1048576) +
                         " MB, more than the memory ceiling allows");
@@ -4207,7 +4237,7 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     block = indexBlock(is, static_cast<uint64_t>(cacheBytes), damaged);
     if (damaged) return passedOver(path + " is damaged");
     indexed = !block.empty();
-    if (indexed && (loadOrder_.playWhileLoading || larger) &&
+    if (indexed && !recode && (loadOrder_.playWhileLoading || larger) &&
         openFill(out, block, count, version, path, static_cast<uint64_t>(cacheBytes), progress, larger)) {
       cacheRead_ = static_cast<int64_t>(cacheBytes);
       return true;
@@ -4232,6 +4262,10 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   // The system's figure, asked as the cache comes in: the rest of the
   // computer may take memory meanwhile.
   const auto room = [progress](int64_t bytes) { return progress == nullptr || progress->watch(bytes); };
+  std::mutex file;
+  // Compressed anew, a 16-bit recording held at 24 bits changes its scale:
+  // the one the index says, for the check at the end. `file` held.
+  std::unordered_map<Id, float> scaleRead;
   const auto keep = [&](CacheRecord& r) {
     if (!keepRecord(r)) {
       juce::Logger::writeToLog("cache: sample " + juce::String(static_cast<int>(r.id)) +
@@ -4239,13 +4273,22 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
                                "and the cache written again");
       return false;
     }
+    if (recode && (!r.buf->pcm16.empty() || !r.buf->pcm24.empty() || r.buf->coded != nullptr)) {
+      const float scale = r.buf->pcmScale;
+      if (r.buf->coded != nullptr && !uncodeSampleBuffer(*r.buf)) return false;
+      codeSampleBuffer(*r.buf, codingLevel(), LossyLevel::None);
+      if (progress != nullptr && !progress->charge(r.buf->residentBytes())) return false;
+      if (r.buf->pcmScale != scale) {
+        const std::lock_guard<std::mutex> lock(file);
+        scaleRead[r.id] = scale;
+      }
+    }
     // Rebuilt rather than stored: the tail is a reader and a lambda, and
     // the only durable parts of it are the path and the two rates.
     if (r.tail.streams) attachTail(*r.buf, r.tail.path, r.tail.totalFrames, r.tail.srcRate, r.tail.dstRate, heldMono(r.id));
     return true;
   };
 
-  std::mutex file;
   uint64_t next = 0;  // the sample the file stands at; `file` held
   std::atomic<bool> stop{false};
   std::exception_ptr threw;  // `file` held
@@ -4295,7 +4338,9 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     }
   };
   const int cores = static_cast<int>(std::thread::hardware_concurrency());
-  const int threads = count < 32 ? 1 : loadThreads_ > 0 ? std::min(loadThreads_, 8) : std::clamp(cores, 1, 8);
+  // Reading alone, more than eight wait for the disk; compressing uses all.
+  const int most = recode ? 32 : 8;
+  const int threads = count < 32 ? 1 : loadThreads_ > 0 ? std::min(loadThreads_, most) : std::clamp(cores, 1, most);
   if (threads <= 1) {
     work();
   } else {
@@ -4313,9 +4358,13 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     auto buffer = it->second;
     loaded.emplace(id, std::move(buffer));
   }
-  if (indexed && !readIndex(block, count, version, fileBytes, [&loaded](const IndexRecord& e) {
+  if (indexed && !readIndex(block, count, version, fileBytes, [&loaded, &scaleRead](const IndexRecord& e) {
         const auto it = loaded.find(e.id);
         if (it == loaded.end()) return false;
+        if (const auto was = scaleRead.find(e.id); was != scaleRead.end() && e.buf != nullptr) {
+          if (e.buf->pcmScale != was->second) return false;
+          e.buf->pcmScale = it->second->pcmScale;
+        }
         if (e.buf != nullptr) return sameFacts(*e.buf, *it->second);
         const auto other = loaded.find(e.sharedWith);
         return other != loaded.end() && other->second == it->second;
@@ -4324,9 +4373,14 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
                              "and the cache written again");
     return false;
   }
-  cacheRead_ = static_cast<int64_t>(is.tellg());
+  if (!recode) cacheRead_ = static_cast<int64_t>(is.tellg());
   out = std::move(loaded);
   is.close();
+  if (recode) {
+    *recoded = true;
+    dropFromFileCache(path);
+    return true;
+  }
   // Written by a version that made no index: it gets one now, and the next
   // load can be played from its first seconds.
   if (!indexed) {

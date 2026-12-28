@@ -340,6 +340,11 @@ struct alignas(64) SampleBuffer {
 bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level = SplitRiceLevel::Medium,
                       LossyLevel lossy = LossyLevel::None);
 
+// The way back: the counts plain again, at 16 or 24 bits as they were coded.
+// False, and the buffer left as it was, when it is not coded or does not
+// decode.
+bool uncodeSampleBuffer(SampleBuffer& buf);
+
 // A 16-bit recording held at 24 bits, moved to 16-bit counts: every value
 // has eight zero bits under it, so the counts shift down by eight and the
 // scale takes the factor back. A power of two scales a float exactly, so what

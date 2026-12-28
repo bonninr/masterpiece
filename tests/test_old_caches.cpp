@@ -486,6 +486,76 @@ public:
 };
 EarlierCacheMovesTest g_earlierCacheMoves;
 
+// The compression changed: the samples come from the cache the organ has, to
+// the bit what their files give, and the cache is written in the new one. A
+// lossy cache is no source for the others.
+class CacheConvertedTest final : public mp::test::Test {
+public:
+  CacheConvertedTest() : Test("functional.load.cache-converted", Category::Functional) {}
+
+  void run() override {
+    using Moves = EarlierCacheMovesTest;
+    const auto nothing = [](mp::MasterpieceProcessor&) {};
+    const auto previous = mp::dataFolder();
+    Room room;
+    const auto data = room.dir.getChildFile("data");
+    const auto odf = Moves::writeOrgan(room.dir.getChildFile("organ"));
+    const auto as = [](bool on, mp::SplitRiceLevel level, mp::LossyLevel lossy = mp::LossyLevel::None) {
+      return [=](mp::MasterpieceProcessor& p) {
+        p.setCodeSamples(on);
+        p.setCodeLevel(level);
+        p.setCodeLossy(lossy);
+      };
+    };
+    const auto clear = [&] {
+      data.deleteRecursively();
+      data.createDirectory();
+      room.cacheDir.deleteRecursively();
+      room.cacheDir.createDirectory();
+      mp::setDataFolder(data);
+      mp::MasterpieceProcessor::setCacheDirectoryForTests(room.cacheDir);
+    };
+    const auto size = [&] {
+      const auto found = room.cacheDir.findChildFiles(juce::File::findFiles, false, "*.mpcache");
+      return found.size() == 1 ? found[0].getSize() : juce::int64{0};
+    };
+    const std::string said = "compressed anew from the cache";
+    using L = mp::SplitRiceLevel;
+    for (const L to : {L::Adaptive, L::Light}) {
+      clear();
+      const auto files = Moves::start(odf, as(true, to), nothing);
+      const auto expected = size();
+      MP_CHECK(files.ok && files.coded && expected > 0 && files.log.find(said) == std::string::npos, "read from the files: " + files.log);
+      struct From { const char* name; bool on; L level; };
+      for (const From from : {From{"uncompressed", false, L::Light}, From{"Light of 0.11", true, L::UltraLight},
+                              From{"Full", true, L::Medium}, From{"Maximum", true, L::Max}}) {
+        clear();
+        const std::string what = std::string(from.name) + " to " + mp::splitRiceLevelName(to);
+        MP_CHECK(Moves::start(odf, as(from.on, from.level), nothing).ok && size() > 0, what + ": the cache it starts from");
+        // The settings kept for the organ go, the cache stays.
+        data.deleteRecursively();
+        data.createDirectory();
+        const auto moved = Moves::start(odf, as(true, to), nothing);
+        MP_CHECK(moved.ok && moved.log.find(said) != std::string::npos, what + ": read from the cache: " + moved.log);
+        MP_CHECK(moved.samples == files.samples, what + ": every sample the same to the bit");
+        MP_CHECK(size() == expected, what + ": the cache as the files give it: " + std::to_string(size()) + " of " + std::to_string(expected));
+        const auto next = Moves::start(odf, as(true, to), nothing);
+        MP_CHECK(next.ok && next.log.find(said) == std::string::npos && next.log.find("not read") == std::string::npos && next.samples == files.samples,
+                 what + ": the next load takes the new cache: " + next.log);
+      }
+      clear();
+      MP_CHECK(Moves::start(odf, as(true, L::Medium, mp::LossyLevel::Light), nothing).ok, "a lossy cache");
+      data.deleteRecursively();
+      data.createDirectory();
+      const auto after = Moves::start(odf, as(true, to), nothing);
+      MP_CHECK(after.log.find(said) == std::string::npos && after.samples == files.samples, "a lossy cache is passed over: " + after.log);
+    }
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(juce::File());
+    mp::setDataFolder(previous);
+  }
+};
+CacheConvertedTest g_cacheConverted;
+
 // An organ whose sample files are not there, its drive unplugged or the files
 // deleted, plays from its cache: as a portable copy, and where its definition
 // alone is left. An earlier cache waits for the files before it moves.

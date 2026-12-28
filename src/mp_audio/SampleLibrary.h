@@ -695,9 +695,13 @@ private:
   // settings, or more than memory allows. Empty when it was read.
   // earlier: the fingerprint a cache of an earlier release would carry for
   // the same load, asked only when the cache holds another one.
+  // recoded: set when the cache held the same samples in another lossless
+  // compression, or in none, and they were compressed anew as they came in:
+  // the cache is to be written again. Null asks for no such reading.
   bool readCache(Store& out, const std::string& fingerprint,
                  LoadProgress* progress = nullptr, std::string* why = nullptr,
-                 const std::function<std::string()>& earlier = {}, bool filesAway = false);
+                 const std::function<std::string()>& earlier = {}, bool filesAway = false,
+                 bool* recoded = nullptr);
   // The samples read while the organ plays (SampleLibrary.cpp). Opens the
   // cache by its index: every sample described, the first ones read.
   struct Fill;

@@ -1753,6 +1753,27 @@ bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level, LossyLevel lossy)
   return true;
 }
 
+bool uncodeSampleBuffer(SampleBuffer& buf) {
+  if (buf.coded == nullptr || buf.numFrames <= 0 || buf.numChannels < 1) return false;
+  const auto count = static_cast<size_t>(buf.numFrames) * static_cast<size_t>(buf.numChannels);
+  std::vector<int32_t> values(count);
+  if (!decodeSplitRiceFrames(*buf.coded, 0, static_cast<uint64_t>(buf.numFrames), values.data())) return false;
+  if (buf.coded->bitDepth == 24) {
+    buf.pcm24.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+      const auto v = static_cast<uint32_t>(values[i]);
+      buf.pcm24[i] = {{static_cast<unsigned char>(v), static_cast<unsigned char>(v >> 8), static_cast<unsigned char>(v >> 16)}};
+    }
+  } else if (buf.coded->bitDepth == 16) {
+    buf.pcm16.resize(count);
+    for (size_t i = 0; i < count; ++i) buf.pcm16[i] = static_cast<int16_t>(values[i]);
+  } else {
+    return false;
+  }
+  buf.coded.reset();
+  return true;
+}
+
 void VoiceEngine::noteOff(uint64_t noteId, const NoteRelease& release) {
   releaseVoices(noteId, 0, release);
 }
