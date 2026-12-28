@@ -56,6 +56,7 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Panels.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Panels.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/OpenWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/StartScreen.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/InstallWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/InstallWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Icons.cpp

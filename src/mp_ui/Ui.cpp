@@ -1650,6 +1650,13 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   addAndMakeVisible(resetCounters_);
   // A newer version, said at the right of that line for 30 s (UpdateCheck).
   addChildComponent(updateNotice_);
+  addChildComponent(startScreen_);
+  startScreen_.onLoad = [this](const juce::File& f) { loadOrgan(f); };
+  startScreen_.onSettings = [this](const juce::File& f) {
+    if (onBeforeFirstLoad) loadOrgan(f, false, true);
+    else if (onOrganSettings) onOrganSettings();
+  };
+  startScreen_.onOpen = [this] { showOpenMenu(); };
   updateNotice_.onShownOrHidden = [this] { resized(); };
   updateNotice_.isLoading = [this] { return loading_; };
   statusLine.setFont(juce::Font(juce::FontOptions(13.0f)));
@@ -2105,6 +2112,8 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
         }
         if (error == "cancelled") {
           self->top_.setStatus(TRANS("Archive opening cancelled"));
+          if (self->proc_.loadedOrganFile() == juce::File())
+            self->startScreen_.show(odf, StartScreen::Reason::Cancelled);
           return;
         }
         // Opened, but with files that did not read: said, and the load goes on.
@@ -2190,6 +2199,7 @@ void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
 void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
   if (loading_) return;
   loading_ = true;
+  startScreen_.hide();
   closePageWindowsForLoad();
   // Organ settings and the Every pipe window, open beside the console, show
   // the organ being left.
@@ -2902,6 +2912,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
   // Taken now so a failed load does not leave it waiting for the next one.
   auto then = std::move(afterLoad_);
   afterLoad_ = nullptr;
+  const auto silent = std::exchange(silentBecause_, std::nullopt);
   auto closeLoadWindow = [this] {
     if (loadWindow_ != nullptr) {
       delete loadWindow_.getComponent();
@@ -2948,6 +2959,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
     // a console-only load reads no samples, and never comes back here.
     const bool cancelled = result.error == "cancelled";
     if ((result.outOfMemory || cancelled) && !graphicsOnly && odf.existsAsFile()) {
+      silentBecause_ = cancelled ? StartScreen::Reason::Cancelled : StartScreen::Reason::Memory;
       loadOrgan(odf, true);
       return;
     }
@@ -3234,6 +3246,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
     perfCheckAfterLoad_ = false;
     runFirstPerfCheck();
   }
+  if (silent) startScreen_.show(odf, *silent);
   if (then) then();
 }
 
@@ -3365,6 +3378,8 @@ void MasterpieceEditor::resized() {
   pageTabs_.setVisible(view_.kind != MainView::Kind::StopList &&
                        (console_.pageCount() > 1 || otherTabs));
   if (pageTabs_.isVisible()) pageTabs_.setBounds(r.removeFromTop(28));
+
+  startScreen_.setBounds(r);
 
   manual_.setVisible(showingKeyboard_ && manual_.getNumItems() > 1);
   keyboard_.setVisible(showingKeyboard_);
