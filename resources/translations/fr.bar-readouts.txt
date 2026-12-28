@@ -1,0 +1,3 @@
+"Voices sounding now, red at the voice limit. A click opens the statistics" = "Voix qui sonnent en ce moment, en rouge à la limite. Un clic ouvre les statistiques"
+"The part of its time the slowest audio blocks take, red when one is late. A click opens the statistics" = "La part de leur temps que prennent les blocs audio les plus lents, en rouge si l'un est en retard. Un clic ouvre les statistiques"
+"Memory the samples of this organ take. A click opens the statistics" = "Mémoire occupée par les échantillons de cet orgue. Un clic ouvre les statistiques"

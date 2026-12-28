@@ -63,6 +63,7 @@ public:
   std::function<void()> onFullScreenPressed;
   std::function<void()> onMinimise;
   std::function<void()> onMetronomeWindow;
+  std::function<void()> onStatistics;
   // Makes what `keys` asks for and hides the rest.
   void show(const std::vector<std::string>& keys);
   juce::Component* find(const std::string& key) const;

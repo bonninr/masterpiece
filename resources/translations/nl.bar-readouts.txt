@@ -1,0 +1,3 @@
+"Voices sounding now, red at the voice limit. A click opens the statistics" = "Stemmen die nu klinken, rood bij de stemmenlimiet. Een klik opent de statistieken"
+"The part of its time the slowest audio blocks take, red when one is late. A click opens the statistics" = "Het deel van hun tijd dat de traagste audioblokken nemen, rood als er een te laat is. Een klik opent de statistieken"
+"Memory the samples of this organ take. A click opens the statistics" = "Geheugen dat de samples van dit orgel innemen. Een klik opent de statistieken"

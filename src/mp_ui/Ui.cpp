@@ -1788,6 +1788,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   };
   topBarExtras_.onFullScreenPressed = [this] { setFullScreen(!fullScreen_); };
   topBarExtras_.onMetronomeWindow = [this] { showMetronome(true); };
+  topBarExtras_.onStatistics = [this] { toggleStatistics(); };
 
   addAndMakeVisible(stepPrev_);
   stepPrev_.onClick = [this] { proc_.stepperPrev(); };

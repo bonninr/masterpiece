@@ -10201,8 +10201,9 @@ void MasterpieceProcessor::resetCounters() {
 }
 
 void MasterpieceProcessor::setLiveStats(bool on) {
-  liveStats_.store(on, std::memory_order_relaxed);
-  voices_.setTiming(on);
+  liveStatsUsers_ = std::max(0, liveStatsUsers_ + (on ? 1 : -1));
+  liveStats_.store(liveStatsUsers_ > 0, std::memory_order_relaxed);
+  voices_.setTiming(liveStatsUsers_ > 0);
 }
 
 MasterpieceProcessor::LiveReading MasterpieceProcessor::liveReading() const {

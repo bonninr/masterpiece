@@ -1,6 +1,7 @@
 #include "TopBarItems.h"
 #include "LockUi.h"
 
+#include "BarReadouts.h"
 #include "HeldButton.h"
 #include "Mobile.h"
 
@@ -32,6 +33,9 @@ const Known kKnown[] = {
     {"setscope", [] { return TRANS("Set scope"); }, 76, 84},
     {"metronome", [] { return TRANS("Metronome"); }, 84, 92},
     {"midi", [] { return TRANS("MIDI light"); }, 52, 60},
+    {"voices", [] { return TRANS("Voices"); }, 62, 70},
+    {"processor", [] { return TRANS("Processor"); }, 70, 78},
+    {"memory", [] { return TRANS("Memory"); }, 70, 78},
     {"fullscreen", [] { return TRANS("Full screen"); }, 84, 92},
     {"minimise", [] { return TRANS("Minimise"); }, 84, 92},
     {"quit", [] { return TRANS("Quit"); }, 60, 68},
@@ -153,6 +157,16 @@ void MidiLight::paint(juce::Graphics& g) {
 
 std::unique_ptr<juce::Component> TopBarExtras::make(const std::string& key) {
   if (key == "midi") return std::make_unique<MidiLight>(proc_);
+  if (key == "voices" || key == "processor" || key == "memory") {
+    using Kind = BarReadout::Kind;
+    auto r = std::make_unique<BarReadout>(proc_, key == "voices"      ? Kind::Voices
+                                                 : key == "processor" ? Kind::Processor
+                                                                      : Kind::Memory);
+    r->onOpen = [this] {
+      if (onStatistics) onStatistics();
+    };
+    return r;
+  }
   if (key == "lock") {
     auto b = std::make_unique<PadlockButton>(proc_);
     b->onClosed = [this] {

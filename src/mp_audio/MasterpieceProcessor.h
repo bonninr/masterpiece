@@ -417,9 +417,10 @@ public:
   // The most voices sounding at once since the organ was loaded or the
   // counters were reset (#1370).
   int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
-  // Live statistics (#1421), counted only while the statistics window is
-  // open: block times in 5% steps of the time a block may take, the render
-  // workers' busy time, the voices by phase.
+  // Live statistics (#1421), counted only while the statistics window or the
+  // top bar's processor figure shows, each of which says so once: block times
+  // in 5% steps of the time a block may take, the render workers' busy time,
+  // the voices by phase.
   void setLiveStats(bool on);
   bool liveStats() const { return liveStats_.load(std::memory_order_relaxed); }
   struct LiveReading {
@@ -4045,6 +4046,7 @@ private:
   Spread<10, 400> blockPermille_;
   std::atomic<int64_t> lateBlocks_{0};
   std::atomic<bool> liveStats_{false};
+  int liveStatsUsers_ = 0;  // on the message thread
   std::array<std::atomic<int64_t>, kLoadBuckets> loadHist_{};
   std::atomic<int> phaseAttack_{0}, phaseLoop_{0}, phaseRelease_{0};
   std::atomic<int> worstBlockPermille_{0};
