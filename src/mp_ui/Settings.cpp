@@ -8668,7 +8668,9 @@ int LanguagePanel::contentHeight() {
 
 // --------------------------------------------------------------- general
 
-GeneralTab::GeneralTab(EnginePanel& general, LanguagePanel& language) : general_(general), language_(language) {
+GeneralTab::GeneralTab(EnginePanel& general, LanguagePanel& language, LockPanel& lock)
+    : general_(general), language_(language), lock_(lock) {
+  addAndMakeVisible(lock_);
   addAndMakeVisible(general_);
   addAndMakeVisible(language_);
 }
@@ -8682,10 +8684,11 @@ int GeneralTab::place() {
   const int h = general_.contentHeight();
   general_.setBounds(0, 0, w, h);
   language_.setBounds(0, h, w, LanguagePanel::contentHeight());
+  lock_.setBounds(0, language_.getBottom(), w, LockPanel::contentHeight());
   return h;
 }
 
-int GeneralTab::contentHeight() { return place() + LanguagePanel::contentHeight(); }
+int GeneralTab::contentHeight() { return place() + LanguagePanel::contentHeight() + LockPanel::contentHeight(); }
 
 void GeneralTab::resized() { place(); }
 
@@ -8882,6 +8885,7 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p, juce::AudioDeviceManager
       performance_(p, EnginePanel::Part::Performance),
       general_(p, EnginePanel::Part::General),
       language_(p),
+      lock_(p),
       loading_(p),
       display_(p),
       log_(p, devices) {

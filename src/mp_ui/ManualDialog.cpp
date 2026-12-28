@@ -1,4 +1,5 @@
 #include "ManualDialog.h"
+#include "LockUi.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
 #include "ScrollHost.h"
@@ -681,6 +682,7 @@ private:
 } // namespace
 
 void ManualDialog::show(MasterpieceProcessor& p, Id keyboardId, Tab tab) {
+  if (settingsHeld(p)) return;
   auto content = std::make_unique<ManualWindowContent>(p, keyboardId, tab);
   content->setSize(600, 600);
   juce::DialogWindow::LaunchOptions o;

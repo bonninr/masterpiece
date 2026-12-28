@@ -1,4 +1,5 @@
 #include "TopBarItems.h"
+#include "LockUi.h"
 
 #include "Mobile.h"
 
@@ -31,6 +32,7 @@ const Known kKnown[] = {
     {"metronome", [] { return TRANS("Metronome"); }, 84, 92},
     {"midi", [] { return TRANS("MIDI light"); }, 52, 60},
     {"fullscreen", [] { return TRANS("Full screen"); }, 84, 92},
+    {"lock", [] { return TRANS("Lock"); }, 38, 46},
     {kTopBarSpace, [] { return TRANS("Space"); }, 12, 12},
 };
 constexpr size_t kStandardCount = 6;
@@ -147,6 +149,15 @@ void MidiLight::paint(juce::Graphics& g) {
 
 std::unique_ptr<juce::Component> TopBarExtras::make(const std::string& key) {
   if (key == "midi") return std::make_unique<MidiLight>(proc_);
+  if (key == "lock") {
+    auto b = std::make_unique<PadlockButton>(proc_);
+    b->onClosed = [this] {
+      proc_.setCaptureMode(false);
+      closeModelessDialogs();
+      if (onStatus) onStatus(TRANS("Settings locked"));
+    };
+    return b;
+  }
   if (key == "record") {
     auto b = std::make_unique<RecordButton>(TRANS("Record"));
     b->setTooltip(TRANS("Record a take of what is played; press again to stop. A take not yet saved is "
@@ -236,6 +247,7 @@ void TopBarExtras::refresh(bool fullScreen) {
   look("setscope", proc_.scopeArmed(), true);
   look("metronome", proc_.metronome().enabled(), false);
   look("fullscreen", fullScreen, false);
+  if (auto* b = dynamic_cast<PadlockButton*>(find("lock"))) b->look();
   if (auto* b = dynamic_cast<RecordButton*>(find("record"))) showRecording(*b, proc_.recorder().isRecording());
 }
 

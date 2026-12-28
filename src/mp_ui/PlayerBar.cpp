@@ -1,4 +1,5 @@
 #include "PlayerBar.h"
+#include "LockUi.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
 #include "Styles.h"
@@ -143,6 +144,7 @@ PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
   set_.setTooltip(TRANS("While Set is on, pressing a digit or a piston stores what is drawn "
                         "instead of recalling it"));
   set_.onClick = [this] {
+    if (combinationsHeld(proc_)) return;
     proc_.setCaptureMode(!proc_.captureMode());
     refresh();
   };
@@ -376,6 +378,7 @@ void PlayerBar::resized() {
 }
 
 void showBarMidiMenu(MasterpieceProcessor& proc, PistonButton& b, MidiTargetKind kind, Id id) {
+  if (settingsHeld(proc)) return;
   const auto& map = std::as_const(proc).midiMap();
   // A right-click while a learn is armed backs out of it.
   if (map.learning()) {

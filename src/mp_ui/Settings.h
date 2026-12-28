@@ -12,6 +12,7 @@
 #include "Scopes.h"
 #include "ScrollHost.h"
 #include "SettingsPages.h"
+#include "LockUi.h"
 #include "ReleaseTailSlider.h"
 #include "StyleParts.h"
 
@@ -1029,7 +1030,7 @@ private:
 // Every setting of both is here, as it was.
 class GeneralTab : public juce::Component {
 public:
-  GeneralTab(EnginePanel& general, LanguagePanel& language);
+  GeneralTab(EnginePanel& general, LanguagePanel& language, LockPanel& lock);
   // The height both need. Asked again whenever General's rows change (its
   // display mode shows more or fewer): the language rows follow it.
   int contentHeight();
@@ -1040,6 +1041,7 @@ private:
   int place();
   EnginePanel& general_;
   LanguagePanel& language_;
+  LockPanel& lock_;
 };
 
 // The pages of the two windows' Audio sections, and for pictures.
@@ -1132,7 +1134,8 @@ private:
   ScrollHost performanceScroll_{performance_, 0, [this] { return performance_.contentHeight(); }};
   EnginePanel general_;
   LanguagePanel language_;
-  GeneralTab generalTab_{general_, language_};  // after both: it holds them
+  LockPanel lock_;
+  GeneralTab generalTab_{general_, language_, lock_};  // after the three: it holds them
   ScrollHost generalScroll_{generalTab_, 0, [this] { return generalTab_.contentHeight(); }};
   SampleLoadingPage loading_;
   DisplayPanel display_;

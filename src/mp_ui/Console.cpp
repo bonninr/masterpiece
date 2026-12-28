@@ -1,5 +1,6 @@
 #include "Mobile.h"
 #include "Console.h"
+#include "LockUi.h"
 #include "../mp_core/Utf8Path.h"
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
@@ -1653,6 +1654,7 @@ juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId) {
 
 void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
                         juce::Rectangle<int> area, std::function<void()> after) {
+  if (settingsHeld(proc)) return;
   switchId = proc.midiSwitchFor(switchId);
   auto menu = switchMidiMenu(proc, switchId);
   showMenu(menu,
@@ -1823,6 +1825,7 @@ void ConsoleView::resized() {}
 
 void showControlMidiMenu(MasterpieceProcessor& proc, Id controlId,
                          juce::Rectangle<int> area, std::function<void()> after) {
+  if (settingsHeld(proc)) return;
   auto& map = proc.midiMap();
   juce::PopupMenu menu;
   menu.addSectionHeader(MidiEventDialog::targetName(proc, MidiTargetKind::ContinuousControl, controlId));

@@ -3625,12 +3625,14 @@ void MasterpieceProcessor::cancelMidiCapture() {
 }
 
 void MasterpieceProcessor::beginLearn(MidiTargetKind kind, Id targetId, bool latching) {
+  if (settingsLock_.closed()) return;
   const AudioLock audio(*this);
   endCaptureLocked();
   midiMap_.beginLearn(kind, targetId, latching);
 }
 
 void MasterpieceProcessor::beginLearnAs(MidiTargetKind kind, Id targetId, MidiTrigger trigger) {
+  if (settingsLock_.closed()) return;
   const AudioLock audio(*this);
   endCaptureLocked();
   midiMap_.beginLearnAs(kind, targetId, trigger);
@@ -3643,6 +3645,7 @@ void MasterpieceProcessor::cancelLearn() {
 }
 
 void MasterpieceProcessor::beginKeyboardLearn(Id keyboardId, int row) {
+  if (settingsLock_.closed()) return;
   const AudioLock audio(*this);
   endCaptureLocked();
   if (keyboardId == 0) return;
@@ -10665,6 +10668,7 @@ std::string MasterpieceProcessor::storeTargetName() const {
 }
 
 bool MasterpieceProcessor::storeIntoTarget() {
+  if (settingsLock_.combinationsClosed()) return false;
   const AudioLock audio(*this);
   const auto read = [this](const PlayerCombinations::Element& e) {
     return playerElementEngaged(e);
@@ -11804,7 +11808,7 @@ void MasterpieceProcessor::setSwitchEngaged(Id switchId, bool engaged) {
   // The organ's own setter. Holding it turns every piston press into a
   // capture, which is how a console works and how a player expects it to.
   if (switchId == setterSwitchId_ && setterSwitchId_ != 0)
-    combinations_.setCaptureMode(engaged);
+    combinations_.setCaptureMode(engaged && !settingsLock_.combinationsClosed());
 
   // Set what the player set, then let the organ's own wiring decide what that
   // means. On a wired console the two are different switches: Lemmer's "Pedaal
@@ -11826,7 +11830,7 @@ void MasterpieceProcessor::setSwitchEngaged(Id switchId, bool engaged) {
   for (const auto& [movedId, nowEngaged] : net().lastChanges()) {
     if (movedId == switchId) continue;
     if (movedId == setterSwitchId_ && setterSwitchId_ != 0)
-      combinations_.setCaptureMode(nowEngaged);
+      combinations_.setCaptureMode(nowEngaged && !settingsLock_.combinationsClosed());
     else if (nowEngaged && wiredCount < wiredPistons.size() &&
              (combinations_.combinationForSwitch(movedId) != 0 || consoleFunctions_.count(movedId) != 0))
       wiredPistons[wiredCount++] = movedId;
