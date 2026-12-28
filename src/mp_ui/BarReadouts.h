@@ -8,6 +8,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <algorithm>
 #include <functional>
 
 namespace mp::ui {
@@ -48,7 +49,7 @@ public:
       text = juce::String(sounding);
       tone = voicesTone(sounding, held > 0 ? held : proc_.voicePool());
     } else if (kind_ == Kind::Memory) {
-      const double mb = static_cast<double>(juce::jmax<juce::int64>(0, proc_.sampleLibrary().residentBytes())) / 1048576.0;
+      const double mb = std::max(0.0, static_cast<double>(proc_.sampleLibrary().residentBytes())) / 1048576.0;
       text = mb < 1000.0 ? juce::String(juce::roundToInt(mb)) + " MB" : juce::String(mb / 1024.0, 1) + " GB";
     } else {
       auto blocks = proc_.liveReading().blocks;
