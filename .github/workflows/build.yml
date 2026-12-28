@@ -361,7 +361,29 @@ jobs:
         run: |
           TESTS=$(find build/${{ matrix.preset }}/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)
           test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
-          "$TESTS" --no-perf
+          # The Mac's temporary folder is one for every process of a program,
+          # and the tests write theirs there: one process on the Mac.
+          if [ "${{ runner.os }}" = macOS ]; then "$TESTS" --no-perf; exit; fi
+          parts=3
+          for i in $(seq $parts); do
+            d="$RUNNER_TEMP/tests-$i"
+            mkdir -p "$d"
+            if [ "${{ runner.os }}" = Windows ]; then d=$(cygpath -w "$d"); fi
+            TMP="$d" TEMP="$d" TMPDIR="$d" "$TESTS" --no-perf --part "$i/$parts" > "tests-$i.log" 2>&1 &
+            pids[i]=$!
+          done
+          bad=0
+          for i in $(seq $parts); do
+            code=0
+            wait "${pids[i]}" || code=$?
+            echo "::group::Part $i of $parts, exit code $code"
+            cat "tests-$i.log"
+            echo "::endgroup::"
+            [ "$code" = 0 ] || bad=1
+          done
+          grep -h -A1 '^\[FAIL\]' tests-*.log || true
+          grep -h ' run, ' tests-*.log
+          exit $bad
 
       # A cross-built binary cannot run here, so confirm its machine type
       # instead -- and confirm it is the RIGHT machine type, because a

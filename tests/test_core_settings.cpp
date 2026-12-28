@@ -1290,6 +1290,7 @@ static TestDataApartTest g_testDataApart;
 int main(int argc, char** argv) {
   std::optional<mp::test::Category> filter;
   std::string only;
+  int part = 0, parts = 1;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--perf-only")
@@ -1298,6 +1299,14 @@ int main(int argc, char** argv) {
       filter = mp::test::Category::Functional;
     else if (arg == "--only" && i + 1 < argc)
       only = argv[++i];
+    else if (arg == "--part" && i + 1 < argc) {
+      // "--part 2/3": the second of three processes that share the suite.
+      if (std::sscanf(argv[++i], "%d/%d", &part, &parts) != 2 || part < 1 || part > parts) {
+        std::fprintf(stderr, "--part takes a number and a count, such as 2/3\n");
+        return 2;
+      }
+      --part;
+    }
   }
 #ifdef MP_TEST_HAS_AUDIO
   // The suite's settings, emptied for each run, and its sample cache, both
@@ -1312,7 +1321,7 @@ int main(int argc, char** argv) {
   // The tests of the loading turn it on.
   mp::MasterpieceProcessor::setPlayWhileLoadingForTests(false);
 #endif
-  return mp::test::runAll(filter, only) == 0 ? 0 : 1;
+  return mp::test::runAll(filter, only, part, parts) == 0 ? 0 : 1;
 }
 
 // The MIDI window's model: several receive events per object, each with its
