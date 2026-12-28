@@ -426,8 +426,8 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(playWhileLoading_);
   playWhileLoading_.setToggleState(proc_.playWhileLoading(), juce::dontSendNotification);
   playWhileLoading_.setTooltip(TRANS("On: an organ opens after its first pipes, and the others "
-                                     "come in while it plays. It plays with low polyphony until every pipe is "
-                                     "loaded: 1,000 voices at most. Off: the organ opens with every pipe loaded."));
+                                     "come in while it plays. One processor core plays and the others load, "
+                                     "so polyphony is low until every pipe is in. Off: the organ opens with every pipe loaded."));
   playWhileLoading_.onClick = [this] {
     proc_.setPlayWhileLoading(playWhileLoading_.getToggleState());
     showLoadFirst();

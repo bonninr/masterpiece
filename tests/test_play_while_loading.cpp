@@ -774,9 +774,10 @@ public:
     p.holdSampleFill(true);
     const auto loaded = start(p);
     MP_CHECK(loaded.ok && p.samplesFilling().samples > 0, "the organ opens with samples still to come");
-    const int full = p.enginePolyphonyForTests();
+    p.setRateAndBufferSizeDetails(48000.0, 256);  // the blocks are timed
+    MP_CHECK(!p.onOneCoreForTests(), "no block yet");
     block(p, juce::MidiMessage::noteOn(1, 38, 0.8f));
-    MP_CHECK(p.enginePolyphonyForTests() == mp::MasterpieceProcessor::kVoicesWhileLoading, "the load comes first: fewer voices until it is done");
+    MP_CHECK(p.onOneCoreForTests(), "the load comes first: one core plays, with the voices it holds");
     block(p, juce::MidiMessage::noteOff(1, 38));
     {
       mp::ui::MasterpieceEditor editor(p);
@@ -793,7 +794,7 @@ public:
     p.holdSampleFill(false);
     p.finishLoadingSamples();
     block(p, juce::MidiMessage::noteOn(1, 40, 0.8f));
-    MP_CHECK(p.enginePolyphonyForTests() == full, "then as many as before");
+    MP_CHECK(!p.onOneCoreForTests(), "then every core plays");
     p.forgetPlayedPipes();
   }
 };

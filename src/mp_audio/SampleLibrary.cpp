@@ -4652,8 +4652,8 @@ bool SampleLibrary::startFill(const std::shared_ptr<Fill>& fill, const Store& ou
   fillFailed_.store(fill->damaged.load() > 0);
   fills_.push_back(fill);
   fill_.store(fill.get(), std::memory_order_release);
-  // The load comes first, and the organ plays with fewer voices until it is
-  // done (MasterpieceProcessor::kVoicesWhileLoading): all but one processor,
+  // The load comes first, and the organ plays on one processor until it is
+  // done (MasterpieceProcessor::processBlock): all but that one,
   // whether keys are down or not (#1861). From the cache more than eight wait
   // for the disk. All but two of them stand behind the voices.
   const int few = cores > 2 ? 2 : 1;
