@@ -2726,40 +2726,42 @@ juce::String sortedPlaceholders(const juce::String& s) {
 // over several lines joined, as the compiler joins it.
 std::vector<juce::String> transStringsIn(const juce::File& f) {
   std::vector<juce::String> out;
-  const juce::String text = f.loadFileAsString();
-  const int n = text.length();
-  int from = 0;
+  // Read as bytes: a juce::String finds a character by walking from its start.
+  const std::string text = f.loadFileAsString().toStdString();
+  const size_t n = text.size();
+  size_t from = 0;
   for (;;) {
-    const int at = text.indexOf(from, "TRANS(");
-    if (at < 0) break;
+    const size_t at = text.find("TRANS(", from);
+    if (at == std::string::npos) break;
     from = at + 6;
-    if (at > 0 && (juce::CharacterFunctions::isLetterOrDigit(text[at - 1]) || text[at - 1] == '_')) continue;
-    const int lineStart = text.substring(0, at).lastIndexOfChar('\n') + 1;
-    if (text.substring(lineStart, at).contains("//")) continue;
-    juce::String key;
-    int i = from;
+    if (at > 0 && (std::isalnum(static_cast<unsigned char>(text[at - 1])) != 0 || text[at - 1] == '_')) continue;
+    const size_t lineBreak = text.rfind('\n', at);
+    const size_t lineStart = lineBreak == std::string::npos ? 0 : lineBreak + 1;
+    if (text.substr(lineStart, at - lineStart).find("//") != std::string::npos) continue;
+    std::string key;
+    size_t i = from;
     bool any = false;
     for (;;) {
-      while (i < n && juce::CharacterFunctions::isWhitespace(text[i])) ++i;
+      while (i < n && std::isspace(static_cast<unsigned char>(text[i])) != 0) ++i;
       if (i >= n || text[i] != '"') break;
       ++i;
       while (i < n && text[i] != '"') {
         if (text[i] == '\\' && i + 1 < n) {
           ++i;
           switch (text[i]) {
-            case 'n': key << '\n'; break;
-            case 't': key << '\t'; break;
-            default: key << text[i]; break;
+            case 'n': key += '\n'; break;
+            case 't': key += '\t'; break;
+            default: key += text[i]; break;
           }
         } else {
-          key << text[i];
+          key += text[i];
         }
         ++i;
       }
       ++i;
       any = true;
     }
-    if (any) out.push_back(key);
+    if (any) out.push_back(juce::String::fromUTF8(key.c_str(), static_cast<int>(key.size())));
   }
   return out;
 }
