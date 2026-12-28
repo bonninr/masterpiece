@@ -895,15 +895,20 @@ public:
   void run() override {
     Room room;
     const juce::File odf = writeEight(room.dir, 480000);
+    const auto suiteCache = mp::MasterpieceProcessor::defaultCacheDirectory();
     // Not played while it loads, the organ keeps what fits just the same.
     for (const int round : {0, 1, 2, 3}) {
       const bool fromCache = (round & 1) != 0, early = round < 2;
       const std::string what = std::string(fromCache ? "from the cache" : "from the files") + (early ? "" : ", opened whole");
+      const auto cache = room.dir.getChildFile(early ? "cache" : "cache-whole");
+      cache.createDirectory();
+      mp::MasterpieceProcessor::setCacheDirectoryForTests(cache);
       mp::MasterpieceProcessor p;
       p.setPlayWhileLoading(early);
-      p.setCacheDirectory(room.dir.getChildFile(early ? "cache" : "cache-whole"));
       p.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
       p.prepareToPlay(48000.0, 256);
+      // The limit below decides, whatever this computer has free.
+      p.memoryProbe = [] { return int64_t{1} << 40; };
       // Room for the voices, and for some of the eight pipes of 1.4 MB.
       const int64_t voices = p.voicePoolBytes(p.voicePool(), mp::MasterpieceProcessor::kShortestRingSeconds);
       p.overrideMemoryLimitMB(static_cast<int>(voices / (1024 * 1024)) + 6);
@@ -936,6 +941,7 @@ public:
       for (int b = 0; b < 200; ++b) block(p);
       p.setNonRealtime(false);
     }
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(suiteCache);
   }
 
   static float block(mp::MasterpieceProcessor& p, std::initializer_list<juce::MidiMessage> messages = {}) {
