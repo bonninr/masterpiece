@@ -499,7 +499,16 @@ A right-click on a console page tab opens a menu:
 | **Close window** | The page has a window. |
 | **Hide this tab** | The console has more than one page tab. The page stays in the **View** menu, and choosing it there brings the tab back. Hidden tabs are kept per organ (`hiddentab` lines in `settings.mpglobal`). |
 
-A right-click on a panel's tab offers **Rename \<name\>...**. In the plugins the
+A right-click on a panel's tab opens a menu too:
+
+| Item | What it does |
+|---|---|
+| **Detach** | Opens the panel in its own window. |
+| **Hide this tab** | Takes the panel off the tab strip and keeps it. The **View** menu brings it back. |
+| **Rename \<name\>...** | Changes the panel's name. |
+| **Delete \<name\>** | Deletes the panel. |
+
+In the plugins the
 pages stay tabs and the icon and menu are absent.
 
 ## The console

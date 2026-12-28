@@ -560,6 +560,7 @@ std::string PanelLayout::toText() const {
   for (const auto& s : sectionsOff) o << "off " << s << "\n";
   for (const auto& h : hidden) o << "hide " << h << "\n";
   o << "detached " << (detached ? 1 : 0) << "\n";
+  if (tabHidden) o << "tabhidden 1\n";
   o << "window " << x << " " << y << " " << w << " " << h << "\n";
   o << "scheme " << scheme << "\n";
   o << "scale " << scale << "\n";
@@ -587,6 +588,7 @@ bool PanelLayout::fromText(const std::string& text) {
     if (key == "off") { std::string v; if (l >> v) sectionsOff.insert(v); }
     else if (key == "hide") { std::string v; if (l >> v) hidden.insert(v); }
     else if (key == "detached") { int v = 0; l >> v; detached = v != 0; }
+    else if (key == "tabhidden") { int v = 0; l >> v; tabHidden = v != 0; }
     else if (key == "window") { l >> x >> y >> w >> h; }
     else if (key == "scheme") { l >> scheme; scheme = std::clamp(scheme, 0, 3); }
     else if (key == "scale") { l >> scale; scale = std::clamp(scale, 50, 250); }
@@ -604,7 +606,7 @@ bool PanelLayout::fromText(const std::string& text) {
 }
 
 bool PanelLayout::operator==(const PanelLayout& o) const {
-  return sectionsOff == o.sectionsOff && hidden == o.hidden && detached == o.detached &&
+  return sectionsOff == o.sectionsOff && hidden == o.hidden && detached == o.detached && tabHidden == o.tabHidden &&
          x == o.x && y == o.y && w == o.w && h == o.h && scheme == o.scheme &&
          scale == o.scale && fitToWindow == o.fitToWindow && touch == o.touch && names == o.names &&
          title == o.title;

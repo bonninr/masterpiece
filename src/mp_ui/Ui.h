@@ -531,6 +531,7 @@ public:
   void loadPanelsForTest() { loadPanels(); }
   // For tests: View > New panel, and how many panels there are.
   void addPanelForTest() { addPanel(); }
+  void hidePanelTabForTest(int index) { setPanelTabHidden(index, true); }
   int panelCountForTest() const { return static_cast<int>(panels_.size()); }
   juce::DocumentWindow* panelWindowForTest(int index) const {
     return index >= 0 && index < static_cast<int>(panelWindows_.size())
@@ -765,6 +766,7 @@ private:
   // page off the strip (#1293).
   std::vector<int> pageTabPages_;
   void hidePageTab(int page);
+  void setPanelTabHidden(int index, bool hidden);
 #if MP_HAS_SCORE
   // The score panel: made when it is first opened from the View menu, then
   // kept for the session, a tab after the panels' or a window of its own.

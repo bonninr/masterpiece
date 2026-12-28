@@ -76,6 +76,7 @@ struct PanelLayout {
   // The panel's own name, on its tab and its window; "Panel 1" when empty.
   std::string title;
   bool detached = false;
+  bool tabHidden = false;  // off the tab strip; the View menu brings it back
   int x = 0, y = 0, w = 0, h = 0;  // the detached window, when it is one
   int scheme = 0;                  // PanelScheme, as a number
   // The panel's size, as a percentage of the sizes it had before: 100 is
@@ -157,6 +158,9 @@ public:
   }
   // The same, written down as it is: moving the window is not an edit, and
   // Save keeps no asterisk for it.
+  // Off the tab strip, or back on it. In the saved copy too: not an edit of
+  // the panel, which may have some not saved yet.
+  void setTabHidden(bool hidden) { layout_.tabHidden = saved_.tabHidden = hidden; }
   void keepWindowPlace(juce::Rectangle<int> b) {
     setWindowBounds(b);
     saved_.x = layout_.x; saved_.y = layout_.y; saved_.w = layout_.w; saved_.h = layout_.h;
