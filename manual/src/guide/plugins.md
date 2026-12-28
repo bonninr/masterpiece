@@ -50,7 +50,7 @@ A CLAP plugin can be built from the source with `-DMP_BUILD_CLAP=ON`; the releas
 
 Add Masterpiece as an instrument on a new track, as for any sampled instrument. The host shows a stereo output bus, **Out**, with fifteen more stereo buses (**Pair 2** to **Pair 16**) that stay off until the host turns them on, and a MIDI input. On a computer the menus **File**, **Organ**, **View**, **Settings**, **Window** and **Help** show as a bar along the top of the plugin window. After a rescan, a host lists it under the manufacturer name Masterpiece.
 
-The plugin window is the console of the standalone program. It opens at 1280 by 760 pixels and can be resized; the host decides whether a plugin window may change size. A new instance shows **No organ loaded.** in the status line.
+The plugin window is the console of the standalone program. It opens at 1280 by 760 pixels and can be resized; the host decides whether a plugin window may change size. A new instance shows **No organ loaded.** in the status line. The window opens again on the tab last used, such as a jamb or a panel.
 
 ## Choosing an organ
 
