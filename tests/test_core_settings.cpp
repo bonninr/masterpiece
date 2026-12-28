@@ -2887,7 +2887,7 @@ public:
         {"nl", "Instellingen", "Stap 3 van 12"},
         {"pl", "Ustawienia", "Krok 3 z 12"},
         {"cs", "Nastavení", "Krok 3 z 12"},
-        {"fr", "Réglages", "Étape 3 sur 12"},
+        {"fr", "Réglages", "Pas 3 sur 12"},
         {"it", "Impostazioni", "Passo 3 di 12"},
         {"pt", "Configurações", "Passo 3 de 12"},
     };
