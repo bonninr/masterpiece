@@ -6510,7 +6510,6 @@ void MasterpieceProcessor::setPolyphonyLimit(int voices) {
     }
     voices_.setPolyphony(voicePool() < voices_.poolSize() ? voicePool() : 0);
     playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
-    heldForLoad_ = false;
   }
   writeGlobalFile();
 }
@@ -6531,7 +6530,6 @@ void MasterpieceProcessor::liftPolyphonyForCheck(bool lifted) {
     buildVoicePool(maxBlock_);
   voices_.setPolyphony(voicePool() < voices_.poolSize() ? voicePool() : 0);
   playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
-  heldForLoad_ = false;
 }
 
 int64_t MasterpieceProcessor::voicePoolBytes(int voices, double ringSeconds) const {
@@ -13797,14 +13795,16 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     autoVoices_.reset();
     voices_.clearCounters();
     voices_.setPolyphony(playerVoiceLimit_.load(std::memory_order_relaxed));
-    heldForLoad_ = false;  // a load still running lowers it again, below
   }
-  // Played while it loads, the organ leaves the processor to the load
-  // (#1861). Not in a bounce, which waits for its samples.
+  // Played while it loads, the organ takes one processor and leaves the others
+  // to the load (#1861), with the voices that one holds: the automatic limit
+  // is on meanwhile. Not in a bounce, which waits for its samples.
   if (const bool held = !offline && samples_.filling().samples > 0; held != heldForLoad_) {
     heldForLoad_ = held;
-    const int limit = blockVoiceLimit(), cap = autoVoices_.cap();
-    voices_.setPolyphony(cap > 0 && (limit == 0 || cap < limit) ? cap : limit);
+    voices_.setOneThread(held);
+    // What one processor held says nothing of them all.
+    autoVoices_.reset();
+    voices_.setPolyphony(playerVoiceLimit_.load(std::memory_order_relaxed));
   }
 
   // The runtime DSP switch is also a plain parameter, so a host can drop to
@@ -14165,20 +14165,13 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   blockRendered_.store(true, std::memory_order_relaxed);
 }
 
-// The player's own limit, and the lower one of a load still running. 0: none.
-int MasterpieceProcessor::blockVoiceLimit() const {
-  const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
-  if (!heldForLoad_) return player;
-  return player > 0 ? std::min(player, kVoicesWhileLoading) : kVoicesWhileLoading;
-}
-
 void MasterpieceProcessor::followBlockLoad(int permille) {
   if (!isNonRealtime()) {
     clockKeeper_.block(permille, voices_.stats().activeVoices);
     blockHints_.block(permille);
   }
-  const int player = blockVoiceLimit();
-  autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
+  const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
+  autoVoices_.setOn(heldForLoad_ || autoVoicesOn_.load(std::memory_order_relaxed));
   const int before = autoVoices_.cap();
   const int cap = autoVoices_.onBlock(permille, voices_.stats().activeVoices, player > 0 ? player : voices_.poolSize());
   // Lowered, the engine's next notes take release tails first; lifted, the
