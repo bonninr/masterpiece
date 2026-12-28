@@ -5042,6 +5042,7 @@ private:
   // The voice limit that follows the computer (#1388): the controller is the
   // audio thread's; the rest is read by the window.
   void followBlockLoad(int permille);
+  int blockVoiceLimit() const;
   void applyFullClock();
   AutoVoiceLimit autoVoices_;
   bool heldForLoad_ = false;  // kVoicesWhileLoading holds; audio thread, or with it stopped
