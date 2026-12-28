@@ -38,6 +38,7 @@ private:
              "the voices warn near the limit and at it");
 
     mp::MasterpieceProcessor proc;
+    proc.setRateAndBufferSizeDetails(48000.0, 256);  // as a device does: blocks are timed against it
     proc.prepareToPlay(48000.0, 256);
     proc.setTopBar("volume,panic,voices,processor,memory");
     {
@@ -58,7 +59,10 @@ private:
       for (int b = 0; b < 40; ++b) proc.processBlock(audio, midi);
       for (auto* r : figures) r->look();
       MP_CHECK(figures[0]->text() == "0" && figures[0]->tone() == Tone::Calm, "no voice sounds without an organ");
-      MP_CHECK(figures[1]->text().endsWith("%"), "the processor reads in percent: " + figures[1]->text().toStdString());
+      MP_CHECK(figures[1]->text().endsWith("%") && figures[1]->text() != "0 %",
+               "the processor reads the blocks just played, in percent: " + figures[1]->text().toStdString());
+      figures[1]->look();
+      MP_CHECK(figures[1]->text() == "0 %", "and nothing when none has played since");
       MP_CHECK(figures[2]->text().endsWith("B"), "the memory reads in MB or GB: " + figures[2]->text().toStdString());
 
       // The statistics window counts too; closed, it leaves the bar its count.
