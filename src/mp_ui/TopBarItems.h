@@ -39,19 +39,31 @@ std::vector<std::string> placeInTopBar(std::vector<std::string> keys, const std:
 // the middles of those in the row under the pointer.
 int topBarPlaceAt(const std::vector<juce::Rectangle<int>>& places, juce::Point<int> at);
 
-// The MIDI light: lit for a moment on each message in.
+// The MIDI lights: the left one lit for a moment on each message in, the right
+// one on each message out.
 class MidiLight : public juce::Component, public juce::SettableTooltipClient, private juce::Timer {
 public:
   explicit MidiLight(MasterpieceProcessor& p);
   void paint(juce::Graphics& g) override;
-  bool lit() const { return lit_ > 0; }
-  void look();  // one look at the count, as the timer takes
+  bool lit() const { return in_.lit > 0; }
+  bool outLit() const { return out_.lit > 0; }
+  void look();  // one look at the counts, as the timer takes
 
 private:
   void timerCallback() override { look(); }
   MasterpieceProcessor& proc_;
-  uint32_t seen_ = 0;
-  int lit_ = 0;
+  struct Lamp {
+    uint32_t seen = 0;
+    int lit = 0;
+    bool look(uint32_t now) {  // whether it went on or off
+      const bool was = lit > 0;
+      if (now != seen) lit = 4;  // long enough to see one short message
+      else if (lit > 0) --lit;
+      seen = now;
+      return was != (lit > 0);
+    }
+  };
+  Lamp in_, out_;
 };
 
 // The controls beyond the standard bar's: made when the bar first holds

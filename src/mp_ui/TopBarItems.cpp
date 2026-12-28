@@ -32,7 +32,7 @@ const Known kKnown[] = {
     {"showscope", [] { return TRANS("Show scope"); }, 84, 92},
     {"setscope", [] { return TRANS("Set scope"); }, 76, 84},
     {"metronome", [] { return TRANS("Metronome"); }, 84, 92},
-    {"midi", [] { return TRANS("MIDI light"); }, 52, 60},
+    {"midi", [] { return TRANS("MIDI light"); }, 66, 74},
     {"voices", [] { return TRANS("Voices"); }, 62, 70},
     {"processor", [] { return TRANS("Processor"); }, 70, 78},
     {"memory", [] { return TRANS("Memory"); }, 70, 78},
@@ -127,30 +127,32 @@ int topBarPlaceAt(const std::vector<juce::Rectangle<int>>& places, juce::Point<i
 
 // ---------------------------------------------------------------- MIDI light
 
-MidiLight::MidiLight(MasterpieceProcessor& p) : proc_(p), seen_(p.midiInCount()) {
-  setTooltip(TRANS("Lit on each MIDI message that arrives"));
+MidiLight::MidiLight(MasterpieceProcessor& p) : proc_(p) {
+  in_.seen = p.midiInCount();
+  out_.seen = p.midiOutCount();
+  setTooltip(TRANS("The left light shows each MIDI message that arrives, the right one each message sent"));
   startTimerHz(30);
 }
 
 void MidiLight::look() {
-  const auto now = proc_.midiInCount();
-  const bool was = lit();
-  if (now != seen_) lit_ = 4;  // long enough to see one short message
-  else if (lit_ > 0) --lit_;
-  seen_ = now;
-  if (was != lit()) repaint();
+  const bool in = in_.look(proc_.midiInCount()), out = out_.look(proc_.midiOutCount());
+  if (in || out) repaint();
 }
 
 void MidiLight::paint(juce::Graphics& g) {
   auto r = getLocalBounds().toFloat().reduced(4.0f, 0.0f);
-  const auto dot = r.removeFromLeft(10.0f).withSizeKeepingCentre(9.0f, 9.0f);
-  g.setColour(lit() ? juce::Colour(0xff6fe06f) : juce::Colour(0xff343a44));
-  g.fillEllipse(dot);
-  g.setColour(juce::Colours::black.withAlpha(0.4f));
-  g.drawEllipse(dot, 1.0f);
+  const auto lamp = [&g](juce::Rectangle<float> at, bool on, juce::Colour colour) {
+    const auto dot = at.withSizeKeepingCentre(9.0f, 9.0f);
+    g.setColour(on ? colour : juce::Colour(0xff343a44));
+    g.fillEllipse(dot);
+    g.setColour(juce::Colours::black.withAlpha(0.4f));
+    g.drawEllipse(dot, 1.0f);
+  };
+  lamp(r.removeFromLeft(10.0f), lit(), juce::Colour(0xff6fe06f));
+  lamp(r.removeFromRight(10.0f), outLit(), juce::Colour(0xffffb03a));
   g.setColour(juce::Colour(0xffb9c2d0));
   g.setFont(juce::Font(juce::FontOptions(12.0f)));
-  g.drawText("MIDI", r.withTrimmedLeft(4.0f), juce::Justification::centredLeft, false);
+  g.drawText("MIDI", r, juce::Justification::centred, false);
 }
 
 // ---------------------------------------------------------------- the extras

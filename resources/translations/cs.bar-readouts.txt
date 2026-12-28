@@ -1,3 +1,4 @@
 "Voices sounding now, red at the voice limit. A click opens the statistics" = "Právě znějící hlasy, červeně na hranici počtu hlasů. Kliknutí otevře statistiky"
 "The part of its time the slowest audio blocks take, red when one is late. A click opens the statistics" = "Část času, kterou zaberou nejpomalejší zvukové bloky, červeně při zpoždění bloku. Kliknutí otevře statistiky"
 "Memory the samples of this organ take. A click opens the statistics" = "Paměť, kterou zabírají vzorky těchto varhan. Kliknutí otevře statistiky"
+"The left light shows each MIDI message that arrives, the right one each message sent" = "Levá kontrolka ukazuje každou příchozí zprávu MIDI, pravá každou odeslanou"

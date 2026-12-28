@@ -2688,6 +2688,8 @@ public:
   // MIDI messages in from every device since the start: the MIDI light looks
   // whether it moved.
   uint32_t midiInCount() const { return midiInCount_.load(std::memory_order_relaxed); }
+  // MIDI messages sent to an open port so far, for the other light.
+  uint32_t midiOutCount() const { return midiOutCount_.load(std::memory_order_relaxed); }
   bool bigFrameNumber() const { return bigFrameNumber_; }
   void setBigFrameNumber(bool on) {
     if (bigFrameNumber_ == on) return;
@@ -4316,6 +4318,7 @@ private:
   juce::StringArray midiOutputNames_;
   // Every open port, the same messages.
   void sendOut(const juce::MidiBuffer& messages) {
+    if (!outPorts_.empty()) midiOutCount_.fetch_add(static_cast<uint32_t>(messages.getNumEvents()), std::memory_order_relaxed);
     for (auto* out : outPorts_)
       if (out != nullptr) out->sendBlockOfMessagesNow(messages);
   }
@@ -4351,6 +4354,7 @@ private:
   std::string topBar_;
   SettingsLock settingsLock_{mp::dataFolder().getChildFile("settings-lock.txt")};
   std::atomic<uint32_t> midiInCount_{0};
+  std::atomic<uint32_t> midiOutCount_{0};
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and
   // 0..127 or -1 for a Note Off.

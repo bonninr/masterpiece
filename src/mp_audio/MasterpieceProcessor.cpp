@@ -6326,6 +6326,7 @@ void MasterpieceProcessor::sendPortBuffers() {
   for (size_t i = 0; i < portOut_.size(); ++i) {
     auto& out = portOut_[i];
     if (out.isEmpty()) continue;
+    midiOutCount_.fetch_add(static_cast<uint32_t>(out.getNumEvents()), std::memory_order_relaxed);
     if (virtualDisplays()) catchDisplays(out);
     if (outPorts_[i] != nullptr) outPorts_[i]->sendBlockOfMessagesNow(out);
     if (portProbe) portProbe(outPortLabels_[i], out);
