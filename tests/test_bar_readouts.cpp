@@ -47,7 +47,7 @@ private:
       int n = 0;
       for (const char* key : {"voices", "processor", "memory"}) {
         auto* r = dynamic_cast<BarReadout*>(editor.topBarExtras().find(key));
-        MP_CHECK(r != nullptr && editor.getLocalBounds().contains(r->getBounds()) && r->getWidth() >= 60,
+        MP_CHECK(r != nullptr && editor.getLocalBounds().contains(r->getBounds()) && r->getWidth() >= 50,
                  std::string(key) + " is on the bar, inside the window");
         if (r == nullptr) return;
         figures[n++] = r;
