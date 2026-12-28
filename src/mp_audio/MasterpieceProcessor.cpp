@@ -5340,7 +5340,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (combinationsFolded_ != 0) text << "combinationsfolded " << combinationsFolded_ << "\n";
   if (frameButtons_ != 0) text << "framebuttons " << frameButtons_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
-  if (!playWhileLoading_.load()) text << "playwhileloading 0\n";
+  if (playWhileLoading_.load()) text << "playwhileloading 1\n";
   if (!keepMostUsed_.load()) text << "whenmemoryfull 0\n";
   if (loadFirst() != LoadFirst::LastSession) text << "loadfirst " << loadFirst_.load() << "\n";
   if (!countPlayed_.load()) text << "countplayed 0\n";
@@ -6510,6 +6510,7 @@ void MasterpieceProcessor::setPolyphonyLimit(int voices) {
     }
     voices_.setPolyphony(voicePool() < voices_.poolSize() ? voicePool() : 0);
     playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
+    heldForLoad_ = false;
   }
   writeGlobalFile();
 }
@@ -6530,6 +6531,7 @@ void MasterpieceProcessor::liftPolyphonyForCheck(bool lifted) {
     buildVoicePool(maxBlock_);
   voices_.setPolyphony(voicePool() < voices_.poolSize() ? voicePool() : 0);
   playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
+  heldForLoad_ = false;
 }
 
 int64_t MasterpieceProcessor::voicePoolBytes(int voices, double ringSeconds) const {
@@ -13795,6 +13797,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     autoVoices_.reset();
     voices_.clearCounters();
     voices_.setPolyphony(playerVoiceLimit_.load(std::memory_order_relaxed));
+    heldForLoad_ = false;  // a load still running lowers it again
   }
 
   // The runtime DSP switch is also a plain parameter, so a host can drop to
@@ -14160,13 +14163,18 @@ void MasterpieceProcessor::followBlockLoad(int permille) {
     clockKeeper_.block(permille, voices_.stats().activeVoices);
     blockHints_.block(permille);
   }
-  const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
+  int player = playerVoiceLimit_.load(std::memory_order_relaxed);
+  // Played while it loads, the organ leaves the processor to the load.
+  const bool held = samples_.filling().samples > 0;
+  if (held) player = player > 0 ? std::min(player, kVoicesWhileLoading) : kVoicesWhileLoading;
+  const bool heldChanged = held != heldForLoad_;
+  heldForLoad_ = held;
   autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
   const int before = autoVoices_.cap();
   const int cap = autoVoices_.onBlock(permille, voices_.stats().activeVoices, player > 0 ? player : voices_.poolSize());
   // Lowered, the engine's next notes take release tails first; lifted, the
   // player's own limit again.
-  if (cap != before) voices_.setPolyphony(cap > 0 ? cap : player);
+  if (cap != before || heldChanged) voices_.setPolyphony(cap > 0 ? cap : player);
   autoVoiceCap_.store(cap, std::memory_order_relaxed);
   voicesInTime_.store(autoVoices_.safeVoices(), std::memory_order_relaxed);
 }

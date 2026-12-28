@@ -457,9 +457,9 @@ public:
   // the load waits for it at full speed, with the organ not yet playable.
   void setCacheWhilePlaying(bool on) { cacheWhilePlaying_ = on; }
   void setCacheBusy(std::function<bool()> busy) { cacheBusy_ = std::move(busy); }
-  // Whether the organ is being played. The extra threads of a load and the
-  // cache write give way to it. Not to every voice: a blower sounds as long as
-  // the organ is on, and they waited for it to stop (#1861). Unset, `busy`.
+  // Whether the organ is being played: the cache write gives way to it. Not to
+  // every voice: a blower sounds as long as the organ is on, and the write
+  // waited for it to stop (#1861). Unset, `busy`.
   void setPlaying(std::function<bool()> playing) { playing_ = std::move(playing); }
   // Waits for a cache write still running, so a load never reads one half
   // written. Asks it to stop first when `abandon` (quitting, or another

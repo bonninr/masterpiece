@@ -774,6 +774,9 @@ public:
     p.holdSampleFill(true);
     const auto loaded = start(p);
     MP_CHECK(loaded.ok && p.samplesFilling().samples > 0, "the organ opens with samples still to come");
+    block(p, juce::MidiMessage::noteOn(1, 38, 0.8f));
+    MP_CHECK(p.enginePolyphonyForTests() == mp::MasterpieceProcessor::kVoicesWhileLoading, "the load comes first: fewer voices until it is done");
+    block(p, juce::MidiMessage::noteOff(1, 38));
     {
       mp::ui::MasterpieceEditor editor(p);
       editor.setSize(1200, 700);
@@ -792,6 +795,56 @@ public:
   }
 };
 static ConsoleWhileLoadingTest g_consoleWhileLoading;
+
+// Off, the default: every sample is in before the organ opens, from the files
+// and from the cache. On: both open early.
+class OpensWholeTest final : public mp::test::Test {
+public:
+  OpensWholeTest() : Test("functional.load.opens-whole", Category::Functional) {}
+
+  void run() override {
+    Room room;
+    mp::OrganModel model;
+    int64_t bytes = 0;
+    for (int i = 1; i <= 40; ++i) {
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = "s" + std::to_string(i) + ".wav";
+      const auto file = room.dir.getChildFile(ref.fileName);
+      writeLoop(file, 100.0 + 7.0 * i, 6000, 24);
+      bytes += file.getSize();
+      model.samples[i] = ref;
+    }
+    const auto coming = [&](bool early, int64_t budget) {
+      mp::SampleLibrary l;
+      l.setCacheDir(room.dir.getChildFile("cache").getFullPathName().toStdString());
+      l.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      l.setCacheIdentity("First-1", "definition 01|100");
+      mp::SampleLibrary::LoadOrder order;
+      order.playWhileLoading = early;
+      order.keepMostUsed = true;
+      order.tiers = {{31, 32}, {5}};
+      l.setLoadOrder(order);
+      l.holdFill(true);
+      mp::LoadProgress progress;
+      progress.resetBudget(budget);
+      const auto report = l.loadAll(model, room.dir.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest, &progress);
+      MP_CHECK(report.loaded == 40, "all are counted: " + std::to_string(report.loaded));
+      const int left = l.filling().samples;
+      l.holdFill(false);
+      l.finishFill(false);
+      l.finishCacheWrite(false);
+      return left;
+    };
+    const auto forget = [&] { room.dir.getChildFile("cache").deleteRecursively(); };
+    MP_CHECK(coming(false, bytes * 4) == 0, "off: the first load reads every sample first");
+    MP_CHECK(coming(false, bytes * 4) == 0, "and so does the next, from the cache");
+    MP_CHECK(coming(true, bytes * 4) == 38, "on: the cache opens after the first tier");
+    forget();
+    MP_CHECK(coming(true, bytes * 4) == 38, "and the first load too");
+  }
+};
+static OpensWholeTest g_opensWhole;
 
 // A sound that never stops, such as a blower, with no key down: the cache is
 // written all the same (#1861).
@@ -838,11 +891,13 @@ public:
   void run() override {
     Room room;
     const juce::File odf = writeEight(room.dir, 480000);
-    for (const bool fromCache : {false, true}) {
-      const std::string what = fromCache ? "from the cache" : "from the files";
+    // Not played while it loads, the organ keeps what fits just the same.
+    for (const int round : {0, 1, 2, 3}) {
+      const bool fromCache = (round & 1) != 0, early = round < 2;
+      const std::string what = std::string(fromCache ? "from the cache" : "from the files") + (early ? "" : ", opened whole");
       mp::MasterpieceProcessor p;
-      p.setPlayWhileLoading(true);
-      p.setCacheDirectory(room.dir.getChildFile("cache"));
+      p.setPlayWhileLoading(early);
+      p.setCacheDirectory(room.dir.getChildFile(early ? "cache" : "cache-whole"));
       p.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
       p.prepareToPlay(48000.0, 256);
       // Room for the voices, and for some of the eight pipes of 1.4 MB.

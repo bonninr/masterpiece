@@ -2295,7 +2295,29 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   // Played while it loads: the files' headers first, then the audio of the
   // first tiers, and the organ opens. Not from a package, which is read from
   // its first byte to its last.
-  if (loadOrder_.playWhileLoading && archive_ == nullptr) {
+  // With that off, the same way in for an organ the memory may not hold, when
+  // the most used samples are to be kept: it opens once the memory is full.
+  const auto mayNotFit = [&] {
+    if (!loadOrder_.keepMostUsed || progress == nullptr) return false;
+    // As large as the files are: compressed in memory they take less, and as
+    // 32-bit float a third more than 24-bit ones. A file already compressed,
+    // such as WavPack, about doubles.
+    int64_t bytes = 0;
+    for (const Id id : wanted) {
+      const auto it = model.samples.find(id);
+      if (it == model.samples.end() || it->second.fileName.empty()) continue;
+      const SampleRef& ref = it->second;
+      const auto path = resolveIgnoringCase(
+          resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
+      std::error_code none;
+      const auto size = std::filesystem::file_size(path, none);
+      if (!none) bytes += static_cast<int64_t>(size) * (hasSuffixInsensitive(ref.fileName, ".wav") ? 1 : 2);
+    }
+    if (storage_ == SampleStorage::Float32) bytes += bytes / 3;
+    const int64_t ceiling = progress->budgetBytes.load(std::memory_order_relaxed);
+    return (ceiling > 0 && progress->usedBytes.load(std::memory_order_relaxed) + bytes > ceiling) || !progress->fitsFree(bytes);
+  };
+  if (archive_ == nullptr && (loadOrder_.playWhileLoading || mayNotFit())) {
     const SampleLoadReport before = report;
     if (openFromFiles(*next, wanted, sharers, releaseIds, model, maxFramesPerSample, loopSelection, threads, locate,
                       report, resultMutex, progress)) {
@@ -4160,7 +4182,7 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   // With the most used samples kept, it is opened all the same, and read
   // until the memory is full.
   const int64_t ceiling = progress != nullptr ? progress->budgetBytes.load(std::memory_order_relaxed) : 0;
-  const bool larger = !sizeError && progress != nullptr && loadOrder_.playWhileLoading && loadOrder_.keepMostUsed &&
+  const bool larger = !sizeError && progress != nullptr && loadOrder_.keepMostUsed &&
                       ((ceiling > 0 && progress->usedBytes.load(std::memory_order_relaxed) + static_cast<int64_t>(cacheBytes) > ceiling) ||
                        !progress->fitsFree(static_cast<int64_t>(cacheBytes)));
   if (!sizeError && progress != nullptr && !larger) {
@@ -4185,7 +4207,7 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     block = indexBlock(is, static_cast<uint64_t>(cacheBytes), damaged);
     if (damaged) return passedOver(path + " is damaged");
     indexed = !block.empty();
-    if (indexed && loadOrder_.playWhileLoading &&
+    if (indexed && (loadOrder_.playWhileLoading || larger) &&
         openFill(out, block, count, version, path, static_cast<uint64_t>(cacheBytes), progress, larger)) {
       cacheRead_ = static_cast<int64_t>(cacheBytes);
       return true;
@@ -4552,6 +4574,9 @@ bool SampleLibrary::startFill(const std::shared_ptr<Fill>& fill, const Store& ou
   });
   const auto firstTiers = static_cast<uint32_t>(std::min<size_t>(loadOrder_.beforePlaying, kUnnamed));
   while (fill->first < slots && tierOf[fill->order[fill->first]] < firstTiers) ++fill->first;
+  // Not played while it loads: all of them first, or as many as fit.
+  const bool whole = !loadOrder_.playWhileLoading;
+  if (whole) fill->first = slots;
 
   fill->wanted = std::make_unique<std::atomic<bool>[]>(slots);
   fill->asked = std::make_unique<std::atomic<uint32_t>[]>(slots);
@@ -4588,7 +4613,8 @@ bool SampleLibrary::startFill(const std::shared_ptr<Fill>& fill, const Store& ou
         fill->stop.store(true);
       }
     };
-    const int threads = loadThreads_ > 0 ? std::min(loadThreads_, 8) : std::clamp(cores, 1, 8);
+    const int most = whole && fill->fromFiles() ? 32 : 8;
+    const int threads = loadThreads_ > 0 ? std::min(loadThreads_, most) : std::clamp(cores, 1, most);
     for (int t = 0; t < threads; ++t) pool.emplace_back(work);
     // The window counts them, and Cancel is heard, from here.
     while (fill->firstLeft.load() > 0 && !fill->stop.load() && !fill->full.load()) {
@@ -4599,7 +4625,7 @@ bool SampleLibrary::startFill(const std::shared_ptr<Fill>& fill, const Store& ou
       }
       // However much the first tiers hold, the organ opens after a few
       // seconds: what is left of them follows, still ahead of the rest.
-      if (std::chrono::steady_clock::now() - fill->began > kLongestBeforePlaying) {
+      if (!whole && std::chrono::steady_clock::now() - fill->began > kLongestBeforePlaying) {
         const std::lock_guard<std::mutex> lock(fill->file);
         if (fill->next < fill->first) {
           fill->firstLeft.fetch_sub(fill->first - fill->next);
@@ -4626,12 +4652,12 @@ bool SampleLibrary::startFill(const std::shared_ptr<Fill>& fill, const Store& ou
   fillFailed_.store(fill->damaged.load() > 0);
   fills_.push_back(fill);
   fill_.store(fill.get(), std::memory_order_release);
-  // Two threads: one at the file while the other checks and copies. More of
-  // them would take the processor from the voices.
-  // From the files, where compressing takes the time, all but one processor
-  // while nothing sounds, and those same two while something does.
+  // The load comes first, and the organ plays with fewer voices until it is
+  // done (MasterpieceProcessor::kVoicesWhileLoading): all but one processor,
+  // whether keys are down or not (#1861). From the cache more than eight wait
+  // for the disk. All but two of them stand behind the voices.
   const int few = cores > 2 ? 2 : 1;
-  const int most = fill->fromFiles() ? std::max(few, cores - 1) : few;
+  const int most = std::max(few, fill->fromFiles() ? cores - 1 : std::min(cores - 1, 8));
   if (fill->left.load() > 0)
     for (int t = 0; t < most; ++t)
       fill->threads.emplace_back([this, f = fill.get(), spare = t >= few] {
@@ -4842,8 +4868,6 @@ void SampleLibrary::runFill(Fill& fill, bool firstOnly, bool spare) {
   for (;;) {
     while ((firstOnly ? fill.held.load() : fillHeld_.load()) && !fill.stop.load() && !fill.full.load())
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    while (spare && playing() && !fill.stop.load() && !fill.full.load() && fill.left.load() > 0)
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
     if (firstOnly && fill.progress != nullptr && fill.progress->isCancelled()) fill.stop.store(true);
     if (fill.stop.load()) return;
     int64_t slot = -1;
@@ -4944,7 +4968,7 @@ void SampleLibrary::runFill(Fill& fill, bool firstOnly, bool spare) {
   // follow it, are done; that one brings in what keys ask for.
   working.done();
   if (firstOnly) return;
-  // One that works only in silence stays only if the others are gone.
+  // One behind the voices stays only if the others are gone.
   while (spare && !fill.keeper.load() && fill.working.load() > 0 && !fill.stop.load())
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   if (fill.keeper.exchange(true)) return;
