@@ -176,9 +176,11 @@ jobs:
           # What the build did not touch is dropped before the save, so the
           # cache holds this build and nothing older, and stays its size.
           evict-old-files: job
-          # Saved from main only; pull requests restore main's. Every run
-          # saving its own filled the 10 GB cache allowance in a day.
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # Saved from main and dev, so a dev build starts from the one before
+          # it. Pull requests save none: every run saving its own filled the
+          # 10 GB cache allowance in a day. The job "caches" below removes the
+          # copies each save replaces.
+          save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
 
       # Verovio (the score panel's engraver) in a compiler cache of its own,
       # kept until its tag or its build file changes: the cache above is full
@@ -703,6 +705,29 @@ jobs:
   # Each restores the compiler cache of the desktop job for its platform and
   # saves none: the organ libraries compile the same for both, and a cache of
   # their own per job would not fit in the repository's cache allowance.
+  # Every save of a compiler cache has a name of its own, and GitHub keeps the
+  # older ones until the 10 GB allowance is full. This keeps the newest of each
+  # kind on this branch.
+  caches:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Remove replaced compiler caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key ccache-ci- --limit 100 --json id,key,createdAt \
+            | jq -r 'group_by(.key | sub("-[0-9]{4}-[0-9]{2}-[0-9]{2}T.*$"; ""))[]
+                     | sort_by(.createdAt) | reverse | .[1:][] | "\(.id) \(.key)"' \
+            | while read -r id key; do
+                echo "removing $key"
+                gh cache delete "$id"
+              done
+
   plugins:
     needs: targets
     # Not profile-guided, so the "pgo" label has nothing new for it to build.
