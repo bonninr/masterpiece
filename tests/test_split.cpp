@@ -165,6 +165,19 @@ public:
     o = p.on(43);
     MP_CHECK(o == std::vector<Out>({{kLower, 48, true}, {kPedal, 48, false}, {kPedal, 43, true}}),
              "a lower bass: the former bass key, still held, plays its manual: " + show(o));
+
+    // A bass moved below MIDI's lowest note is silent, and so is the one before it (#1878).
+    l = mp::split::factoryLayout(1);
+    l.transpose = -12;
+    Rig low(l);
+    o = low.on(24);
+    MP_CHECK(o == std::vector<Out>({{kLower, 12, true}, {kPedal, 12, true}}), show(o));
+    o = low.on(5);
+    MP_CHECK(o == std::vector<Out>({{kPedal, 12, false}}), "the old pedal note ends: " + show(o));
+    o = low.off(5);
+    MP_CHECK(o == std::vector<Out>({{kPedal, 12, true}}), "and returns with the key still held: " + show(o));
+    o = low.off(24);
+    MP_CHECK(o == std::vector<Out>({{kLower, 12, false}, {kPedal, 12, false}}), show(o));
   }
 };
 static SplitBassTest g_splitBass;
