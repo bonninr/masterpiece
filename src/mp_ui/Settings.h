@@ -153,7 +153,7 @@ private:
   juce::TextButton revert_{TRANS("Revert changes")};
   // The way from the organ's Loading page to how its samples are held, and
   // which settings those are.
-  juce::TextButton sampleLoading_{TRANS("Sample loading...")};
+  juce::TextButton sampleLoading_{TRANS("Sample loading")};
   juce::Label sampleLoadingNow_;
   // The changes take effect at the next load: said where they are made.
   juce::Label appliesNote_;
@@ -1061,8 +1061,6 @@ public:
   void resized() override { frame_.setBounds(getLocalBounds()); }
   EnginePanel& panel() { return panel_; }
   ScopedTab& frame() { return frame_; }
-  // In a window of its own, from the organ's Loading page.
-  static void show(MasterpieceProcessor& p);
 
 private:
   void saveForAll();

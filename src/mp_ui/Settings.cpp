@@ -1226,9 +1226,14 @@ void EnginePanel::timerCallback() {
     fittedHeight_ = h;
     if (auto* host = findParentComponentOfClass<ScrollHost>()) host->fit();
   }
-  const bool offer = part_ == Part::Organ && onReload != nullptr &&
+  const bool offer = onReload != nullptr &&
                      proc_.loadedOrganFile().getFullPathName().isNotEmpty();
   if (reload_.isVisible() != offer) reload_.setVisible(offer);
+  // Beside the button that loads, the note about the next load says nothing new.
+  if (offer && appliesNote_.isVisible()) {
+    appliesNote_.setVisible(false);
+    resized();
+  }
   // A change made in Settings since the organ loaded waits for it as well.
   const bool pending = offer && (loadingChanged() || proc_.cacheChoicesChangedSinceLoad() || (alsoPending && alsoPending()));
   const bool rebuild = (part_ == Part::Loading || part_ == Part::Organ) && !proc_.simpleMode() && cacheRebuildPending();
@@ -1503,7 +1508,7 @@ void EnginePanel::enableStreamControls(bool on) {
 // when it appears.
 void EnginePanel::layoutFooter(juce::Rectangle<int> footer) {
   for (auto& [b, w] : std::initializer_list<std::pair<juce::TextButton*, int>>{{&revert_, 160}, {&reload_, 260}}) {
-    if (b == &reload_ ? part_ != Part::Organ : !b->isVisible()) continue;
+    if (b == &reload_ ? onReload == nullptr : !b->isVisible()) continue;
     b->setBounds(footer.removeFromLeft(juce::jmin(w, footer.getWidth())).reduced(0, 2));
     footer.removeFromLeft(kGap);
   }
@@ -8804,19 +8809,6 @@ void SampleLoadingPage::saveForAll() {
         // Escape answers 0, as Keep copies does.
         if (self != nullptr && button == 1) self->proc_.useDefaultLoadingForEveryOrgan();
       });
-}
-
-void SampleLoadingPage::show(MasterpieceProcessor& p) {
-  auto page = std::make_unique<SampleLoadingPage>(p);
-  page->setSize(900, 560);
-  juce::DialogWindow::LaunchOptions o;
-  o.content.setOwned(page.release());
-  o.dialogTitle = TRANS("Sample loading");
-  o.dialogBackgroundColour = juce::Colour(0xff15171c);
-  o.escapeKeyTriggersCloseButton = true;
-  o.useNativeTitleBar = true;
-  o.resizable = true;
-  launchDialog(o);
 }
 
 void askCacheRebuild(std::function<void()> reload, std::function<void()> reopen) {

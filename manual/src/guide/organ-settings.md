@@ -71,7 +71,7 @@ The **Save** button in the top bar writes everything at once: the program's sett
 
 What is this organ's alone in how it loads, and the button that loads it. How samples are held (bits, compression, streaming, releases) is on [Sample loading](general-settings.md#sample-loading) in Settings, for every organ or as this organ's own copy.
 
-**Sample loading...** opens that page in a window of its own. The line beside it names the quality in use and whose settings they are, such as **Best  -  All organs** or **Compact  -  This organ's copy**.
+**Sample loading** opens that page, the next tab of this window. The line beside it names the quality in use and whose settings they are, such as **Best  -  All organs** or **Compact  -  This organ's copy**.
 
 The rows below are shown in **Advanced**.
 

@@ -322,7 +322,7 @@ Up to version 0.9 each keyboard played on the organ's own channel: the pedal on 
 
 ### The first organ
 
-The first load of each organ opens **Organ settings** at **Load**, with **Sample loading...** on it, before the samples are read, so the memory profile can be chosen. The organ's console is on screen in seconds, ahead of the samples, and **Stops, ranks and perspectives** shows this organ's own stops with what each costs. Closing the window starts the load. See [Opening an organ](opening.md) and [Memory, loading and streaming](memory.md).
+The first load of each organ opens **Organ settings** at **Load**, with **Sample loading** as the next tab, before the samples are read, so the memory profile can be chosen. The organ's console is on screen in seconds, ahead of the samples, and **Stops, ranks and perspectives** shows this organ's own stops with what each costs. Closing the window starts the load. See [Opening an organ](opening.md) and [Memory, loading and streaming](memory.md).
 
 ## Updating
 
