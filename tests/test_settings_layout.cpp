@@ -279,6 +279,54 @@ public:
 };
 static SettingsPagesTest g_settingsPages;
 
+// A console pedal's two ends, set in Settings where it stands, for every organ
+// (#1872).
+class PedalEndsTest final : public mp::test::Test {
+public:
+  PedalEndsTest() : Test("functional.ui.pedal-ends", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    Sandbox box("mp-pedal-ends");
+    mp::MidiSource shoe;
+    shoe.kind = mp::MidiSourceKind::ControlChange;
+    shoe.channel = 2;
+    shoe.number = 11;
+    {
+      mp::MasterpieceProcessor proc;
+      proc.setSimpleMode(false, false);
+      proc.prepareToPlay(48000.0, 256);
+      const auto move = [&proc](int value) {
+        juce::AudioBuffer<float> audio(proc.getTotalNumOutputChannels(), 256);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::controllerEvent(2, 11, value), 0);
+        audio.clear();
+        proc.processBlock(audio, midi);
+      };
+      MP_CHECK(proc.setConsolePedalEnd(1, true) == -1, "a pedal not learned has no ends");
+      proc.setConsolePedal(1, shoe);
+      MP_CHECK(proc.setConsolePedalEnd(1, true) == -1, "nor one not heard yet");
+      juce::AudioDeviceManager devices;
+      mp::ui::SettingsWindow window(proc, &devices);
+      window.setSize(960, 600);
+      window.showTab("Pedals");
+      auto* closed = buttonNamed(window, "Closed");
+      auto* open = buttonNamed(window, "Open");
+      MP_CHECK(closed != nullptr && open != nullptr && closed->isEnabled(), "the first pedal's row has both buttons");
+      move(12);
+      closed->onClick();
+      move(118);
+      open->onClick();
+    }
+    mp::MasterpieceProcessor again;
+    const auto b = again.consolePedal(1);
+    MP_CHECK(b.has_value() && b->lowValue == 12 && b->highValue == 118 && !b->invert, "both ends are kept");
+    again.setConsolePedal(1, shoe);
+    const auto fresh = again.consolePedal(1);
+    MP_CHECK(fresh.has_value() && fresh->lowValue == 0 && fresh->highValue == 127, "learned again, its whole travel");
+  }
+};
+static PedalEndsTest g_pedalEnds;
+
 class MidiListTest final : public mp::test::Test {
 public:
   MidiListTest() : Test("functional.ui.midi-list", Category::Functional) {}

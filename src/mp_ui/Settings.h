@@ -488,7 +488,7 @@ private:
   static constexpr int kPedalRows = kConsolePedals + 1;
   static int pedalNumber(int row) { return row < kConsolePedals ? row + 1 : kConsoleCrescendo; }
   std::array<juce::Label, kPedalRows> pedalNames_, pedalSources_;
-  std::array<juce::TextButton, kPedalRows> pedalLearn_, pedalClear_;
+  std::array<juce::TextButton, kPedalRows> pedalLearn_, pedalClosed_, pedalOpen_, pedalClear_;
   int pedalLearning_ = 0;  // the pedal a learn waits for, its number; 0 none
   void showPedals();
   int pedalNameWidth() const;

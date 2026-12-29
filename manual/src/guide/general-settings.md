@@ -303,6 +303,8 @@ The console's pedals, learned once for every organ: **Expression pedal 1** to **
 
 **Learn** waits for a pedal: the row reads **Move the pedal now** and the button **Cancel**. **Clear** removes it.
 
+**Closed** and **Open** set the two ends of a pedal that does not reach 0 or 127. Move the pedal to its closed position and press **Closed**. Move it to its open position and press **Open**. The row then shows both values, such as **(12 - 118)**, and every organ uses them. A pedal wired backwards works too: its closed value is the higher one. **Learn** starts over with the whole travel. An organ that maps the box itself keeps its own positions.
+
 ### Program buttons {#program-buttons}
 
 ![The Program buttons page](../images/general-program-buttons.png)
