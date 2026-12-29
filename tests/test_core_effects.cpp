@@ -3594,6 +3594,55 @@ public:
                "kept to " + std::to_string(ms) + " ms, it fades from its start: " + std::to_string(quarter) +
                    " a quarter in, " + std::to_string(half) + " halfway");
     }
+
+    // A bell: its sample has no loop, so it is struck, and it still rings loud
+    // where its release is cut. It rings to the length asked for as recorded
+    // and dies away softly after it.
+    SampleLibraryTest::writeWav(root.getChildFile("bell.wav"), 96000, 1, 48000.0);
+    SampleLibraryTest::writeWav(root.getChildFile("ring.wav"), 192000, 1, 48000.0);
+    mp::OrganModel bells;
+    {
+      mp::SampleRef strike, ring;
+      strike.sampleId = 8;
+      strike.fileName = "bell.wav";
+      ring.sampleId = 9;
+      ring.fileName = "ring.wav";
+      bells.samples[8] = strike;
+      bells.samples[9] = ring;
+      mp::PipeLayer layer;
+      mp::AttackSample a;
+      a.sample.sampleId = 8;
+      layer.attacks.push_back(a);
+      mp::ReleaseSample r;
+      r.sample.sampleId = 9;
+      layer.releases.push_back(r);
+      mp::Pipe pipe;
+      pipe.layers.push_back(layer);
+      mp::Rank rank;
+      rank.pipes.push_back(pipe);
+      bells.ranks[1] = rank;
+    }
+    for (const bool shortOnes : {false, true}) {
+      mp::SampleLibrary lib;
+      lib.setLoadThreads(1);
+      lib.setCacheMode(mp::SampleLibrary::CacheMode::Off);
+      if (shortOnes) lib.setShortReleases(true);
+      else lib.setReleaseMaxMs(2000);
+      lib.loadAll(bells, root.getFullPathName().toStdString(), 0);
+      const mp::SampleBuffer* b = lib.provider()(9);
+      const std::string how = shortOnes ? "with short releases" : "kept to 2 s";
+      MP_CHECK(b != nullptr && b->numFrames == 144000, how + ", a bell is held for a second more");
+      if (b == nullptr || b->numFrames != 144000) continue;
+      const auto peakAt = [&](int64_t at) {
+        float p = 0.0f;
+        for (int64_t f = std::max<int64_t>(0, at - 240); f < std::min(b->numFrames, at + 240); ++f)
+          p = std::max(p, std::abs(b->sample(f, 0)));
+        return p;
+      };
+      const float start = peakAt(240), end = peakAt(95000), half = peakAt(120000), last = std::abs(b->sample(143999, 0));
+      MP_CHECK(start > 0.4f && std::abs(end - start) < 0.01f, how + ", it rings as recorded to that length");
+      MP_CHECK(half > 0.4f * start && half < 0.6f * start && last < 1.0e-3f, how + ", and dies away over the next second");
+    }
     root.deleteRecursively();
 
     // The memory estimate leaves out the releases the choice leaves out (#591).
