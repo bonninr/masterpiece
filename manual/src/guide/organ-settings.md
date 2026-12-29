@@ -55,7 +55,7 @@ Each page of **Organ settings** and of [Settings](general-settings.md), and each
 | **This organ** | Saved for the organ loaded. Every other organ keeps its own. |
 | **This organ's copy** | A setting every organ shares, of which the organ loaded keeps a copy of its own. |
 
-Everything in the **Organ** menu is this organ's. Everything in **Settings** is every organ's, and two of its pages can also hold a copy for one organ: **Sample loading** and **Combination buttons**. Their three buttons say which:
+Everything in the **Organ** menu is this organ's, except **Sample loading**: that is the same page as in **Settings**. Everything in **Settings** is every organ's, and two of its pages can also hold a copy for one organ: **Sample loading** and **Combination buttons**. Their three buttons say which:
 
 | Button | What it does |
 |---|---|

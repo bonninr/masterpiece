@@ -30,7 +30,6 @@
 "Keep copies" = "Conservar copias"
 "Delete copies" = "Eliminar copias"
 "Sample loading" = "Carga de muestras"
-"Sample loading..." = "Carga de muestras..."
 "Crossovers" = "Filtros de cruce"
 "EQ for all organs" = "EQ de todos los órganos"
 "Pedals" = "Pedales"

@@ -30,7 +30,6 @@
 "Keep copies" = "Kopieën houden"
 "Delete copies" = "Kopieën wissen"
 "Sample loading" = "Samples laden"
-"Sample loading..." = "Samples laden..."
 "Crossovers" = "Scheidingsfilters"
 "EQ for all organs" = "EQ voor alle orgels"
 "Pedals" = "Pedalen"

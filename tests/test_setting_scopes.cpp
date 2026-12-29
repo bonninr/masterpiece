@@ -74,6 +74,11 @@ public:
       for (const auto& tab : organ.pages()) {
         organ.showTab(tab);
         MP_CHECK(organ.currentTab() == tab, "Organ settings shows " + tab.toStdString());
+        if (tab == "Sample loading") {
+          // The same page as in Settings, and its label says so (#1871).
+          check(organ, tab, SettingScope::AllOrgans);
+          continue;
+        }
         const auto tags = check(organ, tab, SettingScope::ThisOrgan);
         MP_CHECK(!has(tags, SettingScope::AllOrgans) && !has(tags, SettingScope::OrganCopy),
                  "everything here is this organ's: " + tab.toStdString());

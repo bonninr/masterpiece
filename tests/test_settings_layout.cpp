@@ -270,8 +270,11 @@ public:
       for (const auto& page : menu) {
         window.showTab(page);
         MP_CHECK(window.currentTab() == page, page.toStdString() + " opens" + where);
-        MP_CHECK(buttonNamed(window, "Save") != nullptr, "one Save on " + page.toStdString() + where);
-        MP_CHECK(buttonNamed(window, "Save for all organs") == nullptr, "and only that on " + page.toStdString() + where);
+        // The page Settings has as well keeps its own buttons (#1871).
+        const bool shared = page == "Sample loading";
+        MP_CHECK((buttonNamed(window, "Save") != nullptr) == !shared, "Save on " + page.toStdString() + where);
+        MP_CHECK((buttonNamed(window, "Save for all organs") != nullptr) == shared,
+                 "Save for all organs on " + page.toStdString() + where);
         window.createComponentSnapshot(window.getLocalBounds());
       }
     }
