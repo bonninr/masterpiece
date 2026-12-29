@@ -902,7 +902,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   if (releaseMax > 0 && (releaseOnly || cueInFile > 0)) {
     const int64_t start = cueInFile > 0 ? cueInFile : 0;
     const int64_t end = std::min(total, start + releaseMax);
-    if (struck) {
+    if (struck && !shortRelease) {
       if (end < total && end > start) {
         softFrom = end;
         want = std::min(total, end + static_cast<int64_t>(kStruckFadeMs * fileRate / 1000.0));
@@ -911,7 +911,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
       want = end;
       if (!shortRelease) fadeFrom = start;
     }
-    if (shortRelease && !struck && end > start) shortFrom = start;
+    if (shortRelease && end > start) shortFrom = start;
   }
   const int fileChannels = std::max(1, static_cast<int>(reader.numChannels));
 
@@ -2047,7 +2047,8 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     monoSamples_ = loadMono_ ? std::unordered_set<Id>{} : monoSamplesOf(model, ranks);
   }
   shortSamples_ = shortReleases_ ? shortReleaseSamplesOf(model) : std::unordered_set<Id>{};
-  struckSamples_ = releaseMaxMs_ > 0 || shortReleases_ ? struckReleasesOf(model, organRootDir) : std::unordered_set<Id>{};
+  // Short releases have their own end for every stop, 2 s at most.
+  struckSamples_ = releaseMaxMs_ > 0 && !shortReleases_ ? struckReleasesOf(model, organRootDir) : std::unordered_set<Id>{};
   // The previous load's cache, if it is still being written, is stopped and
   // left unwritten: a write while playing runs only in silence and at the
   // lowest priority, so waiting for it held this load for minutes, or for
@@ -3607,7 +3608,7 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   if (shortReleases_) s += "|sr1";
   // Struck stops ring to the length asked for (kStruckFadeMs). A cache with
   // releases shortened before that is passed over once.
-  if (releaseMaxMs_ > 0 || shortReleases_) s += "|st1";
+  if (releaseMaxMs_ > 0 && !shortReleases_) s += "|st1";
   // How many notes are loaded. A sparse load reads fewer samples than a full
   // one, so the two caches hold different things and must never be mistaken
   // for each other.

@@ -418,7 +418,7 @@ Two lists and two switches, shown in both modes. Each takes effect at the next o
 | Switch | What it does | Default |
 |---|---|---|
 | **Releases from disk** | Keeps the start of each release in memory and reads the rest while it plays. Needs a fast disk. | Off |
-| **Short releases** | Each pipe keeps one release, the one for the shortest key press, cut where it has died away and 2 s at most. Bells and chimes ring for 2 s and die away over one more second. | Off |
+| **Short releases** | Each pipe keeps one release, the one for the shortest key press, cut where it has died away and 2 s at most. | Off |
 
 The two lists and the switches are explained in [Memory, loading and streaming](memory.md#memory-and-sound).
 

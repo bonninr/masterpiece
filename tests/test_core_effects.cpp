@@ -3631,8 +3631,9 @@ public:
       lib.loadAll(bells, root.getFullPathName().toStdString(), 0);
       const mp::SampleBuffer* b = lib.provider()(9);
       const std::string how = shortOnes ? "with short releases" : "kept to 2 s";
-      MP_CHECK(b != nullptr && b->numFrames == 144000, how + ", a bell is held for a second more");
-      if (b == nullptr || b->numFrames != 144000) continue;
+      const int64_t frames = shortOnes ? 96000 : 144000;
+      MP_CHECK(b != nullptr && b->numFrames == frames, how + ", a bell's release has its length");
+      if (b == nullptr || b->numFrames != frames || shortOnes) continue;  // a short one ends at 2 s
       const auto peakAt = [&](int64_t at) {
         float p = 0.0f;
         for (int64_t f = std::max<int64_t>(0, at - 240); f < std::min(b->numFrames, at + 240); ++f)
