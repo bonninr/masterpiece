@@ -289,4 +289,63 @@ private:
 };
 static ViewOneStateTest g_viewOneState;
 
+// A host makes the plugin's window anew each time it opens (#1865): the organ
+// open in it keeps its tabs and panels, and the window shows the tab last used.
+class PluginWindowReopenedTest final : public mp::test::Test {
+public:
+  PluginWindowReopenedTest() : Test("functional.plugin.window-reopened", Category::Functional) {}
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-window-reopened");
+    data.deleteRecursively();
+    data.createDirectory();
+    const auto previous = mp::dataFolder();
+    mp::setDataFolder(data);
+    juce::File plain;
+    const juce::File drawn = writeOrgans(data, plain);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      const auto open = [&] {
+        std::unique_ptr<juce::AudioProcessorEditor> window(proc.createEditor());
+        window->setSize(1200, 700);
+        return window;
+      };
+      const auto of = [](const std::unique_ptr<juce::AudioProcessorEditor>& w) -> mp::ui::MasterpieceEditor& {
+        return dynamic_cast<mp::ui::MasterpieceEditor&>(*w);
+      };
+      MP_CHECK(of(open()).tabCountForTest() == 0, "with no organ the window opens empty");
+      MP_CHECK(proc.loadOrgan(drawn, 0, false).ok, "the organ loads with the window closed");
+      int pages = 0;
+      {
+        const auto window = open();
+        auto& editor = of(window);
+        pages = editor.tabCountForTest();
+        MP_CHECK(pages > 0 && editor.drawnForTest() == "console 0",
+                 "the window opens on the console with its tabs: " + std::to_string(pages));
+        editor.chooseViewItemForTest(1001);
+        editor.pressTabForTest(0);
+        editor.pressTabForTest(pages);
+        checkAgree(editor, pages, true, "the panel's tab pressed");
+      }
+      {
+        const auto window = open();
+        auto& editor = of(window);
+        MP_CHECK(editor.tabCountForTest() == pages + 1, "opened again, the panel has its tab: " +
+                                                            std::to_string(editor.tabCountForTest()));
+        MP_CHECK(editor.drawnForTest() == "panel 0", "and shows, being the last used: " +
+                                                         editor.drawnForTest().toStdString());
+        checkAgree(editor, pages, true, "opened again");
+        editor.pressTabForTest(0);
+      }
+      const auto window = open();
+      MP_CHECK(of(window).drawnForTest() == "console 0", "back on the console, it opens there");
+    }
+    mp::setDataFolder(previous);
+    data.deleteRecursively();
+  }
+};
+static PluginWindowReopenedTest g_pluginWindowReopened;
+
 #endif  // MP_TEST_HAS_AUDIO

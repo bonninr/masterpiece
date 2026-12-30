@@ -449,6 +449,8 @@ private:
   // The message-thread half of a load, run once the loader thread is done.
   void finishLoad(const juce::File& odf, bool graphicsOnly,
                   const MasterpieceProcessor::LoadResult& result);
+  // Its last part: the tabs, the panels, the manuals and the view.
+  void takeInOrgan();
   // Non-owning: the dialog window owns itself once launched async, and this
   // is how it gets closed when the load ends. A close from the system
   // (Alt+F4) deletes it sooner, and this then reads null.
@@ -593,6 +595,9 @@ public:
   juce::String drawnForTest() const;
   // Load the organ that is loaded now again, with whatever its settings say.
   void reloadOrgan();
+  // The organ open in the processor, in a window made after it was loaded: a
+  // plugin's window opened again.
+  void showOpenOrgan();
   // File > Import and Export, Organ > Copy settings (SettingsBackup.cpp): the
   // organ's settings or all of them to one file and back, and parts of another
   // organ's copied to this one.

@@ -2937,6 +2937,80 @@ void MasterpieceEditor::reloadOrgan() {
   if (odf.existsAsFile()) loadOrgan(odf);
 }
 
+// The tabs, the panels, the manuals and the view of the organ now open: after
+// a load, and for a plugin's window opened again.
+void MasterpieceEditor::takeInOrgan() {
+  loadPanels();
+  rebuildPageTabs();
+  if (consoleProfile_ != nullptr) consoleProfile_->panel().reload();
+  addPopOutIcons();
+  restorePageWindows();
+
+  // A set with no console artwork opens on the stop list rather than on an
+  // empty picture.
+  // A set that ships for several console sizes lets the player pick. Rebuilt
+  // per organ, because the count is the organ's.
+  layoutNames_.clear();
+  for (int i = 0; i < console_.layoutCount(); ++i) {
+    juce::String name = i == 0 ? TRANS("Console: main")
+                               : TRANS("Console: alt %1").replace("%1", juce::String(i));
+    if (console_.isPortrait(i)) name = TRANS("%1 (portrait)").replace("%1", name);
+    layoutNames_.add(name);
+  }
+  shapeTall_ = -1;  // the new organ's layout is chosen for the window's shape
+
+  // Which manual the on-screen keys play. Named by division, because "Grand
+  // Orgue" means something to a player and "channel 3" does not.
+  manual_.clear(juce::dontSendNotification);
+  // Keyed by KEYBOARD, not by channel. A ComboBox ticks every item sharing the
+  // selected id, so two manuals answering to one channel used to look like
+  // three selected at once and left one of them unreachable -- which is
+  // exactly what a saved mapping with three manuals on channel 1 produced.
+  // Keyboard ids are unique by construction.
+  for (Id kb : proc_.playableKeyboards())
+    manual_.addItem(juce::String(proc_.keyboardName(kb)), static_cast<int>(kb));
+  if (manual_.getNumItems() > 0) {
+    // The organ's preferred manual: the widest compass when declared, else
+    // the unenclosed manual shipping the most pipework. On a set that
+    // declares no compass (Nancy) widest-of-nothing is the pedal, which is
+    // how the piano ends up playing the one division with no stops drawn.
+    int best = manual_.getItemId(0);
+    if (const Id def = proc_.preferredKeyboard())
+      if (manual_.indexOfItemId(static_cast<int>(def)) >= 0)
+        best = static_cast<int>(def);
+    manual_.setSelectedId(best, juce::dontSendNotification);
+    keyboard_.setMidiChannel(proc_.channelForKeyboard(static_cast<Id>(best)));
+  }
+
+  // The on-screen keyboard stays hidden on every organ, including the sets
+  // whose manuals are backdrop photos and draw no clickable keys. It used to
+  // force itself on for those, on the reasoning that it was the only thing
+  // playable with a mouse -- but a mouse is not how this is played, and the
+  // strip sat across the bottom of every console that happened to be
+  // photographed that way. The Keys button is there when it is wanted.
+
+  // A new organ brings its own console; the plain stop list is asked for
+  // again if the player wants it. The tab strip shows the page drawn.
+  underList_ = baseView();
+  setView(baseView());
+  // The tab the player last used on this organ, as they left it (#1271).
+  if (const auto last = proc_.lastTab(); last.isNotEmpty())
+    if (const int tab = pageTabs_.getTabNames().indexOf(last); tab > 0 && pageTabs_.isVisible()) {
+      pageTabs_.setCurrentTabIndex(tab, false);
+      changeListenerCallback(&pageTabs_);
+    }
+}
+
+void MasterpieceEditor::showOpenOrgan() {
+  if (loading_ || proc_.loadedOrganFile() == juce::File()) return;
+  consoleOdf_ = proc_.loadedOrganFile();
+  takeInOrgan();
+  const auto& m = proc_.organModel();
+  status_ = TRANS("%1 stops").replace("%1", juce::String(m.stops.size())) + ", " +
+            TRANS("%1 ranks").replace("%1", juce::String(m.ranks.size()));
+  top_.setStatus(status_);
+}
+
 void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                                    const MasterpieceProcessor::LoadResult& result) {
   loading_ = false;
@@ -3063,66 +3137,8 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
     closeLoadWindow();
   }
 
-  loadPanels();
-  rebuildPageTabs();
-  if (consoleProfile_ != nullptr) consoleProfile_->panel().reload();
+  takeInOrgan();
   offerConsoleProfile();
-  addPopOutIcons();
-  restorePageWindows();
-
-  // A set with no console artwork opens on the stop list rather than on an
-  // empty picture.
-  // A set that ships for several console sizes lets the player pick. Rebuilt
-  // per organ, because the count is the organ's.
-  layoutNames_.clear();
-  for (int i = 0; i < console_.layoutCount(); ++i) {
-    juce::String name = i == 0 ? TRANS("Console: main")
-                               : TRANS("Console: alt %1").replace("%1", juce::String(i));
-    if (console_.isPortrait(i)) name = TRANS("%1 (portrait)").replace("%1", name);
-    layoutNames_.add(name);
-  }
-  shapeTall_ = -1;  // the new organ's layout is chosen for the window's shape
-
-  // Which manual the on-screen keys play. Named by division, because "Grand
-  // Orgue" means something to a player and "channel 3" does not.
-  manual_.clear(juce::dontSendNotification);
-  // Keyed by KEYBOARD, not by channel. A ComboBox ticks every item sharing the
-  // selected id, so two manuals answering to one channel used to look like
-  // three selected at once and left one of them unreachable -- which is
-  // exactly what a saved mapping with three manuals on channel 1 produced.
-  // Keyboard ids are unique by construction.
-  for (Id kb : proc_.playableKeyboards())
-    manual_.addItem(juce::String(proc_.keyboardName(kb)), static_cast<int>(kb));
-  if (manual_.getNumItems() > 0) {
-    // The organ's preferred manual: the widest compass when declared, else
-    // the unenclosed manual shipping the most pipework. On a set that
-    // declares no compass (Nancy) widest-of-nothing is the pedal, which is
-    // how the piano ends up playing the one division with no stops drawn.
-    int best = manual_.getItemId(0);
-    if (const Id def = proc_.preferredKeyboard())
-      if (manual_.indexOfItemId(static_cast<int>(def)) >= 0)
-        best = static_cast<int>(def);
-    manual_.setSelectedId(best, juce::dontSendNotification);
-    keyboard_.setMidiChannel(proc_.channelForKeyboard(static_cast<Id>(best)));
-  }
-
-  // The on-screen keyboard stays hidden on every organ, including the sets
-  // whose manuals are backdrop photos and draw no clickable keys. It used to
-  // force itself on for those, on the reasoning that it was the only thing
-  // playable with a mouse -- but a mouse is not how this is played, and the
-  // strip sat across the bottom of every console that happened to be
-  // photographed that way. The Keys button is there when it is wanted.
-
-  // A new organ brings its own console; the plain stop list is asked for
-  // again if the player wants it. The tab strip shows the page drawn.
-  underList_ = baseView();
-  setView(baseView());
-  // The tab the player last used on this organ, as they left it (#1271).
-  if (const auto last = proc_.lastTab(); last.isNotEmpty())
-    if (const int tab = pageTabs_.getTabNames().indexOf(last); tab > 0 && pageTabs_.isVisible()) {
-      pageTabs_.setCurrentTabIndex(tab, false);
-      changeListenerCallback(&pageTabs_);
-    }
 
   // The organ's name is in the window title, so the bar says what the title
   // cannot: how much instrument arrived, and whether it has any audio.
@@ -4958,6 +4974,9 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
     launch(std::move(panel), TRANS("Organ settings"));
   };
   ed->onOrganSettings = [ed] { ed->onOrganSettingsTab({}); };
+  // A host makes the window anew each time it opens: with the organ's tabs
+  // and panels, on the tab last shown (#1865).
+  ed->showOpenOrgan();
   return ed;
 }
 } // namespace mp
