@@ -525,6 +525,16 @@ jobs:
           if (-not $shortcuts) { throw "no Start menu shortcut in either menu" }
           $shortcuts | ForEach-Object { Write-Host "  shortcut: $_" }
 
+          # An update is told no folder: it goes to the one chosen before.
+          Remove-Item "$dest\bin\Masterpiece.exe"
+          $i = Start-Process dist/masterpiece-windows-setup.exe -ArgumentList "/S" -PassThru -Wait
+          if ($i.ExitCode -ne 0) { throw "silent update exited $($i.ExitCode)" }
+          if (-not (Test-Path "$dest\bin\Masterpiece.exe")) { throw "the update went to another folder" }
+          foreach ($root in $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+            if (Test-Path "$root\Masterpiece\bin\Masterpiece.exe") { throw "the update left a second copy in $root" }
+          }
+          Write-Host "  updated in place: $dest"
+
           $p = Start-Process (Join-Path $dest "bin\Masterpiece.exe") -PassThru
           Start-Sleep -Seconds 15
           if ($p.HasExited) { throw "installed program exited early with $($p.ExitCode)" }
