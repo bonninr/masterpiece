@@ -1924,6 +1924,115 @@ public:
 };
 static SolidRar4Test g_solidRar4;
 
+// Files a RAR 5 holds as they are (#1880): RAR stores what it cannot make
+// smaller, as most PNG images, and each one was reported as cut short. Built
+// byte by byte, like the RAR 4 above.
+class StoredRar5Test final : public mp::test::Test {
+public:
+  StoredRar5Test() : Test("functional.archive.stored-rar5", Category::Functional) {}
+  using T = SolidRar4Test;
+  struct File {
+    std::string name, data;
+    uint32_t size, crc;  // what the header declares
+  };
+  static File file(const std::string& name, const std::string& data) {
+    return {name, data, static_cast<uint32_t>(data.size()), T::crc32(data)};
+  }
+  static std::string vint(uint32_t v) {
+    std::string out;
+    for (; v >= 0x80; v >>= 7) out += static_cast<char>(0x80 | (v & 0x7f));
+    return out + static_cast<char>(v);
+  }
+  static std::string block(const std::string& body) {
+    const std::string sized = vint(static_cast<uint32_t>(body.size())) + body;
+    return T::le(T::crc32(sized), 4) + sized;
+  }
+  static std::string rar5(const std::vector<File>& files, bool solid) {
+    std::string b("Rar!\x1a\x07\x01\x00", 8);
+    b += block(vint(1) + vint(0) + vint(solid ? 4 : 0));
+    for (const auto& f : files) {
+      // Type, flags (data follows), data size, file flags (checksum given),
+      // size, attributes, checksum, method (stored; an empty file of a solid
+      // archive is marked compressed), system (Unix), name.
+      b += block(vint(2) + vint(2) + vint(static_cast<uint32_t>(f.data.size())) + vint(4) + vint(f.size) + vint(0100644) +
+                 T::le(f.crc, 4) + vint(solid && f.data.empty() ? 3 << 7 : 0) + vint(1) +
+                 vint(static_cast<uint32_t>(f.name.size())) + f.name);
+      b += f.data;
+    }
+    return b + block(vint(5) + vint(0) + vint(0));
+  }
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-stored-rar5";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string images = "OrganInstallationPackages/000123/Images/";
+    const std::string sample = "OrganInstallationPackages/000123/pipe1.wav";
+    const std::string definition = "OrganDefinitions/Tiny.Organ_Hauptwerk_xml";
+    const std::string xml = "<Hauptwerk>tiny</Hauptwerk>\n";
+    auto slurp = [](const fs::path& f) {
+      std::ifstream in(f, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    // The reader hands a stored file over in pieces of 65,536 bytes: sizes on
+    // both sides of that, and an empty file, which is not listed.
+    const std::vector<int> sizes = {5000, 0, 65535, 65536, 65537, 200000};
+
+    for (const bool solid : {false, true}) {
+      const std::string label = solid ? "solid: " : "plain: ";
+      std::vector<File> files = {file(sample, T::pattern(9, 150000))};
+      for (size_t i = 0; i < sizes.size(); ++i)
+        files.push_back(file(images + std::to_string(i) + ".png", T::pattern(static_cast<int>(i), sizes[i])));
+      files.push_back(file(definition, xml));
+      const fs::path rar = dir / (solid ? "solid.rar" : "plain.rar"), out = dir / (solid ? "s" : "p");
+      std::ofstream(rar, std::ios::binary) << rar5(files, solid);
+
+      mp::OrganArchive a;
+      std::string error;
+      std::vector<std::string> damaged;
+      MP_CHECK(a.discover(rar.string(), error) && a.inspect(error) && a.index(error), label + "indexed: " + error);
+      for (const auto& f : files)
+        MP_CHECK(f.data.empty() || a.find(f.name) != nullptr, label + f.name + " is listed");
+      MP_CHECK(a.unpackSmallFiles(out.string(), error, damaged), label + "unpacked: " + error);
+      MP_CHECK(damaged.empty(), label + "no file is damaged: " + (damaged.empty() ? "" : damaged.front()));
+      MP_CHECK(slurp(out / definition) == xml, label + "the definition comes out whole");
+      for (size_t i = 0; i < sizes.size(); ++i)
+        MP_CHECK(sizes[i] == 0 || slurp(out / (images + std::to_string(i) + ".png")) == T::pattern(static_cast<int>(i), sizes[i]),
+                 label + "an image of " + std::to_string(sizes[i]) + " bytes comes out whole");
+      std::string got;
+      MP_CHECK(a.read(0, {mp::OrganArchive::key(sample)},
+                      [&got](const std::string&, std::vector<char>&& bytes) {
+                        got.assign(bytes.begin(), bytes.end());
+                        return true;
+                      },
+                      error),
+               label + "read: " + error);
+      MP_CHECK(got == T::pattern(9, 150000), label + "the sample arrives whole");
+    }
+
+    // Real damage is still said: bytes that do not match their checksum, and
+    // a file shorter than its header declares.
+    for (const bool cut : {false, true}) {
+      File bad = file(images + "bad.png", T::pattern(1, 70000));
+      if (cut) bad.size += 100;
+      else bad.crc ^= 1;
+      const fs::path rar = dir / (cut ? "cut.rar" : "crc.rar");
+      std::ofstream(rar, std::ios::binary) << rar5({file(definition, xml), bad}, false);
+      mp::OrganArchive a;
+      std::string error;
+      std::vector<std::string> damaged;
+      const std::string label = cut ? "cut: " : "checksum: ";
+      MP_CHECK(a.discover(rar.string(), error) && a.inspect(error) && a.index(error), label + "indexed: " + error);
+      a.unpackSmallFiles((dir / (cut ? "c" : "k")).string(), error, damaged);
+      MP_CHECK(damaged.size() == 1 && damaged.front().find("bad.png") != std::string::npos,
+               label + "the damaged image is named");
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static StoredRar5Test g_storedRar5;
+
 // A checksum error from libarchive on a RAR 4 archive that is not solid sends
 // the archive to unarr, once: libarchive's own RAR 4 decoding fails some
 // files that unarr reads whole (five of Dluga Koscielna's samples, in an
