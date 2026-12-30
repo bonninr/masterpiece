@@ -1,6 +1,7 @@
 #include "SampleLibrary.h"
 #include "BakeResampler.h"
 #include "DataFolder.h"
+#include "../mp_core/LoadPriority.h"
 #include "../mp_core/Utf8Path.h"
 #include "PathCase.h"
 #include "SampleRound.h"
@@ -51,10 +52,8 @@
 #include <malloc.h>
 #endif
 #if defined(_WIN32)
-// The two calls it needs, declared here: windows.h beside JUCE's headers
-// brings in more names than this file wants.
-extern "C" __declspec(dllimport) void* __stdcall GetCurrentThread();
-extern "C" __declspec(dllimport) int __stdcall SetThreadPriority(void* thread, int priority);
+// The calls it needs beside those of LoadPriority.h, declared here: windows.h
+// beside JUCE's headers brings in more names than this file wants.
 extern "C" __declspec(dllimport) unsigned long __stdcall GetProcessHeaps(unsigned long count, void** heaps);
 extern "C" __declspec(dllimport) size_t __stdcall HeapCompact(void* heap, unsigned long flags);
 #endif
@@ -2468,7 +2467,11 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   } else {
     std::vector<std::thread> pool;
     pool.reserve(static_cast<size_t>(threads));
-    for (int t = 0; t < threads; ++t) pool.emplace_back([&] { guarded(worker); });
+    for (int t = 0; t < threads; ++t)
+      pool.emplace_back([&] {
+        runBehindTheDesktop();
+        guarded(worker);
+      });
     for (auto& t : pool) t.join();
   }
 
@@ -2505,6 +2508,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       if (perArchive[a].empty()) continue;
       ++producersLeft;
       producers.emplace_back([&, a] {
+        runBehindTheDesktop();
         std::string error;
         // Whatever happens in the archive, the decoders hear that this
         // producer is done, or they would wait for it for ever.
@@ -2631,7 +2635,11 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       }
     };
     std::vector<std::thread> decoders;
-    for (int t = 0; t < std::max(1, threads); ++t) decoders.emplace_back(guardedDecoder);
+    for (int t = 0; t < std::max(1, threads); ++t)
+      decoders.emplace_back([&] {
+        runBehindTheDesktop();
+        guardedDecoder();
+      });
     for (auto& t : producers) t.join();
     for (auto& t : decoders) t.join();
   }
@@ -3824,7 +3832,6 @@ struct SampleLibrary::Fill {
   // cache that is larger than the memory.
   bool counted = false;
   bool keepMost = false;          // LoadOrder::keepMostUsed
-  std::atomic<bool> keeper{false};  // a thread has stayed for it
   std::atomic<int> working{0};      // the threads still reading ahead of the keys
   // The load's own, while its first samples come in from the files.
   LoadProgress* progress = nullptr;
@@ -3833,6 +3840,13 @@ struct SampleLibrary::Fill {
   // What a full memory holds: the least used in front, the last one a key
   // asked for at the back. `file` held.
   std::deque<uint32_t> held_;
+  // Read, and too late for the last of the room. `file` held.
+  std::vector<uint32_t> late;
+  // The most wanted samples are in, and what comes now a key asked for: once
+  // this many were taken from the ring. A silence is not waited for, or a
+  // player who goes on playing kept finishFill() waiting for ever.
+  std::atomic<bool> settled{false};
+  size_t settleAt = 0;  // `file` held
   // Kept free for the samples keys ask for.
   int64_t aside() const {
     if (budget <= 0) return int64_t{256} << 20;
@@ -4301,7 +4315,11 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   } else {
     std::vector<std::thread> pool;
     pool.reserve(static_cast<size_t>(threads - 1));
-    for (int t = 1; t < threads; ++t) pool.emplace_back(work);
+    for (int t = 1; t < threads; ++t)
+      pool.emplace_back([&] {
+        runBehindTheDesktop();
+        work();
+      });
     work();
     for (auto& t : pool) t.join();
   }
@@ -4474,7 +4492,11 @@ bool SampleLibrary::openFromFiles(Store& out, const std::vector<Id>& wanted,
     readHeaders();
   } else {
     std::vector<std::thread> pool;
-    for (int t = 0; t < threads; ++t) pool.emplace_back(readHeaders);
+    for (int t = 0; t < threads; ++t)
+      pool.emplace_back([&] {
+        runBehindTheDesktop();
+        readHeaders();
+      });
     for (auto& t : pool) t.join();
   }
   if (progress != nullptr && progress->isCancelled()) return false;
@@ -4615,7 +4637,11 @@ bool SampleLibrary::startFill(const std::shared_ptr<Fill>& fill, const Store& ou
     };
     const int most = whole && fill->fromFiles() ? 32 : 8;
     const int threads = loadThreads_ > 0 ? std::min(loadThreads_, most) : std::clamp(cores, 1, most);
-    for (int t = 0; t < threads; ++t) pool.emplace_back(work);
+    for (int t = 0; t < threads; ++t)
+      pool.emplace_back([&] {
+        runBehindTheDesktop();
+        work();
+      });
     // The window counts them, and Cancel is heard, from here.
     while (fill->firstLeft.load() > 0 && !fill->stop.load() && !fill->full.load()) {
       if (progress != nullptr) {
@@ -4652,25 +4678,32 @@ bool SampleLibrary::startFill(const std::shared_ptr<Fill>& fill, const Store& ou
   fillFailed_.store(fill->damaged.load() > 0);
   fills_.push_back(fill);
   fill_.store(fill.get(), std::memory_order_release);
-  // The load comes first, and the organ plays on one processor until it is
-  // done (MasterpieceProcessor::processBlock): all but that one,
-  // whether keys are down or not (#1861). From the cache more than eight wait
-  // for the disk. All but two of them stand behind the voices.
+  // One thread fewer than there are processors, whether keys are down or not
+  // (#1861): the voices go ahead of them all (LoadPriority.h). From the cache
+  // more than eight wait for the disk. All but two take idle time only.
   const int few = cores > 2 ? 2 : 1;
   const int most = std::max(few, fill->fromFiles() ? cores - 1 : std::min(cores - 1, 8));
-  if (fill->left.load() > 0)
+  const auto start = [this, f = fill.get()](auto job) {
+    f->threads.emplace_back([this, f, job] {
+      try {
+        job(*f);
+      } catch (...) {
+        // Memory refused, most of all. What is in stays, and is played.
+        f->memoryOut.store(true);
+        f->stop.store(true);
+      }
+      if (f->memoryOut.load() || f->damaged.load() > 0) fillFailed_.store(true);
+    });
+  };
+  if (fill->left.load() > 0) {
     for (int t = 0; t < most; ++t)
-      fill->threads.emplace_back([this, f = fill.get(), spare = t >= few] {
+      start([this, spare = t >= few](Fill& f) {
         if (spare) runBehindTheVoices();
-        try {
-          runFill(*f, false, spare);
-        } catch (...) {
-          // Memory refused, most of all. What is in stays, and is played.
-          f->memoryOut.store(true);
-          f->stop.store(true);
-        }
-        if (f->memoryOut.load() || f->damaged.load() > 0) fillFailed_.store(true);
+        else runBehindTheDesktop();
+        runFill(f, false);
       });
+    if (fill->keepMost) start([this](Fill& f) { serveKeys(f); });
+  }
   return true;
 }
 
@@ -4785,10 +4818,13 @@ void SampleLibrary::keepMostUsed(Fill& fill, juce::AudioFormatManager& formats) 
     int64_t slot = -1;
     if (!fillHeld_.load()) {
       const std::lock_guard<std::mutex> lock(fill.file);
+      // Those before it are in by now, or had no room.
+      if (fill.askedTaken >= fill.settleAt) fill.settled.store(true);
       slot = fill.take(false);
       if (slot >= 0) fill.slots[static_cast<size_t>(slot)].taken = true;
     }
     if (slot < 0) {
+      fill.settled.store(true);
       // Nothing asked for: the room kept for such samples made good again.
       // The budget only: what the system says is free need not rise as
       // memory is given back, and everything would go.
@@ -4849,13 +4885,13 @@ void SampleLibrary::keepMostUsed(Fill& fill, juce::AudioFormatManager& formats) 
   }
 }
 
-void SampleLibrary::runFill(Fill& fill, bool firstOnly, bool spare) {
+void SampleLibrary::runFill(Fill& fill, bool firstOnly) {
   juce::AudioFormatManager formats;
   if (fill.fromFiles()) registerSampleFormats(formats);
   std::unique_ptr<char[]> shared;
   CacheRecord r;
   const auto room = [](int64_t) { return true; };  // the whole cache was asked for before it was opened
-  // Counted while it reads ahead of the keys, for the keeper to wait for.
+  // Counted while it reads ahead of the keys, for serveKeys() to wait for.
   struct Working {
     std::atomic<int>* count;
     void done() {
@@ -4921,6 +4957,7 @@ void SampleLibrary::runFill(Fill& fill, bool firstOnly, bool spare) {
         // Back in its place, for a key to ask for.
         const std::lock_guard<std::mutex> lock(fill.file);
         s.taken = false;
+        fill.late.push_back(static_cast<uint32_t>(slot));
         break;
       }
     }
@@ -4964,22 +5001,36 @@ void SampleLibrary::runFill(Fill& fill, bool firstOnly, bool spare) {
     }
     return;
   }
-  // The memory is full. The load's own threads, and all but one of those that
-  // follow it, are done; that one brings in what keys ask for.
-  working.done();
-  if (firstOnly) return;
-  // One behind the voices stays only if the others are gone.
-  while (spare && !fill.keeper.load() && fill.working.load() > 0 && !fill.stop.load())
+  // The memory is full, and serveKeys() goes on.
+}
+
+// With the memory full, what keys ask for comes in here. The player waits for
+// it: this thread never stands behind the others, as those of the load do.
+void SampleLibrary::serveKeys(Fill& fill) {
+  while (!fill.full.load() || fill.working.load() > 0) {
+    if (fill.stop.load() || fill.left.load() == 0) return;
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  if (fill.keeper.exchange(true)) return;
-  while (fill.working.load() > 0 && !fill.stop.load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-  if (fill.stop.load()) return;
+  }
+  keysServedBehind_.store(stepsBehind());
+  juce::AudioFormatManager formats;
+  if (fill.fromFiles()) registerSampleFormats(formats);
   {
     // The samples in memory, the least used in front.
     const std::lock_guard<std::mutex> lock(fill.file);
     fill.held_.clear();
     for (auto it = fill.order.rbegin(); it != fill.order.rend(); ++it)
       if (fill.slots[*it].buf->here()) fill.held_.push_back(*it);
+    // A thread that came late with a wanted sample found the room taken by
+    // less wanted ones: those go, and it comes in.
+    size_t lessWanted = 0;
+    for (auto it = fill.order.begin(); it != fill.order.end() && lessWanted < fill.held_.size(); ++it) {
+      if (std::find(fill.late.begin(), fill.late.end(), *it) == fill.late.end()) continue;
+      if (std::find(it, fill.order.end(), fill.held_[lessWanted]) == fill.order.end()) break;
+      fill.ask(*it);
+      ++lessWanted;
+    }
+    fill.late.clear();
+    fill.settleAt = fill.askedCount.load();
   }
   keepMostUsed(fill, formats);
 }
@@ -5022,7 +5073,7 @@ void SampleLibrary::finishFill(bool abandon) {
   if (abandon) fill->stop.store(true);
   // With the memory full, what is in is all that comes without a key.
   while (!abandon && fill->keepMost && fill->left.load() > 0 && !fill->stop.load()) {
-    if (fill->keeper.load()) return;
+    if (fill->settled.load()) return;
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   const std::lock_guard<std::mutex> lock(fill->joining);

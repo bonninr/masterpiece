@@ -510,6 +510,9 @@ public:
   // Nothing more is read while `on`: the program is in the background on a
   // phone that ends an app busy there.
   void holdFill(bool on) { fillHeld_.store(on); }
+  // How far the thread that brings in what keys ask for stands behind the
+  // normal priority (LoadPriority.h); -1 before the memory is full. For tests.
+  int keysServedBehindForTests() const { return keysServedBehind_.load(); }
 
   // The archives an organ is played from, when it is not unpacked. A sample
   // that is not on disk under the organ's root is read from them instead:
@@ -733,7 +736,8 @@ private:
                 int64_t* bytes) const;
   bool startFill(const std::shared_ptr<Fill>& fill, const Store& out, LoadProgress* progress, LoadProgress::Phase phase);
   // `spare`: a thread that works only while nothing sounds.
-  void runFill(Fill& fill, bool first, bool spare = false);
+  void runFill(Fill& fill, bool first);
+  void serveKeys(Fill& fill);
   // Writes the cache on a thread of its own, each sample once it is in.
   void startCacheWrite(std::shared_ptr<const Store> written, const std::string& fingerprint);
   LoadOrder loadOrder_;
@@ -750,6 +754,7 @@ private:
   // The samples still on their way, for the cache being written.
   std::shared_ptr<Fill> cacheFill_;
   std::atomic<bool> fillFailed_{false};
+  std::atomic<int> keysServedBehind_{-1};
   std::atomic<bool> fillHeld_{false};
 
   std::shared_ptr<const OrganArchive> archive_;

@@ -13796,13 +13796,13 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     voices_.clearCounters();
     voices_.setPolyphony(playerVoiceLimit_.load(std::memory_order_relaxed));
   }
-  // Played while it loads, the organ takes one processor and leaves the others
-  // to the load (#1861), with the voices that one holds: the automatic limit
-  // is on meanwhile. Not in a bounce, which waits for its samples.
-  if (const bool held = !offline && samples_.filling().samples > 0; held != heldForLoad_) {
-    heldForLoad_ = held;
-    voices_.setOneThread(held);
-    // What one processor held says nothing of them all.
+  // Played while it loads, the organ shares every processor with the load,
+  // whose threads stand behind the voices (LoadPriority.h). The automatic
+  // limit is on meanwhile, for a computer that falls behind (#1861). Not in a
+  // bounce, which waits for its samples.
+  if (const bool filling = !offline && samples_.filling().samples > 0; filling != limitedForLoad_) {
+    limitedForLoad_ = filling;
+    // What the computer held beside a load says nothing of it without one.
     autoVoices_.reset();
     voices_.setPolyphony(playerVoiceLimit_.load(std::memory_order_relaxed));
   }
@@ -14171,7 +14171,7 @@ void MasterpieceProcessor::followBlockLoad(int permille) {
     blockHints_.block(permille);
   }
   const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
-  autoVoices_.setOn(heldForLoad_ || autoVoicesOn_.load(std::memory_order_relaxed));
+  autoVoices_.setOn(limitedForLoad_ || autoVoicesOn_.load(std::memory_order_relaxed));
   const int before = autoVoices_.cap();
   const int cap = autoVoices_.onBlock(permille, voices_.stats().activeVoices, player > 0 ? player : voices_.poolSize());
   // Lowered, the engine's next notes take release tails first; lifted, the
