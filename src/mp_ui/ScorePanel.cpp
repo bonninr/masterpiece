@@ -1,4 +1,5 @@
 #include "ScorePanel.h"
+#include "LockUi.h"
 #include "MpScoreFonts.h"
 #include "Mobile.h"
 #include "ScoreRegistration.h"
@@ -1184,6 +1185,7 @@ void ScorePanel::chooseView() {
 // A console's buttons for the score, learned as any other: the menu names
 // what each is mapped to; choosing one learns it, or clears it.
 void ScorePanel::chooseConsoleButtons() {
+  if (settingsHeld(proc_)) return;
   auto& map = proc_.midiMap();
   if (map.learning()) {
     proc_.cancelLearn();

@@ -934,11 +934,15 @@ private:
   // read from, those this window can show, and the ones beyond the standard
   // bar's.
   std::string topBarSeen_;
+  bool lockSeen_ = false;
   std::vector<std::string> topBarKeys_;
   TopBarExtras topBarExtras_;
   std::unique_ptr<TopBarEditor> topBarEditor_;
   void readTopBarSetting();
-  bool topBarOffers(const std::string& key) const { return key != "fullscreen" || onFullScreen != nullptr; }
+  bool topBarOffers(const std::string& key) const { 
+    if (key == "lock") return proc_.settingsLock().on();
+    return key != "fullscreen" || onFullScreen != nullptr;
+  }
   ExpressionBar expression_;
   juce::MidiKeyboardComponent keyboard_;
   juce::Viewport jambView_;

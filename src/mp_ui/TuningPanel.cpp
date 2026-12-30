@@ -1,4 +1,5 @@
 #include "TuningPanel.h"
+#include "LockUi.h"
 #include "FineCents.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
@@ -510,6 +511,7 @@ void TuningPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBackground)); }
 // The temperament chosen above, the two that step through the list, and the
 // transposer: each with what it is mapped to, Learn, Clear and the MIDI window.
 void TuningPanel::showMidiMenu() {
+  if (settingsHeld(proc_)) return;
   auto& map = proc_.midiMap();
   if (map.learning()) {
     proc_.cancelLearn();

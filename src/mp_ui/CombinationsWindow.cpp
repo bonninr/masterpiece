@@ -1,4 +1,5 @@
 #include "CombinationsWindow.h"
+#include "LockUi.h"
 #include "CalloutGrip.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
@@ -409,6 +410,19 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
     proc_.saveSettings();
     refreshSets();
   };
+  // What stores, empties or renames waits for the code while the lock covers
+  // the combinations (#1843); recalling them stays free.
+  for (juce::Button* b : std::initializer_list<juce::Button*>{
+           &setter_, &setScope_, &insertFrame_, &deleteFrame_, &readyMade_, &crescendoClear_, &crescendoFill_,
+           &fewerGenerals_, &fewerDivisionals_, &fewerReversibles_, &fewerScoped_, &setNew_, &setDelete_}) {
+    b->onClick = [this, b, press = b->onClick] {
+      if (combinationsHeld(proc_)) {
+        if (b->getClickingTogglesState()) b->setToggleState(!b->getToggleState(), juce::dontSendNotification);
+        return;
+      }
+      press();
+    };
+  }
 
   addAndMakeVisible(note_);
   note_.setColour(juce::Label::textColourId, kTextDim);
@@ -1196,6 +1210,7 @@ void askForFrame(MasterpieceProcessor& p) {
 }
 
 void showFrameMenu(MasterpieceProcessor& p, juce::Component& readout) {
+  if (settingsHeld(p)) return;
   constexpr auto kind = MidiTargetKind::StepperFrame;
   const auto& map = std::as_const(p).midiMap();
   // A right-click while a learn is armed backs out of it.
@@ -1222,6 +1237,7 @@ void showFrameMenu(MasterpieceProcessor& p, juce::Component& readout) {
 
 void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,
                                      Id targetId, bool offerHold) {
+  if (settingsHeld(proc_) || combinationsHeld(proc_)) return;
   const auto& map = std::as_const(proc_).midiMap();
   // A right-click while a learn is armed backs out of it.
   if (map.learning()) {

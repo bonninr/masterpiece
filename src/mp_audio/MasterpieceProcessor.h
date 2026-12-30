@@ -6,6 +6,8 @@
 #include <functional>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "DataFolder.h"
+#include "SettingsLock.h"
 #include "GainGlide.h"
 #include "../mp_core/FlatIdSet.h"
 #include "../mp_core/OrganModel.h"
@@ -749,6 +751,7 @@ public:
   // drives this from the console; this is for one that has not, and for a UI
   // button.
   void setCaptureMode(bool on) {
+    if (on && settingsLock_.combinationsClosed()) return;
     // The organ's own Set follows the player's (#248): its switch puts the
     // combinations into capture, so the console lights as the window does.
     if (setterSwitchId_ != 0 && switchEngaged(setterSwitchId_) != on) {
@@ -936,7 +939,7 @@ public:
   // Set scope: armed, the next scoped piston pressed takes what is drawn as
   // its scope.
   bool scopeArmed() const { return scopeArmed_; }
-  void setScopeArmed(bool on) { scopeArmed_ = on; }
+  void setScopeArmed(bool on) { scopeArmed_ = on && !settingsLock_.combinationsClosed(); }
   void pressDivisional(Id divisionId, int n);
   void pressDivisionalCancel(Id divisionId);
   // "Pedal combinations coupled" (PedalCoupling.h): while on, the coupled
@@ -2672,6 +2675,9 @@ public:
   }
   // The top bar's controls in the player's order, as writeTopBar() has them;
   // empty for the standard bar.
+  // The settings lock (#1843), one for the program.
+  SettingsLock& settingsLock() { return settingsLock_; }
+  const SettingsLock& settingsLock() const { return settingsLock_; }
   const std::string& topBar() const { return topBar_; }
   void setTopBar(const std::string& text) {
     if (topBar_ == text) return;
@@ -4341,6 +4347,7 @@ private:
   bool bigFrameNumber_ = false;
   bool showPlayerBar_ = true;
   std::string topBar_;
+  SettingsLock settingsLock_{mp::dataFolder().getChildFile("settings-lock.txt")};
   std::atomic<uint32_t> midiInCount_{0};
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and

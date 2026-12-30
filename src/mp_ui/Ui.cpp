@@ -1,4 +1,5 @@
 #include "Ui.h"
+#include "LockUi.h"
 #include "CalloutGrip.h"
 
 #include <algorithm>
@@ -1767,6 +1768,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       top_.setStatus(TRANS("Set is off: pistons recall again"));
       return;
     }
+    if (combinationsHeld(proc_)) return;
     const auto where = proc_.storeTargetName();
     if (!proc_.storeIntoTarget()) {
       top_.setStatus(TRANS("Choose a piston or a step first; then Set stores what is drawn into it"));
@@ -1840,6 +1842,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   };
   addAndMakeVisible(saveStateButton_);
   saveStateButton_.onClick = [this] {
+    if (settingsHeld(proc_)) return;
     top_.setStatus(proc_.saveEverything() ? TRANS("All settings saved") : TRANS("Could not save"));
   };
 
@@ -2014,6 +2017,10 @@ void MasterpieceEditor::readTopBarSetting() {
     if (topBarOffers(key) &&
         !(proc_.showPlayerBar() && topBarEditor_ == nullptr && (key == "set" || key == "frame")))
       topBarKeys_.push_back(key);
+  // The way to open the lock is always there, on a bar arranged without it too.
+  lockSeen_ = proc_.settingsLock().on();
+  if (lockSeen_ && std::find(topBarKeys_.begin(), topBarKeys_.end(), "lock") == topBarKeys_.end())
+    topBarKeys_.push_back("lock");
   topBarExtras_.show(topBarKeys_);
   topBarExtras_.refresh(fullScreen_);
 }
@@ -2025,6 +2032,10 @@ void MasterpieceEditor::arrangeTopBar(bool on) {
     resized();
     return;
   }
+  if (settingsHeld(proc_, [safe = juce::Component::SafePointer<MasterpieceEditor>(this)] {
+        if (safe != nullptr) safe->arrangeTopBar(true);
+      }))
+    return;
   // Full screen the bar comes and goes with the mouse: it is arranged in a
   // window.
   if (fullScreen_) return;
@@ -4031,6 +4042,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::fileMenu() {
                          if (safe->score_ != nullptr) safe->score_->openScoreDialog();
                        }
 #endif
+                       if ((c == 20 || c == 31) && settingsHeld(safe->proc_)) return;
                        if (c == 20) safe->importSettings();
                        if (c == 21) safe->exportSettings(true);
                        if (c == 22) safe->exportSettings(false);
@@ -4102,6 +4114,8 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this), organTabs](int c) {
                        if (safe == nullptr || c == 0) return;
+                       // The entries that change the organ's setup.
+                       if ((c == 6 || (c >= 9 && c <= 12)) && settingsHeld(safe->proc_)) return;
                        if (c == 1 && safe->onOrganSettings) safe->onOrganSettings();
                        if (c >= 40 && c - 40 < organTabs.size() && safe->onOrganSettingsTab)
                          safe->onOrganSettingsTab(organTabs[c - 40]);
@@ -4679,7 +4693,7 @@ void MasterpieceEditor::timerCallback() {
   if (playerBar_.isVisible()) playerBar_.showFrame(stepFrame_);
   // The bar as the settings hold it: another window or a settings file put
   // back may have changed it.
-  if (topBarSeen_ != proc_.topBar()) resized();
+  if (topBarSeen_ != proc_.topBar() || lockSeen_ != proc_.settingsLock().on()) resized();
   topBarExtras_.refresh(fullScreen_);
   {
     const auto where = proc_.storeTargetName();
@@ -4868,7 +4882,13 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
     e->loadOrgan(organ, false);
     return true;
   };
-  ed->onSettingsTab = [this, safe, launch](const juce::String& tab) {
+  const auto again = [safe](std::function<void(const juce::String&)> ui::MasterpieceEditor::* open, juce::String tab) {
+    return [safe, open, tab] {
+      if (auto* e = safe.getComponent()) (e->*open)(tab);
+    };
+  };
+  ed->onSettingsTab = [this, safe, launch, again](const juce::String& tab) {
+    if (ui::settingsHeld(*this, again(&ui::MasterpieceEditor::onSettingsTab, tab))) return;
     auto panel = std::make_unique<ui::SettingsWindow>(*this, nullptr);
     if (tab.isNotEmpty()) panel->showTab(tab);
     panel->onReload = [safe] {
@@ -4880,7 +4900,8 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
     launch(std::move(panel), TRANS("Settings"));
   };
   ed->onSettings = [ed] { ed->onSettingsTab({}); };
-  ed->onOrganSettingsTab = [this, safe, launch](const juce::String& tab) {
+  ed->onOrganSettingsTab = [this, safe, launch, again](const juce::String& tab) {
+    if (ui::settingsHeld(*this, again(&ui::MasterpieceEditor::onOrganSettingsTab, tab))) return;
     auto panel = std::make_unique<ui::OrganSettingsWindow>(*this, [safe] {
       if (auto* e = safe.getComponent()) e->reloadOrgan();
     });

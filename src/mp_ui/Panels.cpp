@@ -1,4 +1,5 @@
 #include "Panels.h"
+#include "LockUi.h"
 
 #include "../mp_audio/DataFolder.h"
 #include "Console.h"
@@ -1158,6 +1159,10 @@ void PanelView::rename(const juce::String& name) {
 }
 
 void PanelView::setEditing(bool editing) {
+  if (editing && settingsHeld(proc_)) {
+    edit_.setToggleState(false, juce::dontSendNotification);
+    return;
+  }
   // Fitted to the window, the panel keeps the size it had: edit mode adds
   // the hidden elements, in reach by scrolling, and a fit that counted them
   // shrank every button on pressing Edit.
