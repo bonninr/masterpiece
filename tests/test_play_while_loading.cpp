@@ -800,6 +800,59 @@ public:
 };
 static ConsoleWhileLoadingTest g_consoleWhileLoading;
 
+// The box to name a mix stays open while the mixer follows the organ (#1859):
+// strips built again at every tick took it away as it opened.
+class MixerNameStaysOpenTest final : public mp::test::Test {
+public:
+  MixerNameStaysOpenTest() : Test("functional.ui.mixer-name-stays", Category::Functional) {}
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    Room room;
+    mp::MasterpieceProcessor p;
+    p.setCacheDirectory(room.dir.getChildFile("cache"));
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(writeEight(room.dir), 0, false).ok, "the organ loads");
+    MP_CHECK(!p.organModel().ranks.empty(), "with a rank to mix");
+    mp::MasterpieceProcessor::RankMix mix;
+    mix.id = 1;
+    mix.name = "Chamade";
+    mix.ranks.push_back(p.organModel().ranks.begin()->first);
+    p.setRankMixes({mix});
+
+    mp::ui::MixerPanel strips(p);
+    strips.setSize(1200, 500);
+    strips.setVisible(true);
+    strips.addToDesktop(0);
+    juce::Component::SafePointer<juce::Label> name = labelReading(strips, "Chamade");
+    MP_CHECK(name != nullptr, "the mix has its strip");
+    if (name != nullptr) {
+      name->showEditor();
+      MP_CHECK(name->isBeingEdited(), "its name opens to be typed");
+      if (auto* box = name->getCurrentTextEditor()) box->setText("Trompet", false);
+      // The mixer looks at the organ several times a second.
+      for (int i = 0; i < 15; ++i) {
+        juce::Thread::sleep(60);
+        juce::Timer::callPendingTimersSynchronously();
+      }
+      MP_CHECK(name != nullptr && name->isBeingEdited(), "and stays open while the mixer follows the organ");
+      if (name != nullptr) name->hideEditor(false);
+      MP_CHECK(p.rankMixes().size() == 1 && p.rankMixes()[0].name == "Trompet", "the name typed is the mix's");
+    }
+    strips.removeFromDesktop();
+  }
+
+private:
+  static juce::Label* labelReading(juce::Component& c, const juce::String& text) {
+    for (auto* child : c.getChildren()) {
+      if (auto* l = dynamic_cast<juce::Label*>(child); l != nullptr && l->getText() == text) return l;
+      if (auto* found = labelReading(*child, text)) return found;
+    }
+    return nullptr;
+  }
+};
+static MixerNameStaysOpenTest g_mixerNameStaysOpen;
+
 // Off, the default: every sample is in before the organ opens, from the files
 // and from the cache. On: both open early.
 class OpensWholeTest final : public mp::test::Test {
