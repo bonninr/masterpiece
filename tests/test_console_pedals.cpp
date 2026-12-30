@@ -52,6 +52,28 @@ public:
 
     const auto none = mp::consolePedalsOnOrgan(console, {}, mp::MidiMap{});
     MP_CHECK(none.empty(), "an organ without a swell box takes no pedal");
+
+    // A pedal that sends 12 closed and 118 open, set once (#1872).
+    auto shorter = pedal(1, 11);
+    MP_CHECK(mp::movePedalEnd(shorter, false, 12) && mp::movePedalEnd(shorter, true, 118), "both ends set");
+    MP_CHECK((mp::pedalEnds(shorter) == std::pair<int, int>{12, 118}), "closed at 12, open at 118");
+    mp::MidiMap ends;
+    ends.bind(shorter);
+    mp::MidiMap read;
+    read.fromText(ends.toText());
+    const auto placed = mp::consolePedalsOnOrgan(read, shoes, mp::MidiMap{});
+    MP_CHECK(placed.size() == 1 && mp::MidiMap::controlValue(placed.front(), 12) == 0 &&
+                 mp::MidiMap::controlValue(placed.front(), 118) == 127,
+             "the organ's box closes and opens fully, after a save");
+    MP_CHECK(!mp::movePedalEnd(shorter, true, 12), "two ends the same are refused");
+
+    // Wired backwards: closed is 127, where the open end starts.
+    auto backwards = pedal(2, 12);
+    MP_CHECK(mp::movePedalEnd(backwards, false, 127), "closed at 127 is taken");
+    MP_CHECK(mp::MidiMap::controlValue(backwards, 127) == 0 && mp::MidiMap::controlValue(backwards, 0) == 127,
+             "and it opens towards 0");
+    MP_CHECK(mp::movePedalEnd(backwards, false, 0) && (mp::pedalEnds(backwards) == std::pair<int, int>{0, 127}),
+             "closed at 0 puts it right again");
   }
 };
 static ConsolePedalsTest g_consolePedals;

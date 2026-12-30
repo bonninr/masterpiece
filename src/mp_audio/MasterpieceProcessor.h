@@ -1316,6 +1316,10 @@ public:
   std::optional<MidiBinding> consolePedal(int n) const;
   // A source sets the pedal, none clears it; the organ loaded follows at once.
   void setConsolePedal(int n, std::optional<MidiSource> source);
+  // Its closed or open end, on every organ, where it stands now (#1872): the
+  // value taken, -1 when it is not learned, not heard yet, or both ends would
+  // be the same. A pedal learned again has its whole travel.
+  int setConsolePedalEnd(int n, bool open);
   // The swell shoe pedal n works on the organ loaded, 0 for none.
   Id consolePedalShoe(int n) const;
   // The role a keyboard plays on a console: 0 the pedal, 1 the first manual,
@@ -4247,6 +4251,7 @@ private:
   // organ's own file, and taken back before they are put on again.
   std::vector<std::pair<Id, MidiSource>> pedalsFromConsole_;
   void applyConsolePedals(const MidiMap& console);
+  void writeConsolePedals(const MidiMap& console, const MidiMap& previous);
   bool consoleAsked_ = false;          // see consoleAsked
   std::map<int, std::string> defaultConsoleDevice_;  // role -> device name
   void applyDefaultConsole();

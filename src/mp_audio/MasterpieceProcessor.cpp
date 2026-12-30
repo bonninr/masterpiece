@@ -7435,10 +7435,31 @@ void MasterpieceProcessor::setConsolePedal(int n, std::optional<MidiSource> sour
     // The device named in the console file's own numbering.
     console.bindFrom(midiMap_, b);
   }
+  writeConsolePedals(console, previous);
+}
+
+void MasterpieceProcessor::writeConsolePedals(const MidiMap& console, const MidiMap& previous) {
+  const auto cf = consoleMidiFile();
   cf.getParentDirectory().createDirectory();
   mp::writeTextFile(cf, consoleFileText(console, previous));
   const AudioLock audio(*this);
   applyConsolePedals(console);
+}
+
+int MasterpieceProcessor::setConsolePedalEnd(int n, bool open) {
+  const auto cf = consoleMidiFile();
+  if (!cf.existsAsFile()) return -1;
+  MidiMap console;
+  console.fromText(cf.loadFileAsString().toStdString());
+  const MidiMap previous = console;
+  const auto rows = console.bindingsFor(MidiTargetKind::ContinuousControl, consolePedalTarget(n));
+  if (rows.empty()) return -1;
+  MidiBinding b = *rows.front();
+  const int now = lastControllerValue(b.source);
+  if (now < 0) return -1;
+  if (!movePedalEnd(b, open, now) || !console.replace(b)) return -1;
+  writeConsolePedals(console, previous);
+  return now;
 }
 
 Id MasterpieceProcessor::consolePedalShoe(int n) const {
@@ -10190,21 +10211,17 @@ int MasterpieceProcessor::setPedalEnd(MidiTargetKind kind, Id targetId, bool ope
   if (found == nullptr) return -1;
   const int raw = lastControllerValue(found->source);
   if (raw < 0) return -1;
-  const int lo = std::min(found->lowValue, found->highValue), hi = std::max(found->lowValue, found->highValue);
-  const int closedAt = found->invert ? hi : lo, openAt = found->invert ? lo : hi;
-  return setPedalRange(kind, targetId, open ? closedAt : raw, open ? raw : openAt) ? raw : -1;
+  MidiBinding b = *found;
+  if (!movePedalEnd(b, open, raw)) return -1;
+  const auto [closedAt, openAt] = pedalEnds(b);
+  return setPedalRange(kind, targetId, closedAt, openAt) ? raw : -1;
 }
 
 bool MasterpieceProcessor::setPedalRange(MidiTargetKind kind, Id targetId, int closedAt, int openAt) {
   const MidiBinding* found = midiMap_.bindingFor(kind, targetId);
-  closedAt = std::clamp(closedAt, 0, 127);
-  openAt = std::clamp(openAt, 0, 127);
-  if (found == nullptr || closedAt == openAt) return false;
+  if (found == nullptr) return false;
   MidiBinding b = *found;
-  b.lowValue = std::min(closedAt, openAt);
-  b.highValue = std::max(closedAt, openAt);
-  b.invert = closedAt > openAt;
-  if (!midiMap_.replace(b)) return false;
+  if (!setPedalEnds(b, closedAt, openAt) || !midiMap_.replace(b)) return false;
   saveMidiMap();
   return true;
 }

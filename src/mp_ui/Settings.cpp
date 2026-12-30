@@ -2550,6 +2550,21 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
       }
       showPedals();
     };
+    // Its two ends, on every organ, each where the pedal stands (#1872).
+    for (const bool open : {false, true}) {
+      auto& end = (open ? pedalOpen_ : pedalClosed_)[static_cast<size_t>(i)];
+      end.setButtonText(open ? TRANS("Open") : TRANS("Closed"));
+      end.setTooltip(open ? TRANS("Open position: where the pedal is now") : TRANS("Closed position: where the pedal is now"));
+      addAndMakeVisible(end);
+      end.onClick = [this, n, open] {
+        if (proc_.setConsolePedalEnd(n, open) < 0)
+          juce::AlertWindow::showMessageBoxAsync(
+              juce::MessageBoxIconType::InfoIcon, TRANS("Move the pedal first"),
+              TRANS("Masterpiece has not heard from this pedal yet, or both ends would be "
+                    "the same. Move it to the position you want, then choose this again."));
+        showPedals();
+      };
+    }
     auto& clear = pedalClear_[static_cast<size_t>(i)];
     clear.setButtonText(TRANS("Clear"));
     addAndMakeVisible(clear);
@@ -2864,7 +2879,8 @@ void MidiPanel::applyPart() {
   for (int i = 0; i < kPedalRows; ++i)
     for (juce::Component* c : std::initializer_list<juce::Component*>{
              &pedalNames_[static_cast<size_t>(i)], &pedalSources_[static_cast<size_t>(i)],
-             &pedalLearn_[static_cast<size_t>(i)], &pedalClear_[static_cast<size_t>(i)]})
+             &pedalLearn_[static_cast<size_t>(i)], &pedalClosed_[static_cast<size_t>(i)],
+             &pedalOpen_[static_cast<size_t>(i)], &pedalClear_[static_cast<size_t>(i)]})
       pedals.push_back(c);
   std::vector<juce::Component*> organ{&keyboardsLabel_, &sharedNote_, &keyboardsHeading_, &learnManuals_, &noPistons_};
   for (auto& v : keyboardLabels_) organ.push_back(v.get());
@@ -3199,10 +3215,13 @@ void MidiPanel::showPedals() {
     const int n = pedalNumber(i);
     const auto b = proc_.consolePedal(n);
     juce::String text = b ? MidiEventDialog::describeBinding(*b) : TRANS("Not mapped");
+    // The values it sends closed and open, once either was set.
+    if (b)
+      if (const auto [closed, open] = pedalEnds(*b); closed != 0 || open != 127) text << "  (" << closed << " - " << open << ")";
     if (pedalLearning_ == n) text = TRANS("Move the pedal now");
     pedalSources_[static_cast<size_t>(i)].setText(text, juce::dontSendNotification);
     pedalLearn_[static_cast<size_t>(i)].setButtonText(pedalLearning_ == n ? TRANS("Cancel") : TRANS("Learn"));
-    pedalClear_[static_cast<size_t>(i)].setEnabled(b.has_value());
+    for (auto* row : {&pedalClosed_, &pedalOpen_, &pedalClear_}) (*row)[static_cast<size_t>(i)].setEnabled(b.has_value());
   }
 }
 
@@ -3503,6 +3522,10 @@ void MidiPanel::resized() {
       line.removeFromLeft(6);
       pedalClear_[i].setBounds(line.removeFromRight(70).reduced(0, 1));
       line.removeFromRight(6);
+      for (auto* end : {&pedalOpen_[i], &pedalClosed_[i]}) {
+        end->setBounds(line.removeFromRight(roomFor(*end, 70, kRow)).reduced(0, 1));
+        line.removeFromRight(6);
+      }
       pedalLearn_[i].setBounds(line.removeFromRight(80).reduced(0, 1));
       line.removeFromRight(6);
       pedalSources_[i].setBounds(line);

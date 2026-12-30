@@ -42,6 +42,30 @@ inline int consolePedalOf(const MidiBinding& b) {
   return b.targetKind == MidiTargetKind::ContinuousControl && b.targetId < 0 ? static_cast<int>(-b.targetId) : 0;
 }
 
+// The values a pedal sends closed and open: closed is the higher one on a
+// pedal wired backwards. Two ends the same are refused.
+inline std::pair<int, int> pedalEnds(const MidiBinding& b) {
+  const int lo = std::min(b.lowValue, b.highValue), hi = std::max(b.lowValue, b.highValue);
+  return b.invert ? std::make_pair(hi, lo) : std::make_pair(lo, hi);
+}
+inline bool setPedalEnds(MidiBinding& b, int closedAt, int openAt) {
+  closedAt = std::clamp(closedAt, 0, 127);
+  openAt = std::clamp(openAt, 0, 127);
+  if (closedAt == openAt) return false;
+  b.lowValue = std::min(closedAt, openAt);
+  b.highValue = std::max(closedAt, openAt);
+  b.invert = closedAt > openAt;
+  return true;
+}
+// One end put where the pedal stands. A pedal wired backwards is closed at
+// 127, where the other end starts: that one goes to the opposite side.
+inline bool movePedalEnd(MidiBinding& b, bool open, int now) {
+  const auto ends = pedalEnds(b);
+  int other = open ? ends.first : ends.second;
+  if (other == now && (now == 0 || now == 127)) other = 127 - now;
+  return open ? setPedalEnds(b, other, now) : setPedalEnds(b, now, other);
+}
+
 // The console's pedals on this organ: each onto its shoe, in the console's
 // device numbering (MidiMap::bindFrom names the device again). A shoe the
 // organ maps itself, and a pedal past the organ's shoes, are left out.
