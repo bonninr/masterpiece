@@ -911,6 +911,9 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
         fieldDouble(row, "HarmonicShaping_TremulantModDepthAdjustDecibelsAtThirdHarmonic", nullptr, 0.0);
     layer.harmonicWindDepthDb =
         fieldDouble(row, "HarmonicShaping_WindModelModDepthAdjustDecibelsAtThirdHarmonic", nullptr, 0.0);
+    // Masterpiece's own, written for a composite organ.
+    layer.releaseLevelDb = fieldDouble(row, "MasterpieceReleaseLevelDecibels", nullptr, 0.0);
+    layer.releaseDecayDbPerSec = std::max(0.0, fieldDouble(row, "MasterpieceReleaseDecayDecibelsPerSecond", nullptr, 0.0));
     // Masterpiece's own, written by the GrandOrgue import.
     layer.percussive = fieldBool(row, "MasterpiecePercussive", nullptr, false);
     layer.independentRelease =

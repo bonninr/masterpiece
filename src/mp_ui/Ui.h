@@ -22,6 +22,7 @@
 #include "SplitKeyboardWindow.h"
 #include "TunerWindow.h"
 #include "StatisticsWindow.h"
+#include "CompositeTool.h"
 #include "MidiMonitorWindow.h"
 #include "VirtualDisplaysWindow.h"
 #include "ControllersWindow.h"
@@ -845,6 +846,8 @@ private:
   std::unique_ptr<juce::DocumentWindow> virtualDisplaysWindow_;
   void toggleStatistics();
   void toggleMidiMonitor();
+  void toggleComposite();
+  std::unique_ptr<CompositeTool> compositeTool_;
   void toggleVirtualDisplays();
   std::unique_ptr<juce::DocumentWindow> controllersWindow_;
   void toggleControllers();

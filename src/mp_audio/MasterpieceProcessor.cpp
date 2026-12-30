@@ -7962,7 +7962,7 @@ void MasterpieceProcessor::armBake() {
   // keeps them in the voices: a shelf in the frames moves with the pitch the
   // frames are played at. So does a sample a pipe borrows from a neighbour.
   std::unordered_set<Id> shelfClash;
-  const bool shelvesOn = retune && featureOn("bake-shelves", true) && sampleRate_ > 0.0;
+  const bool shelvesOn = retune && !isPassingOrgan(loadedOdf_) && featureOn("bake-shelves", true) && sampleRate_ > 0.0;
   for (Id rankId : rankIds)
     for (const auto& pipe : model_.ranks.at(rankId).pipes) {
       if (pipe.borrowedFromPipeId == 0) continue;
@@ -8907,6 +8907,49 @@ void MasterpieceProcessor::buildPipeStarts() {
       pipeStarts_.push_back(findPipeStart(pipe));
       pipeStarts_.back().pipeId = pipe.pipeId;
     }
+}
+
+void MasterpieceProcessor::takePipeSounds(const OrganModel& from) {
+  std::unordered_map<Id, const Pipe*> theirs;
+  for (const auto& [id, rank] : from.ranks)
+    for (const Pipe& p : rank.pipes) theirs[p.pipeId] = &p;
+  const AudioLock audio(*this);
+  for (auto& [id, rank] : model_.ranks)
+    for (Pipe& p : rank.pipes) {
+      const auto it = theirs.find(p.pipeId);
+      if (it == theirs.end() || it->second->layers.size() != p.layers.size()) continue;
+      const Pipe& o = *it->second;
+      p.windMassFlowKgPerSec = o.windMassFlowKgPerSec;
+      p.tremDepthRandom = o.tremDepthRandom;
+      p.windFlowRandom = o.windFlowRandom;
+      p.tuningErrorUnit = o.tuningErrorUnit;
+      p.tuningErrorMaxCents = o.tuningErrorMaxCents;
+      p.tuningErrorMaxHz = o.tuningErrorMaxHz;
+      for (size_t i = 0; i < p.layers.size(); ++i) {
+        PipeLayer& l = p.layers[i];
+        const PipeLayer& n = o.layers[i];
+        l.velSensMaxAttenDb = n.velSensMaxAttenDb;
+        l.tremAmpDepthAdjustDb = n.tremAmpDepthAdjustDb;
+        l.tremAmpDepthAdjustPct = n.tremAmpDepthAdjustPct;
+        l.tremPitchDepthAdjustPct = n.tremPitchDepthAdjustPct;
+        l.windAmpDepthAdjustDb = n.windAmpDepthAdjustDb;
+        l.windAmpDepthAdjustPct = n.windAmpDepthAdjustPct;
+        l.windPitchDepthAdjustPct = n.windPitchDepthAdjustPct;
+        l.voicingShelfKHz = n.voicingShelfKHz;
+        l.voicingShelfWidthPct = n.voicingShelfWidthPct;
+        l.voicingShelfDb = n.voicingShelfDb;
+        l.harmonicLevelDb = n.harmonicLevelDb;
+        l.harmonicFlowPct = n.harmonicFlowPct;
+        l.harmonicFlowAttnDb = n.harmonicFlowAttnDb;
+        l.harmonicTremDepthDb = n.harmonicTremDepthDb;
+        l.harmonicWindDepthDb = n.harmonicWindDepthDb;
+        l.releaseLevelDb = n.releaseLevelDb;
+        l.releaseDecayDbPerSec = n.releaseDecayDbPerSec;
+        for (size_t r = 0; r < l.releases.size() && r < n.releases.size(); ++r)
+          l.releases[r].releaseCrossfadeMs = n.releases[r].releaseCrossfadeMs;
+      }
+    }
+  buildPipeStarts();
 }
 
 // One pipe, every layer of it, under `noteId`. Shared by the key path, which
@@ -14824,7 +14867,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   if (graphicsOnly) findConsoleImages(organRootDir_, root.getFullPathName().toStdString(), {});
   loadedOdf_ = effectiveOdf;
   readPlayedPipes();
-  favourites_.organs.markUsed(loadedOdf_.getFullPathName().toStdString(), juce::Time::currentTimeMillis() / 1000);
+  if (!isPassingOrgan(loadedOdf_))
+    favourites_.organs.markUsed(loadedOdf_.getFullPathName().toStdString(), juce::Time::currentTimeMillis() / 1000);
 
   // Console click -> stop. Without this a drawstop would move on screen and
   // the organ would stay silent, which is the worst of both.
@@ -16259,7 +16303,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
 
   // Only now, having got this far: an organ that failed to load is not one
   // worth reopening on the next start.
-  setLastOrgan(effectiveOdf);
+  if (!isPassingOrgan(effectiveOdf)) setLastOrgan(effectiveOdf);
   // And the library it came from, so a definition moved away from its audio
   // later can still be matched to it.
   if (!graphicsOnly) rememberSampleLibrary(juce::File(organRootDir_));

@@ -2193,6 +2193,8 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
         }
       }
     }
+    if (v.layer->releaseLevelDb != 0.0)
+      v.releaseLevel *= static_cast<float>(std::pow(10.0, std::clamp(v.layer->releaseLevelDb, -60.0, 24.0) / 20.0));
     // The live release tail (#1747): the release falls to silence over the
     // set length, the steeper of this and a staccato fade winning. A rank's
     // own length counts where it is the shorter (#1784).
@@ -2552,6 +2554,17 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
 }
 
 void VoiceEngine::fallReleaseLevel(Voice& v, size_t index, int numFrames) {
+  // The rank's own faster decay (PipeLayer::releaseDecayDbPerSec), until it is
+  // 100 dB down.
+  if (v.phase == VoicePhase::Release && v.releaseIsSample && v.layer != nullptr && v.layer->releaseDecayDbPerSec > 0.0) {
+    v.releaseLevel *= static_cast<float>(std::pow(10.0, -v.layer->releaseDecayDbPerSec * numFrames / sampleRate_ / 20.0));
+    if (v.releaseLevel < 1.0e-5f) {
+      v.releaseLevel = 0.0f;
+      v.phase = VoicePhase::Idle;
+      disarmStream(index);
+      return;
+    }
+  }
   if (v.releaseLevelStep <= 0.0f || v.phase != VoicePhase::Release) return;
   v.releaseLevel -= v.releaseLevelStep * static_cast<float>(numFrames);
   if (v.releaseLevel <= 0.0f) {

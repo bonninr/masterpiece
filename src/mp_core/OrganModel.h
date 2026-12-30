@@ -225,6 +225,11 @@ struct PipeLayer {
   // The layer still has one attack, with no sample, for the pitch it is made
   // at and for whatever counts attacks.
   bool generated = false;
+  // A composite organ's own (MasterpieceReleaseLevelDecibels, ...DecayDecibelsPerSecond):
+  // the level of this layer's releases, and how much faster than recorded they
+  // die away, so that ranks of different rooms end together.
+  double releaseLevelDb = 0.0;
+  double releaseDecayDbPerSec = 0.0;
 };
 
 struct Pipe {

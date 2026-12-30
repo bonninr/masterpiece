@@ -32,6 +32,9 @@
 #include "../../src/mp_ui/Mobile.h"
 #include "../../src/mp_ui/Styles.h"
 #include "../../src/mp_control/Registration.h"
+#ifdef MP_HAS_COMPOSITE
+#include "../../src/mp_composite/window/InstallComposite.h"
+#endif
 #if MP_ENABLE_API
 #include "../../src/mp_api/ApiServer.h"
 #include "../../src/mp_api/OscTransport.h"
@@ -392,6 +395,9 @@ public:
     mp::ui::applyStyle(mp::ui::StyleParts::fromString(proc_->styleSetting()), proc_->textFontSetting());
     mp::ui::keepFileDialogsWithProgram();
     mp::ui::restoreLinkedDocuments();
+#ifdef MP_HAS_COMPOSITE
+    composite::install();
+#endif
     win_ = std::make_unique<DocWindow>(*proc_, *devices_);
     win_->setVisible(true);
     // Shown in front of the other programs, with the keyboard focus (#1030):

@@ -31,6 +31,11 @@ target_compile_definitions(mp_tests PRIVATE
   MP_TEST_TRANSLATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../resources/translations"
   MP_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/.."
 )
+if(TARGET mp_composite_window)
+  target_sources(mp_tests PRIVATE composite/source_checks.cpp composite/composite_checks.cpp)
+  target_link_libraries(mp_tests PRIVATE mp_composite_window)
+  target_compile_definitions(mp_tests PRIVATE MP_TEST_HAS_COMPOSITE=1)
+endif()
 if(TARGET mp_sampler)
   target_link_libraries(mp_tests PRIVATE mp_sampler)
   target_compile_definitions(mp_tests PRIVATE MP_TEST_HAS_SAMPLER=1)
