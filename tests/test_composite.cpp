@@ -72,13 +72,14 @@ public:
 static CompositeWindowTest g_compositeWindow;
 
 // Two stops from each of four organs: put together, saved, read back, written
-// as an organ, opened and played. Organ n sounds the n-th harmonic of its
-// keys, so each stop tells whose samples it plays.
+// as an organ, opened and played. Each organ sounds an octave above the one
+// before it, 8' to 1', so each stop tells whose samples it plays.
 class CompositeFourOrgansTest final : public mp::test::Test {
 public:
   CompositeFourOrgansTest() : Test("functional.composite.four-organs", Category::Functional) {}
 
   static constexpr int kOrgans = 4, kFirst = 48, kNotes = 4;
+  static int octave(int n) { return 1 << (n - 1); }
   static double hz(int note) { return 440.0 * std::pow(2.0, (note - 69) / 12.0); }
 
   static juce::File writeOrgan(const juce::File& root, int n) {
@@ -99,9 +100,10 @@ public:
       for (int k = 0; k < kNotes; ++k) {
         ++id;
         const juce::String file = juce::String(s) + "-" + juce::String(kFirst + k) + ".wav";
-        writeTone(pkg.getChildFile(file), hz(kFirst + k) * n);
+        writeTone(pkg.getChildFile(file), kFirst + k + 12 * (n - 1));
         pipes << "<Pipe_SoundEngine01><PipeID>" << id << "</PipeID><RankID>" << s << "</RankID><NormalMIDINoteNumber>" << kFirst + k
-              << "</NormalMIDINoteNumber><Pitch_Tempered_RankBasePitch64ftHarmonicNum>8</Pitch_Tempered_RankBasePitch64ftHarmonicNum></Pipe_SoundEngine01>";
+              << "</NormalMIDINoteNumber><Pitch_Tempered_RankBasePitch64ftHarmonicNum>" << 8 * octave(n)
+              << "</Pitch_Tempered_RankBasePitch64ftHarmonicNum></Pipe_SoundEngine01>";
         layers << "<Pipe_SoundEngine01_Layer><LayerID>" << id << "</LayerID><PipeID>" << id << "</PipeID></Pipe_SoundEngine01_Layer>";
         attacks << "<Pipe_SoundEngine01_AttackSample><UniqueID>" << id << "</UniqueID><LayerID>" << id << "</LayerID><SampleID>" << id
                 << "</SampleID></Pipe_SoundEngine01_AttackSample>";
@@ -129,9 +131,10 @@ public:
     return odf;
   }
 
-  static void writeTone(const juce::File& f, double at) {
+  static void writeTone(const juce::File& f, int note) {
     constexpr int kFrames = 48000;
     juce::StringPairArray meta;
+    meta.set("MidiUnityNote", juce::String(note));
     meta.set("NumSampleLoops", "1");
     meta.set("Loop0Start", "16000");
     meta.set("Loop0End", "47900");
@@ -139,7 +142,7 @@ public:
     std::unique_ptr<juce::FileOutputStream> os(f.createOutputStream());
     std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os.release(), 48000.0, 1, 24, meta, 0));
     juce::AudioBuffer<float> tone(1, kFrames);
-    for (int i = 0; i < kFrames; ++i) tone.setSample(0, i, 0.3f * static_cast<float>(std::sin(juce::MathConstants<double>::twoPi * at * i / 48000.0)));
+    for (int i = 0; i < kFrames; ++i) tone.setSample(0, i, 0.3f * static_cast<float>(std::sin(juce::MathConstants<double>::twoPi * hz(note) * i / 48000.0)));
     w->writeFromAudioSampleBuffer(tone, 0, kFrames);
   }
 
@@ -236,7 +239,7 @@ public:
       int loudest = 0;
       double best = 0.0;
       for (int n = 1; n <= kOrgans; ++n)
-        if (const double l = level(x, hz(kKey) * n); l > best) best = l, loudest = n;
+        if (const double l = level(x, hz(kKey) * octave(n)); l > best) best = l, loudest = n;
       MP_CHECK(best > 0.005, "stop " + std::to_string(stop) + " sounds: " + std::to_string(best));
       MP_CHECK(loudest == organ, "with the samples of organ " + std::to_string(organ) + ", heard " + std::to_string(loudest));
       p.pressKeyDirect(2, kKey, false);
@@ -249,7 +252,7 @@ public:
     p.pressKeyDirect(2, kKey, true);
     sound(p, 40);
     const auto x = sound(p, 32);
-    for (int n = 1; n <= kOrgans; ++n) MP_CHECK(level(x, hz(kKey) * n) > 0.005, "organ " + std::to_string(n) + " sounds in the full registration");
+    for (int n = 1; n <= kOrgans; ++n) MP_CHECK(level(x, hz(kKey) * octave(n)) > 0.005, "organ " + std::to_string(n) + " sounds in the full registration");
     p.pressKeyDirect(2, kKey, false);
     p.releaseResources();
     dir.deleteRecursively();
