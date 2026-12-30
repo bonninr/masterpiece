@@ -2795,6 +2795,16 @@ void MasterpieceEditor::toggleStatistics() {
   showFloating(*statisticsWindow_, !statisticsWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
 
+void MasterpieceEditor::toggleMidiMonitor() {
+  if (midiMonitorWindow_ == nullptr) {
+    midiMonitorWindow_ = std::make_unique<MidiMonitorWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) midiMonitorWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 120);
+    keepWindowPlace(*midiMonitorWindow_, "midi-monitor");
+  }
+  showFloating(*midiMonitorWindow_, !midiMonitorWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
 void MasterpieceEditor::toggleTuner() {
   if (tunerWindow_ == nullptr) {
     tunerWindow_ = std::make_unique<TunerWindow>(proc_);
@@ -4340,6 +4350,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
   menu.addItem(22, TRANS("Tuner"), true, tunerWindow_ != nullptr && tunerWindow_->isVisible());
   menu.addItem(14, TRANS("Split keyboard"), true, splitWindow_ != nullptr && splitWindow_->isVisible());
   menu.addItem(24, TRANS("Statistics"), true, statisticsWindow_ != nullptr && statisticsWindow_->isVisible());
+  menu.addItem(28, TRANS("MIDI monitor"), true, midiMonitorWindow_ != nullptr && midiMonitorWindow_->isVisible());
   menu.addItem(25, TRANS("Performance check"), true, perfCheckWindow_ != nullptr && perfCheckWindow_->isVisible());
   menu.addItem(26, TRANS("Virtual displays"), true,
                virtualDisplaysWindow_ != nullptr && virtualDisplaysWindow_->isVisible());
@@ -4354,6 +4365,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
                                              !safe->metronomeWindow_->isVisible());
                        if (c == 22) safe->toggleTuner();
                        if (c == 24) safe->toggleStatistics();
+                       if (c == 28) safe->toggleMidiMonitor();
                        if (c == 14) safe->toggleSplitKeyboard();
                        if (c == 25) safe->togglePerfCheck();
                        if (c == 26) safe->toggleVirtualDisplays();

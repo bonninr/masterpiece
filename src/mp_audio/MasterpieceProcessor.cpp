@@ -2788,6 +2788,8 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
   midiOffsets_.resize(midiScratch_.size(), 0);
   if (!midiScratch_.empty())
     midiInCount_.fetch_add(static_cast<uint32_t>(midiScratch_.size()), std::memory_order_relaxed);
+  if (midiWatch_.on())
+    for (const auto& [deviceId, msg] : midiScratch_) midiWatch_.add(msg, deviceId, false);
   // One keyboard playing the whole organ (#358): its notes become the split
   // keyboard's, which the mapping below sends to the manuals.
   split_.process(midiScratch_, midiOffsets_, blockTimeMs_);
@@ -6329,6 +6331,8 @@ void MasterpieceProcessor::sendPortBuffers() {
     auto& out = portOut_[i];
     if (out.isEmpty()) continue;
     midiOutCount_.fetch_add(static_cast<uint32_t>(out.getNumEvents()), std::memory_order_relaxed);
+    if (midiWatch_.on())
+      for (const auto meta : out) midiWatch_.add(meta.getMessage(), static_cast<int>(i) + 1, true);
     if (virtualDisplays()) catchDisplays(out);
     if (outPorts_[i] != nullptr) outPorts_[i]->sendBlockOfMessagesNow(out);
     if (portProbe) portProbe(outPortLabels_[i], out);

@@ -86,6 +86,8 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TunerWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/StatisticsWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/StatisticsWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/MidiMonitorWindow.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/MidiMonitorWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/VirtualDisplaysWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/VirtualDisplaysWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/SettingsPages.h

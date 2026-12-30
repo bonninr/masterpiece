@@ -243,6 +243,7 @@ ticked item closes the window.
 | **Tuner** | The Tuner window. See [Tuner](playing.md#tuner). |
 | **Split keyboard** | The Split keyboard window. See [Split keyboard](split-keyboard.md). |
 | **Statistics** | The Statistics window. See [Statistics](#statistics). |
+| **MIDI monitor** | The MIDI messages in and out as they pass. See [MIDI monitor](#midi-monitor). |
 | **Performance check** | The Performance check window. See [Performance check](#performance-check). |
 | **Virtual displays** | Console LCD panels on the screen. See [Virtual displays](#virtual-displays). |
 | **Controllers** | The Controllers window, for pad grids. See [Controllers](#controllers). |
@@ -261,6 +262,21 @@ four times a second. The engine counts only while the window shows.
 | **Render threads** | The share each render thread takes (**Thread 1** is the audio thread), or **The audio thread renders alone**. |
 | **Voices** | The voices **Sounding** now, **By phase** (attack, loop and release) and the **Highest** since the load or the last **Reset**. |
 | **Memory** | The memory of the **Samples**, of the **Program** and of the **Computer**, with what is free. |
+
+### MIDI monitor
+
+**Window > MIDI monitor** shows what each console sends and what Masterpiece
+sends back. It helps to set up a crescendo pedal or a swell shoe and to find a
+key or piston that does nothing.
+
+| Part | What it shows |
+|---|---|
+| **Pedals and knobs** | One line for each control that moved: the message, the channel and the device, a bar with its position, the lowest and highest value it sent, and its value now. A pedal that stops at 120 shows it here. |
+| **Messages** | The last 500 messages, the newest first: the time, **In** or **Out**, the message, the channel, the device and the value. A sweep of one control keeps one line and counts its messages. |
+| **Pause** | Holds the lists still. |
+| **Clear** | Empties both lists. |
+
+The MIDI clock and active sensing are left out.
 
 ### Performance check
 
