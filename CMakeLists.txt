@@ -235,11 +235,14 @@ if(MP_FETCH_LIBARCHIVE)
   set(POSIX_REGEX_LIB "NONE" CACHE STRING "" FORCE)
   # 3.8.10 and 3.8.11 report every file after an empty last RAR5 block as
   # damaged; the upstream fix, applied as the source is fetched (#1204).
+  # Neither notices a damaged file that a RAR 4 archive stores uncompressed.
   set(_mp_libarchive_patch)
   if(MP_LIBARCHIVE_TAG MATCHES "^v3\\.8\\.1[01]$")
     list(APPEND _mp_libarchive_patch PATCH_COMMAND
       "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibarchiveRar5.cmake")
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibarchiveRar5.cmake"
+      COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibarchiveRarStored.cmake")
   endif()
   FetchContent_Declare(
     libarchive

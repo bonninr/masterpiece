@@ -2465,15 +2465,25 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     constexpr size_t kQueueCap = size_t(512) << 20;
 
     std::vector<std::thread> producers;
-    for (size_t a = 0; a < perArchive.size(); ++a) {
-      if (perArchive[a].empty()) continue;
-      ++producersLeft;
-      producers.emplace_back([&, a] {
+    // Several readers for a package whose files are compressed on their own.
+    // The decoders need cores too: half of them read at most.
+    struct Run {
+      size_t archive = 0;
+      std::unordered_set<std::string> wanted;
+    };
+    const size_t readers = std::clamp<size_t>(std::thread::hardware_concurrency() / 2, 1, 4);
+    std::vector<Run> runs;
+    for (size_t a = 0; a < perArchive.size(); ++a)
+      for (auto& run : archive_->runs(a, perArchive[a], readers)) runs.push_back({a, std::move(run)});
+    producersLeft = static_cast<int>(runs.size());
+    std::unordered_set<std::string> reported;  // a damaged volume is one line, whichever readers met it
+    for (const auto& run : runs) {
+      producers.emplace_back([&] {
         std::string error;
         // Whatever happens in the archive, the decoders hear that this
         // producer is done, or they would wait for it for ever.
         try {
-          archive_->read(a, perArchive[a], [&](const std::string& key, std::vector<char>&& bytes) {
+          archive_->read(run.archive, run.wanted, [&](const std::string& key, std::vector<char>&& bytes) {
             if (progress != nullptr) progress->waitWhileHeld();
             auto block = std::make_shared<juce::MemoryBlock>(bytes.data(), bytes.size());
             std::unique_lock<std::mutex> lock(queueMutex);
@@ -2504,9 +2514,11 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           size_t from = 0;
           while (from < error.size()) {
             const size_t to = std::min(error.find('\n', from), error.size());
-            ++report.failed;
-            if (report.failedFiles.size() < 50) report.failedFiles.push_back(error.substr(from, to - from));
+            const std::string line = error.substr(from, to - from);
             from = to + 1;
+            if (!reported.insert(line).second) continue;
+            ++report.failed;
+            if (report.failedFiles.size() < 50) report.failedFiles.push_back(line);
           }
         }
         std::lock_guard<std::mutex> lock(queueMutex);
