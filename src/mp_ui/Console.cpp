@@ -1590,6 +1590,8 @@ void ConsoleView::showMidiMenu(Id switchId, juce::Rectangle<int> bounds) {
 }
 
 namespace {
+constexpr int kRenameItem = 11;
+
 // Whether a switch latches, as the organ means it: a stop does, a piston doesn't.
 bool latches(const MasterpieceProcessor& proc, Id switchId) {
   const auto sw = proc.organModel().switches.find(switchId);
@@ -1597,7 +1599,7 @@ bool latches(const MasterpieceProcessor& proc, Id switchId) {
 }
 }  // namespace
 
-juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId) {
+juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId, bool renames) {
   // Right-click a drawstop to map it. One message that flips it is what most
   // consoles send, and a piston is held rather than latched, which the organ
   // itself says -- so Learn follows the organ. Plenty of consoles send a
@@ -1646,18 +1648,25 @@ juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId) {
   if (sounds) menu.addItem(9, TRANS("Voicing..."));
   // A Barker machine or a ventil no piston and no cancel should move (#1832).
   if (proc.canKeepOn(switchId)) menu.addItem(10, TRANS("Keep on"), true, proc.keptOn(switchId));
+  if (renames) menu.addItem(kRenameItem, TRANS("Rename..."));
   menu.addSeparator();
   menu.addItem(5, TRANS("Clear mapping"), mapped);
   return menu;
 }
 
 void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
-                        juce::Rectangle<int> area, std::function<void()> after) {
+                        juce::Rectangle<int> area, std::function<void()> after,
+                        std::function<void()> rename) {
   switchId = proc.midiSwitchFor(switchId);
-  auto menu = switchMidiMenu(proc, switchId);
+  auto menu = switchMidiMenu(proc, switchId, rename != nullptr);
   showMenu(menu,
       juce::PopupMenu::Options().withTargetScreenArea(area),
-      [&proc, switchId, latching = latches(proc, switchId), area, after = std::move(after)](int choice) {
+      [&proc, switchId, latching = latches(proc, switchId), area, after = std::move(after),
+       rename = std::move(rename)](int choice) {
+        if (choice == kRenameItem) {
+          if (rename) rename();
+          return;
+        }
         if (choice == 6) choice = latching ? 1 : 2;
         if (choice == 7) {
           MidiEventDialog::show(proc, MidiTargetKind::Switch, switchId);
@@ -1822,7 +1831,8 @@ void ConsoleView::cancelPress() {
 void ConsoleView::resized() {}
 
 void showControlMidiMenu(MasterpieceProcessor& proc, Id controlId,
-                         juce::Rectangle<int> area, std::function<void()> after) {
+                         juce::Rectangle<int> area, std::function<void()> after,
+                         std::function<void()> rename) {
   auto& map = proc.midiMap();
   juce::PopupMenu menu;
   menu.addSectionHeader(MidiEventDialog::targetName(proc, MidiTargetKind::ContinuousControl, controlId));
@@ -1856,6 +1866,7 @@ void showControlMidiMenu(MasterpieceProcessor& proc, Id controlId,
   }
   menu.addSeparator();
   menu.addItem(6, TRANS("MIDI window..."));
+  if (rename) menu.addItem(kRenameItem, TRANS("Rename..."));
   menu.addSeparator();
   // One way to teach it: move the pedal, knob or fader. A controller carries
   // its position in every message, so there is no behaviour to choose. A pedal
@@ -1868,7 +1879,11 @@ void showControlMidiMenu(MasterpieceProcessor& proc, Id controlId,
   menu.addItem(5, TRANS("Use the pedal's whole travel"), !existing.empty());
   menu.addItem(2, TRANS("Clear mapping"), mapped);
   showMenu(menu, juce::PopupMenu::Options().withTargetScreenArea(area),
-                     [&proc, controlId, after = std::move(after)](int choice) {
+                     [&proc, controlId, after = std::move(after), rename = std::move(rename)](int choice) {
+                       if (choice == kRenameItem) {
+                         if (rename) rename();
+                         return;
+                       }
                        if (choice == 6) {
                          MidiEventDialog::show(proc, MidiTargetKind::ContinuousControl,
                                                controlId);

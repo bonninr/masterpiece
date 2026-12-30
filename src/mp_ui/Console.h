@@ -31,18 +31,22 @@ namespace mp::ui {
 // The right-click menu on a continuous control -- a drawn shoe, slider or
 // knob, or a slider in the swell strip: what drives it now, and learning a
 // pedal or knob for it. `area` is in screen coordinates. `after` runs once a
-// choice is made, for the caller to repaint.
+// choice is made, for the caller to repaint. `rename`, when given, puts
+// Rename... on the menu.
 void showControlMidiMenu(MasterpieceProcessor& proc, Id controlId,
-                         juce::Rectangle<int> area, std::function<void()> after);
+                         juce::Rectangle<int> area, std::function<void()> after,
+                         std::function<void()> rename = {});
 
 // The right-click menu on a stop, a coupler or a piston, wherever it is shown:
 // the console, a panel page, the stop list. What drives it now, the ways to
 // learn it, the MIDI window, and clearing the mapping. `area` is in screen
 // coordinates; `after` runs once a choice is made, for the caller to repaint.
+// `rename`, when given, puts Rename... on the menu: a panel names its stops.
 void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
-                        juce::Rectangle<int> area, std::function<void()> after);
+                        juce::Rectangle<int> area, std::function<void()> after,
+                        std::function<void()> rename = {});
 // What that menu holds now, on its own.
-juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId);
+juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId, bool renames = false);
 
 // One drawn control, with an invisible component over it. The console paints
 // its controls and takes their clicks as it always did; this is there for the

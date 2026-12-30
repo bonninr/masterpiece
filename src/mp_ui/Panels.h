@@ -146,6 +146,9 @@ public:
   // The panel's new name, saved at once (#1430): a reload kept the old one
   // unless Save was pressed after.
   void rename(const juce::String& name);
+  // The name this panel shows for one element; empty gives it the organ's name
+  // back. `keep` saves it at once, as the right-click menu does (D#1890).
+  void nameElement(const PanelElement& e, const juce::String& name, bool keep);
   // Set by the editor: write every panel's layout now.
   std::function<void()> onSave;
   // Set by the editor: detach into a window, or come back to the tab strip.
@@ -179,8 +182,8 @@ private:
   void layoutSections();
   void setEditing(bool editing);
   void changed();
-  // Ask for a new name for one element; empty gives it the organ's name back.
-  void askForName(const PanelElement& e);
+  // Ask for a new name for one element, and `keep` it at once.
+  void askForName(const PanelElement& e, bool keep = false);
   // The element as shown: the player's name when it has one.
   PanelElement shown(const PanelElement& e) const;
 
