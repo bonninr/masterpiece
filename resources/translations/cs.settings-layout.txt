@@ -30,7 +30,6 @@
 "Keep copies" = "Ponechat kopie"
 "Delete copies" = "Smazat kopie"
 "Sample loading" = "Načítání vzorků"
-"Sample loading..." = "Načítání vzorků..."
 "Crossovers" = "Výhybky"
 "EQ for all organs" = "Ekvalizér pro všechny varhany"
 "Pedals" = "Pedály"

@@ -283,6 +283,8 @@ private:
   // window scrolls.
   ScrollHost engineScroll_{engine_, 0, [this] { return engine_.contentHeight(); }};
   FooterHost engineTab_{engineScroll_, engine_.footer(), EnginePanel::kFooterHeight};
+  // How samples are held, the same page as in Settings (#1871).
+  SampleLoadingPage loading_;
   StopsLoadPanel stops_;
   MixerPanel levels_;
   RebuiltPage routing_;
