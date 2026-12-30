@@ -244,6 +244,15 @@ public:
   // Where a release, `frames` long from its start, has fallen 40 dB below the
   // loudest of its first 200 ms and stays there; `frames` when it never does.
   static int64_t shortReleaseEnd(const juce::AudioBuffer<float>& audio, int64_t start, int64_t frames, double rate);
+  // A struck stop, a bell or chimes, still rings loud where a shortened release
+  // ends. It rings to that length as recorded and dies away over this long
+  // after it, softly at both ends: a straight line to silence, heard under a
+  // pipe as its room, cut a bell off.
+  static constexpr int kStruckFadeMs = 1000;
+  // The releases of the struck stops: those whose sample has no loop, as one
+  // pipe of each rank tells. Not a noise's. A rank whose files are still inside
+  // a package is taken for pipes.
+  std::unordered_set<Id> struckReleasesOf(const OrganModel& model, const std::string& organRootDir) const;
   // The samples with a release that short releases cut: not a noise's.
   static std::unordered_set<Id> shortReleaseSamplesOf(const OrganModel& model);
 
@@ -804,7 +813,8 @@ private:
                        double targetRate, bool releaseOnly = false,
                        int releaseMaxMs = 0, bool grandOrgueLoops = false,
                        const Bake* bake = nullptr, bool shortRelease = false,
-                       double loopFadeMs = 0.0, bool factsOnly = false);
+                       double loopFadeMs = 0.0, bool factsOnly = false,
+                       bool struck = false);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -869,6 +879,7 @@ private:
   int releaseMaxMs_ = 0;
   bool shortReleases_ = false;
   std::unordered_set<Id> shortSamples_;  // this load's, empty when it is off
+  std::unordered_set<Id> struckSamples_;  // this load's, empty when releases are whole
   std::set<Id> moreMonoRanks_;
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
   double bakeRate_ = 0.0;
