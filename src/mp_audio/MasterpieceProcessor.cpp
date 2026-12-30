@@ -5340,7 +5340,8 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (combinationsFolded_ != 0) text << "combinationsfolded " << combinationsFolded_ << "\n";
   if (frameButtons_ != 0) text << "framebuttons " << frameButtons_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
-  if (playWhileLoading_.load()) text << "playwhileloading 1\n";
+  if (playWhileLoading_.load() != playsWhileLoading_.load())
+    text << "playwhileloading " << (playWhileLoading_.load() ? 1 : 0) << "\n";
   if (!keepMostUsed_.load()) text << "whenmemoryfull 0\n";
   if (loadFirst() != LoadFirst::LastSession) text << "loadfirst " << loadFirst_.load() << "\n";
   if (!countPlayed_.load()) text << "countplayed 0\n";

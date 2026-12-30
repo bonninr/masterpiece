@@ -518,7 +518,12 @@ public:
                  what + ": some stay on the disk: " + std::to_string(left.samples));
         MP_CHECK(l.filling().samples == 0 && l.mayStillCome() && !l.fillFailed() && !l.fillOutOfMemory(),
                  what + ": nothing more comes unasked");
-        MP_CHECK(l.keysServedBehindForTests() == mp::stepsBehind(), what + ": what a key asks for does not wait behind the load");
+        // Against a new thread: this one may keep the priority of a sound thread.
+        int ordinary = 0;
+        std::thread([&] { ordinary = mp::stepsBehind(); }).join();
+        MP_CHECK(l.keysServedBehindForTests() == ordinary,
+                 what + ": what a key asks for does not wait behind the load: " + std::to_string(l.keysServedBehindForTests()) +
+                     " and " + std::to_string(ordinary));
         MP_CHECK(l.describe(31)->here() && l.describe(32)->here() && l.describe(5)->here(), what + ": the most wanted stay");
         MP_CHECK(inMemory(l) <= budget, what + ": within the budget");
         MP_CHECK(cacheFile().getSize() == wholeSize, what + ": the cache holds the whole organ");
