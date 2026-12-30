@@ -107,7 +107,7 @@ Rules for fixtures:
 
 ## Translations in the tests
 
-Two tests keep the language files in step with the code (`functional.i18n.*`). `language-files` reads every `TRANS("...")` string in the `.cpp`, `.h` and `.mm` files under `src/` and `apps/`, the way `tools/i18n.py` reads them. It requires that Spanish, German, Dutch, Polish, Czech, French and Italian are present and that every language file reads, names its language, lists its countries, has no byte order mark, contains every string of the sources with a non-empty translation and the same placeholders, and contains no string the sources no longer have. `choose-language` checks that choosing a language changes what `TRANS()` returns.
+Two tests keep the language files in step with the code (`functional.i18n.*`). `language-files` reads every `TRANS("...")` string in the `.cpp`, `.h` and `.mm` files under `src/` and `apps/`, the way `tools/i18n.py` reads them. It requires that Spanish, German, Dutch, Polish, Czech, French, Italian and Portuguese are present and that every language file reads, names its language, lists its countries, has no byte order mark, contains every string of the sources with a non-empty translation and the same placeholders, and contains no string the sources no longer have. `choose-language` checks that choosing a language changes what `TRANS()` returns.
 
 The sources are the list of strings: no generated list is kept in the tree, so two changes that each add a string do not collide. `python tools/i18n.py` reports what each language lacks, `--check` exits with 1 when anything is missing, stale or inconsistent, and `--write` writes `resources/translations/strings.txt`, the template translators start from, which Git ignores.
 

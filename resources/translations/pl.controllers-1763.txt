@@ -1,4 +1,4 @@
-"The pistons in the sample set's own definition" = "Przyciski z własnej definicji zestawu sampli"
+"The pistons in the sample set's own definition" = "Pistony z własnej definicji zestawu sampli"
 "The program's generals, divisionals, reversibles, scoped pistons, Set, General cancel and sequencer steps" = "Kombinacje ogólne, dzielone, przełączniki, pistony z zakresem, Set, kasowanie generalne i kroki sekwencera programu"
 "A device file describes a controller the program does not know yet: its pads, buttons, faders and colours. The devices in the list need none." = "Plik urządzenia opisuje kontroler, którego program jeszcze nie zna: jego pady, przyciski, suwaki i kolory. Urządzenia z listy go nie potrzebują."
 "Undo" = "Cofnij"

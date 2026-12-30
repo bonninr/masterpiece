@@ -1,4 +1,4 @@
-"The pistons in the sample set's own definition" = "Die Setzerknöpfe aus der Definition des Samplesets"
+"The pistons in the sample set's own definition" = "Die Pistons aus der Definition des Samplesets"
 "The program's generals, divisionals, reversibles, scoped pistons, Set, General cancel and sequencer steps" = "Die Generaltritte, Teilkombinationen, Wechseltritte, Pistons mit Bereich, Set, Generalabsteller und Sequenzerschritte des Programms"
 "A device file describes a controller the program does not know yet: its pads, buttons, faders and colours. The devices in the list need none." = "Eine Gerätedatei beschreibt einen Controller, den das Programm noch nicht kennt: seine Pads, Tasten, Fader und Farben. Die Geräte in der Liste brauchen keine."
 "Undo" = "Rückgängig"

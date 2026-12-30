@@ -33,7 +33,7 @@
 "Rename console profile" = "Zmień nazwę profilu kontuaru"
 "Delete console profile" = "Usuń profil kontuaru"
 "Delete the console profile \"%1\"? The organs keep the mappings it gave them." = "Usunąć profil kontuaru „%1”? Organy zachowują przypisania, które od niego otrzymały."
-"Each stop, coupler, tremulant and piston you have mapped on this organ becomes a tab" = "Każdy głos, połączenie, tremolo i przycisk przypisany w tych organach staje się przełącznikiem"
+"Each stop, coupler, tremulant and piston you have mapped on this organ becomes a tab" = "Każdy głos, połączenie, tremolo i piston przypisany w tych organach staje się przełącznikiem"
 "%1 tabs added" = "Dodano przełączniki: %1"
 "New tab" = "Nowy przełącznik"
 "Not learned" = "Nienauczony"

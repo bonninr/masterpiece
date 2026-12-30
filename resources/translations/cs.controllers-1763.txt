@@ -1,4 +1,4 @@
-"The pistons in the sample set's own definition" = "Tlačítka z vlastní definice sady vzorků"
+"The pistons in the sample set's own definition" = "Pistony z vlastní definice sady vzorků"
 "The program's generals, divisionals, reversibles, scoped pistons, Set, General cancel and sequencer steps" = "Generály, dílčí kombinace, reversibly, pistony s rozsahem, Set, generální zrušení a kroky sekvenceru programu"
 "A device file describes a controller the program does not know yet: its pads, buttons, faders and colours. The devices in the list need none." = "Soubor zařízení popisuje ovladač, který program ještě nezná: jeho pady, tlačítka, fadery a barvy. Zařízení v seznamu žádný nepotřebují."
 "Undo" = "Zpět"

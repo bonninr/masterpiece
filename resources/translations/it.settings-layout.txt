@@ -41,7 +41,7 @@
 "The device is the same on every organ; the stops on its pads are saved for the organ loaded" = "Il dispositivo è lo stesso per tutti gli organi; i registri sui suoi pad sono salvati per l'organo caricato"
 "Copy from this organ" = "Copia da questo organo"
 "Reversible %1" = "Reversibile %1"
-"Scoped piston %1" = "Pistone con ambito %1"
+"Scoped piston %1" = "Pistoncino con ambito %1"
 "Pedal combinations coupled" = "Combinazioni del pedale accoppiate"
 "Current frame" = "Passo attuale"
 "Digit %1" = "Cifra %1"
