@@ -387,7 +387,7 @@ countries: fr be ca ch lu mc
 "Light" = "Clair"
 "High contrast" = "Contraste élevé"
 "By division" = "Par division"
-"Tick the elements this panel shows; touch a name to change it" = "Cochez les éléments que ce panneau affiche ; touchez un nom pour le changer"
+"Tick the elements this panel shows; touch a name to change it, drag it to move it" = "Cochez les éléments que ce panneau affiche ; touchez un nom pour le changer, faites-le glisser pour le déplacer"
 "Give this panel a name of its own" = "Donner à ce panneau un nom qui lui soit propre"
 "Keep the sections, hidden elements, window and colours" = "Garder les sections, les éléments masqués, la fenêtre et les couleurs"
 "Show this panel in a window of its own, or back among the tabs" = "Afficher ce panneau dans sa propre fenêtre, ou le remettre parmi les onglets"

@@ -1679,12 +1679,18 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       if (at < 0 || at >= static_cast<int>(panelTabs_.size())) return;
       const int panel = panelTabs_[static_cast<size_t>(at)];
       juce::PopupMenu menu;
+      // As on a page's tab, above what changes the panel itself (#1857).
+      if (!kMobile) menu.addItem(3, TRANS("Detach"));
+      menu.addItem(4, TRANS("Hide this tab"));
+      menu.addSeparator();
       menu.addItem(1, TRANS("Rename %1...").replace("%1", panels_[static_cast<size_t>(panel)]->title()));
       menu.addItem(2, TRANS("Delete %1").replace("%1", panels_[static_cast<size_t>(panel)]->title()));
       showMenu(menu, juce::PopupMenu::Options(), [this, panel](int choice) {
         if (choice == 1 && panel < static_cast<int>(panels_.size()))
           panels_[static_cast<size_t>(panel)]->askForTitle();
         else if (choice == 2) deletePanel(panel);
+        else if (choice == 3) setPanelDetached(panel, true);
+        else if (choice == 4) setPanelTabHidden(panel, true);
       });
       return;
     }
@@ -3553,7 +3559,7 @@ void MasterpieceEditor::rebuildPageTabs() {
     addStyledTab(pageTabs_, console_.pageName(page), juce::Colour(0xff2a2f3a));
   panelTabs_.clear();
   for (size_t i = 0; i < panels_.size(); ++i)
-    if (panelWindows_[i] == nullptr) {
+    if (panelWindows_[i] == nullptr && !panels_[i]->layout().tabHidden) {
       panelTabs_.push_back(static_cast<int>(i));
       addStyledTab(pageTabs_, panels_[i]->title(), juce::Colour(0xff3a3326));
     }
@@ -3581,6 +3587,19 @@ void MasterpieceEditor::hidePageTab(int page) {
         console_.setPage(p);
         break;
       }
+  rebuildPageTabs();
+}
+
+void MasterpieceEditor::setPanelTabHidden(int index, bool hidden) {
+  if (index < 0 || index >= static_cast<int>(panels_.size())) return;
+  auto& panel = *panels_[static_cast<size_t>(index)];
+  if (panel.layout().tabHidden == hidden) return;
+  panel.setTabHidden(hidden);
+  auto layouts = loadPanelLayouts(proc_);
+  if (index < static_cast<int>(layouts.size())) {
+    layouts[static_cast<size_t>(index)].tabHidden = hidden;
+    savePanelLayouts(proc_, layouts);
+  }
   rebuildPageTabs();
 }
 
@@ -3764,6 +3783,8 @@ void MasterpieceEditor::showPanel(int index) {
     w->toFront(true);
     return;
   }
+  // A hidden panel chosen in the View menu gets its tab back.
+  setPanelTabHidden(index, false);
   // From the stop list too, and from the plain list of an organ without
   // artwork.
   setView({MainView::Kind::Panel, index});
@@ -3799,7 +3820,8 @@ MasterpieceEditor::MainView MasterpieceEditor::showable(MainView view) const {
       return view;
     case MainView::Kind::Panel:
       if (view.panel >= 0 && view.panel < static_cast<int>(panels_.size()) &&
-          panelWindows_[static_cast<size_t>(view.panel)] == nullptr)
+          panelWindows_[static_cast<size_t>(view.panel)] == nullptr &&
+          !panels_[static_cast<size_t>(view.panel)]->layout().tabHidden)
         return view;
       return baseView();
     case MainView::Kind::Score:

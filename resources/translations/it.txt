@@ -387,7 +387,7 @@ countries: it ch sm va
 "Light" = "Chiaro"
 "High contrast" = "Contrasto elevato"
 "By division" = "Per divisione"
-"Tick the elements this panel shows; touch a name to change it" = "Spunta gli elementi che questo pannello mostra; tocca un nome per cambiarlo"
+"Tick the elements this panel shows; touch a name to change it, drag it to move it" = "Spunta gli elementi che questo pannello mostra; tocca un nome per cambiarlo e trascinalo per spostarlo"
 "Give this panel a name of its own" = "Dai a questo pannello un nome tutto suo"
 "Keep the sections, hidden elements, window and colours" = "Conserva le sezioni, gli elementi nascosti, la finestra e i colori"
 "Show this panel in a window of its own, or back among the tabs" = "Mostra questo pannello in una finestra propria, oppure di nuovo tra le schede"

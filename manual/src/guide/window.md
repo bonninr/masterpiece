@@ -510,7 +510,16 @@ A right-click on a console page tab opens a menu:
 | **Close window** | The page has a window. |
 | **Hide this tab** | The console has more than one page tab. The page stays in the **View** menu, and choosing it there brings the tab back. Hidden tabs are kept per organ (`hiddentab` lines in `settings.mpglobal`). |
 
-A right-click on a panel's tab offers **Rename \<name\>...**. In the plugins the
+A right-click on a panel's tab opens a menu too:
+
+| Item | What it does |
+|---|---|
+| **Detach** | Opens the panel in its own window. |
+| **Hide this tab** | Takes the panel off the tab strip and keeps it. The **View** menu brings it back. |
+| **Rename \<name\>...** | Changes the panel's name. |
+| **Delete \<name\>** | Deletes the panel. |
+
+In the plugins the
 pages stay tabs and the icon and menu are absent.
 
 ## The console
@@ -725,11 +734,12 @@ The bar along the top of the panel holds, from left to right:
 | **Detach** | Moves the panel into a window of its own. The button then reads **Attach** and moves the panel back among the tabs. Absent on phones and tablets. |
 | **Rename** | Asks for the panel's name, used on its tab and in its window's title. |
 | **Edit** | Switches edit mode on and off. |
-| **Save** | Keeps the sections, hidden elements, names, colours, size and window. The button reads **Save \*** while there are unsaved changes. |
+| **Save** | Keeps the sections, hidden elements, order, names, colours, size and window. The button reads **Save \*** while there are unsaved changes. |
 
 In edit mode every element shows a tick box at its top-right corner. A click on
 the tick box shows or hides the element; hidden elements are dimmed in edit
-mode and absent otherwise. A click anywhere else on the element, or a
+mode and absent otherwise. A drag moves the element to another place in its
+section: a border marks the element whose place it takes. A click anywhere else on the element, or a
 right-click, opens a dialog with the element's name. The dialog has **OK**,
 **Organ's name**, which gives the organ's own name back, and **Cancel**. On a
 fader the title bar names it and the rest of the fader shows or hides it.
@@ -891,7 +901,7 @@ A tooltip appears after the pointer rests on a control for 700 ms.
 | **Panic** | **Panic: silence every note still sounding** |
 | **Save** | **Save all settings: the program's and this organ's** |
 | Expression pedal fader | The organ's full name for the shoe |
-| Panel bar | **Make the stops smaller**, **Make the stops bigger**, **Fit the stops to the window**, **Give this panel a name of its own**, **Tick the elements this panel shows; touch a name to change it**, **Keep the sections, hidden elements, window and colours**, **Show this panel in a window of its own, or back among the tabs** |
+| Panel bar | **Make the stops smaller**, **Make the stops bigger**, **Fit the stops to the window**, **Give this panel a name of its own**, **Tick the elements this panel shows; touch a name to change it, drag it to move it**, **Keep the sections, hidden elements, window and colours**, **Show this panel in a window of its own, or back among the tabs** |
 | Status line | The whole text of the line |
 | **Reset** on the status line | **Clear the highest voice count and the late blocks** |
 
