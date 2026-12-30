@@ -94,7 +94,7 @@ class Job {
   std::map<int, size_t> switchRows;
   std::map<std::string, int> imageSets;
   std::set<int> stagesWritten, inArchive;
-  std::map<int, int> wanted, absent;  // sample files by source, and those not on the disk
+  std::map<int, int> wanted, missing;  // sample files by source, and those not on the disk
   bool silentLoop = false;
   std::vector<std::string> shelves_;
   int nextSample = 1, nextLayer = 1, nextAttack = 1, nextRelease = 1, nextWaveform = 1, nextControl = kCopiedControl;
@@ -621,7 +621,7 @@ class Job {
     const auto size = fs::file_size(mp::pathOf(path), ec);
     if (!ec) report.sampleBytes += static_cast<long long>(size);
     ++wanted[source];
-    if (ec) ++absent[source];
+    if (ec) ++missing[source];
   }
 
   // A sample of a set with no package number, as seen from the composite's
@@ -1208,7 +1208,7 @@ class Job {
 
   // --- 7. packages
   void packages() {
-    for (const auto& [id, n] : absent)
+    for (const auto& [id, n] : missing)
       if (n > 0) warn(sources.at(id).organ->name + ": " + std::to_string(n) + " of its " + std::to_string(wanted[id]) + " sample files are not on the disk: their pipes are silent");
     for (const auto& [id, p] : used) {
       w.add("RequiredInstallationPackage")("InstallationPackageID", id)("Name", p.name.empty() ? "Package " + six(id) : p.name);
