@@ -11382,9 +11382,60 @@ void MasterpieceProcessor::fireMovedStages() {
     stageScratch_.clear();
     stages_.moveControl(id, previous, now, stageScratch_);
     previous = now;
+    organMovesSwitch_ = true;
     for (const auto& change : stageScratch_)
       setSwitchEngaged(change.switchId, change.engage);
+    organMovesSwitch_ = false;
   }
+}
+
+// Caen's "Inicialize Stops" draws its four "Anches" and pushes them in again
+// within the first second, on a control that climbs by itself after the load.
+// The saved state is applied before that, and the routine undid it: the reeds
+// were silent until the player drew the Anches again (#1847). Only knobs a
+// player can move are kept, and only from controls no pedal or slider leads
+// to: a crescendo's steps still draw what they draw.
+void MasterpieceProcessor::findStartHolds() {
+  startHolds_.clear();
+  startHoldLeft_ = 0.0;
+  if (snapshotStates_.empty()) return;
+  std::unordered_set<Id> players;
+  for (const auto& [id, c] : model_.continuousControls)
+    if (c.imageSetInstanceId != 0 || c.accessibleForInput || id == playerCrescendo_) players.insert(id);
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const auto& l : model_.controlLinkages)
+      if (players.count(l.sourceControlId) != 0 && players.insert(l.destControlId).second) grew = true;
+    for (const auto& l : model_.controlDoubleLinkages)
+      if ((players.count(l.firstControlId) != 0 || players.count(l.secondControlId) != 0) &&
+          players.insert(l.destControlId).second)
+        grew = true;
+  }
+  std::unordered_set<Id> seen;
+  for (const auto& stage : model_.controlStageSwitches) {
+    if (players.count(stage.controlId) != 0 || !seen.insert(stage.controlledSwitchId).second) continue;
+    const auto it = model_.switches.find(stage.controlledSwitchId);
+    if (it == model_.switches.end()) continue;
+    const Switch& s = it->second;
+    if (!s.latching || s.computed || s.dispInstanceId == 0 || !(s.clickable || s.accessibleForInput)) continue;
+    if (combinations_.combinationForSwitch(s.switchId) != 0) continue;
+    StartHold hold{s.switchId, s.defaultEngaged};
+    for (const auto& [id, on] : snapshotStates_)
+      if (id == s.switchId) hold.on = on;
+    if (keptOn_.count(s.switchId) != 0) hold.on = true;
+    startHolds_.push_back(hold);
+  }
+  if (!startHolds_.empty()) startHoldLeft_ = 30.0;
+}
+
+void MasterpieceProcessor::keepStartHolds(double seconds) {
+  if (startHolds_.empty()) return;
+  organMovesSwitch_ = true;
+  for (const auto& hold : startHolds_)
+    if (net().engaged(hold.switchId) != hold.on) setSwitchEngaged(hold.switchId, hold.on);
+  organMovesSwitch_ = false;
+  startHoldLeft_ -= seconds;
+  if (startHoldLeft_ <= 0.0) startHolds_.clear();
 }
 
 void MasterpieceProcessor::setPlayersCrescendoAlways(bool on) {
@@ -11814,6 +11865,9 @@ void MasterpieceProcessor::setSwitchEngaged(Id switchId, bool engaged) {
   const size_t movesBefore = networkMoves_.size();
   net().set(switchId, engaged);
   if (networkMoves_.size() > movesBefore) networkMoves_.resize(movesBefore);
+  // A knob the player moves while the organ's start-up runs stays there.
+  if (!organMovesSwitch_)
+    for (auto& hold : startHolds_) hold.on = net().engaged(hold.switchId);
   markRememberedStateMoved();
   // The setter and the pistons the wiring moved. Klais Szikszo draws its own
   // Set, GC and cancels, each linked to the organ's real switch (Set 12, GC
@@ -13947,7 +14001,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   if (getSampleRate() > 0.0) net().advance(buffer.getNumSamples() / getSampleRate());
   net().propagate(0, &engagedSwitches_);
   if (eventMode()) drainNetworkMoves();
-  if (stagesReady_.load(std::memory_order_acquire)) fireMovedStages();
+  if (stagesReady_.load(std::memory_order_acquire)) {
+    fireMovedStages();
+    if (getSampleRate() > 0.0) keepStartHolds(buffer.getNumSamples() / getSampleRate());
+  }
   // A pallet switch that was engaged before the organ went live never moved
   // while pallets listened, so its pipes are opened here, once.
   if (palletsOpenEngaged_.exchange(false, std::memory_order_acq_rel)) {
@@ -15048,6 +15105,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
         else if (c.name.rfind("Hidden OnToOff", 0) == 0) setControlValue(id, start ? low : high);
       }
   }
+  findStartHolds();
+  keepStartHolds(0.0);
 
   // Now that the blower is on and every valve is where the organ puts it, work
   // out what "full wind" actually is. Doing this at reset() instead would

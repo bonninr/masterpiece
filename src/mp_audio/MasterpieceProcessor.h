@@ -4720,6 +4720,17 @@ private:
   // remembered switches. An explicit snapshot, unlike the remembered switches,
   // which only the organ's own marks decide.
   std::vector<std::pair<Id, bool>> snapshotStates_;
+  // The knobs an organ's start-up routine moves on its own, and where the
+  // saved state has them (#1847). Audio thread, under the lock.
+  struct StartHold {
+    Id switchId = 0;
+    bool on = false;
+  };
+  std::vector<StartHold> startHolds_;
+  double startHoldLeft_ = 0.0;  // seconds of playing until the routine is over
+  bool organMovesSwitch_ = false;
+  void findStartHolds();
+  void keepStartHolds(double seconds);
   // The stops drawn when the state was saved ("stopon" lines).
   std::vector<Id> snapshotStops_;
   // The controls the player keeps on ("keepon" lines), and every switch that
