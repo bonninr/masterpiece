@@ -484,6 +484,8 @@ public:
   // display without its title bar, or back where it was. Unset, on a phone
   // or tablet and in a plug-in, the View menu does not offer it.
   std::function<void(bool on)> onFullScreen;
+  // Set by the program on a desktop: the window to the taskbar.
+  std::function<void()> onMinimise;
   // Full screen: the console alone. The menus and the top bar come over it
   // while the mouse is at the top edge, with a button to leave; Escape and
   // F11 leave too.
@@ -941,6 +943,8 @@ private:
   void readTopBarSetting();
   bool topBarOffers(const std::string& key) const { 
     if (key == "lock") return proc_.settingsLock().on();
+    if (key == "minimise") return onMinimise != nullptr;
+    if (key == "quit" || key == "poweroff") return !kMobile && proc_.onPowerRequest != nullptr;
     return key != "fullscreen" || onFullScreen != nullptr;
   }
   ExpressionBar expression_;

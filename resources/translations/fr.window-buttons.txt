@@ -1,0 +1,4 @@
+"Minimise" = "Réduire"
+"Masterpiece goes to the taskbar and keeps playing" = "Masterpiece passe dans la barre des tâches et continue de jouer"
+"Held for three seconds, it saves everything and quits Masterpiece" = "Maintenu trois secondes, il enregistre tout et quitte Masterpiece"
+"Held for three seconds, it saves everything and shuts the computer down" = "Maintenu trois secondes, il enregistre tout et éteint l'ordinateur"

@@ -155,10 +155,20 @@ steps**, **Tuning**, **Save** and **Panic**) the bar can hold:
 | **Record** | Starts and stops a take, as on [the player bar](#the-player-bar). |
 | **Show scope**, **Set scope** | As in the Combinations window. Lit while on, also when a console piston turned them on. |
 | **Metronome** | Starts and stops the metronome; lit while it runs. A right-click opens its window. |
-| **MIDI light** | Lights up on each MIDI message that arrives. |
+| **MIDI light** | The left light shows each MIDI message that arrives. The right light shows each message sent. |
+| **Voices** | The voices that sound now. Yellow near the voice limit, red at it. |
+| **Processor** | The part of its time that the slowest audio blocks take. Yellow from 75 %, red when a block is late. |
+| **Memory** | The memory that the samples of the organ take. |
 | **Full screen** | Goes in and out of full screen. Present where the system allows it. |
+| **Minimise** | Sends the window to the taskbar. The organ keeps playing. |
+| **Quit** | Held for three seconds, saves everything and quits Masterpiece. The button fills while it is held. |
+| **Power off** | Held for three seconds, saves everything and shuts the computer down. It needs the permission in [Remote control](general-settings.md#remote-control). |
 | **Lock** | The padlock of the [settings lock](general-settings.md#lock). Present while there is a lock, also on a bar arranged without it. |
 | **Space** | Room between two controls. It takes the width left over, so what follows it moves to the end of the row. More than one can stand in the bar. |
+
+A click on **Voices**, **Processor** or **Memory** opens the statistics window.
+
+**Minimise**, **Quit** and **Power off** are present on a computer, in the standalone program.
 
 A right-click or a long press on **GC**, **Record**, **Show scope** or **Set
 scope** opens its MIDI menu. When the controls need more than one row, the menus

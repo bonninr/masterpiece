@@ -1,0 +1,4 @@
+"Minimise" = "Minimaliseren"
+"Masterpiece goes to the taskbar and keeps playing" = "Masterpiece gaat naar de taakbalk en speelt door"
+"Held for three seconds, it saves everything and quits Masterpiece" = "Drie seconden ingedrukt slaat het alles op en sluit het Masterpiece af"
+"Held for three seconds, it saves everything and shuts the computer down" = "Drie seconden ingedrukt slaat het alles op en zet het de computer uit"

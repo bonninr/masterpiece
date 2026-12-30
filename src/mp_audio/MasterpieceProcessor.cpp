@@ -6326,6 +6326,7 @@ void MasterpieceProcessor::sendPortBuffers() {
   for (size_t i = 0; i < portOut_.size(); ++i) {
     auto& out = portOut_[i];
     if (out.isEmpty()) continue;
+    midiOutCount_.fetch_add(static_cast<uint32_t>(out.getNumEvents()), std::memory_order_relaxed);
     if (virtualDisplays()) catchDisplays(out);
     if (outPorts_[i] != nullptr) outPorts_[i]->sendBlockOfMessagesNow(out);
     if (portProbe) portProbe(outPortLabels_[i], out);
@@ -10201,8 +10202,9 @@ void MasterpieceProcessor::resetCounters() {
 }
 
 void MasterpieceProcessor::setLiveStats(bool on) {
-  liveStats_.store(on, std::memory_order_relaxed);
-  voices_.setTiming(on);
+  liveStatsUsers_ = std::max(0, liveStatsUsers_ + (on ? 1 : -1));
+  liveStats_.store(liveStatsUsers_ > 0, std::memory_order_relaxed);
+  voices_.setTiming(liveStatsUsers_ > 0);
 }
 
 MasterpieceProcessor::LiveReading MasterpieceProcessor::liveReading() const {

@@ -417,9 +417,10 @@ public:
   // The most voices sounding at once since the organ was loaded or the
   // counters were reset (#1370).
   int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
-  // Live statistics (#1421), counted only while the statistics window is
-  // open: block times in 5% steps of the time a block may take, the render
-  // workers' busy time, the voices by phase.
+  // Live statistics (#1421), counted only while the statistics window or the
+  // top bar's processor figure shows, each of which says so once: block times
+  // in 5% steps of the time a block may take, the render workers' busy time,
+  // the voices by phase.
   void setLiveStats(bool on);
   bool liveStats() const { return liveStats_.load(std::memory_order_relaxed); }
   struct LiveReading {
@@ -2687,6 +2688,8 @@ public:
   // MIDI messages in from every device since the start: the MIDI light looks
   // whether it moved.
   uint32_t midiInCount() const { return midiInCount_.load(std::memory_order_relaxed); }
+  // MIDI messages sent to an open port so far, for the other light.
+  uint32_t midiOutCount() const { return midiOutCount_.load(std::memory_order_relaxed); }
   bool bigFrameNumber() const { return bigFrameNumber_; }
   void setBigFrameNumber(bool on) {
     if (bigFrameNumber_ == on) return;
@@ -4045,6 +4048,7 @@ private:
   Spread<10, 400> blockPermille_;
   std::atomic<int64_t> lateBlocks_{0};
   std::atomic<bool> liveStats_{false};
+  int liveStatsUsers_ = 0;  // on the message thread
   std::array<std::atomic<int64_t>, kLoadBuckets> loadHist_{};
   std::atomic<int> phaseAttack_{0}, phaseLoop_{0}, phaseRelease_{0};
   std::atomic<int> worstBlockPermille_{0};
@@ -4314,6 +4318,7 @@ private:
   juce::StringArray midiOutputNames_;
   // Every open port, the same messages.
   void sendOut(const juce::MidiBuffer& messages) {
+    if (!outPorts_.empty()) midiOutCount_.fetch_add(static_cast<uint32_t>(messages.getNumEvents()), std::memory_order_relaxed);
     for (auto* out : outPorts_)
       if (out != nullptr) out->sendBlockOfMessagesNow(messages);
   }
@@ -4349,6 +4354,7 @@ private:
   std::string topBar_;
   SettingsLock settingsLock_{mp::dataFolder().getChildFile("settings-lock.txt")};
   std::atomic<uint32_t> midiInCount_{0};
+  std::atomic<uint32_t> midiOutCount_{0};
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and
   // 0..127 or -1 for a Note Off.

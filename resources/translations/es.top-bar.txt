@@ -6,7 +6,6 @@
 "Space" = "Espacio"
 "Standard bar" = "Barra estándar"
 "The bar as the program comes" = "La barra tal como viene con el programa"
-"Lit on each MIDI message that arrives" = "Se enciende con cada mensaje MIDI que llega"
 "Starts and stops the metronome. A right-click opens its window" = "Inicia y detiene el metrónomo. Un clic derecho abre su ventana"
 "The console alone on the whole screen, and back (F11)" = "Solo la consola en toda la pantalla, y de vuelta (F11)"
 "Drag a control to its place, off the bar to remove it, or onto the bar from here" = "Arrastra un control a su lugar, fuera de la barra para quitarlo, o desde aquí a la barra"

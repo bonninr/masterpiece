@@ -1790,8 +1790,12 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   openPlayerBar_.onClick = [showBar] { showBar(true); };
   playerBar_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
   topBarExtras_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
+  topBarExtras_.onMinimise = [this] {
+    if (onMinimise) onMinimise();
+  };
   topBarExtras_.onFullScreenPressed = [this] { setFullScreen(!fullScreen_); };
   topBarExtras_.onMetronomeWindow = [this] { showMetronome(true); };
+  topBarExtras_.onStatistics = [this] { toggleStatistics(); };
 
   addAndMakeVisible(stepPrev_);
   stepPrev_.onClick = [this] { proc_.stepperPrev(); };
