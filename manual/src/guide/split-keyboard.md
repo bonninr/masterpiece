@@ -133,7 +133,7 @@ The lowest key held in the bass range plays the pedal as well, one pedal note at
 | **On release** | What the pedal note does when no key in the range is held. | **Ends** | **Ends**; **Until next bass**; **Timed** |
 | Time box (ms) | The hold time for **Timed**. Enabled with that choice only. | 1500 ms | 50 to 10000 ms in steps of 50 |
 
-When the lowest key changes, the previous pedal note ends and the new one starts. When the lowest key is released while another key in the range is held, the pedal passes to the lowest key still held and is struck again. A bass held after the hand lifts ends with the next bass note.
+When the lowest key changes, the previous pedal note ends and the new one starts. When the lowest key is released while another key in the range is held, the pedal passes to the lowest key still held and is struck again. A bass held after the hand lifts ends with the next bass note. A pedal note that **Transpose all** moves outside 0 to 127 is silent, and the previous pedal note ends.
 
 The four bass fields are dimmed while the bass is off.
 
