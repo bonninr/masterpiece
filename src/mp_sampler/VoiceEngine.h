@@ -1623,6 +1623,11 @@ public:
   // thread but the audio thread. 0, the default: minVoicesPerThread alone.
   void setShareFrom(double partOfBlock) { shareFrom_ = std::max(0.0, partOfBlock); }
   double shareFrom() const { return shareFrom_; }
+  // Everything on the audio thread, whatever there is to render: an organ
+  // played while it loads leaves the other processors to the load. From the
+  // audio thread or with it stopped.
+  void setOneThread(bool on) { oneThread_ = on; }
+  bool oneThread() const { return oneThread_; }
   // How often runTasks() woke workers, for tests.
   int64_t sharedTaskRuns() const { return sharedTaskRuns_; }
 
@@ -2316,6 +2321,7 @@ private:
   int minVoicesPerThread_ = 32;
   bool listsMade_ = false;  // by the last renderBuses()
   double shareFrom_ = 0.0;
+  bool oneThread_ = false;
   // What a voice costs one frame on a slow computer, measured on a two-core
   // 3.3 GHz processor of 2012 with every realism option on: the least a voice
   // is taken to cost here.
@@ -2359,7 +2365,7 @@ public:
 private:
   // Threads worth using for this many voices, the audio thread counted.
   size_t threadsWorth(size_t voices) const {
-    if (static_cast<double>(voices) * voiceFrameSeconds_ * sampleRate_ < shareFrom_) return 1;
+    if (oneThread_ || static_cast<double>(voices) * voiceFrameSeconds_ * sampleRate_ < shareFrom_) return 1;
     return std::max(size_t{1}, voices / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
   }
   int maxFrames_ = 0;

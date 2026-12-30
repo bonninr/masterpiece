@@ -133,7 +133,7 @@ Two lists and two switches at the top of **Settings > Sample loading...** cover 
 | Still too large, with the samples on a solid-state drive | Add **Releases from disk** |
 | A hard disk, an SD card or a network drive | Keep the releases in memory; try **Mono pedal** or **Short releases** |
 | Raspberry Pi, phone or tablet | A compressed choice in **Memory**, with **Mono pedal** or **All mono** |
-| An organ larger than the memory with every choice tried | Keep **Play while loading** on and **When memory is full** at **Load the most used**, on a solid-state drive |
+| An organ larger than the memory with every choice tried | Keep **When memory is full** at **Load the most used**, on a solid-state drive |
 
 [Small, medium and large organs](sizing.md) gives figures for each size of computer.
 
@@ -415,15 +415,17 @@ The cache settings are on the **General** tab of the settings window, the same f
 | Option | What it does |
 |---|---|
 | **Before playing** | The load writes the cache before the organ can be played. The first load of an organ takes longer, and nothing competes with the sound. The loading dialog shows **Creating the sample cache** with the bytes written, the rate and the time left. The button **Skip cache** opens the organ at once and stops the write; the next load reads the samples again. |
-| **During silences** | The organ plays at once. The write runs on its own thread at the system's lowest scheduling class and waits while any voice sounds. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
+| **During silences** | The organ plays at once. The write runs on its own thread at the system's lowest scheduling class and waits while the organ is being played. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
 
 **Default:** **Before playing**. **Takes effect:** at the next load. Stored as `cachewhileplaying` in `settings.mpglobal`.
 
-**Play while loading** opens an organ after its first pipes, and the others come in while it plays. With a sample cache it opens after the first pipes are read from the cache. On the first load Masterpiece reads the file headers and the first pipes, then writes the cache while the organ plays. An organ still in its packages needs a cache for this. The loading window says **You can play now** and offers **Load in background** and **Cancel**. **Load in background** closes the window, so the console is free to play while the rest loads. **Cancel** stops the load. The status line shows **loading: N%** until every pipe is in. A pipe played before its turn comes in ahead of the others. Its key sounds a moment late the first time, and at once from then on. With the box off, the organ opens with every pipe loaded.
+**Play while loading** opens an organ after its first pipes, and the others come in while it plays. With a sample cache it opens after the first pipes are read from the cache. On the first load Masterpiece reads the file headers and the first pipes, then writes the cache while the organ plays. An organ still in its packages needs a cache for this. The loading window says **You can play now with low polyphony** and offers **Load in background** and **Cancel**. **Load in background** closes the window, so the console is free to play while the rest loads. **Cancel** stops the load. The status line shows **loading: N%** until every pipe is in. A pipe played before its turn comes in ahead of the others. Its key sounds a moment late the first time, and at once from then on. The load comes first. Until all pipes are in, one processor core plays and the others load. Polyphony is low meanwhile: the **Automatic limit** of the Performance page is on until the load ends and holds the voices to what that core plays in time.
+
+With the box off, the organ opens with every pipe loaded. That is the default and the shortest load.
 
 **Show loaded stops** draws a blue-green light over each stop on the console while the organ loads. The light grows as the pipes of the stop come in. **Count played notes** records how often each pipe is played, for **Load first**. Both are on by default.
 
-**When memory is full** chooses what happens when the organ is larger than the memory allows. It applies with **Play while loading** on.
+**When memory is full** chooses what happens when the organ is larger than the memory allows. It applies with **Play while loading** on or off.
 
 | Option | What it does |
 |---|---|
@@ -443,7 +445,7 @@ The sample cache always holds the whole organ. **Default:** **Load the most used
 
 After **Last session** and **Most played**, the remaining pipes come in the order of **Main manual**, and so does an organ played for the first time. Masterpiece keeps the count of played pipes in one small file for each organ, in the `played` folder of its data folder. **Forget** deletes these files for every organ.
 
-**Default:** on, **Last session**. **Takes effect:** at the next load. `settings.mpglobal` holds them as `playwhileloading` and `loadfirst`.
+**Default:** off, **Last session**. **Takes effect:** at the next load. `settings.mpglobal` holds them as `playwhileloading` and `loadfirst`.
 
 > [!TIP]
 > Advice: **Last session** suits a player who practises the same registrations for days. **Most played** suits a repertoire spread over several sessions. **Main manual** lets practice on the first manual and pedal start early. **Whole ranks** suits a mechanical disk. Press **Load in background** as soon as the loading window says **You can play now**, and draw the stops that show a full light.

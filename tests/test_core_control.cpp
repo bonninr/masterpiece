@@ -85,6 +85,14 @@ public:
     const double shared = timed();
     MP_CHECK(e.enoughVoicesToShare(), "128 voices are shared with no part of the block asked");
     MP_CHECK(shared < 10.0, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
+    e.setOneThread(true);
+    MP_CHECK(!e.enoughVoicesToShare() && e.voiceHelpers() == 0, "held to one thread, 128 voices stay there");
+    const int64_t before = e.sharedTaskRuns();
+    int tasks = 0;
+    e.runTasks(8, [](void* n, int) { ++*static_cast<int*>(n); }, &tasks);
+    MP_CHECK(tasks == 8 && e.sharedTaskRuns() == before, "and every task runs there");
+    e.setOneThread(false);
+    MP_CHECK(e.enoughVoicesToShare(), "let go, they are shared again");
     e.setShareFrom(0.15);
     // The cost of a voice back at the slow computer's figure. A busy test
     // machine times the blocks above slower, and that cost alone would have

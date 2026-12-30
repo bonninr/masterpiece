@@ -421,6 +421,7 @@ public:
   void run() override {
     const auto nothing = [](mp::MasterpieceProcessor&) {};
     const auto previous = mp::dataFolder();
+    const auto suiteCache = mp::MasterpieceProcessor::defaultCacheDirectory();
     Room room;
     const auto data = room.dir.getChildFile("data");
     // Each case has settings and a cache of its own, as 0.11 left them.
@@ -480,7 +481,7 @@ public:
     const auto line = [](mp::MasterpieceProcessor& p) { p.overrideSetting("compress"); };
     MP_CHECK(!stays("a choice on the command line", nothing, line).coded, "a choice on the command line holds");
 
-    mp::MasterpieceProcessor::setCacheDirectoryForTests(juce::File());
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(suiteCache);
     mp::setDataFolder(previous);
   }
 };
@@ -497,6 +498,7 @@ public:
   void run() override {
     const auto nothing = [](mp::MasterpieceProcessor&) {};
     const auto previous = mp::dataFolder();
+    const auto suiteCache = mp::MasterpieceProcessor::defaultCacheDirectory();
     Room room;
     const auto data = room.dir.getChildFile("data"), organ = room.dir.getChildFile("organ"), away = room.dir.getChildFile("away");
     // The organ loaded and its cache written, then the choice made, and the load after it.
@@ -559,7 +561,7 @@ public:
       MP_CHECK(r.log.find("was written for other sample files") != std::string::npos, "a changed file is read again: " + r.log);
     }
 
-    mp::MasterpieceProcessor::setCacheDirectoryForTests(juce::File());
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(suiteCache);
     mp::setDataFolder(previous);
   }
 };

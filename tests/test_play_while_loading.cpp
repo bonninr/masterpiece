@@ -137,6 +137,8 @@ static LoadingOrderTest g_loadingOrder;
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/SampleLibrary.h"
+#include "../src/mp_ui/Settings.h"
+#include "../src/mp_ui/Ui.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -724,6 +726,219 @@ public:
 };
 static KeyBeforeItsPipeTest g_keyBeforeItsPipe;
 
+// While the rest of the samples come in, the console is the player's: the
+// window that says so takes no click from it (#1862), the mixer keeps its
+// strips (#1859), and a blower left running does not count as playing (#1861).
+class ConsoleWhileLoadingTest final : public mp::test::Test {
+public:
+  ConsoleWhileLoadingTest() : Test("functional.load.console-while-loading", Category::Functional) {}
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    Room room;
+    const auto odf = writeEight(room.dir);
+    const auto start = [&](mp::MasterpieceProcessor& p) {
+      p.setCacheDirectory(room.dir.getChildFile("cache"));
+      p.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      p.setPlayWhileLoading(true);
+      p.prepareToPlay(48000.0, 256);
+      return p.loadOrgan(odf, 0, false);
+    };
+    const auto block = [](mp::MasterpieceProcessor& p, const juce::MidiMessage& m) {
+      juce::AudioBuffer<float> buf(2, 256);
+      buf.clear();
+      juce::MidiBuffer midi;
+      midi.addEvent(m, 0);
+      p.processBlock(buf, midi);
+    };
+    {
+      // Two keys played, so the next load has pipes to bring in first.
+      mp::MasterpieceProcessor p;
+      MP_CHECK(start(p).ok, "the first load");
+      p.setStopEngaged(901, true);
+      MP_CHECK(!p.beingPlayed(), "no key was touched: not being played");
+      block(p, juce::MidiMessage::noteOn(1, 38, 0.8f));
+      MP_CHECK(p.beingPlayed(), "a key down: being played");
+      block(p, juce::MidiMessage::noteOff(1, 38));
+      MP_CHECK(p.beingPlayed(), "and for a moment after");
+      juce::Thread::sleep(static_cast<int>(mp::MasterpieceProcessor::kPlayedForMs) + 100);
+      MP_CHECK(!p.beingPlayed(), "then no longer");
+      p.savePlayedPipes(true);
+
+      mp::ui::MixerPanel strips(p);
+      MP_CHECK(strips.settled(), "the organ's strips stay as built");
+      mp::ui::MixerPanel outputs(p, mp::ui::MixerPanel::Part::Outputs);
+      MP_CHECK(outputs.settled(), "and the outputs' strips");
+    }
+    mp::MasterpieceProcessor p;
+    p.holdSampleFill(true);
+    const auto loaded = start(p);
+    MP_CHECK(loaded.ok && p.samplesFilling().samples > 0, "the organ opens with samples still to come");
+    p.setRateAndBufferSizeDetails(48000.0, 256);  // the blocks are timed
+    MP_CHECK(!p.onOneCoreForTests(), "no block yet");
+    block(p, juce::MidiMessage::noteOn(1, 38, 0.8f));
+    MP_CHECK(p.onOneCoreForTests(), "the load comes first: one core plays, with the voices it holds");
+    block(p, juce::MidiMessage::noteOff(1, 38));
+    {
+      mp::ui::MasterpieceEditor editor(p);
+      editor.setSize(1200, 700);
+      const auto modal = [] { return juce::ModalComponentManager::getInstance()->getNumModalComponents(); };
+      const int before = modal();
+      editor.showLoadingForTest();
+      MP_CHECK(modal() == before + 1, "the load itself keeps the console from being touched");
+      editor.organLoadedForTest(loaded, false);
+      MP_CHECK(editor.loadWindowForTest() != nullptr, "the window stays while samples come in");
+      MP_CHECK(modal() == before, "and the console takes clicks");
+      delete editor.loadWindowForTest();
+    }
+    p.holdSampleFill(false);
+    p.finishLoadingSamples();
+    block(p, juce::MidiMessage::noteOn(1, 40, 0.8f));
+    MP_CHECK(!p.onOneCoreForTests(), "then every core plays");
+    p.forgetPlayedPipes();
+  }
+};
+static ConsoleWhileLoadingTest g_consoleWhileLoading;
+
+// The box to name a mix stays open while the mixer follows the organ (#1859):
+// strips built again at every tick took it away as it opened.
+class MixerNameStaysOpenTest final : public mp::test::Test {
+public:
+  MixerNameStaysOpenTest() : Test("functional.ui.mixer-name-stays", Category::Functional) {}
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    Room room;
+    mp::MasterpieceProcessor p;
+    p.setCacheDirectory(room.dir.getChildFile("cache"));
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(writeEight(room.dir), 0, false).ok, "the organ loads");
+    MP_CHECK(!p.organModel().ranks.empty(), "with a rank to mix");
+    mp::MasterpieceProcessor::RankMix mix;
+    mix.id = 1;
+    mix.name = "Chamade";
+    mix.ranks.push_back(p.organModel().ranks.begin()->first);
+    p.setRankMixes({mix});
+
+    mp::ui::MixerPanel strips(p);
+    strips.setSize(1200, 500);
+    strips.setVisible(true);
+    strips.addToDesktop(0);
+    juce::Component::SafePointer<juce::Label> name = labelReading(strips, "Chamade");
+    MP_CHECK(name != nullptr, "the mix has its strip");
+    if (name != nullptr) {
+      name->showEditor();
+      MP_CHECK(name->isBeingEdited(), "its name opens to be typed");
+      if (auto* box = name->getCurrentTextEditor()) box->setText("Trompet", false);
+      // The mixer looks at the organ several times a second.
+      for (int i = 0; i < 15; ++i) {
+        juce::Thread::sleep(60);
+        juce::Timer::callPendingTimersSynchronously();
+      }
+      MP_CHECK(name != nullptr && name->isBeingEdited(), "and stays open while the mixer follows the organ");
+      if (name != nullptr) name->hideEditor(false);
+      MP_CHECK(p.rankMixes().size() == 1 && p.rankMixes()[0].name == "Trompet", "the name typed is the mix's");
+    }
+    strips.removeFromDesktop();
+  }
+
+private:
+  static juce::Label* labelReading(juce::Component& c, const juce::String& text) {
+    for (auto* child : c.getChildren()) {
+      if (auto* l = dynamic_cast<juce::Label*>(child); l != nullptr && l->getText() == text) return l;
+      if (auto* found = labelReading(*child, text)) return found;
+    }
+    return nullptr;
+  }
+};
+static MixerNameStaysOpenTest g_mixerNameStaysOpen;
+
+// Off, the default: every sample is in before the organ opens, from the files
+// and from the cache. On: both open early.
+class OpensWholeTest final : public mp::test::Test {
+public:
+  OpensWholeTest() : Test("functional.load.opens-whole", Category::Functional) {}
+
+  void run() override {
+    Room room;
+    mp::OrganModel model;
+    int64_t bytes = 0;
+    for (int i = 1; i <= 40; ++i) {
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = "s" + std::to_string(i) + ".wav";
+      const auto file = room.dir.getChildFile(ref.fileName);
+      writeLoop(file, 100.0 + 7.0 * i, 6000, 24);
+      bytes += file.getSize();
+      model.samples[i] = ref;
+    }
+    const auto coming = [&](bool early, int64_t budget) {
+      mp::SampleLibrary l;
+      l.setCacheDir(room.dir.getChildFile("cache").getFullPathName().toStdString());
+      l.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      l.setCacheIdentity("First-1", "definition 01|100");
+      mp::SampleLibrary::LoadOrder order;
+      order.playWhileLoading = early;
+      order.keepMostUsed = true;
+      order.tiers = {{31, 32}, {5}};
+      l.setLoadOrder(order);
+      l.holdFill(true);
+      mp::LoadProgress progress;
+      progress.resetBudget(budget);
+      const auto report = l.loadAll(model, room.dir.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest, &progress);
+      MP_CHECK(report.loaded == 40, "all are counted: " + std::to_string(report.loaded));
+      const int left = l.filling().samples;
+      l.holdFill(false);
+      l.finishFill(false);
+      l.finishCacheWrite(false);
+      return left;
+    };
+    const auto forget = [&] { room.dir.getChildFile("cache").deleteRecursively(); };
+    MP_CHECK(coming(false, bytes * 4) == 0, "off: the first load reads every sample first");
+    MP_CHECK(coming(false, bytes * 4) == 0, "and so does the next, from the cache");
+    MP_CHECK(coming(true, bytes * 4) == 38, "on: the cache opens after the first tier");
+    forget();
+    MP_CHECK(coming(true, bytes * 4) == 38, "and the first load too");
+  }
+};
+static OpensWholeTest g_opensWhole;
+
+// A sound that never stops, such as a blower, with no key down: the cache is
+// written all the same (#1861).
+class CacheBesideBlowerTest final : public mp::test::Test {
+public:
+  CacheBesideBlowerTest() : Test("functional.load.cache-beside-blower", Category::Functional) {}
+
+  void run() override {
+    Room room;
+    mp::OrganModel model;
+    for (int i = 1; i <= 12; ++i) {
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = "s" + std::to_string(i) + ".wav";
+      writeLoop(room.dir.getChildFile(ref.fileName), 100.0 + 7.0 * i, 6000, 24);
+      model.samples[i] = ref;
+    }
+    std::atomic<bool> playing{true};
+    mp::SampleLibrary l;
+    l.setCacheDir(room.dir.getChildFile("cache").getFullPathName().toStdString());
+    l.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+    l.setCacheIdentity("Blower-1", "definition 01|100");
+    l.setCacheWhilePlaying(true);
+    l.setCacheBusy([] { return true; });
+    l.setPlaying([&playing] { return playing.load(); });
+    MP_CHECK(l.loadAll(model, room.dir.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest).loaded == 12, "the files load");
+    juce::Thread::sleep(300);
+    MP_CHECK(l.cacheWriting(), "the cache waits while keys are down");
+    playing = false;
+    for (int i = 0; i < 1000 && l.cacheWriting(); ++i) juce::Thread::sleep(10);
+    MP_CHECK(!l.cacheWriting(), "and is written once they are up, with the blower running");
+    l.finishCacheWrite(true);
+    MP_CHECK(room.dir.getChildFile("cache").findChildFiles(juce::File::findFiles, false, "*.mpcache").size() == 1, "the cache is there");
+  }
+};
+static CacheBesideBlowerTest g_cacheBesideBlower;
+
 // The whole program with a memory that holds part of the organ: a key on a
 // pipe left on the disk sounds, at the first load and from the cache.
 class KeyOnDiskTest final : public mp::test::Test {
@@ -733,13 +948,20 @@ public:
   void run() override {
     Room room;
     const juce::File odf = writeEight(room.dir, 480000);
-    for (const bool fromCache : {false, true}) {
-      const std::string what = fromCache ? "from the cache" : "from the files";
+    const auto suiteCache = mp::MasterpieceProcessor::defaultCacheDirectory();
+    // Not played while it loads, the organ keeps what fits just the same.
+    for (const int round : {0, 1, 2, 3}) {
+      const bool fromCache = (round & 1) != 0, early = round < 2;
+      const std::string what = std::string(fromCache ? "from the cache" : "from the files") + (early ? "" : ", opened whole");
+      const auto cache = room.dir.getChildFile(early ? "cache" : "cache-whole");
+      cache.createDirectory();
+      mp::MasterpieceProcessor::setCacheDirectoryForTests(cache);
       mp::MasterpieceProcessor p;
-      p.setPlayWhileLoading(true);
-      p.setCacheDirectory(room.dir.getChildFile("cache"));
+      p.setPlayWhileLoading(early);
       p.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
       p.prepareToPlay(48000.0, 256);
+      // The limit below decides, whatever this computer has free.
+      p.memoryProbe = [] { return int64_t{1} << 40; };
       // Room for the voices, and for some of the eight pipes of 1.4 MB.
       const int64_t voices = p.voicePoolBytes(p.voicePool(), mp::MasterpieceProcessor::kShortestRingSeconds);
       p.overrideMemoryLimitMB(static_cast<int>(voices / (1024 * 1024)) + 6);
@@ -772,6 +994,7 @@ public:
       for (int b = 0; b < 200; ++b) block(p);
       p.setNonRealtime(false);
     }
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(suiteCache);
   }
 
   static float block(mp::MasterpieceProcessor& p, std::initializer_list<juce::MidiMessage> messages = {}) {

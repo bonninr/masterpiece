@@ -170,12 +170,13 @@ int keysThatSound(mp::MasterpieceProcessor& proc) {
   return sounding;
 }
 
-// The stops of a load that reads everything before the organ is played: Play
-// while loading off for the test, on again after it.
+// The stops of a load at the memory's limit: Play while loading off, and the
+// load told to stop when the memory is full. The default again after it.
 struct WholeLoad {
-  static void set(bool early) {
+  static void set(bool keepMostUsed) {
     mp::MasterpieceProcessor p;
-    p.setPlayWhileLoading(early);
+    p.setPlayWhileLoading(false);
+    p.setKeepMostUsed(keepMostUsed);
   }
   WholeLoad() { set(false); }
   ~WholeLoad() { set(true); }

@@ -426,8 +426,8 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(playWhileLoading_);
   playWhileLoading_.setToggleState(proc_.playWhileLoading(), juce::dontSendNotification);
   playWhileLoading_.setTooltip(TRANS("On: an organ opens after its first pipes, and the others "
-                                     "come in while it plays. A pipe played before its turn comes in at once. Off: "
-                                     "the organ opens with every pipe loaded."));
+                                     "come in while it plays. One processor core plays and the others load, "
+                                     "so polyphony is low until every pipe is in. Off: the organ opens with every pipe loaded."));
   playWhileLoading_.onClick = [this] {
     proc_.setPlayWhileLoading(playWhileLoading_.getToggleState());
     showLoadFirst();
@@ -1732,9 +1732,8 @@ void EnginePanel::resized() {
 }
 
 void EnginePanel::showLoadFirst() {
+  // When memory is full holds either way.
   const bool on = playWhileLoading_.getToggleState();
-  memoryFull_.setEnabled(on);
-  memoryFullLabel_.setEnabled(on);
   loadFirst_.setEnabled(on);
   loadFirstLabel_.setEnabled(on);
   forgetPlayed_.setEnabled(on);
@@ -7254,7 +7253,8 @@ void MixerPanel::timerCallback() {
     if (w != nullptr && w->isShowing()) showing = true;
   proc_.setStripMeters(showing);
   if (!showing || proc_.organLoading()) return;
-  if (isShowing() && signature() != made_) refresh();
+  // Never under a button held down: a fader being moved stays the same one.
+  if (isShowing() && !settled() && !isMouseButtonDownAnywhere()) refresh();
   for (auto* list : {&pairFaders_, &divisionFaders_, &groupFaders_, &mixFaders_})
     for (auto& f : *list) {
       ChannelStrip& strip = *f.strip;
@@ -7554,7 +7554,6 @@ void MixerPanel::refresh() {
   mixDests_.clear();
   mixIdOf_.clear();
 
-  made_ = signature();
   // The outputs' strips here, or this organ's: its own master volume, and
   // below its divisions, perspectives and mixes.
   if (part_ == Part::Outputs) {
@@ -7649,6 +7648,10 @@ void MixerPanel::refresh() {
   pushRouting();
   fillSourceTabs();
   resized();
+  // Last: it names the ranks too, listed only now. Taken before them it never
+  // matched, and the strips were built again at every tick, under the hand
+  // that moved them (#1859).
+  made_ = signature();
 }
 
 std::vector<MixerPanel::Fader>& MixerPanel::sourceFaders(Source s) {

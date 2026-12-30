@@ -414,6 +414,10 @@ public:
   // as takeAudioLoad() does.
   int64_t lateBlocksTotal() const { return lateBlocks_.load(std::memory_order_relaxed); }
   int soundingVoices() const { return soundingVoices_.load(std::memory_order_relaxed); }
+  // A key is down, or was a moment ago. Any thread. Unlike soundingVoices() it
+  // leaves out what sounds by itself, such as a blower.
+  bool beingPlayed() const;
+  static constexpr int64_t kPlayedForMs = 2000;
   // The most voices sounding at once since the organ was loaded or the
   // counters were reset (#1370).
   int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
@@ -453,6 +457,7 @@ public:
     const AudioLock lock(*this);
     voices_.setPolyphony(voices);
   }
+  bool onOneCoreForTests() const { return voices_.oneThread() && voices_.voiceHelpers() == 0 && autoVoices_.on(); }
   // Voices of tone pipes sounding, noises and effects left out: what a
   // coupler or a stop is heard to add. Between blocks, for tests and probes.
   int soundingTonePipes() const;
@@ -3322,7 +3327,9 @@ public:
   }
   // The organ played while its samples load from the cache (LoadingOrder.h):
   // which pipes come in first, and how far the rest has got. Off, the organ
-  // opens with every sample in memory.
+  // opens with every sample in memory: the default. On, the load still comes
+  // first: until it is done the organ plays on one processor, with the voices
+  // that one holds.
   bool playWhileLoading() const { return playWhileLoading_.load(); }
   // Off for the tests, which play faster than the clock right after a load.
   void compressEarlierCache(const juce::File& odf);
@@ -4952,7 +4959,7 @@ private:
   int combinationsFolded_ = 0;
   int frameButtons_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
-  static inline std::atomic<bool> playsWhileLoading_{true};
+  static inline std::atomic<bool> playsWhileLoading_{false};
   std::atomic<bool> playWhileLoading_{playsWhileLoading_.load()};
   std::atomic<bool> keepMostUsed_{true};
   // Audio blocks begun, for the sample library to give memory back by.
@@ -5054,12 +5061,14 @@ private:
   // How many voices sounded in the last block, for the cache write that waits
   // for silence.
   std::atomic<int> soundingVoices_{0};
+  mutable std::atomic<int64_t> lastPlayedMs_{-kPlayedForMs};  // beingPlayed()
   std::atomic<int> highestVoices_{0};
   // The voice limit that follows the computer (#1388): the controller is the
   // audio thread's; the rest is read by the window.
   void followBlockLoad(int permille);
   void applyFullClock();
   AutoVoiceLimit autoVoices_;
+  bool heldForLoad_ = false;  // on one processor while samples come in; audio thread
   std::atomic<bool> autoVoicesOn_{false}, autoVoicesReset_{false}, blockRendered_{false};
   std::atomic<int> autoVoiceCap_{0}, voicesInTime_{0};
   // The engine's limit as the player set it (setPolyphonyLimit), 0 the pool.

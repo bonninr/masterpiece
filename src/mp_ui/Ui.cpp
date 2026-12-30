@@ -2182,7 +2182,7 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
   startLoad(odf, graphicsOnly);
 }
 
-void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
+void MasterpieceEditor::showLoadingDialog(const juce::File& file, bool playable) {
   // The load runs on its own thread and the message loop keeps running, so
   // the window paints and the Cancel button answers. Doing this work on the
   // message thread is what used to whiten the window for minutes and let
@@ -2196,6 +2196,7 @@ void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
     if (self != nullptr && self->loading_) self->proc_.cancelLoad();
   };
   dialog->setSize(460, 190);
+  if (playable) dialog->showFilling();
 
   juce::DialogWindow::LaunchOptions opts;
   opts.content.setOwned(dialog.release());
@@ -2206,8 +2207,8 @@ void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
   opts.escapeKeyTriggersCloseButton = false;
   opts.useNativeTitleBar = true;
   opts.resizable = false;
-  loadWindow_ = launchDialog(opts);
-  if (loadWindow_ != nullptr) loadWindow_->getProperties().set(kStaysOpen, true);
+  loadWindow_ = launchDialog(opts, !playable);
+  if (loadWindow_ != nullptr && !playable) loadWindow_->getProperties().set(kStaysOpen, true);
 
 }
 
@@ -3021,8 +3022,18 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
       juce::String(juce::Time::getMillisecondCounterHiRes() - artStart, 1) +
       " ms");
   proc_.endConsoleBuild();
-  auto* const dialog = loadWindow_ != nullptr ? dynamic_cast<LoadingDialog*>(loadWindow_->getContentComponent()) : nullptr;
-  if (dialog != nullptr && !graphicsOnly && proc_.samplesFilling().samples > 0) {
+  const bool filling = loadWindow_ != nullptr && !graphicsOnly && proc_.samplesFilling().samples > 0;
+  // A window that keeps the console from being touched ends with the load
+  // itself: the one that says "You can play now" is another (#1862). A phone
+  // has one window at a time, and keeps this one.
+  if (filling && !kMobile) {
+    const auto place = loadWindow_->getPosition();
+    closeLoadWindow();
+    showLoadingDialog(odf, true);
+    if (loadWindow_ != nullptr) loadWindow_->setTopLeftPosition(place);
+  }
+  auto* const dialog = filling && loadWindow_ != nullptr ? dynamic_cast<LoadingDialog*>(loadWindow_->getContentComponent()) : nullptr;
+  if (dialog != nullptr) {
     juce::Component::SafePointer<MasterpieceEditor> self(this);
     juce::Component::SafePointer<juce::DialogWindow> window(loadWindow_.getComponent());
     dialog->onDone = [self, window] {
@@ -3031,7 +3042,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
         delete window.getComponent();
       });
     };
-    dialog->showFilling();
+    if (kMobile) dialog->showFilling();
   } else {
     closeLoadWindow();
   }

@@ -4400,7 +4400,7 @@ void VoiceEngine::wakeWorkers(size_t helpers) {
 void VoiceEngine::runTasks(int count, void (*fn)(void*, int), void* ctx, int maxHelpers) {
   if (count <= 0 || fn == nullptr) return;
   const size_t helpers =
-      std::min({workers_.size(), static_cast<size_t>(count - 1), static_cast<size_t>(std::max(0, maxHelpers))});
+      std::min({workers_.size(), static_cast<size_t>(count - 1), static_cast<size_t>(oneThread_ ? 0 : std::max(0, maxHelpers))});
   if (helpers == 0) {
     for (int k = 0; k < count; ++k) fn(ctx, k);
     return;
@@ -4473,7 +4473,7 @@ void VoiceEngine::prefetchStop(Id pipeId, int stage) const {
 }
 
 void VoiceEngine::wakeForStarts(int spinUs) {
-  if (workers_.empty()) return;
+  if (workers_.empty() || oneThread_) return;
   ++startWakes_;
   alertSpinNowUs_.store(0, std::memory_order_relaxed);
   upUntilNs_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -4484,7 +4484,7 @@ void VoiceEngine::wakeForStarts(int spinUs) {
 }
 
 void VoiceEngine::alertWorkers() {
-  if (!tuning_.earlyWake || workers_.empty()) return;
+  if (!tuning_.earlyWake || workers_.empty() || oneThread_) return;
   alertSpinNowUs_.store(tuning_.alertSpinUs, std::memory_order_relaxed);
   signalWorkers();
 }
@@ -4655,7 +4655,7 @@ void VoiceEngine::walkSlots(size_t from, size_t to, const WalkFor& how, WalkCoun
 // order of the slots: the lists one thread makes. False where the pool is
 // short, or where a bus has its first tail and no stretch of sound yet.
 bool VoiceEngine::walkShared(const WalkFor& how, WalkCount& found) {
-  if (scanEnd_ / 2 < walkSlots_ || workers_.empty() || walkParts_.empty()) return false;
+  if (scanEnd_ / 2 < walkSlots_ || workers_.empty() || oneThread_ || walkParts_.empty()) return false;
   struct Job {
     VoiceEngine* e;
     const WalkFor* how;

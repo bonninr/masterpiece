@@ -707,6 +707,8 @@ public:
   // Rebuild the strips. The organ's lists only exist once it is loaded, so
   // this cannot happen in the constructor.
   void refresh();
+  // The strips are those of the organ and the outputs as they are now.
+  bool settled() const { return made_ == signature(); }
 
 private:
   void pushRouting();

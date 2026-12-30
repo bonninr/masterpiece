@@ -151,7 +151,8 @@ if(MP_FETCH_JUCE)
     add_subdirectory(${MP_JUCE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/_juce)
   else()
     # The desktop's window order decides a click on Linux, and a touch presses
-    # once, applied as the source is fetched (#1639).
+    # once, applied as the source is fetched (#1639). A window placed with no
+    # screen there is no crash.
     FetchContent_Declare(
       juce
       GIT_REPOSITORY ${MP_JUCE_REPO_URL}
@@ -162,6 +163,8 @@ if(MP_FETCH_JUCE)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxWindowOrder.cmake"
         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxTouch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceNoScreen.cmake"
     )
     FetchContent_MakeAvailable(juce)
   endif()
