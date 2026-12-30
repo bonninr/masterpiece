@@ -1,4 +1,5 @@
 #include "OrganInstaller.h"
+#include "../mp_core/LoadPriority.h"
 #include "../mp_core/Utf8Path.h"
 
 #include <algorithm>
@@ -564,6 +565,7 @@ bool installComponents(const OrganArchive& archive, const std::vector<InstallCom
   working = std::min(threads, shares.size());
   for (size_t n = working; n > 0; --n)
     pool.emplace_back([&] {
+      runBehindTheDesktop();
       try {
         for (size_t s; !stop && (s = next++) < shares.size();) unpack(shares[s]);
       } catch (const std::exception& e) {
