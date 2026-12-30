@@ -1,4 +1,5 @@
 #include "OrganArchive.h"
+#include "../mp_core/LoadPriority.h"
 #include "../mp_core/Utf8Path.h"
 
 #include <archive.h>
@@ -1804,6 +1805,7 @@ bool OrganArchive::indexVolumesAtOnce(size_t archive, const Progress& scanned,
     std::vector<std::thread> pool;
     for (size_t t = 0; t < (std::min)(threads, count); ++t)
       pool.emplace_back([&] {
+        runBehindTheDesktop();
         for (size_t k; (k = next.fetch_add(1)) < count;) {
           if (!stop.load()) {
             try {

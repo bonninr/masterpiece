@@ -4,9 +4,11 @@
 #include "MpTest.h"
 
 #include "../src/mp_control/LoadingOrder.h"
+#include "../src/mp_core/LoadPriority.h"
 
 #include <algorithm>
 #include <sstream>
+#include <thread>
 
 using mp::test::Category;
 
@@ -130,6 +132,28 @@ public:
   }
 };
 static LoadingOrderTest g_loadingOrder;
+
+// The threads of a load leave the mouse and the console their turn (#1881).
+class LoadPriorityTest final : public mp::test::Test {
+public:
+  LoadPriorityTest() : Test("functional.load.priority", Category::Functional) {}
+  void run() override {
+    const int before = mp::stepsBehind();
+    int loading = before, again = before;
+    std::thread([&] {
+      mp::runBehindTheDesktop();
+      loading = mp::stepsBehind();
+      mp::runBehindTheDesktop();
+      again = mp::stepsBehind();
+    }).join();
+#if defined(_WIN32) || defined(__linux__)
+    MP_CHECK(loading > before || before >= 5, "a loading thread stands behind the others");
+#endif
+    MP_CHECK(again == loading, "asked twice, it stays there");
+    MP_CHECK(mp::stepsBehind() == before, "and the thread that made it stays where it was");
+  }
+};
+static LoadPriorityTest g_loadPriority;
 
 }  // namespace
 
@@ -494,6 +518,12 @@ public:
                  what + ": some stay on the disk: " + std::to_string(left.samples));
         MP_CHECK(l.filling().samples == 0 && l.mayStillCome() && !l.fillFailed() && !l.fillOutOfMemory(),
                  what + ": nothing more comes unasked");
+        // Against a new thread: this one may keep the priority of a sound thread.
+        int ordinary = 0;
+        std::thread([&] { ordinary = mp::stepsBehind(); }).join();
+        MP_CHECK(l.keysServedBehindForTests() == ordinary,
+                 what + ": what a key asks for does not wait behind the load: " + std::to_string(l.keysServedBehindForTests()) +
+                     " and " + std::to_string(ordinary));
         MP_CHECK(l.describe(31)->here() && l.describe(32)->here() && l.describe(5)->here(), what + ": the most wanted stay");
         MP_CHECK(inMemory(l) <= budget, what + ": within the budget");
         MP_CHECK(cacheFile().getSize() == wholeSize, what + ": the cache holds the whole organ");
@@ -647,6 +677,59 @@ juce::File writeEight(const juce::File& root, int frames = 48000) {
   return odf;
 }
 
+// A player who never pauses, with more pipes asked for than the memory holds:
+// the load still comes to its end. It waited for a moment without a wish, and
+// a bounce or a cache write waited with it.
+class MemoryFullPlayedTest final : public mp::test::Test {
+public:
+  MemoryFullPlayedTest() : Test("functional.load.memory-full-played", Category::Functional) {}
+  void run() override {
+    using L = mp::SampleLibrary;
+    Room room;
+    mp::OrganModel model;
+    constexpr int kFiles = MemoryFullTest::kFiles;
+    for (int i = 1; i <= kFiles; ++i) {
+      const auto name = "s" + std::to_string(i) + ".wav";
+      writeLoop(room.dir.getChildFile(name), 100.0 + 7.0 * i, 6000 + 500 * i, 24);
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = name;
+      model.samples[i] = ref;
+    }
+    const auto root = room.dir.getFullPathName().toStdString();
+    L whole;
+    MemoryFullTest::setUp(whole, room, false, false);
+    MP_CHECK(whole.loadAll(model, root, 0, mp::LoopSelection::Longest).loaded == kFiles, "the files load");
+    for (int round = 0; round < 5; ++round) {
+      mp::LoadProgress progress;
+      progress.resetBudget(whole.residentBytes() / 2);
+      L l;
+      MemoryFullTest::setUp(l, room, true, false);
+      l.loadAll(model, root, 0, mp::LoopSelection::Longest, &progress);
+      std::atomic<bool> playing{true}, done{false};
+      std::thread player([&] {
+        while (playing.load()) {
+          for (int i = 1; i <= kFiles; ++i) (void)l.provider()(i);
+          std::this_thread::yield();
+        }
+      });
+      std::thread finish([&] {
+        l.finishFill(false);
+        done.store(true);
+      });
+      for (int waited = 0; waited < 2000 && !done.load(); ++waited) juce::Thread::sleep(10);
+      const bool ended = done.load();
+      if (!ended) l.finishFill(true);  // lets the waiting thread go
+      finish.join();
+      playing.store(false);
+      player.join();
+      MP_CHECK(ended, "the load ends while the keys go on asking, round " + std::to_string(round));
+      MP_CHECK(l.leftOnDisk().samples > 0, "with the memory full");
+    }
+  }
+};
+static MemoryFullPlayedTest g_memoryFullPlayed;
+
 class KeyBeforeItsPipeTest final : public mp::test::Test {
 public:
   KeyBeforeItsPipeTest() : Test("functional.load.key-before-its-pipe", Category::Functional) {}
@@ -775,9 +858,9 @@ public:
     const auto loaded = start(p);
     MP_CHECK(loaded.ok && p.samplesFilling().samples > 0, "the organ opens with samples still to come");
     p.setRateAndBufferSizeDetails(48000.0, 256);  // the blocks are timed
-    MP_CHECK(!p.onOneCoreForTests(), "no block yet");
+    MP_CHECK(!p.limitsVoicesForTests(), "no block yet");
     block(p, juce::MidiMessage::noteOn(1, 38, 0.8f));
-    MP_CHECK(p.onOneCoreForTests(), "the load comes first: one core plays, with the voices it holds");
+    MP_CHECK(p.limitsVoicesForTests(), "the automatic limit is on while samples come in");
     block(p, juce::MidiMessage::noteOff(1, 38));
     {
       mp::ui::MasterpieceEditor editor(p);
@@ -794,7 +877,7 @@ public:
     p.holdSampleFill(false);
     p.finishLoadingSamples();
     block(p, juce::MidiMessage::noteOn(1, 40, 0.8f));
-    MP_CHECK(!p.onOneCoreForTests(), "then every core plays");
+    MP_CHECK(!p.limitsVoicesForTests(), "then it is as the player set it");
     p.forgetPlayedPipes();
   }
 };

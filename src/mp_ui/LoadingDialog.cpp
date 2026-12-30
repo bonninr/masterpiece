@@ -124,8 +124,8 @@ juce::String LoadingDialog::estimateRemaining() {
 
 void LoadingDialog::showFilling() {
   filling_ = true;
-  phase_.setText(proc_.migratesCache() ? TRANS("You can play now with low polyphony. The sample cache is migrating.")
-                                       : TRANS("You can play now with low polyphony. The other pipes are still loading."),
+  phase_.setText(proc_.migratesCache() ? TRANS("You can play now. The sample cache is migrating.")
+                                       : TRANS("You can play now. The other pipes are still loading."),
                  juce::dontSendNotification);
   phase_.setColour(juce::Label::textColourId, juce::Colours::white);
   cancel_.setButtonText(TRANS("Cancel"));
