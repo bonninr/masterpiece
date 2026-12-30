@@ -297,7 +297,7 @@ Under them, **Clear all mappings** removes every binding of the console and of t
 
 ![The Pedals page](../images/general-pedals.png)
 
-The console's pedals, learned once for every organ: **Expression pedal 1** to **Expression pedal 4**, and the **Crescendo pedal**. The first pedal works the organ's first swell box, the second the next, unless the organ maps that box itself. The crescendo pedal moves the organ's own crescendo, or the player's on an organ without one.
+The console's pedals, learned once for every organ: **Expression pedal 1** to **Expression pedal 4**, and the **Crescendo pedal**. The first pedal works the organ's first swell box, the second the next. The row also names the boxes the pedal moves on the organ open. One organ can have other pedals for its boxes, or its own: see [Expression pedals](organ-settings.md#expression-pedals). The crescendo pedal moves the organ's own crescendo, or the player's on an organ without one.
 
 **Player's crescendo on every organ** gives [the player's crescendo](playing.md#the-players-crescendo) to organs with one of their own too, and the crescendo pedal then moves the player's. It is off by default, and an organ already open takes it at its next load. Global file key `playerscrescendo`, written only while on.
 

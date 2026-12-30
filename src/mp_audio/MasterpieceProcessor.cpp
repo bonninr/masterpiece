@@ -4656,6 +4656,9 @@ bool MasterpieceProcessor::saveSettings() const {
   // them it follows Settings > Sample loading. "ownloading" says the copy was
   // asked for, so it stays one when both read the same.
   if (organOwnsCombinationButtons_) text << "owncombinationbuttons 1\n";
+  // The console's pedal chosen for a swell box, 0 for none (#1887).
+  for (const auto& [shoe, n] : pedalChoices_)
+    text << "consolepedal " << juce::String(shoe) << " " << n << "\n";
   if (organHasOwnLoading()) {
     text << "ownloading 1\n" << settingsBody();
   } else {
@@ -4881,6 +4884,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   if (organOwnsLoading_) applySharedLoading();
   organOwnsLoading_ = false;
   organOwnsCombinationButtons_ = false;
+  pedalChoices_.clear();
   const auto f = settingsFileFor(odf);
   if (f.getFullPathName().isEmpty() || !f.existsAsFile()) return false;
 
@@ -4928,6 +4932,12 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "owncombinationbuttons") {
       organOwnsCombinationButtons_ = val.getIntValue() != 0;
+      continue;
+    }
+    if (key == "consolepedal") {
+      const Id shoe = static_cast<Id>(val.upToFirstOccurrenceOf(" ", false, false).getLargeIntValue());
+      const int n = val.fromFirstOccurrenceOf(" ", false, false).trim().getIntValue();
+      if (shoe != 0 && n >= 0 && n <= kConsolePedals) pedalChoices_[shoe] = n;
       continue;
     }
     if (key == "ownloading") {
@@ -6923,6 +6933,8 @@ void MasterpieceProcessor::setLanguageSetting(const juce::String& code) {
 
 bool MasterpieceProcessor::saveMidiMapIfDirty() {
   if (!midiMapDirty_.exchange(false, std::memory_order_acq_rel)) return false;
+  // A pedal learned here may be the console's for another box.
+  settleConsolePedals();
   return saveMidiMap();
 }
 
@@ -7214,11 +7226,7 @@ bool MasterpieceProcessor::saveMidiMap() const {
     }
   // The console's pedals stay the console's: an organ that kept them would
   // count them as its own and not follow a pedal set again (#1389).
-  organ.removeBindings([this](const MidiBinding& b) {
-    return b.targetKind == MidiTargetKind::ContinuousControl &&
-           std::find(pedalsFromConsole_.begin(), pedalsFromConsole_.end(), std::make_pair(b.targetId, b.source)) !=
-               pedalsFromConsole_.end();
-  });
+  organ.removeBindings([this](const MidiBinding& b) { return isPedalFromConsole(b); });
   return mp::writeTextFile(f, juce::String(organ.toText()));
 }
 
@@ -7382,19 +7390,92 @@ void MasterpieceProcessor::useChannelsAsDefaultConsole() {
   writeGlobalFile();
 }
 
+bool MasterpieceProcessor::isPedalFromConsole(const MidiBinding& b) const {
+  // With its ends: the console's own pedal learned here with other ends is
+  // this organ's (#1887).
+  return b.targetKind == MidiTargetKind::ContinuousControl &&
+         std::any_of(pedalsFromConsole_.begin(), pedalsFromConsole_.end(), [&](const PlacedPedal& p) {
+           const auto& c = p.binding;
+           return c.targetId == b.targetId && c.source == b.source && c.lowValue == b.lowValue &&
+                  c.highValue == b.highValue && c.invert == b.invert;
+         });
+}
+
 void MasterpieceProcessor::applyConsolePedals(const MidiMap& console) {
-  const auto fromConsole = [this](const MidiBinding& b) {
-    return b.targetKind == MidiTargetKind::ContinuousControl &&
-           std::find(pedalsFromConsole_.begin(), pedalsFromConsole_.end(), std::make_pair(b.targetId, b.source)) !=
-               pedalsFromConsole_.end();
-  };
-  midiMap_.removeBindings(fromConsole);
+  midiMap_.removeBindings([this](const MidiBinding& b) { return isPedalFromConsole(b); });
   pedalsFromConsole_.clear();
-  for (const auto& b : consolePedalsOnOrgan(console, expressionShoes(model_), midiMap_, crescendoPedalControl())) {
-    midiMap_.bindFrom(console, b);
-    for (const auto* here : midiMap_.bindingsFor(MidiTargetKind::ContinuousControl, b.targetId))
-      pedalsFromConsole_.emplace_back(here->targetId, here->source);
+  for (const auto& p :
+       consolePedalsOnOrgan(console, expressionShoes(model_), midiMap_, crescendoPedalControl(), pedalChoices_)) {
+    midiMap_.bindFrom(console, p.binding);
+    for (const auto* here : midiMap_.bindingsFor(MidiTargetKind::ContinuousControl, p.binding.targetId))
+      pedalsFromConsole_.push_back({p.pedal, *here});
   }
+}
+
+void MasterpieceProcessor::settleConsolePedals() {
+  const auto cf = consoleMidiFile();
+  MidiMap console;
+  if (cf.existsAsFile()) console.fromText(cf.loadFileAsString().toStdString());
+  const AudioLock audio(*this);
+  // A pedal learned for a box is this organ's, the console's own one too.
+  if (learnedCount_ != pedalsLearned_) {
+    pedalsLearned_ = learnedCount_;
+    if (lastLearned_.targetKind == MidiTargetKind::ContinuousControl) takePedalForOrgan(lastLearned_.targetId);
+  }
+  applyConsolePedals(console);
+}
+
+void MasterpieceProcessor::takePedalForOrgan(Id shoe) {
+  pedalsFromConsole_.erase(std::remove_if(pedalsFromConsole_.begin(), pedalsFromConsole_.end(),
+                                          [&](const PlacedPedal& p) { return p.binding.targetId == shoe; }),
+                           pedalsFromConsole_.end());
+  if (pedalChoices_.erase(shoe) != 0) settingsDirty_.store(true, std::memory_order_release);
+}
+
+int MasterpieceProcessor::consolePedalChoice(Id shoe) const {
+  const auto c = pedalChoices_.find(shoe);
+  return c == pedalChoices_.end() ? kPedalByOrder : c->second;
+}
+
+void MasterpieceProcessor::setConsolePedalChoice(Id shoe, int n) {
+  if (n < kPedalByOrder || n > kConsolePedals) return;
+  {
+    const AudioLock audio(*this);
+    midiMap_.unbindTarget(MidiTargetKind::ContinuousControl, shoe);
+    takePedalForOrgan(shoe);
+    if (n != kPedalByOrder) pedalChoices_[shoe] = n;
+    pistonLamps_.clear();
+  }
+  settleConsolePedals();
+  saveSettings();
+  saveMidiMap();
+}
+
+void MasterpieceProcessor::clearOrganMidi() {
+  {
+    const AudioLock audio(*this);
+    midiMap_.removeBindings([](const MidiBinding& b) { return !MidiMap::isConsoleTarget(b.targetKind); });
+    pedalsFromConsole_.clear();
+    pedalChoices_.clear();
+    pistonLamps_.clear();
+  }
+  settleConsolePedals();
+  saveSettings();
+  saveMidiMap();
+}
+
+int MasterpieceProcessor::consolePedalOn(Id shoe) const {
+  for (const auto& p : pedalsFromConsole_)
+    if (p.binding.targetId == shoe) return p.pedal;
+  return 0;
+}
+
+std::vector<Id> MasterpieceProcessor::consolePedalShoes(int n) const {
+  std::vector<Id> out;
+  for (const auto& p : pedalsFromConsole_)
+    if (p.pedal == n && std::find(out.begin(), out.end(), p.binding.targetId) == out.end())
+      out.push_back(p.binding.targetId);
+  return out;
 }
 
 std::optional<MidiBinding> MasterpieceProcessor::consolePedal(int n) const {
@@ -7452,11 +7533,6 @@ int MasterpieceProcessor::setConsolePedalEnd(int n, bool open) {
   return now;
 }
 
-Id MasterpieceProcessor::consolePedalShoe(int n) const {
-  const auto shoes = expressionShoes(model_);
-  return n >= 1 && n <= static_cast<int>(shoes.size()) ? shoes[static_cast<size_t>(n) - 1] : 0;
-}
-
 void MasterpieceProcessor::applyDefaultConsoleNow() {
   const AudioLock audio(*this);
   if (!midiMap_.keyboardBindings().empty()) return;
@@ -7488,6 +7564,8 @@ bool MasterpieceProcessor::loadMidiMap() {
   // The last organ's stops and shoes go: their switch and control numbers
   // mean other things here. They lingered when this organ had no file.
   midiMap_.removeBindings([](const MidiBinding&) { return true; });
+  pedalsFromConsole_.clear();
+  pedalsLearned_ = learnedCount_;
   // Their lamps and computer keys as well.
   for (const auto s : std::vector<MidiSend>(midiMap_.sends())) midiMap_.setSendsFor(s.targetKind, s.targetId, {});
   for (const auto k : std::vector<KeyShortcut>(midiMap_.shortcuts()))
@@ -17413,9 +17491,19 @@ void MasterpieceProcessor::emitPistonLamps() {
 std::vector<MidiBinding> MasterpieceProcessor::setObjectBindings(MidiTargetKind kind, Id id,
                                                                  const std::vector<MidiBinding>& rows) {
   std::vector<MidiBinding> displaced;
+  bool had = false;
   {
     const AudioLock lock(*this);
     const std::vector<MidiBinding> before = midiMap_.bindings();
+    had = !midiMap_.bindingsFor(kind, id).empty();
+    if (kind == MidiTargetKind::ContinuousControl) {
+      const bool same = !rows.empty() && std::all_of(rows.begin(), rows.end(), [&](MidiBinding b) {
+        b.targetKind = kind;
+        b.targetId = id;
+        return isPedalFromConsole(b);
+      });
+      if (!same) takePedalForOrgan(id);
+    }
     midiMap_.setBindingsFor(kind, id, rows);
     pistonLamps_.clear();
     const auto& after = midiMap_.bindings();
@@ -17425,6 +17513,17 @@ std::vector<MidiBinding> MasterpieceProcessor::setObjectBindings(MidiTargetKind 
         return a.source == b.source && a.targetKind == b.targetKind && a.targetId == b.targetId;
       });
       if (!kept) displaced.push_back(b);
+    }
+  }
+  if (kind == MidiTargetKind::ContinuousControl) {
+    settleConsolePedals();
+    // A box cleared here has no pedal, on this organ alone: the console's came
+    // back by order at the next load, or once another box let go of it (#1887).
+    const auto shoes = expressionShoes(model_);
+    const bool pedal = std::find(shoes.begin(), shoes.end(), id) != shoes.end() || id == crescendoPedalControl();
+    if (rows.empty() && pedal && (had || consolePedalOn(id) != 0)) {
+      setConsolePedalChoice(id, 0);
+      return displaced;
     }
   }
   saveMidiMap();

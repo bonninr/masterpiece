@@ -47,7 +47,7 @@ public:
     organ.bind(own);
     const auto on = mp::consolePedalsOnOrgan(console, shoes, organ);
     MP_CHECK(on.size() == 1, "one pedal placed: " + std::to_string(on.size()));
-    MP_CHECK(!on.empty() && on.front().targetId == 10 && on.front().source.number == 11,
+    MP_CHECK(!on.empty() && on.front().binding.targetId == 10 && on.front().binding.source.number == 11,
              "pedal 1 on the first box's shoe");
 
     const auto none = mp::consolePedalsOnOrgan(console, {}, mp::MidiMap{});
@@ -62,8 +62,8 @@ public:
     mp::MidiMap read;
     read.fromText(ends.toText());
     const auto placed = mp::consolePedalsOnOrgan(read, shoes, mp::MidiMap{});
-    MP_CHECK(placed.size() == 1 && mp::MidiMap::controlValue(placed.front(), 12) == 0 &&
-                 mp::MidiMap::controlValue(placed.front(), 118) == 127,
+    MP_CHECK(placed.size() == 1 && mp::MidiMap::controlValue(placed.front().binding, 12) == 0 &&
+                 mp::MidiMap::controlValue(placed.front().binding, 118) == 127,
              "the organ's box closes and opens fully, after a save");
     MP_CHECK(!mp::movePedalEnd(shorter, true, 12), "two ends the same are refused");
 
@@ -77,5 +77,68 @@ public:
   }
 };
 static ConsolePedalsTest g_consolePedals;
+
+// Which pedal moves which box on one organ (#1887). Landau's third box had the
+// first pedal learned for it, and that pedal went on moving the first box too.
+class PedalBoxesRulesTest final : public mp::test::Test {
+public:
+  PedalBoxesRulesTest() : Test("unit.midi.pedal-boxes", mp::test::Category::Functional) {}
+
+  // "shoe<pedal", in the order of the shoes.
+  static std::string placed(const mp::MidiMap& console, const mp::MidiMap& organ, const mp::PedalChoices& choices = {}) {
+    std::string s;
+    for (const auto& p : mp::consolePedalsOnOrgan(console, {10, 20, 30}, organ, 90, choices))
+      s += (s.empty() ? "" : " ") + std::to_string(p.binding.targetId) + "<" + std::to_string(p.pedal);
+    return s;
+  }
+  static void same(const std::string& got, const std::string& wanted, const std::string& what) {
+    MP_CHECK(got == wanted, what + ": " + got + ", expected " + wanted);
+  }
+  static mp::MidiMap mapped(mp::Id target, int cc, mp::MidiTargetKind kind = mp::MidiTargetKind::ContinuousControl) {
+    mp::MidiMap m;
+    auto b = pedal(1, cc);
+    b.targetKind = kind;
+    b.targetId = target;
+    m.bind(b);
+    return m;
+  }
+
+  void run() override {
+    mp::MidiMap console;
+    for (int n = 1; n <= 3; ++n) console.bind(pedal(n, 10 + n));
+    console.bind(pedal(mp::kConsoleCrescendo, 50));
+    same(placed(console, {}), "10<1 20<2 30<3 90<100", "by order");
+    same(placed(console, mapped(30, 11)), "20<2 90<100", "the first pedal learned for the third box moves that one alone");
+    same(placed(console, mapped(77, 12)), "10<1 30<3 90<100", "nor does one the organ uses for another control");
+    same(placed(console, mapped(5, 12, mp::MidiTargetKind::Switch)), "10<1 30<3 90<100", "or for a stop");
+    same(placed(console, mapped(0, 12, mp::MidiTargetKind::Panic)), "10<1 20<2 30<3 90<100",
+         "a button of the console is not the organ's");
+
+    same(placed(console, {}, {{30, 1}}), "20<2 30<1 90<100", "a pedal chosen for one box leaves the one it had by order");
+    same(placed(console, {}, {{10, 2}, {20, 1}}), "10<2 20<1 30<3 90<100", "two pedals change places");
+    same(placed(console, {}, {{10, 1}, {20, 1}}), "10<1 20<1 30<3 90<100", "one pedal chosen for two boxes moves both");
+    same(placed(console, {}, {{20, 0}}), "10<1 30<3 90<100", "none");
+    same(placed(console, {}, {{90, 0}}), "10<1 20<2 30<3", "nor the crescendo");
+    same(placed(console, {}, {{10, 4}}), "20<2 30<3 90<100", "a pedal not learned yet moves nothing");
+    same(placed(console, mapped(10, 7), {{10, 2}}), "20<2 30<3 90<100", "what the organ maps itself comes first");
+
+    // The maps number their devices apart; "any device" is every one.
+    mp::MidiMap desk, organ;
+    organ.devices().idFor("Pads", "");
+    auto b = pedal(1, 11);
+    b.source.deviceId = desk.devices().idFor("Swell shoes", "");
+    desk.bind(b);
+    b.targetId = 30;
+    b.source.deviceId = organ.devices().idFor("Swell shoes", "");
+    organ.bind(b);
+    same(placed(desk, organ), "", "the same pedal, under another number");
+    same(placed(desk, mapped(30, 11)), "", "and on any device");
+    mp::MidiMap other;
+    b.source.deviceId = other.devices().idFor("Pads", "");
+    other.bind(b);
+    same(placed(desk, other), "10<1", "the same controller of another device is another pedal");
+  }
+};
+static PedalBoxesRulesTest g_pedalBoxesRules;
 
 }  // namespace

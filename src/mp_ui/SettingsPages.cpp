@@ -245,6 +245,11 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
   }
 }
 
+juce::String consolePedalName(int n) {
+  return n == kConsoleCrescendo ? TRANS("Crescendo pedal")
+                                : TRANS("Expression pedal %1").replace("%1", juce::String(n));
+}
+
 // ------------------------------------------------------------- MidiListPanel
 
 MidiListPanel::MidiListPanel(MasterpieceProcessor& p, Of of) : proc_(p), of_(of) {
@@ -306,6 +311,10 @@ MidiListPanel::MidiListPanel(MasterpieceProcessor& p, Of of) : proc_(p), of_(of)
     else learn(juce::jmax(0, list_.getSelectedRow()), true);
   };
   skip_.onClick = [this] { skip(); };
+  addChildComponent(pedal_);
+  pedal_.setVisible(of_ == Of::OrganPedals);
+  pedal_.setTooltip(TRANS("Which of the console's pedals moves the box chosen, on this organ"));
+  pedal_.onClick = [this] { askPedal(); };
   clear_.onClick = [this] { clear(list_.getSelectedRow()); };
   window_.onClick = [this] {
     const int r = list_.getSelectedRow();
@@ -477,7 +486,10 @@ void MidiListPanel::fill() {
 juce::String MidiListPanel::mapping(const Row& r) const {
   juce::StringArray out;
   const auto& map = std::as_const(proc_).midiMap();
-  for (const MidiBinding* b : map.bindingsFor(r.kind, r.id)) out.add(MidiEventDialog::describeBinding(*b));
+  // The console's own pedal by its name, and the message.
+  const int pedal = of_ == Of::OrganPedals ? proc_.consolePedalOn(r.id) : 0;
+  for (const MidiBinding* b : map.bindingsFor(r.kind, r.id))
+    out.add((pedal != 0 ? consolePedalName(pedal) + ": " : juce::String()) + MidiEventDialog::describeBinding(*b));
   out.addArray(MidiEventDialog::sendAndKeyLines(map, r.kind, r.id));
   return out.joinIntoString(", ");
 }
@@ -547,8 +559,41 @@ void MidiListPanel::clear(int row) {
   showState();
 }
 
+void MidiListPanel::choosePedal(int row, int pedal) const {
+  if (row >= 0 && row < static_cast<int>(shown_.size()))
+    proc_.setConsolePedalChoice(shown_[static_cast<size_t>(row)].id, pedal);
+}
+
+void MidiListPanel::askPedal() {
+  const int row = list_.getSelectedRow();
+  if (row < 0 || row >= getNumRows()) return;
+  stopLearning();
+  const Id id = shown_[static_cast<size_t>(row)].id;
+  const int now = proc_.consolePedalChoice(id), on = proc_.consolePedalOn(id);
+  const bool own = on == 0 && mapping(shown_[static_cast<size_t>(row)]).isNotEmpty();
+  juce::PopupMenu menu;
+  menu.addItem(1, id == proc_.organCrescendoControl() ? consolePedalName(kConsoleCrescendo) : TRANS("By order"), true,
+               !own && now == MasterpieceProcessor::kPedalByOrder);
+  menu.addItem(2, TRANS("None"), true, now == 0);
+  menu.addSeparator();
+  for (int n = 1; n <= kConsolePedals; ++n) menu.addItem(2 + n, consolePedalName(n), true, now == n);
+  juce::Component::SafePointer<MidiListPanel> self(this);
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(pedal_), [self, id](int choice) {
+    if (self == nullptr || choice <= 0) return;
+    self->proc_.setConsolePedalChoice(id, choice - 2);
+    self->refilter();
+  });
+}
+
 void MidiListPanel::clearAll() {
   stopLearning();
+  if (of_ == Of::OrganPedals) {
+    // Every box, the ones without a pedal too: a pedal let go of by one box
+    // would go to the next by order.
+    for (const auto& r : all_) proc_.setConsolePedalChoice(r.id, 0);
+    refilter();
+    return;
+  }
   proc_.editMidiMap([this](MidiMap& map) {
     for (const auto& r : all_) map.unbindTarget(r.kind, r.id);
   });
@@ -602,6 +647,7 @@ void MidiListPanel::showState() {
   skip_.setEnabled(learning && inTurn_ && armed_ + 1 < getNumRows());
   clear_.setEnabled(one && !learning && mapping(shown_[static_cast<size_t>(row)]).isNotEmpty());
   window_.setEnabled(one && !learning);
+  pedal_.setEnabled(one && !learning);
   clearAll_.setEnabled(!learning && !all_.empty());
   juce::String text;
   if (learning) {
@@ -645,14 +691,15 @@ void MidiListPanel::resized() {
   if (sameCounts_.isVisible()) sameCounts_.setBounds(top);
   r.removeFromTop(6);
   // The buttons on one row, or two in a narrow window.
-  const std::pair<juce::TextButton*, int> buttons[] = {{&learn_, 90}, {&turn_, 130}, {&skip_, 80},
-                                                       {&clear_, 90}, {&window_, 140}, {&clearAll_, 100}};
+  std::vector<std::pair<juce::TextButton*, int>> buttons = {{&learn_, 90}, {&turn_, 130}, {&skip_, 80},
+                                                            {&clear_, 90}, {&window_, 140}, {&clearAll_, 100}};
+  if (pedal_.isVisible()) buttons.insert(buttons.begin() + 3, {&pedal_, roomFor(pedal_, 130, kRow - 2)});
   int wanted = 0;
   for (const auto& b : buttons) wanted += b.second + 6;
   const bool two = wanted > r.getWidth();
   auto foot = r.removeFromBottom(two ? 2 * kRow + 4 : kRow);
   auto line = foot.removeFromTop(kRow);
-  for (int i = 0; i < 6; ++i) {
+  for (size_t i = 0; i < buttons.size(); ++i) {
     if (two && i == 3) line = foot.removeFromBottom(kRow);
     buttons[i].first->setBounds(line.removeFromLeft(buttons[i].second).reduced(0, 1));
     line.removeFromLeft(6);
