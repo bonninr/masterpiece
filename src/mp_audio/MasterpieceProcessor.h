@@ -1320,8 +1320,19 @@ public:
   // value taken, -1 when it is not learned, not heard yet, or both ends would
   // be the same. A pedal learned again has its whole travel.
   int setConsolePedalEnd(int n, bool open);
-  // The swell shoe pedal n works on the organ loaded, 0 for none.
-  Id consolePedalShoe(int n) const;
+  // The swell shoes pedal n works on the organ loaded, and the pedal that
+  // works a shoe, 0 for none: a shoe the organ maps itself has none.
+  std::vector<Id> consolePedalShoes(int n) const;
+  int consolePedalOn(Id shoe) const;
+  // The console's pedal chosen for a shoe of this organ (#1887): its number, 0
+  // for none, or by order. Saved with the organ; what the organ had learned
+  // for the shoe goes. Message thread.
+  static constexpr int kPedalByOrder = -1;
+  int consolePedalChoice(Id shoe) const;
+  void setConsolePedalChoice(Id shoe, int n);
+  // This organ's own mapping cleared: what the console does on every organ
+  // stays, its pedals too.
+  void clearOrganMidi();
   // The role a keyboard plays on a console: 0 the pedal, 1 the first manual,
   // -1 none.
   int consoleRoleOf(Id keyboardId) const;
@@ -4249,7 +4260,15 @@ private:
   std::map<int, int> defaultConsole_;  // role -> channel
   // The console's pedals put on this organ's shoes (#1389): kept out of the
   // organ's own file, and taken back before they are put on again.
-  std::vector<std::pair<Id, MidiSource>> pedalsFromConsole_;
+  std::vector<PlacedPedal> pedalsFromConsole_;
+  bool isPedalFromConsole(const MidiBinding& b) const;
+  PedalChoices pedalChoices_;
+  uint32_t pedalsLearned_ = 0;  // learnedCount_ when the pedals were last placed
+  // The console's pedals put on the shoes again, after this organ's own
+  // mapping changed. Message thread.
+  void settleConsolePedals();
+  // The shoe's mapping is this organ's own from here on. Under the audio lock.
+  void takePedalForOrgan(Id shoe);
   void applyConsolePedals(const MidiMap& console);
   void writeConsolePedals(const MidiMap& console, const MidiMap& previous);
   bool consoleAsked_ = false;          // see consoleAsked

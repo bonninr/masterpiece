@@ -2527,9 +2527,7 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   for (int i = 0; i < kPedalRows; ++i) {
     const int n = pedalNumber(i);
     auto& name = pedalNames_[static_cast<size_t>(i)];
-    name.setText(n == kConsoleCrescendo ? TRANS("Crescendo pedal")
-                                        : TRANS("Expression pedal %1").replace("%1", juce::String(n)),
-                 juce::dontSendNotification);
+    name.setText(consolePedalName(n), juce::dontSendNotification);
     if (n == kConsoleCrescendo)
       name.setTooltip(TRANS("The organ's own crescendo, or the player's: on an organ without one, or on every "
                             "organ with the box below ticked"));
@@ -2694,9 +2692,7 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
       proc_.editMidiMap([](MidiMap& map) { map.clear(); });
       return;
     }
-    proc_.editMidiMap([](MidiMap& map) {
-      map.removeBindings([](const MidiBinding& b) { return !MidiMap::isConsoleTarget(b.targetKind); });
-    });
+    proc_.clearOrganMidi();
   };
   addChildComponent(fromGrandOrgue_);
   fromGrandOrgue_.setTooltip(
@@ -3218,7 +3214,13 @@ void MidiPanel::showPedals() {
     // The values it sends closed and open, once either was set.
     if (b)
       if (const auto [closed, open] = pedalEnds(*b); closed != 0 || open != 127) text << "  (" << closed << " - " << open << ")";
+    // What it moves on the organ open, so two boxes on one pedal are seen (#1887).
+    juce::StringArray boxes;
+    for (const Id shoe : proc_.consolePedalShoes(n))
+      boxes.add(MidiEventDialog::targetName(proc_, MidiTargetKind::ContinuousControl, shoe));
+    if (!boxes.isEmpty()) text << "  -  " << boxes.joinIntoString(", ");
     if (pedalLearning_ == n) text = TRANS("Move the pedal now");
+    pedalSources_[static_cast<size_t>(i)].setTooltip(boxes.joinIntoString("\n"));
     pedalSources_[static_cast<size_t>(i)].setText(text, juce::dontSendNotification);
     pedalLearn_[static_cast<size_t>(i)].setButtonText(pedalLearning_ == n ? TRANS("Cancel") : TRANS("Learn"));
     for (auto* row : {&pedalClosed_, &pedalOpen_, &pedalClear_}) (*row)[static_cast<size_t>(i)].setEnabled(b.has_value());

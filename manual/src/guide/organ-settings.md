@@ -291,7 +291,19 @@ The keyboards of the loaded organ.
 
 ![The Expression pedals page](../images/organ-pedals.png)
 
-The organ's swell boxes and other pedals in a list, its own crescendo with them, each with what moves it. A pedal set here moves that box on this organ alone. A box with nothing here follows the console's pedal from [Settings](general-settings.md#pedals): the first pedal moves the first box, the second the next. The buttons are those of [Stops and controls](#stops-and-controls).
+The organ's swell boxes and other pedals in a list, its own crescendo with them, each with what moves it. The console's pedals from [Settings](general-settings.md#pedals) move the boxes by order: the first pedal the first box, the second the next. A row then names its pedal, such as **Expression pedal 1**.
+
+**Console pedal** gives the box chosen another pedal on this organ:
+
+| Choice | What moves the box |
+|---|---|
+| **By order** | The pedal in the box's place. This is the default. |
+| **None** | Nothing |
+| **Expression pedal 1** to **Expression pedal 4** | That pedal. It leaves the box it had by order. To move two boxes with one pedal, choose it for both. |
+
+**Learn** gives the box a pedal of this organ's own. If that pedal is also one of the console's, it moves only the boxes you learn it for here. **Clear** leaves the box with no pedal until you choose one again.
+
+The organ keeps these choices. The other organs keep the pedals from Settings. The other buttons are those of [Stops and controls](#stops-and-controls).
 
 ### Stops and controls {#stops-and-controls}
 

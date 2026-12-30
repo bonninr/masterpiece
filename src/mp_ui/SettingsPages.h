@@ -101,6 +101,9 @@ juce::String outputsSignature(const MasterpieceProcessor& p);
 // A program or combination button's name, as its window titles it.
 juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kind, Id id);
 
+// A pedal of the console by its name in Settings.
+juce::String consolePedalName(int n);
+
 // Buttons and controls in a list, each with what works it, learned from one
 // place: one, or a run of them in turn.
 class MidiListPanel : public juce::Component, private juce::ListBoxModel, private juce::Timer {
@@ -133,6 +136,7 @@ public:
   void stopLearning();
   void clear(int row);
   void clearAll();
+  void choosePedal(int row, int pedal) const;
   int learningRow() const { return armed_; }
   void poll();
 
@@ -166,7 +170,9 @@ private:
   juce::ListBox list_;
   juce::Label state_;
   juce::TextButton learn_{TRANS("Learn")}, turn_{TRANS("Learn in turn")}, skip_{TRANS("Skip")},
-      clear_{TRANS("Clear")}, window_{TRANS("MIDI window...")}, clearAll_{TRANS("Clear all")};
+      clear_{TRANS("Clear")}, window_{TRANS("MIDI window...")}, clearAll_{TRANS("Clear all")},
+      pedal_{TRANS("Console pedal")};
+  void askPedal();
 };
 
 }  // namespace mp::ui
