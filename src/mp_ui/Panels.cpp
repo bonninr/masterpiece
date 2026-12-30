@@ -949,6 +949,9 @@ private:
       showSwitchMidiMenu(p, target, getScreenBounds(),
                          [safe = juce::Component::SafePointer<juce::Component>(this)] {
                            if (safe != nullptr) safe->repaint();
+                         },
+                         [owner = juce::Component::SafePointer<PanelView>(&owner_), e = e_] {
+                           if (owner != nullptr) owner->askForName(e, true);
                          });
   }
 
@@ -1027,6 +1030,9 @@ public:
     showControlMidiMenu(owner_.proc_, e_.id, getScreenBounds(),
                         [safe = juce::Component::SafePointer<juce::Component>(this)] {
                           if (safe != nullptr) safe->repaint();
+                        },
+                        [owner = juce::Component::SafePointer<PanelView>(&owner_), e = e_] {
+                          if (owner != nullptr) owner->askForName(e, true);
                         });
   }
   void mouseUp(const juce::MouseEvent&) override { longPress_.end(); }
@@ -1188,22 +1194,25 @@ void askText(const juce::String& title, const juce::String& prompt, const juce::
 }
 }  // namespace
 
-void PanelView::askForName(const PanelElement& e) {
+void PanelView::askForName(const PanelElement& e, bool keep) {
   const auto now = shown(e);
   const juce::String current = juce::String::fromUTF8(now.name.c_str()) +
                                (now.footage.empty() ? "" : " " + juce::String::fromUTF8(now.footage.c_str()));
   const juce::String original = juce::String::fromUTF8(e.name.c_str()) +
                                 (e.footage.empty() ? "" : " " + juce::String::fromUTF8(e.footage.c_str()));
   juce::Component::SafePointer<PanelView> self(this);
-  const std::string key = e.key();
   askText(TRANS("Name"), TRANS("The name this panel shows for %1.").replace("%1", original), current, original,
-          [self, key, original](juce::String name) {
-            if (self == nullptr) return;
-            if (name.isEmpty() || name == original) self->layout_.names.erase(key);
-            else self->layout_.names[key] = name.toStdString();
-            self->changed();
-            self->layoutSections();
+          [self, e, original, keep](juce::String name) {
+            if (self != nullptr) self->nameElement(e, name == original ? juce::String() : name, keep);
           });
+}
+
+void PanelView::nameElement(const PanelElement& e, const juce::String& name, bool keep) {
+  if (name.isEmpty()) layout_.names.erase(e.key());
+  else layout_.names[e.key()] = name.toStdString();
+  changed();
+  if (keep && onSave) onSave();
+  layoutSections();
 }
 
 juce::String PanelView::title() const {

@@ -647,7 +647,7 @@ themselves are described on [MIDI and consoles](midi.md).
 | Drawstop, coupler, piston | The object's name, then its current MIDI mappings (`Note 36 ch 1  (toggle)`, `CC 20  (while held)`, `(draw only)`, `(cancel only)`), what it sends and its computer key, or **Not mapped**; **Learn** (**Learn (while held)** for a piston or another held button); **MIDI window...**, which holds **Learn on and off** and the behaviours **Toggle**, **While held**, **Draw only** and **Cancel only**; and **Clear mapping**. A stop that sounds at least one rank also offers **Voicing...**: a small window with **Volume**, **Treble** and **Bass** for every rank the stop sounds, the same values as the **Voicing** tab of Organ settings, saved with the organ. A drawstop or coupler also has **Keep on**, which holds it through pistons and cancels ([Keep on](playing.md#keep-on)). |
 | Swell shoe, crescendo, dial, slider; expression pedal fader | The control's name, its mappings (`CC 7 ch 1  (closed at 0, open at 127)`) or **Not mapped**, **MIDI window...**, **Learn: move a pedal, knob or fader**, **Closed position: where the pedal is now**, **Open position: where the pedal is now**, **Use the pedal's whole travel** and **Clear mapping**. |
 | Key of a drawn manual | The MIDI window of that manual: which keyboard plays it and the controls that bring it to a keyboard. |
-| Stop, coupler, tremulant, piston, shoe or slider on a panel; stop in the plain stop list | The same menu as the object on the console. A stop reaches the drawstop the console draws for it. |
+| Stop, coupler, tremulant, piston, shoe or slider on a panel; stop in the plain stop list | The same menu as the object on the console. A stop reaches the drawstop the console draws for it. On a panel it also has **Rename...**, which changes the name on that panel. |
 | Page tab, panel tab | See [Page tabs](#page-tabs). |
 | Empty part of the console | Cancels a learn that is armed. |
 
@@ -735,7 +735,7 @@ own below the name.
 | Stop, coupler, tremulant | A click toggles it. The rectangle is lit while drawn. A drag across several sets each to the state the first took. |
 | Piston | Fires on the press and is released with the mouse button or the finger. |
 | Fader | A press or a drag sets the value from the position in the track, 0 at the bottom and 127 at the top. |
-| Any element, right-click or long press | The element's MIDI menu, as on the console. See [Context menus](#context-menus). |
+| Any element, right-click or long press | The element's MIDI menu, as on the console, with **Rename...** for its name on this panel. See [Context menus](#context-menus). |
 
 ### The bar
 
@@ -759,6 +759,11 @@ section: a border marks the element whose place it takes. A click anywhere else 
 right-click, opens a dialog with the element's name. The dialog has **OK**,
 **Organ's name**, which gives the organ's own name back, and **Cancel**. On a
 fader the title bar names it and the rest of the fader shows or hides it.
+
+**A stop's name on the panel**: right-click the stop, or hold a finger on it,
+and choose **Rename...**. The same dialog opens, and the panel saves the name at
+once. Couplers, tremulants, pistons and faders have it too. Each panel keeps its
+own names. The console and the MIDI windows show the organ's names.
 
 A panel made, deleted or renamed through the View menu is written at once.
 Other changes are written by **Save**. The panels of an organ are kept in
