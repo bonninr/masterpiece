@@ -167,10 +167,37 @@ juce_add_binary_data(mp_assets
 file(GLOB MP_TRANSLATIONS CONFIGURE_DEPENDS
      ${CMAKE_CURRENT_SOURCE_DIR}/../../resources/translations/*.txt)
 list(FILTER MP_TRANSLATIONS EXCLUDE REGEX "/strings[.]txt$")
+# One file per language goes into the program, joined here in the order
+# joinLanguageFiles() keeps: <language>.txt first, then the rest by name.
+# Each file on its own was one more source to compile, over 900 of them.
+list(SORT MP_TRANSLATIONS)
+set(MP_JOINED_TRANSLATIONS "")
+foreach(_main IN LISTS MP_TRANSLATIONS)
+  get_filename_component(_name "${_main}" NAME)
+  if(NOT _name MATCHES "^([^.]+)[.]txt$")
+    continue()
+  endif()
+  set(_code "${CMAKE_MATCH_1}")
+  set(_parts ${MP_TRANSLATIONS})
+  list(FILTER _parts INCLUDE REGEX "/${_code}[.][^/]+[.]txt$")
+  set(_text "")
+  foreach(_part IN LISTS _main _parts)
+    file(READ "${_part}" _words)
+    string(APPEND _text "${_words}")
+    if(NOT _words MATCHES "\n$")
+      string(APPEND _text "\n")
+    endif()
+  endforeach()
+  # Written only when its words change, so nothing is built again for nothing.
+  file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/translations/${_code}.txt" CONTENT "${_text}"
+    NEWLINE_STYLE UNIX)
+  list(APPEND MP_JOINED_TRANSLATIONS "${CMAKE_CURRENT_BINARY_DIR}/translations/${_code}.txt")
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MP_TRANSLATIONS})
 juce_add_binary_data(mp_translations
   HEADER_NAME MpTranslations.h
   NAMESPACE MpTranslations
-  SOURCES ${MP_TRANSLATIONS})
+  SOURCES ${MP_JOINED_TRANSLATIONS})
 
 # Matrix controllers (pad grids such as the Launchpad line), one XML file
 # each; a player's own files sit beside them in the settings folder.

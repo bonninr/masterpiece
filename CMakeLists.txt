@@ -68,6 +68,7 @@ option(MP_BUILD_STANDALONE "Build Masterpiece standalone app" ON)
 option(MP_BUILD_PLUGIN "Build Masterpiece plugin (VST3 and AU on macOS, VST3 and LV2 elsewhere)" ON)
 option(MP_BUILD_VALIDATOR "Build mp-validate-odf CLI" ON)
 option(MP_BUILD_TESTS "Build + register CTest unit tests" ON)
+option(MP_PRECOMPILED_HEADERS "Precompile the header most tests share (needs mp_audio)" ON)
 option(MP_ENABLE_DSP "Compile full DSP (wind/trem/enclosure/voicing/IR). Runtime-togglable." ON)
 option(MP_ENABLE_STREAMING "Compile disk-streaming sampler (for low-memory machines)" ON)
 option(MP_BUILD_ASAN "Enable ASan+UBSan (GNU/Clang: Linux/macOS CI jobs)" OFF)
@@ -524,7 +525,13 @@ endif()
 # The network trace simulator, beside the test suite: mp_core and mp_control
 # only, no JUCE.
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/mp-trace")
-  add_subdirectory(tools/mp-trace)
+  # With link-time optimisation its link generates the whole engine's code
+  # again, beside the program's and the tests'. It is then built by name only.
+  if(MP_ENABLE_LTO)
+    add_subdirectory(tools/mp-trace EXCLUDE_FROM_ALL)
+  else()
+    add_subdirectory(tools/mp-trace)
+  endif()
 endif()
 
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")

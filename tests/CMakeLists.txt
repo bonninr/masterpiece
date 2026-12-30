@@ -55,6 +55,42 @@ if(TARGET mp_audio)
       target_link_libraries(mp_tests PRIVATE ws2_32)
     endif()
   endif()
+  # Most tests read the processor's header, and reading it takes longer than
+  # compiling the test. The compiler reads it once for all of them. JUCE adds
+  # its modules' own sources to this target, and each of those has to read its
+  # headers itself.
+  if(MP_PRECOMPILED_HEADERS)
+    set(_mp_cxx_headers "<algorithm>" "<chrono>" "<cmath>" "<map>" "<memory>" "<set>" "<sstream>"
+      "<string>" "<thread>" "<vector>" "${CMAKE_CURRENT_SOURCE_DIR}/../src/mp_audio/MasterpieceProcessor.h")
+    foreach(_header IN LISTS _mp_cxx_headers)
+      string(REPLACE ">" "$<ANGLE-R>" _header "${_header}")
+      target_precompile_headers(mp_tests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${_header}>")
+    endforeach()
+    set(_mp_todo mp_audio)
+    set(_mp_seen "")
+    while(_mp_todo)
+      list(POP_FRONT _mp_todo _lib)
+      if(NOT TARGET "${_lib}" OR _lib IN_LIST _mp_seen)
+        continue()
+      endif()
+      list(APPEND _mp_seen "${_lib}")
+      get_target_property(_sources ${_lib} INTERFACE_SOURCES)
+      if(_sources)
+        set_source_files_properties(${_sources} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+      endif()
+      get_target_property(_links ${_lib} INTERFACE_LINK_LIBRARIES)
+      if(_links)
+        list(APPEND _mp_todo ${_links})
+      endif()
+    endwhile()
+    # A time stamp in the header would make every build's a new one, and the
+    # compiler cache would find none of the tests again.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
+      target_compile_options(mp_tests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -fno-pch-timestamp>")
+    endif()
+    # Its own options (above) don't fit the shared header.
+    set_source_files_properties(test_eight_taps.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+  endif()
 endif()
 
 add_test(NAME MpFunctional COMMAND mp_tests --no-perf)
