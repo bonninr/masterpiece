@@ -36,9 +36,11 @@
 #endif
 #include "Icons.h"
 #include "Mobile.h"
+#include "StartScreen.h"
 #include "UpdateCheck.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace mp::ui {
@@ -420,6 +422,7 @@ public:
   void loadOrgan(const juce::File& odf, bool graphicsOnly = false, bool settingsFirst = false);
   // "Masterpiece 0.8.1 is out", at the right of the status bar for 30 s.
   void showUpdateNotice(const juce::String& latest);
+  StartScreen& startScreen() { return startScreen_; }
   // The load itself, past the first-time settings.
   void startLoad(const juce::File& odf, bool graphicsOnly);
   // Ask for an organ file and load it. Shared with the first-run wizard.
@@ -660,6 +663,9 @@ private:
   MasterpieceProcessor& proc_;
   TopBar top_;
   UpdateNotice updateNotice_{proc_};
+  // Over the console of an organ whose load ended without its sound (#1844).
+  StartScreen startScreen_{proc_};
+  std::optional<StartScreen::Reason> silentBecause_;
   // At the left of the status line: the highest voice count and the late
   // blocks back to zero (#1370).
   juce::TextButton resetCounters_;

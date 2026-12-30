@@ -1,0 +1,8 @@
+"Load cancelled" = "Načítání zrušeno"
+"Not enough memory" = "Nedostatek paměti"
+"This organ has no sound yet." = "Tyto varhany zatím nemají zvuk."
+"Load again" = "Načíst znovu"
+"Open another organ" = "Otevřít jiné varhany"
+"Show console" = "Zobrazit hrací stůl"
+"The console of this organ, without sound" = "Hrací stůl těchto varhan, bez zvuku"
+"Recent organs" = "Nedávné varhany"

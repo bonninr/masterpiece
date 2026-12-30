@@ -1,0 +1,8 @@
+"Load cancelled" = "Laden abgebrochen"
+"Not enough memory" = "Nicht genug Speicher"
+"This organ has no sound yet." = "Diese Orgel hat noch keinen Klang."
+"Load again" = "Erneut laden"
+"Open another organ" = "Andere Orgel öffnen"
+"Show console" = "Spieltisch zeigen"
+"The console of this organ, without sound" = "Der Spieltisch dieser Orgel, ohne Klang"
+"Recent organs" = "Zuletzt gespielte Orgeln"
