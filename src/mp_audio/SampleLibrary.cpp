@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <atomic>
 #include <condition_variable>
@@ -1246,6 +1247,30 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
       for (int64_t f = 0; f < want; ++f, d += channels) *d = static_cast<int16_t>(s[f] * kFull);
     }
   } else if (storage == SampleStorage::Int20) {
+    if (reader.bitsPerSample <= 16 || formatName != "WAV file") {
+      // Which fact sent a 16-bit file here.
+      std::string say = "PROBE20 " + formatName.toStdString() + " bits " + std::to_string(reader.bitsPerSample) + " float " +
+                        std::to_string(reader.usesFloatingPointData) + " whole " + std::to_string(wholeCounts) + " csr ";
+#if defined(__x86_64__)
+      say += std::to_string(__builtin_ia32_stmxcsr());
+#endif
+      int bad = 0;
+      for (int c = 0; c < channels; ++c)
+        for (int64_t i = 0; i < want; ++i) {
+          const volatile float x = scratch.getReadPointer(c)[i];
+          const float v = x * 32768.0f;
+          if (v == std::trunc(v) && v >= -32768.0f && v <= 32767.0f) continue;
+          if (++bad <= 6) {
+            char s[96];
+            std::snprintf(s, sizeof s, " [%d %lld %a = %.6f]", c, static_cast<long long>(i), static_cast<double>(x), static_cast<double>(v));
+            say += s;
+          }
+        }
+      say += " bad " + std::to_string(bad) + " of " + std::to_string(want) + " asked again " +
+             std::to_string(holdsSixteenBits(scratch, channels, want));
+      std::fprintf(stdout, "%s\n", say.c_str());
+      std::fflush(stdout);
+    }
     // Twenty bits a sample, packed two to five bytes. Quantised against this
     // file's own peak, as 16-bit is: a 24-bit source cannot be held exactly
     // in twenty bits, so the best use of them is to spend them on the file's
