@@ -36,6 +36,7 @@ Masterpiece/
   midi/                        <organ>.mpmidi, console.mpmidi
   combinations/                <organ>.mpcomb, <organ>.<set>.mpcomb
   split/                       <organ>.mpsplit
+  synth/                       <organ>.mpsynth
   cache/                       samples-<organ>.mpcache
   Packaged/<id>/               organs unpacked from their archives
   Artwork/<id>/                console images from archives joined to an organ
@@ -99,6 +100,7 @@ All files below are in the settings folder, named `<organ>` as described above.
 | `combinations/<organ>.mpcomb` | The default combination set: the organ's pistons as the player set them, and the player's generals, divisionals, reversibles and stepper frames (lines prefixed `player`). The organ's own switches are not stored in them. | When a piston is stored |
 | `combinations/<organ>.<set>.mpcomb` | A named combination set. | **Save as new set...** |
 | `split/<organ>.mpsplit` | The organ's split keyboard layout. | When the layout changes |
+| `synth/<organ>.mpsynth` | The organ's [synthetic stops](synthetic-stops.md): its panels, their stops and the voicing of each rank. | When a panel changes |
 
 Deleting a per-organ file resets that part for that organ. Deleting `organs/<organ>.mporgan` makes the standalone program open **Organ settings** again before the organ's next first load. Deleting a `.mpcomb` file removes the stored pistons and cannot be undone; copy the file first if the registrations matter.
 
@@ -196,7 +198,7 @@ Two outputs go to a fixed folder, `Documents/Masterpiece/Recordings` in the user
 | In the archive | Holds |
 |---|---|
 | `masterpiece-settings.txt` | The manifest: the scope, the organ, the version that wrote it and the path of each file. |
-| `f1`, `f2`, ... | The files: for an organ, its `.mporgan`, `.mppanels`, `.mpmidi`, `.mpcomb` and `.mpsplit` files; for everything, those of every organ and `settings.mpglobal`, `midi/console.mpmidi` and `split-keyboard.txt`. |
+| `f1`, `f2`, ... | The files: for an organ, its `.mporgan`, `.mppanels`, `.mpmidi`, `.mpcomb`, `.mpsplit` and `.mpsynth` files; for everything, those of every organ and `settings.mpglobal`, `midi/console.mpmidi` and `split-keyboard.txt`. |
 
 The audio device setup stays out, because it belongs to the computer. An import first saves the files it replaces to `backups/` in the settings folder; the message at the end names the file. **Organ > Copy settings from another organ...** saves the organ's files there in the same way. The file dialogs reopen in the folder last used for each kind.
 
@@ -237,5 +239,6 @@ The privacy policy is at [masterpieceorgan.com/privacy.html](https://masterpiece
 | `consoles/` | The console profiles are lost for good. |
 | `jOrgan/<name>-<hash>/` | Converted again at the next open of that jOrgan organ. |
 | `combinations/*.mpcomb`, `split/*.mpsplit`, `split-keyboard.txt` | The stored pistons, splits and presets are lost for good. |
+| `synth/*.mpsynth` | The synthetic stops of that organ are lost for good. |
 
 Close Masterpiece before deleting files in the settings folder: the program rewrites several of them as it runs and at exit.

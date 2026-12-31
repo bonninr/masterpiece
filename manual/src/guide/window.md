@@ -83,6 +83,7 @@ is loaded.
 | **Loading...**, **Stops, ranks and perspectives...**, **Outputs...**, **Voicing...**, **Organ EQ...**, **Reverb...**, **MIDI...** | One item per tab of Organ settings, each opening the window on that tab. See [Organ settings](organ-settings.md). |
 | **Temperament and tuning...** | Opens the tuning panel, as the tuning button in the bar does. See [Transposer, temperament and pitch](playing.md#transposer-temperament-and-pitch). |
 | **Combinations** | Shows or hides the Combinations window. Ticked while shown. See [The player's own combinations](playing.md#the-players-own-combinations). |
+| **Synthetic stops** | Shows or hides the Synthetic stops window. Ticked while shown. See [Synthetic stops](synthetic-stops.md). |
 | **Reload organ** | Loads the organ again from its files, with its current settings. |
 | **Copy settings from another organ...** | Copies the **MIDI map**, the **Combinations** or the **Mixer and voicing** of another organ that has settings saved, chosen under **From**, to this one. They replace this organ's own. Absent on phones and tablets. |
 | **Learn MIDI in turn...** | Opens a window that asks for each tab of the console in the order of the stop list. See [Learning the tabs in turn](midi.md#learning-the-tabs-in-turn). |

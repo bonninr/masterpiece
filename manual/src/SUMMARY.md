@@ -10,6 +10,7 @@
 - [Playing](guide/playing.md)
 - [MIDI and consoles](guide/midi.md)
 - [Split keyboard](guide/split-keyboard.md)
+- [Synthetic stops](guide/synthetic-stops.md)
 - [Audio, room and mixer](guide/audio.md)
 - [Room correction](guide/room-correction.md)
 - [Memory, loading and streaming](guide/memory.md)
