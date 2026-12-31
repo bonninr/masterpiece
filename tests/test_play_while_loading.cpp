@@ -138,19 +138,24 @@ class LoadPriorityTest final : public mp::test::Test {
 public:
   LoadPriorityTest() : Test("functional.load.priority", Category::Functional) {}
   void run() override {
-    const int before = mp::stepsBehind();
-    int loading = before, again = before;
+    int before = 0, loading = 0, again = 0, after = 0;
+    // From a thread that has played nothing. The one the tests run on may be a
+    // sound thread by now, and Windows moves the priority of those by itself.
     std::thread([&] {
-      mp::runBehindTheDesktop();
-      loading = mp::stepsBehind();
-      mp::runBehindTheDesktop();
-      again = mp::stepsBehind();
+      before = mp::stepsBehind();
+      std::thread([&] {
+        mp::runBehindTheDesktop();
+        loading = mp::stepsBehind();
+        mp::runBehindTheDesktop();
+        again = mp::stepsBehind();
+      }).join();
+      after = mp::stepsBehind();
     }).join();
 #if defined(_WIN32) || defined(__linux__)
     MP_CHECK(loading > before || before >= 5, "a loading thread stands behind the others");
 #endif
     MP_CHECK(again == loading, "asked twice, it stays there");
-    MP_CHECK(mp::stepsBehind() == before, "and the thread that made it stays where it was");
+    MP_CHECK(after == before, "and the thread that made it stays where it was");
   }
 };
 static LoadPriorityTest g_loadPriority;
