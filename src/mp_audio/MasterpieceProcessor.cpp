@@ -249,7 +249,7 @@ double MasterpieceProcessor::ringThatFits(double wanted) const {
   const int voices = std::max(1, voicePool());
   const double rate = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
   const double bytesPerSecond = static_cast<double>(voices) * rate * 2.0 * sizeof(float);
-  int64_t room = memoryLimitBytes() - samples_.residentBytes() -
+  int64_t room = memoryLimitBytes() - samples_.mostInMemory() -
                  voicePoolBytes(voicePool(), kShortestRingSeconds);
   if (const int64_t free = roomForPool(); free >= 0) room = std::min(room, free);
   if (room <= 0) return kShortestRingSeconds;
@@ -6566,8 +6566,9 @@ int MasterpieceProcessor::voicesThatFit(int voices, bool rings, bool codedWindow
   int64_t room = roomForPool();
   if (room < 0) return voices;
   // The pool is made under the memory limit too, beside the samples: the
-  // load stopped at that limit with the pool counted in.
-  room = std::min(room, memoryLimitBytes() - samples_.residentBytes());
+  // load stopped at that limit with the pool counted in. Samples left on the
+  // disk take none of it: an organ larger than the memory had 64 voices.
+  room = std::min(room, memoryLimitBytes() - samples_.mostInMemory());
   const double rate = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
   // The pool as it is held: the windows of the voices that sound at once.
   if (VoiceEngine::poolBytes(voices, rate, voices_.streamSeconds(), rings, codedWindows) <= room)

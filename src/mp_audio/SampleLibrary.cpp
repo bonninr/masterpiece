@@ -5383,6 +5383,12 @@ int64_t SampleLibrary::residentBytes() const {
   return bytes;
 }
 
+int64_t SampleLibrary::mostInMemory() const {
+  const int64_t all = residentBytes();
+  const Fill* const fill = fill_.load(std::memory_order_acquire);
+  return fill != nullptr && fill->keepMost && fill->budget > 0 ? std::min(all, fill->budget) : all;
+}
+
 void SampleLibrary::clear() {
   // A cache still waiting for samples cannot be finished, and it reads the
   // files with settings the next load is about to change.

@@ -672,6 +672,9 @@ public:
 
   size_t residentCount() const;
   int64_t residentBytes() const;
+  // The most the samples take in memory at once: all of them, or what the
+  // load was given when some stay on the disk (LoadOrder::keepMostUsed).
+  int64_t mostInMemory() const;
 
   // Drop every generation but the live one. Message thread only, and only with
   // audio stopped: sounding voices hold raw pointers into retired generations.

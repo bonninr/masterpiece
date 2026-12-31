@@ -1072,6 +1072,10 @@ public:
       const auto left = p.samplesLeftOnDisk();
       MP_CHECK(left.samples > 0 && left.samples < 8, what + ": part of it is on the disk: " + std::to_string(left.samples));
       MP_CHECK((p.sampleLibrary().cacheBytesRead() > 0) == fromCache, what + ": read from there");
+      // The voices keep the place the load left them.
+      p.prepareToPlay(48000.0, 256);
+      MP_CHECK(p.voicePoolSize() == p.voicePool(),
+               what + ": every voice asked for: " + std::to_string(p.voicePoolSize()) + " of " + std::to_string(p.voicePool()));
       int played = 0;
       for (int i = 0; i < 8 && played < 3; ++i) {
         if (p.sampleLibrary().describe(101 + i)->here()) continue;
