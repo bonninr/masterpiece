@@ -10,6 +10,8 @@
 
 #include "PipeVoice.h"
 
+#include "../mp_core/Footage.h"
+
 #include <juce_core/juce_core.h>
 
 #include <map>
@@ -107,10 +109,5 @@ private:
   std::map<std::string, juce::var> speech_;
   std::map<double, juce::var> feetSpeech_;  // the largest footage at or below a stop's
 };
-
-// Feet as organ builders write them: 8, 2-2/3, 2 2/3, 1 3/5, 2.667.
-double parseFeet(const std::string& text);
-// The number a rank of `feet` has in the 64' series: 8 for 8', 16 for 4'.
-int harmonicOf(double feet);
 
 }  // namespace mp::synth

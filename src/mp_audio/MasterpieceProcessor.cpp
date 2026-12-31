@@ -3532,16 +3532,18 @@ std::string definitionStamp(const juce::File& odf) {
 
 } // namespace
 
-std::string MasterpieceProcessor::organKey() const {
-  if (model_.uniqueOrganId != 0)
-    return sanitise(model_.organName) + "-" +
-           std::to_string(model_.uniqueOrganId);
+std::string MasterpieceProcessor::organKey() const { return keyOf(model_, loadedOdf_); }
+
+std::string MasterpieceProcessor::keyOf(const OrganModel& organ, const juce::File& odf) {
+  if (organ.uniqueOrganId != 0)
+    return sanitise(organ.organName) + "-" +
+           std::to_string(organ.uniqueOrganId);
   // The same fallback name as organKeyFor, or an organ that declares no name
   // is written under one file and read from another.
-  return sanitise(model_.organName.empty()
-                      ? loadedOdf_.getFileNameWithoutExtension().toStdString()
-                      : model_.organName) +
-         "-" + pathHash(loadedOdf_);
+  return sanitise(organ.organName.empty()
+                      ? odf.getFileNameWithoutExtension().toStdString()
+                      : organ.organName) +
+         "-" + pathHash(odf);
 }
 
 std::string MasterpieceProcessor::organKeyFor(const juce::File& odf, std::string* name) {
@@ -7715,8 +7717,8 @@ bool MasterpieceProcessor::findOwnPitch(const std::function<double(const SampleR
   // an editor's default, stay out: that is 300 cents from any A.
   const double widest = grandOrgueSet_ ? 250.0 : 150.0;
   for (const auto& [rankId, rank] : model_.ranks) {
-    (void)rankId;
-    if (rank.isNoise || rank.noiseEffect || rank.generated) continue;
+    // The ranks of an organ file are its own, or another organ's.
+    if (rank.isNoise || rank.noiseEffect || rank.generated || isEditId(rankId)) continue;
     for (const auto& pipe : rank.pipes) {
       if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
       const int harm = pipe.basePitch64ftHarmonicNum > 0 ? pipe.basePitch64ftHarmonicNum : 8;
@@ -7751,8 +7753,8 @@ void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDi
   std::vector<Id> ids;
   std::unordered_set<Id> seen;
   for (const auto& [rankId, rank] : model_.ranks) {
-    (void)rankId;
-    if (rank.isNoise || rank.noiseEffect || rank.generated) continue;
+    // The ranks of an organ file are its own, or another organ's.
+    if (rank.isNoise || rank.noiseEffect || rank.generated || isEditId(rankId)) continue;
     for (const auto& pipe : rank.pipes) {
       if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
       for (const auto& layer : pipe.layers)
@@ -7778,8 +7780,9 @@ void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDi
     if (!ownPitchFromFiles_ || !(stated > 0.0)) return;
     const double moved = model_.basePitchHz / stated;
     const auto move = [moved](SampleRef& ref) {
-      // 100 Hz is the mark of a noise, not a pitch.
-      if (ref.pitchMethodCode == 4 && std::abs(ref.pitchHz - 100.0) > 1e-9) ref.pitchHz *= moved;
+      // 100 Hz is the mark of a noise, not a pitch. Another organ's samples
+      // say their own.
+      if (ref.pitchMethodCode == 4 && std::abs(ref.pitchHz - 100.0) > 1e-9 && !isEditId(ref.sampleId)) ref.pitchHz *= moved;
     };
     for (auto& [id, ref] : model_.samples) move(ref);
     for (auto& [id, rank] : model_.ranks)
@@ -13034,8 +13037,9 @@ void MasterpieceProcessor::buildProgramCouplers() {
   Id highest = 0;
   // The organ's own switches only: the engine numbers switches of its own
   // from 0x40000000, and counting those would move these ids.
+  // Nor those of an organ file, whose base organ keeps its couplers' ids.
   for (const auto& [id, s] : model_.switches)
-    if (id < 0x40000000 && !s.programProvided) highest = std::max(highest, id);
+    if (id < 0x40000000 && !s.programProvided && !isEditId(id)) highest = std::max(highest, id);
   Id nextId = ((highest / 100000) + 1) * 100000;
 
   // The name a player knows a division by.
@@ -13283,7 +13287,7 @@ void MasterpieceProcessor::divisionInputMoved(Id switchId, bool engaged) {
 std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
     std::shared_ptr<OrganArchive>& archive, const std::string& root, const std::string& archivePath,
     std::vector<OrganArchive>& joinedSets) {
-  samples_.setPackageRoots({});
+  samples_.setPackageRoots(model_.packageFolders);
   samples_.setPackagesFromElsewhere({});
   auto dirName = [](Id id) {
     const std::string d = std::to_string(id);
@@ -13301,7 +13305,7 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
       std::replace(rel.begin(), rel.end(), '\\', '/');
       samplesOf[s.installationPackageId].push_back(std::move(rel));
     }
-  std::unordered_map<Id, std::string> roots;
+  std::unordered_map<Id, std::string> roots = model_.packageFolders;
   auto packageRel = [&](Id package) { return "OrganInstallationPackages/" + dirName(package) + "/"; };
   // Matched as the samples are read, ignoring case: a package unpacked on a
   // case-sensitive disk with "pipes/GO/04-Rea" for the definition's
@@ -14730,7 +14734,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // symlinks -- OrganDefinitions or OrganInstallationPackages relocated onto
   // another drive -- where the plain parent walk can land somewhere that no
   // longer has OrganInstallationPackages beside it.
-  const juce::File root(
+  juce::File root(
       mp::deriveOrganRoot(effectiveOdf.getFullPathName().toStdString()));
 
   loadSettingsFor(effectiveOdf);
@@ -14814,7 +14818,15 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   }
 
   phases.mark("odf parse");
-  grandOrgueSet_ = isGrandOrgueDefinition(effectiveOdf.getFullPathName().toStdString());
+  // An organ file of the program's own plays the samples of the organ it is
+  // made from: what follows goes by that one's definition.
+  juce::File setOdf = effectiveOdf;
+  if (loaded.edited != nullptr && !loaded.edited->baseFile.empty()) {
+    setOdf = juce::File(juce::String::fromUTF8(loaded.edited->baseFile.c_str()));
+    root = juce::File(juce::String::fromUTF8(mp::deriveOrganRoot(loaded.edited->baseFile).c_str()));
+    if (!organRootOverride_.isDirectory()) opts.organRootDir = root.getFullPathName().toStdString();
+  }
+  grandOrgueSet_ = isGrandOrgueDefinition(setOdf.getFullPathName().toStdString());
   if (!result.diagnostics.latchedDrawstops.empty())
     juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(result.diagnostics.latchedDrawstops.size())) +
                              " drawstop switch(es) the definition marks momentary latch");
@@ -15751,14 +15763,14 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // its folder: a cache written for a set on one drive serves the same set
     // opened from another (#1106).
     samples_.setCacheDir(cacheDirectory().getFullPathName().toStdString());
-    std::string odfStamp = definitionStamp(effectiveOdf);
+    std::string odfStamp = definitionStamp(setOdf);
     // A converted organ's sample table is the importer's work, not the
     // file's: a newer importer can number the same samples differently
     // while the .organ file stays as it was. The stamp covers the table
     // itself, so a cache from another importer is never read against it.
     // A jOrgan organ's samples are files its translation wrote: its stamp
     // covers the translation's own stamp too.
-    const std::string odfPath = effectiveOdf.getFullPathName().toStdString();
+    const std::string odfPath = setOdf.getFullPathName().toStdString();
     if (isJOrganDisposition(odfPath))
       odfStamp += "|" + root.getChildFile("import.stamp").loadFileAsString().toStdString();
     if (isGrandOrgueDefinition(odfPath) || isJOrganDisposition(odfPath)) {
@@ -15790,7 +15802,16 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // shared one is replaced by the next organ loaded. An organ's own choice
     // comes next (#1033), then the program's.
     samples_.setCacheMode(organCacheMode());
-    samples_.setCacheIdentity(organKey(), odfStamp);
+    // A changed organ that needs the same samples shares the cache of the
+    // organ it is made from.
+    std::string cacheKey = organKey();
+    if (model_.edited != nullptr) {
+      if (model_.edited->samples.empty())
+        cacheKey = keyOf(model_.edited->base, setOdf);
+      else
+        odfStamp += "|changed " + model_.edited->samples;
+    }
+    samples_.setCacheIdentity(cacheKey, odfStamp);
     loadedStamp_ = odfStamp;
 
     // An organ unpacked from its packages keeps its samples there: the

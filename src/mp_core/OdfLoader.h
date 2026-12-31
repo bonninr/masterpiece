@@ -6,6 +6,7 @@
 //  - CODM compile with HW defaults (MP-CODM-HWv9)
 //  - WAV-only v1; detect HBW/HBX + licence-gated, report rank list.
 #pragma once
+#include "OrganEdits.h"
 #include "OrganModel.h"
 #include <functional>
 #include <string>
@@ -86,6 +87,18 @@ public:
     // default shade filter on every box.
     bool grandOrgueTremulantPitch = false;
     bool grandOrgueSwellFilter = false;
+    // For the organs of the program's own files (OrganEdits). The changes as
+    // the editor holds them, in place of those in the file, with the folder
+    // their pictures are in: with them any organ can be opened changed.
+    const OrganEdits* edits = nullptr;
+    std::string editsFolder;
+    // Where an organ is now that is not where the file says: its definition,
+    // or nothing.
+    std::function<std::string(const std::string& name, Id organId)> findOrgan;
+    // Opens an organ that stops are taken from; the loader's own when null.
+    OrganOpener openOrgan;
+    // How many organs deep: one may take stops from another that does.
+    int depth = 0;
   };
 
   // Detect by header/extension: full vs CODM vs SQLite-exported XML.
@@ -101,6 +114,15 @@ public:
   bool loadFromXmlString(const std::string& xml, const std::string& fileNameHint,
                          const Options& opts, OrganModel& outModel,
                          OdfDiagnostics& outDiag);
+
+private:
+  // A definition as it stands; `organ` holds the bytes of an .organ file.
+  bool loadPlain(const std::string& odfPath, const std::string& organ, const Options& opts,
+                 OrganModel& outModel, OdfDiagnostics& outDiag);
+  // One with the program's own changes made in it.
+  bool loadChanged(const std::string& odfPath, const std::string& organ, bool ownFile,
+                   const OrganEdits& edits, const Options& opts, OrganModel& outModel,
+                   OdfDiagnostics& outDiag);
 };
 
 // A native file chooser may resolve a symlinked OrganDefinitions directory

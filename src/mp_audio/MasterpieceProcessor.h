@@ -1517,6 +1517,7 @@ public:
   // _General table, which is the first thing in the file. The organ's own
   // name goes to `name` when one is asked for.
   static std::string organKeyFor(const juce::File& odf, std::string* name = nullptr);
+  static std::string keyOf(const OrganModel& organ, const juce::File& odf);
 
   // Where one of an organ's files lives, adopting the older filename-based
   // name when that is what is on disk.

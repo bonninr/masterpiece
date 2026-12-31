@@ -317,18 +317,4 @@ bool StopTypes::pipe(const std::string& name, double feet, int key, const std::s
   return true;
 }
 
-double parseFeet(const std::string& written) {
-  std::string s = written;
-  std::replace(s.begin(), s.end(), '-', ' ');
-  const auto slash = s.find('/');
-  if (slash == std::string::npos) return std::atof(s.c_str());
-  const auto space = s.rfind(' ', slash);
-  const double whole = space != std::string::npos ? std::atof(s.substr(0, space).c_str()) : 0.0;
-  const double part = std::atof(s.substr(space == std::string::npos ? 0 : space + 1).c_str());
-  const double of = std::atof(s.substr(slash + 1).c_str());
-  return whole + (of > 0.0 ? part / of : 0.0);
-}
-
-int harmonicOf(double feet) { return feet > 0.0 ? std::max(1, static_cast<int>(std::lround(64.0 / feet))) : 8; }
-
 }  // namespace mp::synth

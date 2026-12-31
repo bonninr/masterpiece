@@ -342,17 +342,23 @@ static bool onlySyntheticStops(const std::string& text) {
   return synthetic;
 }
 
+static std::string plainText(const std::string& unpacked) {
+  std::string text = unpacked;
+  if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+      static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
+    text.erase(0, 3);
+  return isUtf8(text) ? text : latin1ToUtf8(text);
+}
+
+std::string grandOrgueText(const std::string& fileBytes) { return plainText(gunzipped(fileBytes)); }
+
 GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
                                              bool headerOnly) {
   GrandOrgueImportReport rep;
   // The file's bytes, unpacked when gzip-compressed: the organ's id comes
   // from them, so one organ keeps one id, packed or plain.
   const std::string fileBytes = gunzipped(rawText);
-  std::string text = fileBytes;
-  if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
-      static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
-    text.erase(0, 3);
-  if (!isUtf8(text)) text = latin1ToUtf8(text);
+  const std::string text = plainText(fileBytes);
 
   const Ini ini(text);
   if (!ini.has("Organ")) {

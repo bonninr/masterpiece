@@ -3,13 +3,11 @@
 #include "SynthData.h"
 
 #include "../mp_control/PedalCoupling.h"
+#include "../mp_core/DivisionGround.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <set>
-#include <unordered_map>
-#include <unordered_set>
 
 namespace mp::synth {
 namespace {
@@ -23,19 +21,6 @@ constexpr Id kPages = kBase + 0x00400000;
 constexpr Id kImages = kBase + 0x00500000;
 constexpr Id kPipes = kBase + 0x01000000;  // 128 a rank
 constexpr Id kEnd = kBase + 0x02000000;
-
-std::vector<std::pair<int, double>> parseBreaks(const std::string& text) {
-  std::vector<std::pair<int, double>> out;
-  for (size_t at = 0; at < text.size();) {
-    const auto comma = std::min(text.find(',', at), text.size());
-    const auto item = text.substr(at, comma - at);
-    if (const auto colon = item.find(':'); colon != std::string::npos)
-      if (const double feet = parseFeet(item.substr(colon + 1)); feet > 0.0) out.emplace_back(std::atoi(item.c_str()), feet);
-    at = comma + 1;
-  }
-  std::sort(out.begin(), out.end());
-  return out;
-}
 
 juce::String utf8(const std::string& s) { return juce::String::fromUTF8(s.c_str(), static_cast<int>(s.size())); }
 std::string word(const juce::var& o, const char* key, const char* fallback = "") {
@@ -80,141 +65,6 @@ StopSpec readStop(const juce::var& v) {
     for (const auto& r : *ranks)
       if (static_cast<int>(s.ranks.size()) < PanelSet::kMostRanks) s.ranks.push_back(readRank(r));
   return s;
-}
-
-// What a division gives its synthetic pipes: its compass, and the rank their
-// wind, swell boxes and tremulant are taken from.
-struct Ground {
-  bool keyed = false;
-  bool noises = false;  // it has stops, and every one is a noise or an effect
-  int lowest = 127, highest = 0;
-  const mp::Rank* rank = nullptr;
-
-  const mp::Pipe* nearest(int key) const {
-    const mp::Pipe* best = nullptr;
-    if (rank != nullptr)
-      for (const auto& p : rank->pipes)
-        if (best == nullptr || std::abs(p.midiNote - key) < std::abs(best->midiNote - key)) best = &p;
-    return best;
-  }
-};
-
-// An organ may name no rank in its stops: a key closes the switch of a note of
-// the division, and that switch and the stop's own open the pipe's pallet
-// together, over several others. This follows the wires.
-class Wiring {
-public:
-  explicit Wiring(const OrganModel& model) : model_(model) {}
-
-  // The ranks with a pallet that both the keys of a division and one of its
-  // stops lead to.
-  std::set<Id> ranksOf(Id division) {
-    std::vector<Id> notes;
-    for (const auto& in : model_.divisionInputs)
-      if (in.divisionId == division && in.switchId != 0) notes.push_back(in.switchId);
-    if (notes.empty()) return {};
-    read();
-    const auto keyed = ledTo(std::move(notes), false);
-    std::set<Id> out;
-    for (const auto& [id, stop] : model_.stops) {
-      if (stop.divisionId != division || stop.controllingSwitchId == 0) continue;
-      for (const Id at : ledTo({stop.controllingSwitchId}, true))
-        if (keyed.count(at) != 0)
-          if (const auto r = ranks_.find(at); r != ranks_.end()) out.insert(r->second.begin(), r->second.end());
-    }
-    return out;
-  }
-
-private:
-  void read() {
-    if (read_) return;
-    read_ = true;
-    for (const auto& l : model_.switchLinkages)
-      for (const Id from : {l.sourceSwitchId, l.conditionSwitchId})
-        if (from != 0 && from != l.destSwitchId) next_[from].push_back(l.destSwitchId);
-    for (const auto& [id, key] : model_.keyboardKeys) keys_.insert(id);
-    for (const auto& in : model_.divisionInputs) keys_.insert(in.switchId);
-    for (const auto& [id, rank] : model_.ranks)
-      for (const auto& p : rank.pipes)
-        if (p.palletSwitchId != 0) ranks_[p.palletSwitchId].insert(id);
-  }
-  // Every switch down the wires from these. A stop is not followed through a
-  // key: what a key moves is the key's.
-  std::unordered_set<Id> ledTo(std::vector<Id> from, bool stopAtKeys) const {
-    std::unordered_set<Id> seen(from.begin(), from.end());
-    while (!from.empty()) {
-      const Id at = from.back();
-      from.pop_back();
-      if (stopAtKeys && keys_.count(at) != 0) continue;
-      if (const auto n = next_.find(at); n != next_.end())
-        for (const Id to : n->second)
-          if (seen.insert(to).second) from.push_back(to);
-    }
-    return seen;
-  }
-
-  const OrganModel& model_;
-  bool read_ = false;
-  std::unordered_map<Id, std::vector<Id>> next_;
-  std::unordered_set<Id> keys_;
-  std::unordered_map<Id, std::set<Id>> ranks_;  // by pallet
-};
-
-Ground groundOf(const OrganModel& model, Wiring& wiring, Id division) {
-  Ground g;
-  // The division's ranks, by the box most of them stand in: a division may
-  // keep a stop or two outside its box.
-  std::map<Id, std::vector<const mp::Rank*>> byBox;
-  const auto take = [&](Id rankId) {
-    const auto r = model.ranks.find(rankId);
-    if (r == model.ranks.end() || r->second.generated || r->second.pipes.empty()) return false;
-    if (r->second.isNoise || r->second.noiseEffect || r->second.percussive) {
-      g.noises = true;
-      return false;
-    }
-    const auto box = model.pipeEnclosure.find(r->second.pipes.front().pipeId);
-    auto& there = byBox[box == model.pipeEnclosure.end() ? 0 : box->second];
-    if (std::find(there.begin(), there.end(), &r->second) == there.end()) there.push_back(&r->second);
-    return true;
-  };
-  const auto reach = [&g](int lowest, int highest) {
-    g.keyed = true;
-    g.lowest = std::min(g.lowest, lowest);
-    g.highest = std::max(g.highest, highest);
-  };
-  for (const auto& [id, stop] : model.stops) {
-    if (stop.divisionId != division) continue;
-    for (const auto& e : stop.ranks)
-      if (e.actionType == StopRankEntry::kKeys && !e.isActionNoise() && e.numMappedNotes > 0 && take(e.rankId))
-        reach(e.firstMappedDivisionNote, e.firstMappedDivisionNote + e.numMappedNotes - 1);
-  }
-  if (byBox.empty())
-    for (const Id r : wiring.ranksOf(division))
-      if (take(r))
-        for (const auto& p : model.ranks.at(r).pipes) reach(p.midiNote, p.midiNote);
-  g.noises = g.noises && byBox.empty();
-  if (!g.keyed)
-    for (const auto& in : model.divisionInputs)
-      if (in.divisionId == division) reach(in.midiNote, in.midiNote);
-  if (!g.keyed)
-    for (const auto& [id, kb] : model.keyboards)
-      if (kb.primaryDivisionHint == division && kb.numKeys > 0) reach(kb.firstMidiNote, kb.firstMidiNote + kb.numKeys - 1);
-  g.lowest = std::clamp(g.lowest, 0, 127);
-  g.highest = std::clamp(g.highest, 0, 127);
-
-  const std::vector<const mp::Rank*>* most = nullptr;
-  for (const auto& [box, ranks] : byBox)
-    if (most == nullptr || ranks.size() > most->size()) most = &ranks;
-  if (most != nullptr) {
-    // An 8' rank with the most pipes; the lowest id of equals.
-    const auto worth = [](const mp::Rank* r) {
-      return std::make_pair(r->pipes.front().basePitch64ftHarmonicNum == 8, r->pipes.size());
-    };
-    for (const auto* r : *most)
-      if (g.rank == nullptr || worth(r) > worth(g.rank) || (worth(r) == worth(g.rank) && r->rankId < g.rank->rankId))
-        g.rank = r;
-  }
-  return g;
 }
 
 bool isPedal(const OrganModel& model, const mp::Division& d) {
@@ -321,13 +171,7 @@ void addPage(const PanelSpec& panel, OrganModel& model) {
 
 }  // namespace
 
-double RankSpec::feetAt(int key) const {
-  double f = parseFeet(feet);
-  if (!breaks.empty())
-    for (const auto& [from, to] : parseBreaks(breaks))
-      if (key >= from) f = to;
-  return f > 0.0 ? f : 8.0;
-}
+double RankSpec::feetAt(int key) const { return mp::feetAt(feet, breaks, key); }
 
 Id switchIdOf(const StopSpec& stop) { return kSwitches + stop.id; }
 Id stopIdOf(const StopSpec& stop) { return kStops + stop.id; }
@@ -500,11 +344,11 @@ const std::vector<PresetOrgan>& presets() {
 // ---------------------------------------------------------- the organ's model
 
 std::vector<PanelKeyboard> panelKeyboards(const OrganModel& model) {
-  Wiring wiring(model);
+  OrganWiring wiring(model);
   std::vector<PanelKeyboard> out, noises;
   for (const auto& [id, d] : model.divisions) {
-    const Ground g = groundOf(model, wiring, id);
-    if (!g.keyed || g.highest < g.lowest) continue;
+    const DivisionGround g = wiring.groundOf(id);
+    if (!g.plays()) continue;
     (g.noises ? noises : out).push_back({id, d.name, isPedal(model, d), g.lowest, g.highest});
   }
   // The keys of an organ's noises are no place for pipes, where there are
@@ -549,7 +393,7 @@ std::vector<VoicedRank> voicedRanks(const PanelSet& set, const std::map<int, Pla
 }
 
 std::map<int, Placed> addPanels(const PanelSet& set, OrganModel& model) {
-  Wiring wiring(model);
+  OrganWiring wiring(model);
   std::map<int, Placed> out;
   for (const auto& panel : set.panels) {
     auto division = model.divisions.find(panel.division);
@@ -560,8 +404,8 @@ std::map<int, Placed> addPanels(const PanelSet& set, OrganModel& model) {
     }
     if (division == model.divisions.end()) continue;
     const Id divisionId = division->first;
-    const Ground ground = groundOf(model, wiring, divisionId);
-    if (!ground.keyed || ground.highest < ground.lowest) continue;
+    const DivisionGround ground = wiring.groundOf(divisionId);
+    if (!ground.plays()) continue;
     out[panel.id] = {divisionId, ground.lowest, ground.highest};
 
     for (const auto& spec : panel.stops) {
@@ -600,28 +444,7 @@ std::map<int, Placed> addPanels(const PanelSet& set, OrganModel& model) {
           // The pitch its figures are written at, for the tuning to start from.
           layer.attacks.back().sample.resolvedPitchHz = 440.0 * std::exp2((key - 69) / 12.0) * 8.0 / feet;
           pipe.layers.push_back(std::move(layer));
-          if (const mp::Pipe* like = ground.nearest(key)) {
-            pipe.windSourceCompartmentId = like->windSourceCompartmentId;
-            pipe.windOutputCompartmentId = like->windOutputCompartmentId;
-            pipe.windRefPressureInches = like->windRefPressureInches;
-            pipe.windFlowRandom = like->windFlowRandom;
-            // The longer the pipe, the more air it takes.
-            const double size = static_cast<double>(std::max(1, like->basePitch64ftHarmonicNum)) / pipe.basePitch64ftHarmonicNum;
-            pipe.windMassFlowKgPerSec = like->windMassFlowKgPerSec * std::clamp(size, 0.125, 4.0);
-            if (const auto box = model.pipeEnclosure.find(like->pipeId); box != model.pipeEnclosure.end()) {
-              const Id b = box->second;
-              model.pipeEnclosure[pipe.pipeId] = b;
-            }
-            if (const auto boxes = model.pipeExtraEnclosures.find(like->pipeId); boxes != model.pipeExtraEnclosures.end()) {
-              const auto b = boxes->second;
-              model.pipeExtraEnclosures[pipe.pipeId] = b;
-            }
-            if (const auto trem = model.tremulantPipes.find(like->pipeId); trem != model.tremulantPipes.end()) {
-              const TremulantPipeMod t = trem->second;
-              model.tremulantPipes[pipe.pipeId] = t;
-              pipe.tremDepthRandom = like->tremDepthRandom;
-            }
-          }
+          if (const mp::Pipe* like = ground.nearest(key)) standBeside(*like, pipe, model);
           rank.pipes.push_back(std::move(pipe));
         }
         if (ground.rank != nullptr)

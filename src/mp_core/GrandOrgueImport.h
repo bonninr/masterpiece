@@ -47,6 +47,9 @@ struct GrandOrgueImportReport {
   bool ok = false;
 };
 
+// What such a file says: unpacked when it is gzip-compressed, in UTF-8.
+std::string grandOrgueText(const std::string& fileBytes);
+
 // Convert the .organ file at `path`. Sample and image paths stay relative to
 // the file's own folder, which the loader is given as the organ's root.
 // `headerOnly` stops after the _General row: who the organ is, without the
