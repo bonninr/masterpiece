@@ -200,21 +200,4 @@ void registerSampleFormats(juce::AudioFormatManager& formats) {
   formats.registerBasicFormats();
 }
 
-std::unique_ptr<juce::AudioFormatReader> openSampleFile(juce::AudioFormatManager& formats, const juce::File& file) {
-  // The name JUCE gives the system's reader.
-  static const juce::String systemReader("CoreAudio supported file");
-  std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-  if (reader == nullptr || reader->getFormatName() != systemReader || !file.hasFileExtension("wav;wave;aif;aiff"))
-    return reader;
-  for (int tries = 0; tries < 3; ++tries) {
-    juce::Thread::sleep(1);
-    std::unique_ptr<juce::AudioFormatReader> again(formats.createReaderFor(file));
-    if (again == nullptr || again->getFormatName() == systemReader) continue;
-    juce::Logger::writeToLog("load: opened at the second attempt: " + file.getFullPathName());
-    return again;
-  }
-  // A coding only the system reads.
-  return reader;
-}
-
 }  // namespace mp

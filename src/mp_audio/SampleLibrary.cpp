@@ -607,7 +607,7 @@ std::unordered_set<Id> SampleLibrary::struckReleasesOf(const OrganModel& model, 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return false;
     const std::unique_ptr<juce::AudioFormatReader> reader(
-        openSampleFile(formats, juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
+        formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
     return reader != nullptr && usableLoops(*reader, grandOrgueLoops_).empty();
   };
   for (const auto& [rankId, rank] : model.ranks) {
@@ -1925,7 +1925,7 @@ std::unordered_map<Id, double> SampleLibrary::readFileMidiNotes(const std::vecto
       continue;
     }
     const std::unique_ptr<juce::AudioFormatReader> reader(
-        openSampleFile(formats, juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
+        formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
     take(id, reader.get());
   }
   if (inPackage.empty()) return out;
@@ -2010,7 +2010,8 @@ std::unordered_map<Id, SampleLibrary::WaveformFile> SampleLibrary::readWaveformF
         resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
     std::error_code ec;
     if (std::filesystem::exists(path, ec)) {
-      take(id, openSampleFile(formats, juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
+      take(id, std::unique_ptr<juce::AudioFormatReader>(
+                   formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str())))));
       continue;
     }
     if (archive_ != nullptr) {
@@ -2429,7 +2430,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       if (!locate(refIt->first, ref, path)) continue;
 
       std::unique_ptr<juce::AudioFormatReader> reader(
-          openSampleFile(formats, juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
+          formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
       auto buffer = std::make_shared<SampleBuffer>();
 
       // A streamed release keeps only its head resident. The head has to cover
@@ -2978,7 +2979,8 @@ void SampleLibrary::attachTail(SampleBuffer& out, const std::string& path,
       shared->tried = true;
       shared->formats = std::make_unique<juce::AudioFormatManager>();
       registerSampleFormats(*shared->formats);
-      shared->reader = openSampleFile(*shared->formats, juce::File(shared->path));
+      shared->reader.reset(
+          shared->formats->createReaderFor(juce::File(shared->path)));
       if (shared->reader == nullptr) return 0;
       {
         auto stream = std::make_unique<juce::FileInputStream>(juce::File(shared->path));
@@ -4703,7 +4705,7 @@ bool SampleLibrary::openFromFiles(Store& out, const std::vector<Id>& wanted,
 
 bool SampleLibrary::readFile(const FileJob& job, const Reading& as, const Bake& bake, int64_t maxFrames, LoopSelection loops,
                              juce::AudioFormatManager& formats, std::shared_ptr<SampleBuffer>& out, bool factsOnly, int64_t* bytes) const {
-  std::unique_ptr<juce::AudioFormatReader> reader(openSampleFile(formats, juce::File(juce::String::fromUTF8(job.path.c_str()))));
+  std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(juce::File(juce::String::fromUTF8(job.path.c_str()))));
   if (reader == nullptr) return false;
   auto buffer = std::make_shared<SampleBuffer>();
   const bool stream = as.streamReleases && job.releaseOnly && as.releaseMaxMs == 0 && !job.shortOne;

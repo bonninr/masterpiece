@@ -41,10 +41,4 @@ public:
 // sample goes through this rather than registerBasicFormats().
 void registerSampleFormats(juce::AudioFormatManager& formats);
 
-// Opens a sample file. On a Mac the system's own reader stands behind the WAV
-// and AIFF readers and hands every file over as floating point: a 16-bit file
-// they could not open for a moment would be held at more bits than it has.
-// They are asked again before its answer is taken.
-std::unique_ptr<juce::AudioFormatReader> openSampleFile(juce::AudioFormatManager& formats, const juce::File& file);
-
 }  // namespace mp
