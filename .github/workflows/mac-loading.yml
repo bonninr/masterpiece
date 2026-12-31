@@ -1,0 +1,56 @@
+name: mac-loading
+on:
+  push:
+    branches: [ci/mac-loading]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: mac-loading-none
+          restore-keys: ci-macos-macos-15-x86_64
+      - name: Tools
+        run: |
+          brew install ninja ccache || true
+          echo "CCACHE_DIR=$PWD/.ccache" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          cmake --preset ci-macos -DMP_ENABLE_LTO=OFF -DMP_BUILD_STANDALONE=OFF -DMP_BUILD_PLUGIN=OFF -DMP_BUILD_VALIDATOR=OFF -DMP_BUILD_TESTS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64
+          cmake --build build/ci-macos --target mp_tests
+          cp "$(find build/ci-macos/tests -type f -name mp_tests | head -1)" mp_tests
+          tar czf t.tgz mp_tests
+      - uses: actions/upload-artifact@v4
+        with: {name: t, path: t.tgz, retention-days: 1}
+  loop:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        copies: [1, 3, 4, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: t}
+      - name: Loop
+        run: |
+          softwareupdate --install-rosetta --agree-to-license > /dev/null 2>&1 || true
+          tar xzf t.tgz; ulimit -n; sysctl -n hw.ncpu
+          k() {
+            d=$PWD/h$1; mkdir -p $d; n=0; b=0; end=$((SECONDS+1500))
+            while [ $SECONDS -lt $end ]; do
+              n=$((n+1)); s=12; [ $((n % 3)) = 0 ] && s=$((RANDOM + 100))
+              HOME=$d TMPDIR=$d/ MP_FUZZ_SEED=$s MP_FUZZ_SECONDS=1 ./mp_tests --only functional.fuzz.loading > l$1 2>&1 || { b=$((b+1)); echo "FAILED from seed $s"; grep -a -A1 '^\[FAIL\]' l$1 | cut -c1-500; }
+              grep -a 'opened at the second attempt' l$1 >> second$1 || true
+            done
+            echo "copy $1: $n runs, $b failed, second attempts $(cat second$1 2>/dev/null | wc -l)"
+          }
+          for i in $(seq ${{ matrix.copies }}); do k $i & done; wait
+          cat second* 2>/dev/null | head -20; echo LOOP-DONE
