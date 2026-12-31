@@ -56,12 +56,23 @@ if(WIN32)
   # folder per version would pile up. Spelled without quotes because CPack
   # re-reads this value and quotes inside it split it into a list.
   set(CPACK_NSIS_PACKAGE_NAME "Masterpiece")
+  # NSIS wants backslashes in these paths. CPack writes the values into a
+  # script and reads them back, so each backslash has to survive being read as
+  # an escape once: it is doubled. A single one gave "invalid escape sequence"
+  # and an installer with no icon. Spelled via string(ASCII) so no escaping
+  # happens in this file at all.
+  string(ASCII 92 _bs)
+  string(REPEAT "${_bs}" 2 _bs2)
   # CPack writes no version into the setup program itself, so its Properties
   # were blank and a downloaded installer could not be told apart from any
   # other. These go in verbatim. Values are single words: CPack re-reads this
   # text, and quotes inside it would split it into a list.
+  # A new version goes to the folder the last one was installed in, which the
+  # installer writes to this key. CPack's own script proposes Program Files each
+  # time, and a player who had chosen another folder kept both versions.
   set(CPACK_NSIS_DEFINES
 "!define MUI_STARTMENUPAGE_DEFAULTFOLDER Masterpiece
+InstallDirRegKey HKLM 'Software${_bs2}Openpipes${_bs2}Masterpiece' ''
 VIProductVersion ${PROJECT_VERSION}.0
 VIAddVersionKey ProductName Masterpiece
 VIAddVersionKey ProductVersion ${PROJECT_VERSION}
@@ -76,13 +87,6 @@ VIAddVersionKey LegalCopyright GPL-3.0-only")
   # (found the hard way: exit code 2 and "Uninstall failed"). A new version
   # installs over the old one instead.
   set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL OFF)
-  # NSIS wants backslashes in these paths. CPack writes the values into a
-  # script and reads them back, so each backslash has to survive being read as
-  # an escape once: it is doubled. A single one gave "invalid escape sequence"
-  # and an installer with no icon. Spelled via string(ASCII) so no escaping
-  # happens in this file at all.
-  string(ASCII 92 _bs)
-  string(REPEAT "${_bs}" 2 _bs2)
   get_filename_component(_mp_ico "${_mp_pkg_dir}/masterpiece.ico" ABSOLUTE)
   string(REPLACE "/" "${_bs2}" _mp_ico "${_mp_ico}")
   set(CPACK_NSIS_MUI_ICON "${_mp_ico}")

@@ -68,6 +68,9 @@ on:
 # built again with the profile. A push to dev waits a while first (see targets),
 # so of several merges made together only the last is built.
 env:
+  # The compiler cache keeps nothing built with a precompiled header (all the
+  # tests) unless it may trust the header's own macros and file times.
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
   PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') }}
 
 # Pushing twice in a minute should not pay for two builds of the older commit.
@@ -176,9 +179,11 @@ jobs:
           # What the build did not touch is dropped before the save, so the
           # cache holds this build and nothing older, and stays its size.
           evict-old-files: job
-          # Saved from main only; pull requests restore main's. Every run
-          # saving its own filled the 10 GB cache allowance in a day.
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # Saved from main and dev, so a dev build starts from the one before
+          # it. Pull requests save none: every run saving its own filled the
+          # 10 GB cache allowance in a day. The job "caches" below removes the
+          # copies each save replaces.
+          save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
 
       # Verovio (the score panel's engraver) in a compiler cache of its own,
       # kept until its tag or its build file changes: the cache above is full
@@ -361,7 +366,29 @@ jobs:
         run: |
           TESTS=$(find build/${{ matrix.preset }}/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)
           test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
-          "$TESTS" --no-perf
+          # The Mac's temporary folder is one for every process of a program,
+          # and the tests write theirs there: one process on the Mac.
+          if [ "${{ runner.os }}" = macOS ]; then "$TESTS" --no-perf; exit; fi
+          parts=3
+          for i in $(seq $parts); do
+            d="$RUNNER_TEMP/tests-$i"
+            mkdir -p "$d"
+            if [ "${{ runner.os }}" = Windows ]; then d=$(cygpath -w "$d"); fi
+            TMP="$d" TEMP="$d" TMPDIR="$d" "$TESTS" --no-perf --part "$i/$parts" > "tests-$i.log" 2>&1 &
+            pids[i]=$!
+          done
+          bad=0
+          for i in $(seq $parts); do
+            code=0
+            wait "${pids[i]}" || code=$?
+            echo "::group::Part $i of $parts, exit code $code"
+            cat "tests-$i.log"
+            echo "::endgroup::"
+            [ "$code" = 0 ] || bad=1
+          done
+          grep -h -A1 '^\[FAIL\]' tests-*.log || true
+          grep -h ' run, ' tests-*.log
+          exit $bad
 
       # A cross-built binary cannot run here, so confirm its machine type
       # instead -- and confirm it is the RIGHT machine type, because a
@@ -497,6 +524,16 @@ jobs:
           $shortcuts = $menus | Where-Object { Test-Path "$_\Masterpiece.lnk" }
           if (-not $shortcuts) { throw "no Start menu shortcut in either menu" }
           $shortcuts | ForEach-Object { Write-Host "  shortcut: $_" }
+
+          # An update is told no folder: it goes to the one chosen before.
+          Remove-Item "$dest\bin\Masterpiece.exe"
+          $i = Start-Process dist/masterpiece-windows-setup.exe -ArgumentList "/S" -PassThru -Wait
+          if ($i.ExitCode -ne 0) { throw "silent update exited $($i.ExitCode)" }
+          if (-not (Test-Path "$dest\bin\Masterpiece.exe")) { throw "the update went to another folder" }
+          foreach ($root in $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+            if (Test-Path "$root\Masterpiece\bin\Masterpiece.exe") { throw "the update left a second copy in $root" }
+          }
+          Write-Host "  updated in place: $dest"
 
           $p = Start-Process (Join-Path $dest "bin\Masterpiece.exe") -PassThru
           Start-Sleep -Seconds 15
@@ -681,6 +718,29 @@ jobs:
   # Each restores the compiler cache of the desktop job for its platform and
   # saves none: the organ libraries compile the same for both, and a cache of
   # their own per job would not fit in the repository's cache allowance.
+  # Every save of a compiler cache has a name of its own, and GitHub keeps the
+  # older ones until the 10 GB allowance is full. This keeps the newest of each
+  # kind on this branch.
+  caches:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Remove replaced compiler caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key ccache-ci- --limit 100 --json id,key,createdAt \
+            | jq -r 'group_by(.key | sub("-[0-9]{4}-[0-9]{2}-[0-9]{2}T.*$"; ""))[]
+                     | sort_by(.createdAt) | reverse | .[1:][] | "\(.id) \(.key)"' \
+            | while read -r id key; do
+                echo "removing $key"
+                gh cache delete "$id"
+              done
+
   plugins:
     needs: targets
     # Not profile-guided, so the "pgo" label has nothing new for it to build.

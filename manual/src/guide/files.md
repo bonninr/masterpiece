@@ -73,6 +73,11 @@ The audio device state: driver, device, sample rate, buffer size and channels, a
 
 `window.txt` holds the position and state of the main window. `dialogs.txt` holds the size each kind of dialog was last left at, one `kind=width height` line each. A window position that no screen shows is moved onto a screen at the next start. Deleting either resets the layout.
 
+### `settings-lock.txt`
+
+The [lock](general-settings.md#lock) of the settings. It holds a number made
+from the code. Deleting it takes the lock off.
+
 ### `jack-connections.txt`
 
 On Linux, the JACK ports connected to Masterpiece's JACK MIDI input, one port name per line, restored at the next start. Deleting it drops the connections.

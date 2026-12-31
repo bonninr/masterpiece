@@ -1,5 +1,5 @@
 "Add to the favourites?" = "Dodać do ulubionych?"
-"%1 is not among the favourites. A favourite opens from the Open window's list, or from a piston, without looking for the organ again." = "%1 nie ma wśród ulubionych. Ulubione otwiera się z listy okna Otwórz albo przyciskiem, bez ponownego szukania organów."
+"%1 is not among the favourites. A favourite opens from the Open window's list, or from a piston, without looking for the organ again." = "%1 nie ma wśród ulubionych. Ulubione otwiera się z listy okna Otwórz albo pistonem, bez ponownego szukania organów."
 "Add and quit" = "Dodaj i zakończ"
 "Help: this tab in the manual" = "Pomoc: ta karta w podręczniku"
 "Controls" = "Przełączniki"

@@ -73,7 +73,7 @@ Measured on 60 files chosen at random from Friesach, 24-bit is bit-for-bit ident
 
 The tick **Compression in memory** holds 16-bit and 24-bit samples in a compressed form and decodes them as they play; the box beside it sets how hard. **Adaptive compression** holds the samples in a third to a half of their memory; **Medium compression** holds them in about half; **Full compression** (the default level) in about a third, for more processor time per voice. The three are lossless: the sound is identical to the bit. The codec is split Rice coding: blocks of 4,096 frames, each standing alone so a loop can jump back into any block, with a fixed predictor of order 0 to 3 per block and channel, and stereo held as left and right or as left and side, whichever is smaller. On a tenth of the Friesach set the compressed bytes are a third of plain 24-bit storage.
 
-**Default:** off. **Takes effect:** at the next load. The organ's settings file stores `compress 0` while it is off, then `8` for **Adaptive compression**, `2` for **Medium compression** and `1` for **Full compression**; `3` and `4`, written by earlier versions, still load at their own level and show as **Full compression**. `5`, the **Light compression** of 0.11, loads as **Adaptive compression**, which holds the same sound in less memory; the sample cache is written again once. The toggle is greyed out while **Bits per sample** is 20-bit or 32-bit float, which are held as they are; it keeps its tick, so a return to 16-bit or **As recorded** finds it as it was. The command line option is `--compress-samples <adaptive | medium | max | on | off>`; `on` is **Full compression**.
+**Default:** off. **Takes effect:** at the next load. The organ's settings file stores `compress 0` while it is off, then `8` for **Adaptive compression**, `2` for **Medium compression** and `1` for **Full compression**; `3` and `4`, written by earlier versions, still load at their own level and show as **Full compression**. `5`, the **Light compression** of 0.11, loads as **Adaptive compression**, which holds the same sound in less memory; the sample cache is converted once. A change between lossless levels converts the cache in the same way, and the sample files are not read again. The toggle is greyed out while **Bits per sample** is 20-bit or 32-bit float, which are held as they are; it keeps its tick, so a return to 16-bit or **As recorded** finds it as it was. The command line option is `--compress-samples <adaptive | medium | max | on | off>`; `on` is **Full compression**.
 
 Each voice that plays a compressed sample decodes into two windows of its own, about 50 KB a voice, so the voice pool grows a little. The decoding costs processor time on every voice: a fuller tutti needs more processor with compression on. The readout in **Organ > Loading > Load...** counts the samples held this way: **%1 held compressed**.
 
@@ -133,7 +133,7 @@ Two lists and two switches at the top of **Settings > Sample loading...** cover 
 | Still too large, with the samples on a solid-state drive | Add **Releases from disk** |
 | A hard disk, an SD card or a network drive | Keep the releases in memory; try **Mono pedal** or **Short releases** |
 | Raspberry Pi, phone or tablet | A compressed choice in **Memory**, with **Mono pedal** or **All mono** |
-| An organ larger than the memory with every choice tried | Keep **Play while loading** on and **When memory is full** at **Load the most used**, on a solid-state drive |
+| An organ larger than the memory with every choice tried | Keep **When memory is full** at **Load the most used**, on a solid-state drive |
 
 [Small, medium and large organs](sizing.md) gives figures for each size of computer.
 
@@ -405,7 +405,7 @@ The cache settings are on the **General** tab of the settings window, the same f
 
 | Option | What it does |
 |---|---|
-| **On** | Each organ keeps one file, `samples-<organ name>-<organ id>.mpcache`, rebuilt in place when its loading settings change. |
+| **On** | Each organ keeps one file, `samples-<organ name>-<organ id>.mpcache`, rebuilt in place when its loading settings, its pitch or its temperament change. A 48 kHz organ keeps one file for the audio device at 48 and at 96 kHz. |
 | **Off** | No cache is read or written. |
 
 **Default:** **On**. **Takes effect:** at the next load. `settings.mpglobal` stores `samplecache 0` for **Off**. **Organ cache** offers **As in Settings** (the default), **Own cache** and **No cache**. The command line option `--cache <off | single | per-organ>` holds for that session over the setting and is never written; `single` keeps one file, `samples.mpcache`, which each organ replaces.
@@ -415,15 +415,17 @@ The cache settings are on the **General** tab of the settings window, the same f
 | Option | What it does |
 |---|---|
 | **Before playing** | The load writes the cache before the organ can be played. The first load of an organ takes longer, and nothing competes with the sound. The loading dialog shows **Creating the sample cache** with the bytes written, the rate and the time left. The button **Skip cache** opens the organ at once and stops the write; the next load reads the samples again. |
-| **During silences** | The organ plays at once. The write runs on its own thread at the system's lowest scheduling class and waits while any voice sounds. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
+| **During silences** | The organ plays at once. The write runs on its own thread at the system's lowest scheduling class and waits while the organ is being played. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
 
 **Default:** **Before playing**. **Takes effect:** at the next load. Stored as `cachewhileplaying` in `settings.mpglobal`.
 
-**Play while loading** opens an organ after its first pipes, and the others come in while it plays. With a sample cache it opens after the first pipes are read from the cache. On the first load Masterpiece reads the file headers and the first pipes, then writes the cache while the organ plays. An organ still in its packages needs a cache for this. The loading window says **You can play now** and offers **Load in background** and **Cancel**. **Load in background** closes the window, so the console is free to play while the rest loads. **Cancel** stops the load. The status line shows **loading: N%** until every pipe is in. A pipe played before its turn comes in ahead of the others. Its key sounds a moment late the first time, and at once from then on. With the box off, the organ opens with every pipe loaded.
+**Play while loading** opens an organ after its first pipes, and the others come in while it plays. With a sample cache it opens after the first pipes are read from the cache. On the first load Masterpiece reads the file headers and the first pipes, then writes the cache while the organ plays. An organ still in its packages needs a cache for this. The loading window closes and the console is free to play. The status bar shows **reduced performance while loading: N%** until the last pipe is in. **Cancel loading** beside it stops the load. The pipes not loaded stay silent. A pipe played before its turn comes in ahead of the others. Its key sounds a moment late the first time, and at once from then on. The sound comes first: the pipes load in the processor time it leaves. The **Automatic limit** of the Performance page is on until the load ends. It lowers the number of voices if the computer falls behind. Short gaps in the sound are possible until every pipe is in.
+
+The box is off by default. The organ then opens with all its pipes in memory, after the shortest load. **Play while loading** suits organs that take many minutes to load. A first load opens each sample file twice, once for its header and once for its sound.
 
 **Show loaded stops** draws a blue-green light over each stop on the console while the organ loads. The light grows as the pipes of the stop come in. **Count played notes** records how often each pipe is played, for **Load first**. Both are on by default.
 
-**When memory is full** chooses what happens when the organ is larger than the memory allows. It applies with **Play while loading** on.
+**When memory is full** chooses what happens when the organ is larger than the memory allows. It applies with **Play while loading** on or off.
 
 | Option | What it does |
 |---|---|
@@ -443,10 +445,10 @@ The sample cache always holds the whole organ. **Default:** **Load the most used
 
 After **Last session** and **Most played**, the remaining pipes come in the order of **Main manual**, and so does an organ played for the first time. Masterpiece keeps the count of played pipes in one small file for each organ, in the `played` folder of its data folder. **Forget** deletes these files for every organ.
 
-**Default:** on, **Last session**. **Takes effect:** at the next load. `settings.mpglobal` holds them as `playwhileloading` and `loadfirst`.
+**Default:** off, **Last session**. **Takes effect:** at the next load. `settings.mpglobal` holds them as `playwhileloading` and `loadfirst`.
 
 > [!TIP]
-> Advice: **Last session** suits a player who practises the same registrations for days. **Most played** suits a repertoire spread over several sessions. **Main manual** lets practice on the first manual and pedal start early. **Whole ranks** suits a mechanical disk. Press **Load in background** as soon as the loading window says **You can play now**, and draw the stops that show a full light.
+> Advice: **Last session** suits a player who practises the same registrations for days. **Most played** suits a repertoire spread over several sessions. **Main manual** lets practice on the first manual and pedal start early. **Whole ranks** suits a mechanical disk. As soon as the loading window closes, draw the stops that show a full light.
 
 **Cache folder** shows the folder that holds the cache files. **Default** (the button) returns to the usual place, shown in the box as **Default (&lt;path&gt;)**. **Choose...** opens a folder chooser titled **Where should the sample cache be written?**. The choice is written at once to `settings.mpglobal` as `cachedir`. **Delete all caches** removes every cache file in the folder; its tooltip gives their size, and each organ reads its samples again on its next load. The button is greyed out while a cache is being written and while the folder holds none.
 
@@ -480,7 +482,7 @@ A cache is also rebuilt when:
 - a sample inside the cache fails its checksum. Masterpiece logs `cache: sample N is damaged on the disk; the samples are read instead and the cache written again`;
 - the cache file is truncated or has another format version.
 
-**From version 0.11 and earlier:** the first load of an organ whose cache holds uncompressed 16-bit or 24-bit samples moves the organ to **Adaptive compression**. The load reads the sample files and writes the new cache, the organ plays meanwhile, and the window says **Migrating the sample cache**. The sound stays identical to the bit. It happens once for each organ; to go back, untick **Compression in memory**. An organ with another compression, 20-bit or 32-bit samples or a portable copy stays as it is, as does one whose disk has less free space than the size of its earlier cache. An organ whose sample files are not there plays from its earlier cache. It moves at a load that finds the files.
+**From version 0.11 and earlier:** the first load of an organ whose cache holds uncompressed 16-bit or 24-bit samples moves the organ to **Adaptive compression**. The load reads the old cache and writes the new one, the organ plays meanwhile, and the window says **Migrating the sample cache**. The sound stays identical to the bit. It happens once for each organ; to go back, untick **Compression in memory**. An organ with another compression, 20-bit or 32-bit samples or a portable copy stays as it is, as does one whose disk has less free space than the size of its earlier cache. An organ whose sample files are not there plays from its earlier cache. It moves at a load that finds the files.
 
 A cache is written only after a complete load: one that was not cancelled, did not stop for memory, read at least one sample and had no file fail to read. A partial or damaged installation is therefore cached only as what it is, and only a complete one is trusted on later loads. The write goes to a file with the extension `.part` and is moved into place when finished, so an interrupted write, including one cut short by quitting, leaves the earlier cache as it was. The next load then reads the samples again. A cache that cannot be written whole is removed.
 

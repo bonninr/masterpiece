@@ -1,4 +1,5 @@
 #include "OrganArchive.h"
+#include "../mp_core/LoadPriority.h"
 #include "../mp_core/Utf8Path.h"
 
 #include <archive.h>
@@ -1804,6 +1805,7 @@ bool OrganArchive::indexVolumesAtOnce(size_t archive, const Progress& scanned,
     std::vector<std::thread> pool;
     for (size_t t = 0; t < (std::min)(threads, count); ++t)
       pool.emplace_back([&] {
+        runBehindTheDesktop();
         for (size_t k; (k = next.fetch_add(1)) < count;) {
           if (!stop.load()) {
             try {
@@ -2246,6 +2248,37 @@ bool OrganArchive::unpackSmallFiles(const std::string& dir, std::string& error,
     }
   }
   return notify();
+}
+
+std::vector<std::unordered_set<std::string>> OrganArchive::runs(size_t archiveIndex,
+                                                               const std::unordered_set<std::string>& wanted,
+                                                               size_t parts) const {
+  if (archiveIndex >= archives_.size() || wanted.empty()) return {};
+  const auto& volumes = archives_[archiveIndex];
+  const auto kind = inspectArchive(volumes.front());
+  if (parts < 2 || kind.solid || kind.format == ArchiveKind::Format::Unknown) return {wanted};
+  std::vector<std::pair<std::string, int64_t>> files;  // in the archive's order
+  std::unordered_set<std::string> seen;
+  int64_t bytes = 0;
+  for (const auto& e : entries_) {
+    if (e.archive != archiveIndex) continue;
+    std::string k = key(e.path);
+    if (!wanted.count(k) || !seen.insert(k).second) continue;
+    bytes += e.size;
+    files.emplace_back(std::move(k), e.size);
+  }
+  const int64_t each = bytes / static_cast<int64_t>(parts) + 1;
+  std::vector<std::unordered_set<std::string>> out(1);
+  int64_t held = 0;
+  for (auto& [k, size] : files) {
+    if (held >= each) {
+      out.emplace_back();
+      held = 0;
+    }
+    out.back().insert(std::move(k));
+    held += size;
+  }
+  return out;
 }
 
 bool OrganArchive::read(size_t archiveIndex, const std::unordered_set<std::string>& wanted,

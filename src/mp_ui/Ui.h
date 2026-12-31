@@ -21,6 +21,7 @@
 #include "SplitKeyboardWindow.h"
 #include "TunerWindow.h"
 #include "StatisticsWindow.h"
+#include "MidiMonitorWindow.h"
 #include "VirtualDisplaysWindow.h"
 #include "ControllersWindow.h"
 #include "PerformanceCheckWindow.h"
@@ -36,9 +37,11 @@
 #endif
 #include "Icons.h"
 #include "Mobile.h"
+#include "StartScreen.h"
 #include "UpdateCheck.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace mp::ui {
@@ -420,6 +423,7 @@ public:
   void loadOrgan(const juce::File& odf, bool graphicsOnly = false, bool settingsFirst = false);
   // "Masterpiece 0.8.1 is out", at the right of the status bar for 30 s.
   void showUpdateNotice(const juce::String& latest);
+  StartScreen& startScreen() { return startScreen_; }
   // The load itself, past the first-time settings.
   void startLoad(const juce::File& odf, bool graphicsOnly);
   // Ask for an organ file and load it. Shared with the first-run wizard.
@@ -439,10 +443,14 @@ public:
   void showConsolePage(int oneBased);
 
 private:
+  // `playable`: the organ plays already and the rest of its samples come in.
+  // The window then stands beside the console and takes no click from it.
   void showLoadingDialog(const juce::File& file);
   // The message-thread half of a load, run once the loader thread is done.
   void finishLoad(const juce::File& odf, bool graphicsOnly,
                   const MasterpieceProcessor::LoadResult& result);
+  // Its last part: the tabs, the panels, the manuals and the view.
+  void takeInOrgan();
   // Non-owning: the dialog window owns itself once launched async, and this
   // is how it gets closed when the load ends. A close from the system
   // (Alt+F4) deletes it sooner, and this then reads null.
@@ -481,6 +489,8 @@ public:
   // display without its title bar, or back where it was. Unset, on a phone
   // or tablet and in a plug-in, the View menu does not offer it.
   std::function<void(bool on)> onFullScreen;
+  // Set by the program on a desktop: the window to the taskbar.
+  std::function<void()> onMinimise;
   // Full screen: the console alone. The menus and the top bar come over it
   // while the mouse is at the top edge, with a button to leave; Escape and
   // F11 leave too.
@@ -531,6 +541,7 @@ public:
   void loadPanelsForTest() { loadPanels(); }
   // For tests: View > New panel, and how many panels there are.
   void addPanelForTest() { addPanel(); }
+  void hidePanelTabForTest(int index) { setPanelTabHidden(index, true); }
   int panelCountForTest() const { return static_cast<int>(panels_.size()); }
   juce::DocumentWindow* panelWindowForTest(int index) const {
     return index >= 0 && index < static_cast<int>(panelWindows_.size())
@@ -568,6 +579,10 @@ public:
   void organLoadedForTest(const MasterpieceProcessor::LoadResult& loaded, bool graphicsOnly) {
     finishLoad(proc_.loadedOrganFile(), graphicsOnly, loaded);
   }
+  // The window a load shows, as it opens; and the one there is now.
+  void showLoadingForTest() { showLoadingDialog(proc_.loadedOrganFile()); }
+  juce::TextButton& cancelFillForTest() { return cancelFill_; }
+  juce::DialogWindow* loadWindowForTest() const { return loadWindow_.getComponent(); }
   MainView viewForTest() const { return view_; }
   int currentTabForTest() const { return pageTabs_.getCurrentTabIndex(); }
   int tabCountForTest() const { return pageTabs_.getNumTabs(); }
@@ -581,6 +596,9 @@ public:
   juce::String drawnForTest() const;
   // Load the organ that is loaded now again, with whatever its settings say.
   void reloadOrgan();
+  // The organ open in the processor, in a window made after it was loaded: a
+  // plugin's window opened again.
+  void showOpenOrgan();
   // File > Import and Export, Organ > Copy settings (SettingsBackup.cpp): the
   // organ's settings or all of them to one file and back, and parts of another
   // organ's copied to this one.
@@ -660,9 +678,13 @@ private:
   MasterpieceProcessor& proc_;
   TopBar top_;
   UpdateNotice updateNotice_{proc_};
+  // Over the console of an organ whose load ended without its sound (#1844).
+  StartScreen startScreen_{proc_};
+  std::optional<StartScreen::Reason> silentBecause_;
   // At the left of the status line: the highest voice count and the late
   // blocks back to zero (#1370).
   juce::TextButton resetCounters_;
+  juce::TextButton cancelFill_;
   ConsoleView console_;
   // A learn that took, shown briefly over the console (#1508).
   LearnToast learnToast_;
@@ -765,6 +787,7 @@ private:
   // page off the strip (#1293).
   std::vector<int> pageTabPages_;
   void hidePageTab(int page);
+  void setPanelTabHidden(int index, bool hidden);
 #if MP_HAS_SCORE
   // The score panel: made when it is first opened from the View menu, then
   // kept for the session, a tab after the panels' or a window of its own.
@@ -817,8 +840,10 @@ private:
   void toggleTuner();
   // Live statistics (#1421): the computer and the engine while playing.
   std::unique_ptr<juce::DocumentWindow> statisticsWindow_;
+  std::unique_ptr<juce::DocumentWindow> midiMonitorWindow_;
   std::unique_ptr<juce::DocumentWindow> virtualDisplaysWindow_;
   void toggleStatistics();
+  void toggleMidiMonitor();
   void toggleVirtualDisplays();
   std::unique_ptr<juce::DocumentWindow> controllersWindow_;
   void toggleControllers();
@@ -928,11 +953,17 @@ private:
   // read from, those this window can show, and the ones beyond the standard
   // bar's.
   std::string topBarSeen_;
+  bool lockSeen_ = false;
   std::vector<std::string> topBarKeys_;
   TopBarExtras topBarExtras_;
   std::unique_ptr<TopBarEditor> topBarEditor_;
   void readTopBarSetting();
-  bool topBarOffers(const std::string& key) const { return key != "fullscreen" || onFullScreen != nullptr; }
+  bool topBarOffers(const std::string& key) const { 
+    if (key == "lock") return proc_.settingsLock().on();
+    if (key == "minimise") return onMinimise != nullptr;
+    if (key == "quit" || key == "poweroff") return !kMobile && proc_.onPowerRequest != nullptr;
+    return key != "fullscreen" || onFullScreen != nullptr;
+  }
   ExpressionBar expression_;
   juce::MidiKeyboardComponent keyboard_;
   juce::Viewport jambView_;

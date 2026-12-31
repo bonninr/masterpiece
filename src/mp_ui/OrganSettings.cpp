@@ -1306,7 +1306,7 @@ std::vector<std::pair<juce::String, juce::StringArray>> OrganSettingsWindow::sec
   juce::StringArray midi;
   if (standalone) midi.add(TRANS("Keyboards"));
   midi.addArray({TRANS("Expression pedals"), TRANS("Stops and controls")});
-  return {{TRANS("Loading"), {TRANS("Load"), TRANS("Stops, ranks and perspectives")}},
+  return {{TRANS("Loading"), {TRANS("Load"), TRANS("Sample loading"), TRANS("Stops, ranks and perspectives")}},
           {TRANS("Audio"),
            {TRANS("Levels"), TRANS("Rank routing"), TRANS("Organ EQ"), TRANS("Division EQ"), TRANS("Voicing")}},
           {TRANS("MIDI"), midi},
@@ -1319,6 +1319,7 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
     : proc_(p),
       reload_(std::move(reload)),
       engine_(p, EnginePanel::Part::Organ),
+      loading_(p),
       stops_(p, [this] { reloadOnClose(); }),
       levels_(p, MixerPanel::Part::Organ),
       routing_([&p] { return makeRankRoutingPanel(p); }, [&p] { return organSignature(p) + outputsSignature(p); }, 340),
@@ -1340,11 +1341,16 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
     return *scoped_.back();
   };
   engine_.onReload = [this] { reloadOnClose(); };
-  engine_.onSampleLoading = [this] { SampleLoadingPage::show(proc_); };
+  engine_.onSampleLoading = [this] { showTab(TRANS("Sample loading")); };
+  loading_.panel().onReload = [this] { reloadOnClose(); };
   engine_.alsoPending = [this] { return stops_.choicePending(); };
+  loading_.panel().alsoPending = [this] { return stops_.choicePending(); };
+  // What changes on Sample loading counts here too.
   stops_.alsoPending = [this] { return engine_.changesPending(); };
   const auto loading = TRANS("Loading"), audio = TRANS("Audio"), midi = TRANS("MIDI");
   tabs_.addPage(loading, TRANS("Load"), saved(engineTab_));
+  // Has the Save buttons of its own: for every organ, or for this one.
+  tabs_.addPage(loading, TRANS("Sample loading"), loading_);
   // Named for all three, so a first-time player finds the ranks here (#565).
   tabs_.addPage(loading, TRANS("Stops, ranks and perspectives"), saved(stops_));
   tabs_.addPage(audio, TRANS("Levels"), saved(levels_));
@@ -1366,6 +1372,7 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
       tabs_,
       std::map<juce::String, juce::String>{
           {TRANS("Load"), page + "loading"},
+          {TRANS("Sample loading"), "guide/general-settings.html#sample-loading"},
           {TRANS("Stops, ranks and perspectives"), page + "stops-ranks-and-perspectives"},
           {TRANS("Levels"), page + "levels"},
           {TRANS("Rank routing"), page + "rank-routing"},

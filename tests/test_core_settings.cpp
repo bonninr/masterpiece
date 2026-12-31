@@ -1290,6 +1290,7 @@ static TestDataApartTest g_testDataApart;
 int main(int argc, char** argv) {
   std::optional<mp::test::Category> filter;
   std::string only;
+  int part = 0, parts = 1;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--perf-only")
@@ -1298,6 +1299,14 @@ int main(int argc, char** argv) {
       filter = mp::test::Category::Functional;
     else if (arg == "--only" && i + 1 < argc)
       only = argv[++i];
+    else if (arg == "--part" && i + 1 < argc) {
+      // "--part 2/3": the second of three processes that share the suite.
+      if (std::sscanf(argv[++i], "%d/%d", &part, &parts) != 2 || part < 1 || part > parts) {
+        std::fprintf(stderr, "--part takes a number and a count, such as 2/3\n");
+        return 2;
+      }
+      --part;
+    }
   }
 #ifdef MP_TEST_HAS_AUDIO
   // The suite's settings, emptied for each run, and its sample cache, both
@@ -1312,7 +1321,7 @@ int main(int argc, char** argv) {
   // The tests of the loading turn it on.
   mp::MasterpieceProcessor::setPlayWhileLoadingForTests(false);
 #endif
-  return mp::test::runAll(filter, only) == 0 ? 0 : 1;
+  return mp::test::runAll(filter, only, part, parts) == 0 ? 0 : 1;
 }
 
 // The MIDI window's model: several receive events per object, each with its
@@ -2726,40 +2735,42 @@ juce::String sortedPlaceholders(const juce::String& s) {
 // over several lines joined, as the compiler joins it.
 std::vector<juce::String> transStringsIn(const juce::File& f) {
   std::vector<juce::String> out;
-  const juce::String text = f.loadFileAsString();
-  const int n = text.length();
-  int from = 0;
+  // Read as bytes: a juce::String finds a character by walking from its start.
+  const std::string text = f.loadFileAsString().toStdString();
+  const size_t n = text.size();
+  size_t from = 0;
   for (;;) {
-    const int at = text.indexOf(from, "TRANS(");
-    if (at < 0) break;
+    const size_t at = text.find("TRANS(", from);
+    if (at == std::string::npos) break;
     from = at + 6;
-    if (at > 0 && (juce::CharacterFunctions::isLetterOrDigit(text[at - 1]) || text[at - 1] == '_')) continue;
-    const int lineStart = text.substring(0, at).lastIndexOfChar('\n') + 1;
-    if (text.substring(lineStart, at).contains("//")) continue;
-    juce::String key;
-    int i = from;
+    if (at > 0 && (std::isalnum(static_cast<unsigned char>(text[at - 1])) != 0 || text[at - 1] == '_')) continue;
+    const size_t lineBreak = text.rfind('\n', at);
+    const size_t lineStart = lineBreak == std::string::npos ? 0 : lineBreak + 1;
+    if (text.substr(lineStart, at - lineStart).find("//") != std::string::npos) continue;
+    std::string key;
+    size_t i = from;
     bool any = false;
     for (;;) {
-      while (i < n && juce::CharacterFunctions::isWhitespace(text[i])) ++i;
+      while (i < n && std::isspace(static_cast<unsigned char>(text[i])) != 0) ++i;
       if (i >= n || text[i] != '"') break;
       ++i;
       while (i < n && text[i] != '"') {
         if (text[i] == '\\' && i + 1 < n) {
           ++i;
           switch (text[i]) {
-            case 'n': key << '\n'; break;
-            case 't': key << '\t'; break;
-            default: key << text[i]; break;
+            case 'n': key += '\n'; break;
+            case 't': key += '\t'; break;
+            default: key += text[i]; break;
           }
         } else {
-          key << text[i];
+          key += text[i];
         }
         ++i;
       }
       ++i;
       any = true;
     }
-    if (any) out.push_back(key);
+    if (any) out.push_back(juce::String::fromUTF8(key.c_str(), static_cast<int>(key.size())));
   }
   return out;
 }
@@ -2795,7 +2806,7 @@ public:
     MP_CHECK(keys.size() > 300, "the sources were scanned");
 
     const auto languages = mp::availableLanguages();
-    for (const char* wanted : {"es", "de", "nl", "pl", "cs", "fr", "it"}) {
+    for (const char* wanted : {"es", "de", "nl", "pl", "cs", "fr", "it", "pt"}) {
       bool found = false;
       for (const auto& l : languages) found = found || l.code == wanted;
       MP_CHECK(found, std::string(wanted) + " is shipped");
@@ -2887,8 +2898,9 @@ public:
         {"nl", "Instellingen", "Stap 3 van 12"},
         {"pl", "Ustawienia", "Krok 3 z 12"},
         {"cs", "Nastavení", "Krok 3 z 12"},
-        {"fr", "Réglages", "Étape 3 sur 12"},
+        {"fr", "Réglages", "Pas 3 sur 12"},
         {"it", "Impostazioni", "Passo 3 di 12"},
+        {"pt", "Configurações", "Passo 3 de 12"},
     };
     for (const auto& e : others) {
       MP_CHECK(mp::applyLanguage(e.code) == e.code, std::string(e.code) + " is chosen");

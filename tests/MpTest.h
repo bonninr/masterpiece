@@ -46,7 +46,9 @@ std::vector<Test*>& registry();
 // Runs registry (optionally filtered). Prints per-test result + summary.
 // Returns failed count (0 = success).
 // `prefix`, when not empty, runs only the tests whose names start with it.
-int runAll(std::optional<Category> filter, const std::string& prefix = {});
+// With parts > 1 it runs every parts-th test, from the one numbered part, so
+// several processes share the suite. Each needs a temporary folder of its own.
+int runAll(std::optional<Category> filter, const std::string& prefix = {}, int part = 0, int parts = 1);
 
 // Measures fn() once; wall via steady_clock, CPU via rusage/GetProcessTimes.
 Timing measure(const std::function<void()>& fn);

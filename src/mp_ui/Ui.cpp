@@ -1,4 +1,5 @@
 #include "Ui.h"
+#include "LockUi.h"
 #include "CalloutGrip.h"
 
 #include <algorithm>
@@ -1648,8 +1649,25 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   resetCounters_.setTooltip(TRANS("Clear the highest voice count and the late blocks"));
   resetCounters_.onClick = [this] { proc_.resetCounters(); };
   addAndMakeVisible(resetCounters_);
+  // Beside the progress of an organ played while it loads.
+  addChildComponent(cancelFill_);
+  cancelFill_.setButtonText(TRANS("Cancel loading"));
+  cancelFill_.setTooltip(TRANS("Stops the load. The pipes not loaded stay silent."));
+  cancelFill_.onClick = [this] {
+    proc_.stopLoadingSamples();
+    status_ += "  -  " + TRANS("INCOMPLETE (load cancelled)");
+    cancelFill_.setVisible(false);
+    resized();
+  };
   // A newer version, said at the right of that line for 30 s (UpdateCheck).
   addChildComponent(updateNotice_);
+  addChildComponent(startScreen_);
+  startScreen_.onLoad = [this](const juce::File& f) { loadOrgan(f); };
+  startScreen_.onSettings = [this](const juce::File& f) {
+    if (onBeforeFirstLoad) loadOrgan(f, false, true);
+    else if (onOrganSettings) onOrganSettings();
+  };
+  startScreen_.onOpen = [this] { showOpenMenu(); };
   updateNotice_.onShownOrHidden = [this] { resized(); };
   updateNotice_.isLoading = [this] { return loading_; };
   statusLine.setFont(juce::Font(juce::FontOptions(13.0f)));
@@ -1671,12 +1689,18 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       if (at < 0 || at >= static_cast<int>(panelTabs_.size())) return;
       const int panel = panelTabs_[static_cast<size_t>(at)];
       juce::PopupMenu menu;
+      // As on a page's tab, above what changes the panel itself (#1857).
+      if (!kMobile) menu.addItem(3, TRANS("Detach"));
+      menu.addItem(4, TRANS("Hide this tab"));
+      menu.addSeparator();
       menu.addItem(1, TRANS("Rename %1...").replace("%1", panels_[static_cast<size_t>(panel)]->title()));
       menu.addItem(2, TRANS("Delete %1").replace("%1", panels_[static_cast<size_t>(panel)]->title()));
       showMenu(menu, juce::PopupMenu::Options(), [this, panel](int choice) {
         if (choice == 1 && panel < static_cast<int>(panels_.size()))
           panels_[static_cast<size_t>(panel)]->askForTitle();
         else if (choice == 2) deletePanel(panel);
+        else if (choice == 3) setPanelDetached(panel, true);
+        else if (choice == 4) setPanelTabHidden(panel, true);
       });
       return;
     }
@@ -1760,6 +1784,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       top_.setStatus(TRANS("Set is off: pistons recall again"));
       return;
     }
+    if (combinationsHeld(proc_)) return;
     const auto where = proc_.storeTargetName();
     if (!proc_.storeIntoTarget()) {
       top_.setStatus(TRANS("Choose a piston or a step first; then Set stores what is drawn into it"));
@@ -1781,8 +1806,12 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   openPlayerBar_.onClick = [showBar] { showBar(true); };
   playerBar_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
   topBarExtras_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
+  topBarExtras_.onMinimise = [this] {
+    if (onMinimise) onMinimise();
+  };
   topBarExtras_.onFullScreenPressed = [this] { setFullScreen(!fullScreen_); };
   topBarExtras_.onMetronomeWindow = [this] { showMetronome(true); };
+  topBarExtras_.onStatistics = [this] { toggleStatistics(); };
 
   addAndMakeVisible(stepPrev_);
   stepPrev_.onClick = [this] { proc_.stepperPrev(); };
@@ -1833,6 +1862,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   };
   addAndMakeVisible(saveStateButton_);
   saveStateButton_.onClick = [this] {
+    if (settingsHeld(proc_)) return;
     top_.setStatus(proc_.saveEverything() ? TRANS("All settings saved") : TRANS("Could not save"));
   };
 
@@ -2007,6 +2037,10 @@ void MasterpieceEditor::readTopBarSetting() {
     if (topBarOffers(key) &&
         !(proc_.showPlayerBar() && topBarEditor_ == nullptr && (key == "set" || key == "frame")))
       topBarKeys_.push_back(key);
+  // The way to open the lock is always there, on a bar arranged without it too.
+  lockSeen_ = proc_.settingsLock().on();
+  if (lockSeen_ && std::find(topBarKeys_.begin(), topBarKeys_.end(), "lock") == topBarKeys_.end())
+    topBarKeys_.push_back("lock");
   topBarExtras_.show(topBarKeys_);
   topBarExtras_.refresh(fullScreen_);
 }
@@ -2018,6 +2052,10 @@ void MasterpieceEditor::arrangeTopBar(bool on) {
     resized();
     return;
   }
+  if (settingsHeld(proc_, [safe = juce::Component::SafePointer<MasterpieceEditor>(this)] {
+        if (safe != nullptr) safe->arrangeTopBar(true);
+      }))
+    return;
   // Full screen the bar comes and goes with the mouse: it is arranged in a
   // window.
   if (fullScreen_) return;
@@ -2105,6 +2143,8 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
         }
         if (error == "cancelled") {
           self->top_.setStatus(TRANS("Archive opening cancelled"));
+          if (self->proc_.loadedOrganFile() == juce::File())
+            self->startScreen_.show(odf, StartScreen::Reason::Cancelled);
           return;
         }
         // Opened, but with files that did not read: said, and the load goes on.
@@ -2182,7 +2222,7 @@ void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
   opts.escapeKeyTriggersCloseButton = false;
   opts.useNativeTitleBar = true;
   opts.resizable = false;
-  loadWindow_ = launchDialog(opts);
+  loadWindow_ = launchDialog(opts, true);
   if (loadWindow_ != nullptr) loadWindow_->getProperties().set(kStaysOpen, true);
 
 }
@@ -2190,6 +2230,7 @@ void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
 void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
   if (loading_) return;
   loading_ = true;
+  startScreen_.hide();
   closePageWindowsForLoad();
   // Organ settings and the Every pipe window, open beside the console, show
   // the organ being left.
@@ -2763,6 +2804,16 @@ void MasterpieceEditor::toggleStatistics() {
   showFloating(*statisticsWindow_, !statisticsWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
 
+void MasterpieceEditor::toggleMidiMonitor() {
+  if (midiMonitorWindow_ == nullptr) {
+    midiMonitorWindow_ = std::make_unique<MidiMonitorWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) midiMonitorWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 120);
+    keepWindowPlace(*midiMonitorWindow_, "midi-monitor");
+  }
+  showFloating(*midiMonitorWindow_, !midiMonitorWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
 void MasterpieceEditor::toggleTuner() {
   if (tunerWindow_ == nullptr) {
     tunerWindow_ = std::make_unique<TunerWindow>(proc_);
@@ -2895,124 +2946,12 @@ void MasterpieceEditor::reloadOrgan() {
   if (odf.existsAsFile()) loadOrgan(odf);
 }
 
-void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
-                                   const MasterpieceProcessor::LoadResult& result) {
-  loading_ = false;
-  updateNotice_.loadFinished();
-  // Taken now so a failed load does not leave it waiting for the next one.
-  auto then = std::move(afterLoad_);
-  afterLoad_ = nullptr;
-  auto closeLoadWindow = [this] {
-    if (loadWindow_ != nullptr) {
-      delete loadWindow_.getComponent();
-      loadWindow_ = nullptr;
-    }
-  };
-
-  if (!result.ok) {
-    closeLoadWindow();
-    // Cancelling is a choice, not a fault, and must not look like one.
-    status_ = result.error == "cancelled"
-                  ? TRANS("Load cancelled - no organ is loaded")
-                  : TRANS("Failed to load %1: %2")
-                        .replace("%1", odf.getFileName())
-                        .replace("%2", juce::String(result.error));
-    top_.setStatus(status_);
-    // Stopping at the memory limit is the one failure a player can fix from
-    // here, so it is said in full rather than left in the status line.
-    if (result.memoryLow)
-      juce::AlertWindow::showMessageBoxAsync(
-          juce::MessageBoxIconType::WarningIcon, TRANS("Not enough memory for this organ"),
-          TRANS("%1 was not loaded: this computer had too little memory free for its "
-                "samples.\n\nIts console is shown without sound. Close other programs, or "
-                "leave out perspectives or stops in the Organ menu, Loading, or in Settings > "
-                "Sample loading load 16-bit samples, hold samples compressed or stream the "
-                "release tails.")
-                  .replace("%1", odf.getFileNameWithoutExtension()) +
-              memoryStopFigures(result));
-    else if (result.outOfMemory)
-      juce::AlertWindow::showMessageBoxAsync(
-          juce::MessageBoxIconType::WarningIcon, TRANS("Not enough memory for this organ"),
-          TRANS("%1 was not loaded: its samples need more than the memory limit (%2 GB).\n\n"
-                "Its console is shown without sound. Leave out perspectives or stops in the "
-                "Organ menu, Loading, or in Settings > Sample loading load 16-bit samples, "
-                "stream the release tails, load in mono or preload less of each sample -- or "
-                "raise the memory limit in Settings > Performance, if this computer has the "
-                "memory to spare.")
-              .replace("%1", odf.getFileNameWithoutExtension())
-              .replace("%2", juce::String(proc_.memoryLimitBytes() / (1024.0 * 1024.0 * 1024.0), 1)) +
-              memoryStopFigures(result));
-    // The organ's console, without its audio, so the way out is on screen
-    // (#53: the only way back was deleting the organ's settings file). The
-    // same after Cancel, which is often a load taking too much (#90). Once:
-    // a console-only load reads no samples, and never comes back here.
-    const bool cancelled = result.error == "cancelled";
-    if ((result.outOfMemory || cancelled) && !graphicsOnly && odf.existsAsFile()) {
-      loadOrgan(odf, true);
-      return;
-    }
-    // Whatever organ is left, or none: drawn from the model as it now is.
-    jamb_.rebuild();
-    expression_.rebuild();
-    console_.rebuild();
-    return;
-  }
-  // A licence confirmed during this load is the organ's from now on: saved
-  // once the organ is in place, so the next load does not ask again.
-  if (result.licenceAsked || result.encryptedAsked) proc_.saveSettingsIfDirty();
-
-  // Timed separately from the model: this is where the console artwork is
-  // actually decoded, and on a set with a thousand bitmaps it can dominate a
-  // load that has no audio in it at all.
-  // The loading window stays up through it, saying so: it runs on this
-  // thread, nothing paints meanwhile, and a window closed first left seconds
-  // with the program looking stuck.
-  proc_.beginConsoleBuild();
-  if (loadWindow_ != nullptr)
-    if (auto* dialog = dynamic_cast<LoadingDialog*>(loadWindow_->getContentComponent()))
-      dialog->refreshNow();
-  const double artStart = juce::Time::getMillisecondCounterHiRes();
-  jamb_.rebuild();
-  expression_.rebuild();
-  // Each organ opens on its first console page, whichever page the one
-  // before it was showing (#1138). The same organ loaded again, after a
-  // setting or the licence answer, stays on its page.
-  if (odf != consoleOdf_) console_.startOnFirstPage();
-  consoleOdf_ = odf;
-  console_.rebuild();
-  if (combinations_ != nullptr) {
-    combinations_->panel().rebuild();
-    // Opened only as the player last left it. It used to open by itself on
-    // any organ without pistons of its own, so it would be found, and popped
-    // up on nearly every Open (#90); the Combinations button finds it.
-    combinations_->place(getScreenBounds(), false);
-  }
-  if (couplersWindow_ != nullptr) couplersWindow_->panel().rebuild();
-  if (learnInTurn_ != nullptr) learnInTurn_->panel().rebuild();
-  juce::Logger::writeToLog(
-      "load: artwork       " +
-      juce::String(juce::Time::getMillisecondCounterHiRes() - artStart, 1) +
-      " ms");
-  proc_.endConsoleBuild();
-  auto* const dialog = loadWindow_ != nullptr ? dynamic_cast<LoadingDialog*>(loadWindow_->getContentComponent()) : nullptr;
-  if (dialog != nullptr && !graphicsOnly && proc_.samplesFilling().samples > 0) {
-    juce::Component::SafePointer<MasterpieceEditor> self(this);
-    juce::Component::SafePointer<juce::DialogWindow> window(loadWindow_.getComponent());
-    dialog->onDone = [self, window] {
-      juce::MessageManager::callAsync([self, window] {
-        if (self != nullptr && self->loadWindow_ == window.getComponent()) self->loadWindow_ = nullptr;
-        delete window.getComponent();
-      });
-    };
-    dialog->showFilling();
-  } else {
-    closeLoadWindow();
-  }
-
+// The tabs, the panels, the manuals and the view of the organ now open: after
+// a load, and for a plugin's window opened again.
+void MasterpieceEditor::takeInOrgan() {
   loadPanels();
   rebuildPageTabs();
   if (consoleProfile_ != nullptr) consoleProfile_->panel().reload();
-  offerConsoleProfile();
   addPopOutIcons();
   restorePageWindows();
 
@@ -3069,6 +3008,125 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
       pageTabs_.setCurrentTabIndex(tab, false);
       changeListenerCallback(&pageTabs_);
     }
+}
+
+void MasterpieceEditor::showOpenOrgan() {
+  if (loading_ || proc_.loadedOrganFile() == juce::File()) return;
+  consoleOdf_ = proc_.loadedOrganFile();
+  takeInOrgan();
+  const auto& m = proc_.organModel();
+  status_ = TRANS("%1 stops").replace("%1", juce::String(m.stops.size())) + ", " +
+            TRANS("%1 ranks").replace("%1", juce::String(m.ranks.size()));
+  top_.setStatus(status_);
+}
+
+void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
+                                   const MasterpieceProcessor::LoadResult& result) {
+  loading_ = false;
+  updateNotice_.loadFinished();
+  // Taken now so a failed load does not leave it waiting for the next one.
+  auto then = std::move(afterLoad_);
+  afterLoad_ = nullptr;
+  const auto silent = std::exchange(silentBecause_, std::nullopt);
+  auto closeLoadWindow = [this] {
+    if (loadWindow_ != nullptr) {
+      delete loadWindow_.getComponent();
+      loadWindow_ = nullptr;
+    }
+  };
+
+  if (!result.ok) {
+    closeLoadWindow();
+    // Cancelling is a choice, not a fault, and must not look like one.
+    status_ = result.error == "cancelled"
+                  ? TRANS("Load cancelled - no organ is loaded")
+                  : TRANS("Failed to load %1: %2")
+                        .replace("%1", odf.getFileName())
+                        .replace("%2", juce::String(result.error));
+    top_.setStatus(status_);
+    // Stopping at the memory limit is the one failure a player can fix from
+    // here, so it is said in full rather than left in the status line.
+    if (result.memoryLow)
+      juce::AlertWindow::showMessageBoxAsync(
+          juce::MessageBoxIconType::WarningIcon, TRANS("Not enough memory for this organ"),
+          TRANS("%1 was not loaded: this computer had too little memory free for its "
+                "samples.\n\nIts console is shown without sound. Close other programs, or "
+                "leave out perspectives or stops in the Organ menu, Loading, or in Settings > "
+                "Sample loading load 16-bit samples, hold samples compressed or stream the "
+                "release tails.")
+                  .replace("%1", odf.getFileNameWithoutExtension()) +
+              memoryStopFigures(result));
+    else if (result.outOfMemory)
+      juce::AlertWindow::showMessageBoxAsync(
+          juce::MessageBoxIconType::WarningIcon, TRANS("Not enough memory for this organ"),
+          TRANS("%1 was not loaded: its samples need more than the memory limit (%2 GB).\n\n"
+                "Its console is shown without sound. Leave out perspectives or stops in the "
+                "Organ menu, Loading, or in Settings > Sample loading load 16-bit samples, "
+                "stream the release tails, load in mono or preload less of each sample -- or "
+                "raise the memory limit in Settings > Performance, if this computer has the "
+                "memory to spare.")
+              .replace("%1", odf.getFileNameWithoutExtension())
+              .replace("%2", juce::String(proc_.memoryLimitBytes() / (1024.0 * 1024.0 * 1024.0), 1)) +
+              memoryStopFigures(result));
+    // The organ's console, without its audio, so the way out is on screen
+    // (#53: the only way back was deleting the organ's settings file). The
+    // same after Cancel, which is often a load taking too much (#90). Once:
+    // a console-only load reads no samples, and never comes back here.
+    const bool cancelled = result.error == "cancelled";
+    if ((result.outOfMemory || cancelled) && !graphicsOnly && odf.existsAsFile()) {
+      silentBecause_ = cancelled ? StartScreen::Reason::Cancelled : StartScreen::Reason::Memory;
+      loadOrgan(odf, true);
+      return;
+    }
+    // Whatever organ is left, or none: drawn from the model as it now is.
+    jamb_.rebuild();
+    expression_.rebuild();
+    console_.rebuild();
+    return;
+  }
+  // A licence confirmed during this load is the organ's from now on: saved
+  // once the organ is in place, so the next load does not ask again.
+  if (result.licenceAsked || result.encryptedAsked) proc_.saveSettingsIfDirty();
+
+  // Timed separately from the model: this is where the console artwork is
+  // actually decoded, and on a set with a thousand bitmaps it can dominate a
+  // load that has no audio in it at all.
+  // The loading window stays up through it, saying so: it runs on this
+  // thread, nothing paints meanwhile, and a window closed first left seconds
+  // with the program looking stuck.
+  proc_.beginConsoleBuild();
+  if (loadWindow_ != nullptr)
+    if (auto* dialog = dynamic_cast<LoadingDialog*>(loadWindow_->getContentComponent()))
+      dialog->refreshNow();
+  const double artStart = juce::Time::getMillisecondCounterHiRes();
+  jamb_.rebuild();
+  expression_.rebuild();
+  // Each organ opens on its first console page, whichever page the one
+  // before it was showing (#1138). The same organ loaded again, after a
+  // setting or the licence answer, stays on its page.
+  if (odf != consoleOdf_) console_.startOnFirstPage();
+  consoleOdf_ = odf;
+  console_.rebuild();
+  if (combinations_ != nullptr) {
+    combinations_->panel().rebuild();
+    // Opened only as the player last left it. It used to open by itself on
+    // any organ without pistons of its own, so it would be found, and popped
+    // up on nearly every Open (#90); the Combinations button finds it.
+    combinations_->place(getScreenBounds(), false);
+  }
+  if (couplersWindow_ != nullptr) couplersWindow_->panel().rebuild();
+  if (learnInTurn_ != nullptr) learnInTurn_->panel().rebuild();
+  juce::Logger::writeToLog(
+      "load: artwork       " +
+      juce::String(juce::Time::getMillisecondCounterHiRes() - artStart, 1) +
+      " ms");
+  proc_.endConsoleBuild();
+  // Samples still to come are the status bar's to show: the console is the
+  // player's from here (#1862).
+  closeLoadWindow();
+
+  takeInOrgan();
+  offerConsoleProfile();
 
   // The organ's name is in the window title, so the bar says what the title
   // cannot: how much instrument arrived, and whether it has any audio.
@@ -3234,6 +3292,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
     perfCheckAfterLoad_ = false;
     runFirstPerfCheck();
   }
+  if (silent) startScreen_.show(odf, *silent);
   if (then) then();
 }
 
@@ -3258,6 +3317,8 @@ void MasterpieceEditor::resized() {
   }
   resetCounters_.setBounds(statusStrip.removeFromLeft(juce::jmin(statusStrip.getWidth(),
                                                                   textButtonTextWidth(resetCounters_) + 16)));
+  if (cancelFill_.isVisible())
+    cancelFill_.setBounds(statusStrip.removeFromLeft(juce::jmin(statusStrip.getWidth(), textButtonTextWidth(cancelFill_) + 16)));
   // The way back to a closed player bar, clear of the window's corner grip.
   openPlayerBar_.setVisible(!proc_.showPlayerBar() && !fullScreen_);
   if (openPlayerBar_.isVisible()) {
@@ -3307,6 +3368,7 @@ void MasterpieceEditor::resized() {
       if (auto* c = topBarExtras_.find(key)) bandParts.push_back(c);
     top_.statusLabel().setBounds({});
     resetCounters_.setBounds({});
+    cancelFill_.setBounds({});
     updateNotice_.setBounds({});
     if (fullScreenBand_) {
       // The band over the top of the console, and the way out under its
@@ -3365,6 +3427,8 @@ void MasterpieceEditor::resized() {
   pageTabs_.setVisible(view_.kind != MainView::Kind::StopList &&
                        (console_.pageCount() > 1 || otherTabs));
   if (pageTabs_.isVisible()) pageTabs_.setBounds(r.removeFromTop(28));
+
+  startScreen_.setBounds(r);
 
   manual_.setVisible(showingKeyboard_ && manual_.getNumItems() > 1);
   keyboard_.setVisible(showingKeyboard_);
@@ -3512,7 +3576,7 @@ void MasterpieceEditor::rebuildPageTabs() {
     addStyledTab(pageTabs_, console_.pageName(page), juce::Colour(0xff2a2f3a));
   panelTabs_.clear();
   for (size_t i = 0; i < panels_.size(); ++i)
-    if (panelWindows_[i] == nullptr) {
+    if (panelWindows_[i] == nullptr && !panels_[i]->layout().tabHidden) {
       panelTabs_.push_back(static_cast<int>(i));
       addStyledTab(pageTabs_, panels_[i]->title(), juce::Colour(0xff3a3326));
     }
@@ -3540,6 +3604,19 @@ void MasterpieceEditor::hidePageTab(int page) {
         console_.setPage(p);
         break;
       }
+  rebuildPageTabs();
+}
+
+void MasterpieceEditor::setPanelTabHidden(int index, bool hidden) {
+  if (index < 0 || index >= static_cast<int>(panels_.size())) return;
+  auto& panel = *panels_[static_cast<size_t>(index)];
+  if (panel.layout().tabHidden == hidden) return;
+  panel.setTabHidden(hidden);
+  auto layouts = loadPanelLayouts(proc_);
+  if (index < static_cast<int>(layouts.size())) {
+    layouts[static_cast<size_t>(index)].tabHidden = hidden;
+    savePanelLayouts(proc_, layouts);
+  }
   rebuildPageTabs();
 }
 
@@ -3723,6 +3800,8 @@ void MasterpieceEditor::showPanel(int index) {
     w->toFront(true);
     return;
   }
+  // A hidden panel chosen in the View menu gets its tab back.
+  setPanelTabHidden(index, false);
   // From the stop list too, and from the plain list of an organ without
   // artwork.
   setView({MainView::Kind::Panel, index});
@@ -3758,7 +3837,8 @@ MasterpieceEditor::MainView MasterpieceEditor::showable(MainView view) const {
       return view;
     case MainView::Kind::Panel:
       if (view.panel >= 0 && view.panel < static_cast<int>(panels_.size()) &&
-          panelWindows_[static_cast<size_t>(view.panel)] == nullptr)
+          panelWindows_[static_cast<size_t>(view.panel)] == nullptr &&
+          !panels_[static_cast<size_t>(view.panel)]->layout().tabHidden)
         return view;
       return baseView();
     case MainView::Kind::Score:
@@ -4016,6 +4096,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::fileMenu() {
                          if (safe->score_ != nullptr) safe->score_->openScoreDialog();
                        }
 #endif
+                       if ((c == 20 || c == 31) && settingsHeld(safe->proc_)) return;
                        if (c == 20) safe->importSettings();
                        if (c == 21) safe->exportSettings(true);
                        if (c == 22) safe->exportSettings(false);
@@ -4087,6 +4168,8 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this), organTabs](int c) {
                        if (safe == nullptr || c == 0) return;
+                       // The entries that change the organ's setup.
+                       if ((c == 6 || (c >= 9 && c <= 12)) && settingsHeld(safe->proc_)) return;
                        if (c == 1 && safe->onOrganSettings) safe->onOrganSettings();
                        if (c >= 40 && c - 40 < organTabs.size() && safe->onOrganSettingsTab)
                          safe->onOrganSettingsTab(organTabs[c - 40]);
@@ -4274,6 +4357,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
   menu.addItem(22, TRANS("Tuner"), true, tunerWindow_ != nullptr && tunerWindow_->isVisible());
   menu.addItem(14, TRANS("Split keyboard"), true, splitWindow_ != nullptr && splitWindow_->isVisible());
   menu.addItem(24, TRANS("Statistics"), true, statisticsWindow_ != nullptr && statisticsWindow_->isVisible());
+  menu.addItem(28, TRANS("MIDI monitor"), true, midiMonitorWindow_ != nullptr && midiMonitorWindow_->isVisible());
   menu.addItem(25, TRANS("Performance check"), true, perfCheckWindow_ != nullptr && perfCheckWindow_->isVisible());
   menu.addItem(26, TRANS("Virtual displays"), true,
                virtualDisplaysWindow_ != nullptr && virtualDisplaysWindow_->isVisible());
@@ -4288,6 +4372,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
                                              !safe->metronomeWindow_->isVisible());
                        if (c == 22) safe->toggleTuner();
                        if (c == 24) safe->toggleStatistics();
+                       if (c == 28) safe->toggleMidiMonitor();
                        if (c == 14) safe->toggleSplitKeyboard();
                        if (c == 25) safe->togglePerfCheck();
                        if (c == 26) safe->toggleVirtualDisplays();
@@ -4664,7 +4749,7 @@ void MasterpieceEditor::timerCallback() {
   if (playerBar_.isVisible()) playerBar_.showFrame(stepFrame_);
   // The bar as the settings hold it: another window or a settings file put
   // back may have changed it.
-  if (topBarSeen_ != proc_.topBar()) resized();
+  if (topBarSeen_ != proc_.topBar() || lockSeen_ != proc_.settingsLock().on()) resized();
   topBarExtras_.refresh(fullScreen_);
   {
     const auto where = proc_.storeTargetName();
@@ -4713,11 +4798,18 @@ void MasterpieceEditor::timerCallback() {
     live += ", " + TRANS("limit %1, %2 held in time")
                        .replace("%1", juce::String(cap))
                        .replace("%2", juce::String(proc_.voicesHeldInTime()));
-  // The organ plays while the rest of its samples come in.
-  if (const auto coming = proc_.samplesFilling(); coming.samples > 0)
-    live += "  |  " + TRANS("loading: %1%").replace(
-                          "%1", juce::String(100 - juce::roundToInt(100.0 * static_cast<double>(coming.bytes) /
-                                                                   static_cast<double>(std::max<int64_t>(1, coming.bytesTotal)))));
+  // The organ plays while the rest of its samples come in: first in the line,
+  // beside the button that ends it.
+  const auto coming = proc_.samplesFilling();
+  if (const bool filling = coming.samples > 0 && !loading_; filling != cancelFill_.isVisible()) {
+    cancelFill_.setVisible(filling);
+    resized();
+  }
+  if (coming.samples > 0)
+    live = TRANS("reduced performance while loading: %1%").replace(
+               "%1", juce::String(100 - juce::roundToInt(100.0 * static_cast<double>(coming.bytes) /
+                                                        static_cast<double>(std::max<int64_t>(1, coming.bytesTotal))))) +
+           "  |  " + live;
   else if (const auto disk = proc_.samplesLeftOnDisk(); disk.samples > 0)
     live += "  |  " + TRANS("%1 % in memory, the rest on disk")
                           .replace("%1", juce::String(100 - juce::roundToInt(100.0 * static_cast<double>(disk.bytes) /
@@ -4853,7 +4945,13 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
     e->loadOrgan(organ, false);
     return true;
   };
-  ed->onSettingsTab = [this, safe, launch](const juce::String& tab) {
+  const auto again = [safe](std::function<void(const juce::String&)> ui::MasterpieceEditor::* open, juce::String tab) {
+    return [safe, open, tab] {
+      if (auto* e = safe.getComponent()) (e->*open)(tab);
+    };
+  };
+  ed->onSettingsTab = [this, safe, launch, again](const juce::String& tab) {
+    if (ui::settingsHeld(*this, again(&ui::MasterpieceEditor::onSettingsTab, tab))) return;
     auto panel = std::make_unique<ui::SettingsWindow>(*this, nullptr);
     if (tab.isNotEmpty()) panel->showTab(tab);
     panel->onReload = [safe] {
@@ -4865,7 +4963,8 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
     launch(std::move(panel), TRANS("Settings"));
   };
   ed->onSettings = [ed] { ed->onSettingsTab({}); };
-  ed->onOrganSettingsTab = [this, safe, launch](const juce::String& tab) {
+  ed->onOrganSettingsTab = [this, safe, launch, again](const juce::String& tab) {
+    if (ui::settingsHeld(*this, again(&ui::MasterpieceEditor::onOrganSettingsTab, tab))) return;
     auto panel = std::make_unique<ui::OrganSettingsWindow>(*this, [safe] {
       if (auto* e = safe.getComponent()) e->reloadOrgan();
     });
@@ -4873,6 +4972,9 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
     launch(std::move(panel), TRANS("Organ settings"));
   };
   ed->onOrganSettings = [ed] { ed->onOrganSettingsTab({}); };
+  // A host makes the window anew each time it opens: with the organ's tabs
+  // and panels, on the tab last shown (#1865).
+  ed->showOpenOrgan();
   return ed;
 }
 } // namespace mp

@@ -12,6 +12,7 @@
 #include "Scopes.h"
 #include "ScrollHost.h"
 #include "SettingsPages.h"
+#include "LockUi.h"
 #include "ReleaseTailSlider.h"
 #include "StyleParts.h"
 
@@ -153,7 +154,7 @@ private:
   juce::TextButton revert_{TRANS("Revert changes")};
   // The way from the organ's Loading page to how its samples are held, and
   // which settings those are.
-  juce::TextButton sampleLoading_{TRANS("Sample loading...")};
+  juce::TextButton sampleLoading_{TRANS("Sample loading")};
   juce::Label sampleLoadingNow_;
   // The changes take effect at the next load: said where they are made.
   juce::Label appliesNote_;
@@ -191,6 +192,7 @@ private:
   juce::Label cacheWhenLabel_;
   juce::ComboBox cacheWhen_;
   juce::ToggleButton playWhileLoading_{TRANS("Play while loading")};
+  juce::Label playTradeoff_;
   juce::Label memoryFullLabel_;
   juce::ComboBox memoryFull_;
   juce::Label loadFirstLabel_;
@@ -488,7 +490,7 @@ private:
   static constexpr int kPedalRows = kConsolePedals + 1;
   static int pedalNumber(int row) { return row < kConsolePedals ? row + 1 : kConsoleCrescendo; }
   std::array<juce::Label, kPedalRows> pedalNames_, pedalSources_;
-  std::array<juce::TextButton, kPedalRows> pedalLearn_, pedalClear_;
+  std::array<juce::TextButton, kPedalRows> pedalLearn_, pedalClosed_, pedalOpen_, pedalClear_;
   int pedalLearning_ = 0;  // the pedal a learn waits for, its number; 0 none
   void showPedals();
   int pedalNameWidth() const;
@@ -706,6 +708,8 @@ public:
   // Rebuild the strips. The organ's lists only exist once it is loaded, so
   // this cannot happen in the constructor.
   void refresh();
+  // The strips are those of the organ and the outputs as they are now.
+  bool settled() const { return made_ == signature(); }
 
 private:
   void pushRouting();
@@ -1029,7 +1033,7 @@ private:
 // Every setting of both is here, as it was.
 class GeneralTab : public juce::Component {
 public:
-  GeneralTab(EnginePanel& general, LanguagePanel& language);
+  GeneralTab(EnginePanel& general, LanguagePanel& language, LockPanel& lock);
   // The height both need. Asked again whenever General's rows change (its
   // display mode shows more or fewer): the language rows follow it.
   int contentHeight();
@@ -1040,6 +1044,7 @@ private:
   int place();
   EnginePanel& general_;
   LanguagePanel& language_;
+  LockPanel& lock_;
 };
 
 // The pages of the two windows' Audio sections, and for pictures.
@@ -1061,8 +1066,6 @@ public:
   void resized() override { frame_.setBounds(getLocalBounds()); }
   EnginePanel& panel() { return panel_; }
   ScopedTab& frame() { return frame_; }
-  // In a window of its own, from the organ's Loading page.
-  static void show(MasterpieceProcessor& p);
 
 private:
   void saveForAll();
@@ -1132,7 +1135,8 @@ private:
   ScrollHost performanceScroll_{performance_, 0, [this] { return performance_.contentHeight(); }};
   EnginePanel general_;
   LanguagePanel language_;
-  GeneralTab generalTab_{general_, language_};  // after both: it holds them
+  LockPanel lock_;
+  GeneralTab generalTab_{general_, language_, lock_};  // after the three: it holds them
   ScrollHost generalScroll_{generalTab_, 0, [this] { return generalTab_.contentHeight(); }};
   SampleLoadingPage loading_;
   DisplayPanel display_;

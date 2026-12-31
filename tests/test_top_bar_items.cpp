@@ -225,7 +225,12 @@ public:
         in.addEvent(juce::MidiMessage::controllerEvent(1, 20, 64), 0);
         proc.processBlock(audio, in);
         l->look();
-        MP_CHECK(l->lit(), "lit by a message");
+        MP_CHECK(l->lit() && !l->outLit(), "lit by a message in, the other light dark");
+        for (int i = 0; i < 6; ++i) l->look();
+        proc.setMidiOutputPortsForTest({{"Console", "Console"}});
+        proc.sendMidiNow({0xB0, 20, 64}, "Console");
+        l->look();
+        MP_CHECK(l->outLit() && !l->lit(), "the other light, by a message sent");
       } else {
         MP_CHECK(false, "the MIDI light is in the bar");
       }

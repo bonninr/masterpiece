@@ -25,6 +25,10 @@ public:
                                                    organ.currentTab().toStdString());
       organ.showTab("Load");
       MP_CHECK(organ.currentTab() == "Load", "the first tab is still there");
+      // How samples are held is a tab here as well as in Settings (#1871).
+      organ.showTab("Sample loading");
+      MP_CHECK(organ.currentTab() == "Sample loading", "Organ settings has Sample loading");
+      organ.showTab("Load");
       organ.showTab("Combination sets");
       MP_CHECK(organ.currentTab() == "Load", "Organ settings no longer has Combination sets");
     }

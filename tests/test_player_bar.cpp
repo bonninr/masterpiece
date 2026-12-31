@@ -120,6 +120,18 @@ public:
         proc.gotoCrescendoStep(0);
         bar.refresh();
       }
+      // On a phone its box is narrow: the text shrinks to stay whole.
+      {
+        mp::ui::StepReadout step;
+        step.setSize(100, 44);
+        const float full = step.textHeight();
+        for (const int width : {60, 48, 36}) {
+          step.setSize(width, 44);
+          const juce::Font font(juce::FontOptions(step.textHeight(), juce::Font::bold));
+          MP_CHECK(step.textHeight() <= full && juce::GlyphArrangement::getStringWidth(font, "Cr 00") <= static_cast<float>(width),
+                   "Cr 00 is whole in " + std::to_string(width) + " pixels");
+        }
+      }
 
       // The frame readout follows the top bar's.
       editor.tickForTest();

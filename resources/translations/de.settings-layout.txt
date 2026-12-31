@@ -30,7 +30,6 @@
 "Keep copies" = "Kopien behalten"
 "Delete copies" = "Kopien löschen"
 "Sample loading" = "Samples laden"
-"Sample loading..." = "Samples laden..."
 "Crossovers" = "Frequenzweichen"
 "EQ for all organs" = "EQ für alle Orgeln"
 "Pedals" = "Pedale"

@@ -244,6 +244,15 @@ public:
   // Where a release, `frames` long from its start, has fallen 40 dB below the
   // loudest of its first 200 ms and stays there; `frames` when it never does.
   static int64_t shortReleaseEnd(const juce::AudioBuffer<float>& audio, int64_t start, int64_t frames, double rate);
+  // A struck stop, a bell or chimes, still rings loud where a shortened release
+  // ends. It rings to that length as recorded and dies away over this long
+  // after it, softly at both ends: a straight line to silence, heard under a
+  // pipe as its room, cut a bell off.
+  static constexpr int kStruckFadeMs = 1000;
+  // The releases of the struck stops: those whose sample has no loop, as one
+  // pipe of each rank tells. Not a noise's. A rank whose files are still inside
+  // a package is taken for pipes.
+  std::unordered_set<Id> struckReleasesOf(const OrganModel& model, const std::string& organRootDir) const;
   // The samples with a release that short releases cut: not a noise's.
   static std::unordered_set<Id> shortReleaseSamplesOf(const OrganModel& model);
 
@@ -285,8 +294,12 @@ public:
   // have.
   // `stamp` names every sample's shelves, for the sample cache; an empty
   // function turns it off.
-  void setBakeShelves(std::function<std::vector<std::array<double, 3>>(Id, double)> shelves, std::string stamp) {
+  // `sharedStamp` is the stamp at sharedRate(), for a cache that serves two
+  // device rates.
+  void setBakeShelves(std::function<std::vector<std::array<double, 3>>(Id, double)> shelves, std::string stamp,
+                      std::string sharedStamp = {}) {
     bakeShelves_ = std::move(shelves);
+    sharedShelfStamp_ = !bakeShelves_ ? std::string() : sharedStamp.empty() ? stamp : std::move(sharedStamp);
     shelfStamp_ = bakeShelves_ ? std::move(stamp) : std::string();
   }
   bool bakes() const { return static_cast<bool>(bakeRatio_); }
@@ -300,6 +313,14 @@ public:
     return !keepHalfRate || fileRate > 0.5 * deviceRate + 1.0 ? deviceRate
            : std::abs(deviceRate - 2.0 * fileRate) <= 2.0     ? fileRate
                                                               : 0.5 * deviceRate;
+  }
+  // A device at 48 kHz and one at 96 kHz hold a 48 kHz file in the same
+  // frames, with the half rate kept: at 48 kHz. That rate, for either device.
+  static double sharedRate(double deviceRate) { return deviceRate > 80000.0 ? 0.5 * deviceRate : deviceRate; }
+  // Whether a file is held in the same frames at both.
+  static bool sameAtBothRates(double fileRate, double deviceRate) {
+    const double shared = sharedRate(deviceRate);
+    return retunedRate(fileRate, shared, true) == retunedRate(fileRate, 2.0 * shared, true);
   }
   // The rate the samples held have, the rate the voices can render at. A few
   // at a lower rate, up to one in ten, do not count: many sets have noises at
@@ -317,6 +338,7 @@ public:
     std::function<double(double)> ratio;   // from the file's note
     double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
     bool keepHalfRate = false;             // a file at half the device's rate or lower is held at half
+    std::atomic<bool>* bothRates = nullptr;  // cleared by a file that is not sameAtBothRates()
     // The pipe's own shelves to filter into the frames, from the file's note:
     // transition kHz, width in percent of it, and dB, each a high shelf
     // (layerShelfFigures).
@@ -457,6 +479,10 @@ public:
   // the load waits for it at full speed, with the organ not yet playable.
   void setCacheWhilePlaying(bool on) { cacheWhilePlaying_ = on; }
   void setCacheBusy(std::function<bool()> busy) { cacheBusy_ = std::move(busy); }
+  // Whether the organ is being played: the cache write gives way to it. Not to
+  // every voice: a blower sounds as long as the organ is on, and the write
+  // waited for it to stop (#1861). Unset, `busy`.
+  void setPlaying(std::function<bool()> playing) { playing_ = std::move(playing); }
   // Waits for a cache write still running, so a load never reads one half
   // written. Asks it to stop first when `abandon` (quitting, or another
   // load starting); the old cache, if any, is then left as it was.
@@ -506,6 +532,9 @@ public:
   // Nothing more is read while `on`: the program is in the background on a
   // phone that ends an app busy there.
   void holdFill(bool on) { fillHeld_.store(on); }
+  // How far the thread that brings in what keys ask for stands behind the
+  // normal priority (LoadPriority.h); -1 before the memory is full. For tests.
+  int keysServedBehindForTests() const { return keysServedBehind_.load(); }
 
   // The archives an organ is played from, when it is not unpacked. A sample
   // that is not on disk under the organ's root is read from them instead:
@@ -643,6 +672,9 @@ public:
 
   size_t residentCount() const;
   int64_t residentBytes() const;
+  // The most the samples take in memory at once: all of them, or what the
+  // load was given when some stay on the disk (LoadOrder::keepMostUsed).
+  int64_t mostInMemory() const;
 
   // Drop every generation but the live one. Message thread only, and only with
   // audio stopped: sounding voices hold raw pointers into retired generations.
@@ -666,7 +698,7 @@ private:
   std::string cacheFingerprint(const std::unordered_set<Id>* onlyRanks,
                                int64_t maxFramesPerSample,
                                LoopSelection loopSelection,
-                               size_t licensedLeftOut) const;
+                               size_t licensedLeftOut, bool bothRates = false) const;
   std::string cachePath() const;
   bool writeCache(const Store& store, const std::string& fingerprint,
                   const std::string& path) const;
@@ -691,9 +723,13 @@ private:
   // settings, or more than memory allows. Empty when it was read.
   // earlier: the fingerprint a cache of an earlier release would carry for
   // the same load, asked only when the cache holds another one.
+  // recoded: set when the cache held the same samples in another lossless
+  // compression, or in none, and they were compressed anew as they came in:
+  // the cache is to be written again. Null asks for no such reading.
   bool readCache(Store& out, const std::string& fingerprint,
                  LoadProgress* progress = nullptr, std::string* why = nullptr,
-                 const std::function<std::string()>& earlier = {}, bool filesAway = false);
+                 const std::function<std::string()>& earlier = {}, bool filesAway = false,
+                 bool* recoded = nullptr, const std::string& bothRates = {});
   // The samples read while the organ plays (SampleLibrary.cpp). Opens the
   // cache by its index: every sample described, the first ones read.
   struct Fill;
@@ -729,7 +765,8 @@ private:
                 int64_t* bytes) const;
   bool startFill(const std::shared_ptr<Fill>& fill, const Store& out, LoadProgress* progress, LoadProgress::Phase phase);
   // `spare`: a thread that works only while nothing sounds.
-  void runFill(Fill& fill, bool first, bool spare = false);
+  void runFill(Fill& fill, bool first);
+  void serveKeys(Fill& fill);
   // Writes the cache on a thread of its own, each sample once it is in.
   void startCacheWrite(std::shared_ptr<const Store> written, const std::string& fingerprint);
   LoadOrder loadOrder_;
@@ -746,6 +783,7 @@ private:
   // The samples still on their way, for the cache being written.
   std::shared_ptr<Fill> cacheFill_;
   std::atomic<bool> fillFailed_{false};
+  std::atomic<int> keysServedBehind_{-1};
   std::atomic<bool> fillHeld_{false};
 
   std::shared_ptr<const OrganArchive> archive_;
@@ -779,7 +817,8 @@ private:
   mutable std::atomic<bool> cacheStop_{false};
   mutable std::atomic<CacheFailure> cacheFailure_{CacheFailure::None};
   bool cacheWhilePlaying_ = false;
-  std::function<bool()> cacheBusy_;
+  std::function<bool()> cacheBusy_, playing_;
+  bool playing() const { return playing_ ? playing_() : cacheBusy_ && cacheBusy_(); }
 
 
   // Static, so everything it depends on arrives as an argument: `loadMono`
@@ -790,7 +829,8 @@ private:
                        double targetRate, bool releaseOnly = false,
                        int releaseMaxMs = 0, bool grandOrgueLoops = false,
                        const Bake* bake = nullptr, bool shortRelease = false,
-                       double loopFadeMs = 0.0, bool factsOnly = false);
+                       double loopFadeMs = 0.0, bool factsOnly = false,
+                       bool struck = false);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -855,6 +895,7 @@ private:
   int releaseMaxMs_ = 0;
   bool shortReleases_ = false;
   std::unordered_set<Id> shortSamples_;  // this load's, empty when it is off
+  std::unordered_set<Id> struckSamples_;  // this load's, empty when releases are whole
   std::set<Id> moreMonoRanks_;
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
   double bakeRate_ = 0.0;
@@ -863,12 +904,16 @@ private:
   std::function<double(Id)> bakeFadeMs_;
   std::function<double(Id)> loopFadeMs_;
   std::function<std::vector<std::array<double, 3>>(Id, double)> bakeShelves_;
-  std::string shelfStamp_;
+  std::string shelfStamp_, sharedShelfStamp_;
+  // Whether every sample of this load is held in the same frames at both of
+  // the device rates sharedRate() stands for, and the cache says so.
+  mutable std::atomic<bool> servesBothRates_{true};
   // One sample's request, in `one`; null while nothing is retuned.
   const Bake* bakeFor(Id id, Bake& one) const {
     if (!bakeRatio_ && !bakeShelves_) return nullptr;
     one.rate = bakeRatio_ ? bakeRate_ : 0.0;
     one.keepHalfRate = bakeHalfRate_;
+    one.bothRates = &servesBothRates_;
     one.loopFadeMs = bakeRatio_ && bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
     one.shelves = nullptr;
     if (bakeShelves_) one.shelves = [this, id](double note) { return bakeShelves_(id, note); };

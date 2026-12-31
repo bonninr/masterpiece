@@ -270,14 +270,266 @@ public:
       for (const auto& page : menu) {
         window.showTab(page);
         MP_CHECK(window.currentTab() == page, page.toStdString() + " opens" + where);
-        MP_CHECK(buttonNamed(window, "Save") != nullptr, "one Save on " + page.toStdString() + where);
-        MP_CHECK(buttonNamed(window, "Save for all organs") == nullptr, "and only that on " + page.toStdString() + where);
+        // The page Settings has as well keeps its own buttons (#1871).
+        const bool shared = page == "Sample loading";
+        MP_CHECK((buttonNamed(window, "Save") != nullptr) == !shared, "Save on " + page.toStdString() + where);
+        MP_CHECK((buttonNamed(window, "Save for all organs") != nullptr) == shared,
+                 "Save for all organs on " + page.toStdString() + where);
         window.createComponentSnapshot(window.getLocalBounds());
       }
     }
   }
 };
 static SettingsPagesTest g_settingsPages;
+
+// A console pedal's two ends, set in Settings where it stands, for every organ
+// (#1872).
+class PedalEndsTest final : public mp::test::Test {
+public:
+  PedalEndsTest() : Test("functional.ui.pedal-ends", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    Sandbox box("mp-pedal-ends");
+    mp::MidiSource shoe;
+    shoe.kind = mp::MidiSourceKind::ControlChange;
+    shoe.channel = 2;
+    shoe.number = 11;
+    {
+      mp::MasterpieceProcessor proc;
+      proc.setSimpleMode(false, false);
+      proc.prepareToPlay(48000.0, 256);
+      const auto move = [&proc](int value) {
+        juce::AudioBuffer<float> audio(proc.getTotalNumOutputChannels(), 256);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::controllerEvent(2, 11, value), 0);
+        audio.clear();
+        proc.processBlock(audio, midi);
+      };
+      MP_CHECK(proc.setConsolePedalEnd(1, true) == -1, "a pedal not learned has no ends");
+      proc.setConsolePedal(1, shoe);
+      MP_CHECK(proc.setConsolePedalEnd(1, true) == -1, "nor one not heard yet");
+      juce::AudioDeviceManager devices;
+      mp::ui::SettingsWindow window(proc, &devices);
+      window.setSize(960, 600);
+      window.showTab("Pedals");
+      auto* closed = buttonNamed(window, "Closed");
+      auto* open = buttonNamed(window, "Open");
+      MP_CHECK(closed != nullptr && open != nullptr && closed->isEnabled(), "the first pedal's row has both buttons");
+      move(12);
+      closed->onClick();
+      move(118);
+      open->onClick();
+    }
+    mp::MasterpieceProcessor again;
+    const auto b = again.consolePedal(1);
+    MP_CHECK(b.has_value() && b->lowValue == 12 && b->highValue == 118 && !b->invert, "both ends are kept");
+    again.setConsolePedal(1, shoe);
+    const auto fresh = again.consolePedal(1);
+    MP_CHECK(fresh.has_value() && fresh->lowValue == 0 && fresh->highValue == 127, "learned again, its whole travel");
+  }
+};
+static PedalEndsTest g_pedalEnds;
+
+// Three swell boxes, shoes 11, 12 and 13.
+juce::File boxedOrgan(const juce::File& dir, const juce::String& name, int id) {
+  const auto odf = layoutOrgan(dir, name, id);
+  juce::String boxes, shoes;
+  for (int n = 1; n <= 3; ++n) {
+    boxes << "<Enclosure><EnclosureID>" << n << "</EnclosureID><Name>Box " << n
+          << "</Name><ShutterPositionContinuousControlID>" << 10 + n
+          << "</ShutterPositionContinuousControlID></Enclosure>";
+    shoes << "<ContinuousControl><ControlID>" << 10 + n << "</ControlID><Name>Shoe " << n
+          << "</Name><DefaultValue>127</DefaultValue></ContinuousControl>";
+  }
+  odf.replaceWithText(odf.loadFileAsString().replace(
+      "</Hauptwerk>", "<ObjectList ObjectType=\"Enclosure\">" + boxes +
+                          "</ObjectList><ObjectList ObjectType=\"ContinuousControl\">" + shoes +
+                          "</ObjectList></Hauptwerk>"));
+  return odf;
+}
+
+mp::MidiSource pedalOn(int cc) {
+  mp::MidiSource s;
+  s.kind = mp::MidiSourceKind::ControlChange;
+  s.channel = 1;
+  s.number = cc;
+  return s;
+}
+
+void movePedal(mp::MasterpieceProcessor& p, int cc, int value) {
+  juce::AudioBuffer<float> audio(p.getTotalNumOutputChannels(), 256);
+  juce::MidiBuffer midi;
+  midi.addEvent(juce::MidiMessage::controllerEvent(1, cc, value), 0);
+  audio.clear();
+  p.processBlock(audio, midi);
+  p.serviceMidiRequests();  // as the window's timer does
+  p.saveMidiMapIfDirty();
+}
+
+// The boxes one pedal moves, by hand on the console: "1 3".
+std::string movedBy(mp::MasterpieceProcessor& p, int cc) {
+  for (int n = 1; n <= 3; ++n) p.setContinuousControl(10 + n, 100);
+  movePedal(p, cc, 100);
+  movePedal(p, cc, 30);
+  std::string s;
+  for (int n = 1; n <= 3; ++n)
+    if (p.continuousControlValue(10 + n) != 100) s += (s.empty() ? "" : " ") + std::to_string(n);
+  return s;
+}
+
+void expectMoves(mp::MasterpieceProcessor& p, const std::string& one, const std::string& two, const std::string& when) {
+  const auto a = movedBy(p, 21), b = movedBy(p, 22);
+  MP_CHECK(a == one, when + ": pedal 1 moves box " + one + ", got \"" + a + "\"");
+  MP_CHECK(b == two, when + ": pedal 2 moves box " + two + ", got \"" + b + "\"");
+}
+
+// The console's pedals and one organ's own (#1887): each case moves the pedals
+// and reads the boxes, at once, after a load, and on another organ.
+class PedalBoxesTest final : public mp::test::Test {
+public:
+  PedalBoxesTest() : Test("functional.midi.pedal-boxes", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    Sandbox box("mp-pedal-boxes");
+    const auto first = boxedOrgan(box.dir, "First", 95), second = boxedOrgan(box.dir, "Second", 96);
+    using K = mp::MidiTargetKind;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    proc.setConsolePedal(1, pedalOn(21));
+    proc.setConsolePedal(2, pedalOn(22));
+    const auto open = [&](const juce::File& odf) { MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads"); };
+    const auto learn = [&](mp::Id shoe, int cc) {
+      proc.beginLearn(K::ContinuousControl, shoe, false);
+      movePedal(proc, cc, 64);
+    };
+    open(first);
+    expectMoves(proc, "1", "2", "by order");
+
+    // The report: the first pedal learned for the third box moved both.
+    learn(13, 21);
+    expectMoves(proc, "3", "2", "learned for box 3");
+    open(second);
+    expectMoves(proc, "1", "2", "the other organ");
+    open(first);
+    expectMoves(proc, "3", "2", "learned, after a load");
+    // Learned for a second box as well, it moves the two.
+    learn(11, 21);
+    expectMoves(proc, "1 3", "2", "learned for boxes 1 and 3");
+    open(second);
+    open(first);
+    expectMoves(proc, "1 3", "2", "both, after a load");
+
+    // A pedal chosen for a box, two exchanged, one box without.
+    proc.setConsolePedalChoice(13, mp::MasterpieceProcessor::kPedalByOrder);
+    proc.setConsolePedalChoice(11, 2);
+    proc.setConsolePedalChoice(12, 1);
+    expectMoves(proc, "2", "1", "exchanged");
+    open(second);
+    expectMoves(proc, "1", "2", "the other organ");
+    open(first);
+    expectMoves(proc, "2", "1", "exchanged, after a load");
+    // The console's pedal learned again: the organ keeps its choice.
+    proc.setConsolePedal(1, pedalOn(25));
+    MP_CHECK(movedBy(proc, 25) == "2" && movedBy(proc, 21).empty(), "a pedal learned again in Settings keeps its box");
+    proc.setConsolePedal(1, pedalOn(21));
+
+    // Cleared for one box, it stays cleared, on this organ alone.
+    proc.setConsolePedalChoice(11, mp::MasterpieceProcessor::kPedalByOrder);
+    proc.setConsolePedalChoice(12, mp::MasterpieceProcessor::kPedalByOrder);
+    expectMoves(proc, "1", "2", "by order again");
+    proc.setObjectBindings(K::ContinuousControl, 11, {});
+    expectMoves(proc, "", "2", "box 1 cleared");
+    open(second);
+    expectMoves(proc, "1", "2", "the other organ");
+    open(first);
+    expectMoves(proc, "", "2", "cleared, after a load");
+    proc.clearOrganMidi();
+    expectMoves(proc, "1", "2", "the organ's own mapping cleared");
+
+    // The console's own pedal with other ends on one organ keeps them.
+    auto shorter = controlOn(21, K::ContinuousControl, 11);
+    shorter.lowValue = 30;
+    shorter.highValue = 90;
+    proc.setObjectBindings(K::ContinuousControl, 11, {shorter});
+    const auto atThirty = [&] {
+      movePedal(proc, 21, 90);
+      movePedal(proc, 21, 30);
+      return proc.continuousControlValue(11);
+    };
+    MP_CHECK(atThirty() == 0, "closed at 30: " + std::to_string(atThirty()));
+    open(second);
+    MP_CHECK(atThirty() == 30, "the other organ has the whole travel: " + std::to_string(atThirty()));
+    open(first);
+    MP_CHECK(atThirty() == 0, "its own ends, after a load: " + std::to_string(atThirty()));
+
+    const auto text = mp::dataFolder().getChildFile("midi/console.mpmidi").loadFileAsString();
+    mp::MidiMap console;
+    console.fromText(text.toStdString());
+    MP_CHECK(console.bindings().size() == 2, "the pedals of every organ are untouched: " + text.toStdString());
+  }
+};
+static PedalBoxesTest g_pedalBoxes;
+
+class PedalBoxesPageTest final : public mp::test::Test {
+public:
+  PedalBoxesPageTest() : Test("functional.ui.pedal-boxes", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    Sandbox box("mp-pedal-page");
+    mp::MasterpieceProcessor proc;
+    proc.setSimpleMode(false, false);
+    proc.prepareToPlay(48000.0, 256);
+    proc.setConsolePedal(1, pedalOn(21));
+    proc.setConsolePedal(2, pedalOn(22));
+    MP_CHECK(proc.loadOrgan(boxedOrgan(box.dir, "First", 95), 0, false).ok, "the organ loads");
+    mp::ui::MidiListPanel page(proc, mp::ui::MidiListPanel::Of::OrganPedals);
+    page.setSize(640, 400);
+    MP_CHECK(page.rows().size() == 3, "a row for each box: " + std::to_string(page.rows().size()));
+    const auto row = [&](int n) { return page.mapping(page.rows()[static_cast<size_t>(n)]); };
+    MP_CHECK(row(0).startsWith("Expression pedal 1") && row(1).startsWith("Expression pedal 2") && row(2).isEmpty(),
+             "each row names its pedal: " + (row(0) + " | " + row(1) + " | " + row(2)).toStdString());
+    auto* button = buttonNamed(page, "Console pedal");
+    MP_CHECK(button != nullptr && button->getRight() <= page.getWidth() && button->getWidth() > 80,
+             "the page has the button, inside a narrow window");
+    page.choosePedal(2, 1);
+    MP_CHECK(row(0).isEmpty() && row(2).startsWith("Expression pedal 1"), "the pedal goes to the box chosen");
+
+    const auto shown = [&] {
+      juce::AudioDeviceManager devices;
+      mp::ui::SettingsWindow window(proc, &devices);
+      window.setSize(960, 600);
+      window.showTab("Pedals");
+      juce::String all;
+      const std::function<void(juce::Component&)> walk = [&](juce::Component& c) {
+        for (auto* child : c.getChildren()) {
+          if (auto* l = dynamic_cast<juce::Label*>(child); l != nullptr && l->isVisible()) all << l->getText() << "\n";
+          walk(*child);
+        }
+      };
+      walk(window);
+      return all;
+    };
+    page.choosePedal(0, 1);
+    const auto name = [&](int n) { return page.rows()[static_cast<size_t>(n)].name; };
+    MP_CHECK(shown().contains(name(0) + ", " + name(2)), "Settings names both boxes of one pedal: " + shown().toStdString());
+    // Two boxes on one pedal, cleared one after the other: neither gets it back.
+    const auto clearRow = [&](int n) {
+      const auto r = page.rows()[static_cast<size_t>(n)];
+      proc.setObjectBindings(r.kind, r.id, {});
+    };
+    clearRow(0);
+    MP_CHECK(row(0).isEmpty() && row(2).startsWith("Expression pedal 1"), "one box cleared, the other keeps the pedal");
+    clearRow(2);
+    MP_CHECK(row(0).isEmpty() && row(2).isEmpty(), "both boxes cleared: " + (row(0) + " | " + row(2)).toStdString());
+    // The first box waits for its pedal by order while the third has it.
+    page.choosePedal(0, mp::MasterpieceProcessor::kPedalByOrder);
+    page.choosePedal(2, 1);
+    MP_CHECK(row(0).isEmpty() && row(2).startsWith("Expression pedal 1"), "the third box has the first pedal");
+    page.clearAll();
+    MP_CHECK(row(0).isEmpty() && row(1).isEmpty() && row(2).isEmpty(), "Clear all leaves no box with a pedal");
+  }
+};
+static PedalBoxesPageTest g_pedalBoxesPage;
 
 class MidiListTest final : public mp::test::Test {
 public:

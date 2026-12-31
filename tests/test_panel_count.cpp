@@ -41,6 +41,27 @@ public:
         MP_CHECK(editor.panelCountForTest() == 10,
                  "and come back with the organ, got " + std::to_string(editor.panelCountForTest()));
       }
+      // A panel's tab hidden: the panel stays, hidden after a restart too, and
+      // the View menu brings the tab back (#1857).
+      {
+        mp::ui::MasterpieceEditor editor(proc);
+        editor.organLoadedForTest();
+        const int tabs = editor.tabCountForTest();
+        editor.chooseViewItemForTest(1302);
+        MP_CHECK(editor.drawnForTest() == "panel 2", "the third panel shows");
+        editor.hidePanelTabForTest(2);
+        MP_CHECK(editor.tabCountForTest() == tabs - 1 && editor.panelCountForTest() == 10, "its tab goes, the panel stays");
+        MP_CHECK(editor.drawnForTest() != "panel 2" && editor.drawnForTest() != "nothing", "the window shows something else");
+      }
+      {
+        mp::ui::MasterpieceEditor editor(proc);
+        editor.organLoadedForTest();
+        const int tabs = editor.tabCountForTest();
+        MP_CHECK(mp::ui::loadPanelLayouts(proc)[2].tabHidden, "hidden is saved");
+        editor.chooseViewItemForTest(1302);
+        MP_CHECK(editor.tabCountForTest() == tabs + 1 && editor.drawnForTest() == "panel 2", "the View menu brings it back");
+        MP_CHECK(!mp::ui::loadPanelLayouts(proc)[2].tabHidden, "and that is saved too");
+      }
     }
     mp::setDataFolder(previous);
     data.deleteRecursively();

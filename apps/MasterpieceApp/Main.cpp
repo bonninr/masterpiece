@@ -1253,6 +1253,7 @@ private:
       };
       // View > Full screen, on a desktop: the window over the whole display
       // with no title bar, and back where it was.
+      if (!mp::ui::kMobile) ed->onMinimise = [this] { setMinimised(true); };
       if (!mp::ui::kMobile)
         ed->onFullScreen = [this](bool on) {
          #if JUCE_MAC
@@ -1391,6 +1392,10 @@ private:
 
     void showSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {},
                       const juce::String& tab = {}) {
+      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, onClosed, tab] {
+            if (safe != nullptr) safe->showSettings(proc, onClosed, tab);
+          }))
+        return;
       auto panel = std::make_unique<mp::ui::SettingsWindow>(proc, &devices_);
       panel->onClosed = std::move(onClosed);
       panel->onReload = [this] { editor_->reloadOrgan(); };
@@ -1408,6 +1413,15 @@ private:
 
     void showOrganSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {},
                            const juce::String& tab = {}) {
+      // Locked, an organ's first load goes on with the settings as they are.
+      if (onClosed && proc.settingsLock().closed()) {
+        onClosed();
+        return;
+      }
+      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, tab] {
+            if (safe != nullptr) safe->showOrganSettings(proc, {}, tab);
+          }))
+        return;
       // Open beside the console already: brought to the front, at the tab asked.
       if (auto* open = organSettings_.getComponent(); open != nullptr && open->isVisible() && !onClosed) {
         if (auto* panel = dynamic_cast<mp::ui::OrganSettingsWindow*>(open->getContentComponent());
@@ -1437,6 +1451,10 @@ private:
     }
 
     void showWizard(mp::MasterpieceProcessor& proc, bool keyboardsOnly = false) {
+      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, keyboardsOnly] {
+            if (safe != nullptr) safe->showWizard(proc, keyboardsOnly);
+          }))
+        return;
       auto panel = std::make_unique<mp::ui::WizardPanel>(proc, devices_, keyboardsOnly);
       panel->setSize(mp::ui::WizardPanel::kWidth, mp::ui::WizardPanel::kHeight);
       // Opening the organ is the application's business: the file dialog and

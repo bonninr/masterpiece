@@ -55,7 +55,7 @@ Each page of **Organ settings** and of [Settings](general-settings.md), and each
 | **This organ** | Saved for the organ loaded. Every other organ keeps its own. |
 | **This organ's copy** | A setting every organ shares, of which the organ loaded keeps a copy of its own. |
 
-Everything in the **Organ** menu is this organ's. Everything in **Settings** is every organ's, and two of its pages can also hold a copy for one organ: **Sample loading** and **Combination buttons**. Their three buttons say which:
+Everything in the **Organ** menu is this organ's, except **Sample loading**: that is the same page as in **Settings**. Everything in **Settings** is every organ's, and two of its pages can also hold a copy for one organ: **Sample loading** and **Combination buttons**. Their three buttons say which:
 
 | Button | What it does |
 |---|---|
@@ -71,7 +71,7 @@ The **Save** button in the top bar writes everything at once: the program's sett
 
 What is this organ's alone in how it loads, and the button that loads it. How samples are held (bits, compression, streaming, releases) is on [Sample loading](general-settings.md#sample-loading) in Settings, for every organ or as this organ's own copy.
 
-**Sample loading...** opens that page in a window of its own. The line beside it names the quality in use and whose settings they are, such as **Best  -  All organs** or **Compact  -  This organ's copy**.
+**Sample loading** opens that page, the next tab of this window. The line beside it names the quality in use and whose settings they are, such as **Best  -  All organs** or **Compact  -  This organ's copy**.
 
 The rows below are shown in **Advanced**.
 
@@ -291,7 +291,19 @@ The keyboards of the loaded organ.
 
 ![The Expression pedals page](../images/organ-pedals.png)
 
-The organ's swell boxes and other pedals in a list, its own crescendo with them, each with what moves it. A pedal set here moves that box on this organ alone. A box with nothing here follows the console's pedal from [Settings](general-settings.md#pedals): the first pedal moves the first box, the second the next. The buttons are those of [Stops and controls](#stops-and-controls).
+The organ's swell boxes and other pedals in a list, its own crescendo with them, each with what moves it. The console's pedals from [Settings](general-settings.md#pedals) move the boxes by order: the first pedal the first box, the second the next. A row then names its pedal, such as **Expression pedal 1**.
+
+**Console pedal** gives the box chosen another pedal on this organ:
+
+| Choice | What moves the box |
+|---|---|
+| **By order** | The pedal in the box's place. This is the default. |
+| **None** | Nothing |
+| **Expression pedal 1** to **Expression pedal 4** | That pedal. It leaves the box it had by order. To move two boxes with one pedal, choose it for both. |
+
+**Learn** gives the box a pedal of this organ's own. If that pedal is also one of the console's, it moves only the boxes you learn it for here. **Clear** leaves the box with no pedal until you choose one again.
+
+The organ keeps these choices. The other organs keep the pedals from Settings. The other buttons are those of [Stops and controls](#stops-and-controls).
 
 ### Stops and controls {#stops-and-controls}
 

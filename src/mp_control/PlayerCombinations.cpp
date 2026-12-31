@@ -447,6 +447,54 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
     addSwitch(s.switchId, playedDivision(model, model.stops.at(s.stopId).divisionId));
     if (out.size() > before) out.back().selects = true;
   }
+  // A knob the organ's own combinations store, whose wiring reaches a stop, is
+  // registration at any distance (#1847). Caen's "Anches GO" holds the reeds of
+  // the Grand Orgue through two switches nobody sees, and no key action waits
+  // on it as on its three sisters: no general stored it, and the reeds a
+  // general drew stayed silent. A knob the organ starts with drawn, such as a
+  // wind valve of Stralsund, is left to the console: a general cancel, or a
+  // general saved before the knob was known, would shut the wind.
+  {
+    std::set<Id> stored;
+    for (const auto& [id, combo] : model.combinations) {
+      if (combo.isCancel()) continue;
+      for (const auto& e : combo.elements)
+        stored.insert(player(e.capturedSwitchId != 0 ? e.capturedSwitchId : e.controlledSwitchId));
+    }
+    std::unordered_map<Id, std::vector<Id>> leadsTo;
+    for (const auto& l : model.switchLinkages) {
+      leadsTo[l.sourceSwitchId].push_back(l.destSwitchId);
+      if (l.conditionSwitchId != 0) leadsTo[l.conditionSwitchId].push_back(l.destSwitchId);
+    }
+    std::unordered_map<Id, std::vector<Id>> stopsOn;  // switch -> divisions of the stops it works
+    for (const auto& [id, stop] : model.stops)
+      if (stop.controllingSwitchId != 0 && !isEffect(model, stop) && !onBlower(stop))
+        stopsOn[stop.controllingSwitchId].push_back(stop.divisionId);
+    constexpr int kSteps = 6;
+    for (const Id sw : stored) {
+      const auto it = model.switches.find(sw);
+      if (it == model.switches.end() || taken.count(sw) != 0 || notRegistration.count(sw) != 0) continue;
+      const Switch& knob = it->second;
+      if (!knob.latching || knob.defaultEngaged || knob.dispInstanceId == 0 || !(knob.clickable || knob.accessibleForInput)) continue;
+      if (mentions(knob.name, "blower") || mentions(knob.name, "motor") || mentions(knob.name, "noise")) continue;
+      Vote vote;
+      std::unordered_set<Id> seen{sw};
+      std::vector<Id> now{sw}, next;
+      for (int step = 0; step < kSteps && !now.empty(); ++step) {
+        next.clear();
+        for (const Id from : now)
+          if (const auto to = leadsTo.find(from); to != leadsTo.end())
+            for (const Id dest : to->second) {
+              if (!seen.insert(dest).second) continue;
+              next.push_back(dest);
+              if (const auto on = stopsOn.find(dest); on != stopsOn.end())
+                for (const Id division : on->second) vote.add(playedDivision(model, division));
+            }
+        now.swap(next);
+      }
+      if (vote.any) addSwitch(sw, vote.result());
+    }
+  }
 
   // A keyboard can play more than one division: Caen's Grand Orgue keys
   // play "GrandOrgue" (the fonds) and "GrandOrgueAnches" (the reeds), the

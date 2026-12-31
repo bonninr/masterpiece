@@ -49,7 +49,7 @@ Each page has a **Save** button at its top. Most settings act and are saved as t
 | **Package folder** | Where the player keeps packages. A composite organ looks here, and in the folders directly in it, for the organs it plays. | **None** | **Choose...** opens a folder chooser; **Clear** removes it | At the next load | Advanced |
 | **Sample cache** | Whether organs keep a cache of their decoded samples on disk, so the next load of the same organ is a read. **On**: each organ keeps one cache, rebuilt in place when its loading settings change. An organ's own setting, **Organ cache** on [Organ settings > Loading](organ-settings.md#loading), can turn its cache on or off. | **On** | **On**, **Off** | At the next load | Both |
 | **Cache saving** | When the cache of a new load is written. **Before playing**: the first load takes longer and nothing competes with the sound. **During silences**: the organ plays at once and the samples are saved whenever nothing sounds; until they are, the next load reads them again. | **Before playing** | **Before playing**, **During silences** | At the next load | Both |
-| **Play while loading** | Whether an organ opens after its first pipes, with the others coming in while it plays. See [Sample loading and memory](memory.md). | On | On, off | At the next load | Advanced |
+| **Play while loading** | Whether an organ opens after its first pipes, with the others coming in while it plays. See [Sample loading and memory](memory.md). | Off | On, off | At the next load | Advanced |
 | **When memory is full** | **Load the most used**: the most played pipes stay in memory and another one is read from the disk when a key asks for it. **Stop loading**: the pipes not loaded stay silent. | **Load the most used** | **Load the most used**, **Stop loading** | At the next load | Advanced |
 | **Load first** | Which pipes come first. These are the pipes of the last session, the most played ones, the main manual and the pedal, or whole ranks. **Forget** deletes the record of the pipes played. | **Last session** | **Last session**, **Most played**, **Main manual**, **Whole ranks** | At the next load | Advanced |
 | **Count played notes** | Whether the pipes played are counted for **Load first**. The count stays on this computer. | On | On, off | At once | Advanced |
@@ -59,7 +59,7 @@ Under them, the language and the look of the text:
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Language** | The language of the program's own words. Each language is named in itself, so a player who cannot read the current language can find theirs. Names of organs, stops and pages stay as the organ gives them. | **System default** | **System default** (the language of the system when a translation exists, otherwise English), **English**, then the translations in this version: **Čeština**, **Deutsch**, **Español**, **Français**, **Italiano**, **Nederlands**, **Polski** | At the next start |
+| **Language** | The language of the program's own words. Each language is named in itself, so a player who cannot read the current language can find theirs. Names of organs, stops and pages stay as the organ gives them. | **System default** | **System default** (the language of the system when a translation exists, otherwise English), **English**, then the translations in this version: **Čeština**, **Deutsch**, **Español**, **Français**, **Italiano**, **Nederlands**, **Polski**, **Português** | At the next start |
 | **Text size** | Scales the text and the controls of every window. | 100 % | 100 %, 115 %, 130 %, 150 %, 175 %, 200 % | At once on computers |
 | **Font** | The font of the program's words. | **Default** | **Default** and every font of the system | At the next start |
 
@@ -85,6 +85,27 @@ A style is the look of the whole program. The colours of the windows, the drawin
 The console of an organ keeps its own pictures in every style. The player bar under it follows the style.
 
 **Stored.** In the global file: `displaymode`, `reopenlastorgan`, `loadticks`, `cachedir`, `packagedir`, `samplecache` and `cachewhileplaying`; `language <code>` (`en`, `cs`, `de`, `es`, `fr`, `hu`, `it`, `nl` or `pl`; absent for **System default**), `textsize` (absent at 100) and `textfont` (absent for the program's own); `style` (absent for **Standard**) and a `styleuser` line for each style you saved.
+
+### Lock {#lock}
+
+A lock keeps the settings of an organ with many players as they are, in a
+church or a school. Playing stays free: keys, stops, couplers, pistons, the
+sequencer, the volume and the choice of an organ.
+
+| Setting | What it does |
+|---|---|
+| **Lock settings** | Asks for a code of four characters or more and puts the lock on. It covers **Settings**, **Organ settings**, the right-click MIDI menus, MIDI learning, the panels' **Edit**, **Arrange top bar**, the import of settings and the removal of an organ. |
+| **Lock combinations** | Covers the combinations too: **Set**, clearing, naming, and the frames and sets of the Combinations window. Recalling stays free. |
+| **Change code** | Asks for a new code. |
+
+A padlock in the top bar shows the state. With the lock closed, a press asks
+for the code. With the lock open, a press closes it. Masterpiece starts with
+the lock closed.
+
+The lock keeps hands off the settings. It is no protection against somebody
+with access to the computer's files. For a forgotten code, close Masterpiece
+and delete `settings-lock.txt` in the [settings folder](files.md#the-settings-folder).
+The lock is then off and every setting stays.
 
 ## Audio
 
@@ -297,11 +318,13 @@ Under them, **Clear all mappings** removes every binding of the console and of t
 
 ![The Pedals page](../images/general-pedals.png)
 
-The console's pedals, learned once for every organ: **Expression pedal 1** to **Expression pedal 4**, and the **Crescendo pedal**. The first pedal works the organ's first swell box, the second the next, unless the organ maps that box itself. The crescendo pedal moves the organ's own crescendo, or the player's on an organ without one.
+The console's pedals, learned once for every organ: **Expression pedal 1** to **Expression pedal 4**, and the **Crescendo pedal**. The first pedal works the organ's first swell box, the second the next. The row also names the boxes the pedal moves on the organ open. One organ can have other pedals for its boxes, or its own: see [Expression pedals](organ-settings.md#expression-pedals). The crescendo pedal moves the organ's own crescendo, or the player's on an organ without one.
 
 **Player's crescendo on every organ** gives [the player's crescendo](playing.md#the-players-crescendo) to organs with one of their own too, and the crescendo pedal then moves the player's. It is off by default, and an organ already open takes it at its next load. Global file key `playerscrescendo`, written only while on.
 
 **Learn** waits for a pedal: the row reads **Move the pedal now** and the button **Cancel**. **Clear** removes it.
+
+**Closed** and **Open** set the two ends of a pedal that does not reach 0 or 127. Move the pedal to its closed position and press **Closed**. Move it to its open position and press **Open**. The row then shows both values, such as **(12 - 118)**, and every organ uses them. A pedal wired backwards works too: its closed value is the higher one. **Learn** starts over with the whole travel. An organ that maps the box itself keeps its own positions.
 
 ### Program buttons {#program-buttons}
 
@@ -445,7 +468,7 @@ Shown in **Advanced**.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Release length** | Each release is kept up to this length and fades out over its whole length. A shortened release is always held in memory. Useful for an organ played in a room with its own reverberation or under an impulse response. The two shortest end a note quickly, as a tracker action does: for fast repeated notes. **Releases** set to **None** loads no release at all, for a player with an external reverb. | **Whole** | **Whole**, **Up to 0.15 s**, **Up to 0.3 s**, **Up to 0.5 s**, **Up to 1 s**, **Up to 1.5 s**, **Up to 2 s**, **Up to 3 s**, **Up to 4 s**; another length set in the file shows as itself | Next load |
+| **Release length** | Each release is kept up to this length and fades out over its whole length. Bells and chimes ring to this length as recorded and die away over one more second. A shortened release is always held in memory. Useful for an organ played in a room with its own reverberation or under an impulse response. The two shortest end a note quickly, as a tracker action does: for fast repeated notes. **Releases** set to **None** loads no release at all, for a player with an external reverb. | **Whole** | **Whole**, **Up to 0.15 s**, **Up to 0.3 s**, **Up to 0.5 s**, **Up to 1 s**, **Up to 1.5 s**, **Up to 2 s**, **Up to 3 s**, **Up to 4 s**; another length set in the file shows as itself | Next load |
 | **Tail cutoff** | A release tail stops once it has stayed below this level for a twentieth of a second. A fast passage on many stops leaves hundreds of tails sounding far below hearing, each costing as much as a note. Each tail is judged alone, so with many stops drawn -80 dB can end the last decay of a full chord audibly early. | **-90 dB** | **Never**, **-80 dB**, **-90 dB**, **-100 dB** | At once; saved with the organ |
 | **Short note release** | A note let go during its attack has not reached the level its release was recorded from. **Scaled** starts the release lower, up to the recorded level at the end of the attack. | **Recorded** | **Recorded**, **Scaled** | At once; organ file `releaseshortgain 1` while scaled |
 | **Release crossfade** | How long the held sound and its release overlap when a key is let go. A definition that gives no overlap, or a very short one, can click or cut the sound off abruptly; a longer crossfade smooths it. **Organ default** keeps the definition's own. | **Organ default** | **Organ default**, **10 ms**, **25 ms**, **50 ms**, **100 ms**, **200 ms** | At once; organ file `releasexfademin <ms>` |
@@ -590,7 +613,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `archive`, `archivesilence`, `archivemb`, `archivedays` | The archive switch, and its silence in seconds, size in MB and age in days, each written when it differs from the default. | **Archive everything played** |
 | `combinationsontop`, `combinationsview` | `1` while on top; the view, `1` combinations only, `2` sequencer only. Written only when not the default. | **Always on top** and the view box in the combinations window |
 | `cachewhileplaying` | `1`. Written only while on. | **Cache saving** set to **During silences** |
-| `playwhileloading` | `0`. Written only while off. | **Play while loading** |
+| `playwhileloading` | `1`. Written only while on. | **Play while loading** |
 | `whenmemoryfull` | `0`. Written only for **Stop loading**. | **When memory is full** |
 | `countplayed` | `0`. Written only while off. | **Count played notes** |
 | `showloadedstops` | `0`. Written only while off. | **Show loaded stops** |

@@ -155,9 +155,20 @@ steps**, **Tuning**, **Save** and **Panic**) the bar can hold:
 | **Record** | Starts and stops a take, as on [the player bar](#the-player-bar). |
 | **Show scope**, **Set scope** | As in the Combinations window. Lit while on, also when a console piston turned them on. |
 | **Metronome** | Starts and stops the metronome; lit while it runs. A right-click opens its window. |
-| **MIDI light** | Lights up on each MIDI message that arrives. |
+| **MIDI light** | The left light shows each MIDI message that arrives. The right light shows each message sent. |
+| **Voices** | The voices that sound now. Yellow near the voice limit, red at it. |
+| **Processor** | The part of its time that the slowest audio blocks take. Yellow from 75 %, red when a block is late. |
+| **Memory** | The memory that the samples of the organ take. |
 | **Full screen** | Goes in and out of full screen. Present where the system allows it. |
+| **Minimise** | Sends the window to the taskbar. The organ keeps playing. |
+| **Quit** | Held for three seconds, saves everything and quits Masterpiece. The button fills while it is held. |
+| **Power off** | Held for three seconds, saves everything and shuts the computer down. It needs the permission in [Remote control](general-settings.md#remote-control). |
+| **Lock** | The padlock of the [settings lock](general-settings.md#lock). Present while there is a lock, also on a bar arranged without it. |
 | **Space** | Room between two controls. It takes the width left over, so what follows it moves to the end of the row. More than one can stand in the bar. |
+
+A click on **Voices**, **Processor** or **Memory** opens the statistics window.
+
+**Minimise**, **Quit** and **Power off** are present on a computer, in the standalone program.
 
 A right-click or a long press on **GC**, **Record**, **Show scope** or **Set
 scope** opens its MIDI menu. When the controls need more than one row, the menus
@@ -232,6 +243,7 @@ ticked item closes the window.
 | **Tuner** | The Tuner window. See [Tuner](playing.md#tuner). |
 | **Split keyboard** | The Split keyboard window. See [Split keyboard](split-keyboard.md). |
 | **Statistics** | The Statistics window. See [Statistics](#statistics). |
+| **MIDI monitor** | The MIDI messages in and out as they pass. See [MIDI monitor](#midi-monitor). |
 | **Performance check** | The Performance check window. See [Performance check](#performance-check). |
 | **Virtual displays** | Console LCD panels on the screen. See [Virtual displays](#virtual-displays). |
 | **Controllers** | The Controllers window, for pad grids. See [Controllers](#controllers). |
@@ -250,6 +262,21 @@ four times a second. The engine counts only while the window shows.
 | **Render threads** | The share each render thread takes (**Thread 1** is the audio thread), or **The audio thread renders alone**. |
 | **Voices** | The voices **Sounding** now, **By phase** (attack, loop and release) and the **Highest** since the load or the last **Reset**. |
 | **Memory** | The memory of the **Samples**, of the **Program** and of the **Computer**, with what is free. |
+
+### MIDI monitor
+
+**Window > MIDI monitor** shows what each console sends and what Masterpiece
+sends back. It helps to set up a crescendo pedal or a swell shoe and to find a
+key or piston that does nothing.
+
+| Part | What it shows |
+|---|---|
+| **Pedals and knobs** | One line for each control that moved: the message, the channel and the device, a bar with its position, the lowest and highest value it sent, and its value now. A pedal that stops at 120 shows it here. |
+| **Messages** | The last 500 messages, the newest first: the time, **In** or **Out**, the message, the channel, the device and the value. A sweep of one control keeps one line and counts its messages. |
+| **Pause** | Holds the lists still. |
+| **Clear** | Empties both lists. |
+
+The MIDI clock and active sensing are left out.
 
 ### Performance check
 
@@ -499,7 +526,16 @@ A right-click on a console page tab opens a menu:
 | **Close window** | The page has a window. |
 | **Hide this tab** | The console has more than one page tab. The page stays in the **View** menu, and choosing it there brings the tab back. Hidden tabs are kept per organ (`hiddentab` lines in `settings.mpglobal`). |
 
-A right-click on a panel's tab offers **Rename \<name\>...**. In the plugins the
+A right-click on a panel's tab opens a menu too:
+
+| Item | What it does |
+|---|---|
+| **Detach** | Opens the panel in its own window. |
+| **Hide this tab** | Takes the panel off the tab strip and keeps it. The **View** menu brings it back. |
+| **Rename \<name\>...** | Changes the panel's name. |
+| **Delete \<name\>** | Deletes the panel. |
+
+In the plugins the
 pages stay tabs and the icon and menu are absent.
 
 ## The console
@@ -611,7 +647,7 @@ themselves are described on [MIDI and consoles](midi.md).
 | Drawstop, coupler, piston | The object's name, then its current MIDI mappings (`Note 36 ch 1  (toggle)`, `CC 20  (while held)`, `(draw only)`, `(cancel only)`), what it sends and its computer key, or **Not mapped**; **Learn** (**Learn (while held)** for a piston or another held button); **MIDI window...**, which holds **Learn on and off** and the behaviours **Toggle**, **While held**, **Draw only** and **Cancel only**; and **Clear mapping**. A stop that sounds at least one rank also offers **Voicing...**: a small window with **Volume**, **Treble** and **Bass** for every rank the stop sounds, the same values as the **Voicing** tab of Organ settings, saved with the organ. A drawstop or coupler also has **Keep on**, which holds it through pistons and cancels ([Keep on](playing.md#keep-on)). |
 | Swell shoe, crescendo, dial, slider; expression pedal fader | The control's name, its mappings (`CC 7 ch 1  (closed at 0, open at 127)`) or **Not mapped**, **MIDI window...**, **Learn: move a pedal, knob or fader**, **Closed position: where the pedal is now**, **Open position: where the pedal is now**, **Use the pedal's whole travel** and **Clear mapping**. |
 | Key of a drawn manual | The MIDI window of that manual: which keyboard plays it and the controls that bring it to a keyboard. |
-| Stop, coupler, tremulant, piston, shoe or slider on a panel; stop in the plain stop list | The same menu as the object on the console. A stop reaches the drawstop the console draws for it. |
+| Stop, coupler, tremulant, piston, shoe or slider on a panel; stop in the plain stop list | The same menu as the object on the console. A stop reaches the drawstop the console draws for it. On a panel it also has **Rename...**, which changes the name on that panel. |
 | Page tab, panel tab | See [Page tabs](#page-tabs). |
 | Empty part of the console | Cancels a learn that is armed. |
 
@@ -699,7 +735,7 @@ own below the name.
 | Stop, coupler, tremulant | A click toggles it. The rectangle is lit while drawn. A drag across several sets each to the state the first took. |
 | Piston | Fires on the press and is released with the mouse button or the finger. |
 | Fader | A press or a drag sets the value from the position in the track, 0 at the bottom and 127 at the top. |
-| Any element, right-click or long press | The element's MIDI menu, as on the console. See [Context menus](#context-menus). |
+| Any element, right-click or long press | The element's MIDI menu, as on the console, with **Rename...** for its name on this panel. See [Context menus](#context-menus). |
 
 ### The bar
 
@@ -714,14 +750,20 @@ The bar along the top of the panel holds, from left to right:
 | **Detach** | Moves the panel into a window of its own. The button then reads **Attach** and moves the panel back among the tabs. Absent on phones and tablets. |
 | **Rename** | Asks for the panel's name, used on its tab and in its window's title. |
 | **Edit** | Switches edit mode on and off. |
-| **Save** | Keeps the sections, hidden elements, names, colours, size and window. The button reads **Save \*** while there are unsaved changes. |
+| **Save** | Keeps the sections, hidden elements, order, names, colours, size and window. The button reads **Save \*** while there are unsaved changes. |
 
 In edit mode every element shows a tick box at its top-right corner. A click on
 the tick box shows or hides the element; hidden elements are dimmed in edit
-mode and absent otherwise. A click anywhere else on the element, or a
+mode and absent otherwise. A drag moves the element to another place in its
+section: a border marks the element whose place it takes. A click anywhere else on the element, or a
 right-click, opens a dialog with the element's name. The dialog has **OK**,
 **Organ's name**, which gives the organ's own name back, and **Cancel**. On a
 fader the title bar names it and the rest of the fader shows or hides it.
+
+**A stop's name on the panel**: right-click the stop, or hold a finger on it,
+and choose **Rename...**. The same dialog opens, and the panel saves the name at
+once. Couplers, tremulants, pistons and faders have it too. Each panel keeps its
+own names. The console and the MIDI windows show the organ's names.
 
 A panel made, deleted or renamed through the View menu is written at once.
 Other changes are written by **Save**. The panels of an organ are kept in
@@ -880,7 +922,7 @@ A tooltip appears after the pointer rests on a control for 700 ms.
 | **Panic** | **Panic: silence every note still sounding** |
 | **Save** | **Save all settings: the program's and this organ's** |
 | Expression pedal fader | The organ's full name for the shoe |
-| Panel bar | **Make the stops smaller**, **Make the stops bigger**, **Fit the stops to the window**, **Give this panel a name of its own**, **Tick the elements this panel shows; touch a name to change it**, **Keep the sections, hidden elements, window and colours**, **Show this panel in a window of its own, or back among the tabs** |
+| Panel bar | **Make the stops smaller**, **Make the stops bigger**, **Fit the stops to the window**, **Give this panel a name of its own**, **Tick the elements this panel shows; touch a name to change it, drag it to move it**, **Keep the sections, hidden elements, window and colours**, **Show this panel in a window of its own, or back among the tabs** |
 | Status line | The whole text of the line |
 | **Reset** on the status line | **Clear the highest voice count and the late blocks** |
 

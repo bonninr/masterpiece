@@ -6,6 +6,8 @@
 #include <functional>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "DataFolder.h"
+#include "SettingsLock.h"
 #include "GainGlide.h"
 #include "../mp_core/FlatIdSet.h"
 #include "../mp_core/OrganModel.h"
@@ -45,6 +47,7 @@
 #include "AudioRecorder.h"
 #include "MidiArchive.h"
 #include "MidiRecorder.h"
+#include "MidiWatch.h"
 #include "ScorePlayer.h"
 #include "SplitKeyboardHost.h"
 #include "SampleLibrary.h"
@@ -412,12 +415,17 @@ public:
   // as takeAudioLoad() does.
   int64_t lateBlocksTotal() const { return lateBlocks_.load(std::memory_order_relaxed); }
   int soundingVoices() const { return soundingVoices_.load(std::memory_order_relaxed); }
+  // A key is down, or was a moment ago. Any thread. Unlike soundingVoices() it
+  // leaves out what sounds by itself, such as a blower.
+  bool beingPlayed() const;
+  static constexpr int64_t kPlayedForMs = 2000;
   // The most voices sounding at once since the organ was loaded or the
   // counters were reset (#1370).
   int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
-  // Live statistics (#1421), counted only while the statistics window is
-  // open: block times in 5% steps of the time a block may take, the render
-  // workers' busy time, the voices by phase.
+  // Live statistics (#1421), counted only while the statistics window or the
+  // top bar's processor figure shows, each of which says so once: block times
+  // in 5% steps of the time a block may take, the render workers' busy time,
+  // the voices by phase.
   void setLiveStats(bool on);
   bool liveStats() const { return liveStats_.load(std::memory_order_relaxed); }
   struct LiveReading {
@@ -450,6 +458,7 @@ public:
     const AudioLock lock(*this);
     voices_.setPolyphony(voices);
   }
+  bool limitsVoicesForTests() const { return autoVoices_.on(); }
   // Voices of tone pipes sounding, noises and effects left out: what a
   // coupler or a stop is heard to add. Between blocks, for tests and probes.
   int soundingTonePipes() const;
@@ -749,6 +758,7 @@ public:
   // drives this from the console; this is for one that has not, and for a UI
   // button.
   void setCaptureMode(bool on) {
+    if (on && settingsLock_.combinationsClosed()) return;
     // The organ's own Set follows the player's (#248): its switch puts the
     // combinations into capture, so the console lights as the window does.
     if (setterSwitchId_ != 0 && switchEngaged(setterSwitchId_) != on) {
@@ -936,7 +946,7 @@ public:
   // Set scope: armed, the next scoped piston pressed takes what is drawn as
   // its scope.
   bool scopeArmed() const { return scopeArmed_; }
-  void setScopeArmed(bool on) { scopeArmed_ = on; }
+  void setScopeArmed(bool on) { scopeArmed_ = on && !settingsLock_.combinationsClosed(); }
   void pressDivisional(Id divisionId, int n);
   void pressDivisionalCancel(Id divisionId);
   // "Pedal combinations coupled" (PedalCoupling.h): while on, the coupled
@@ -1306,8 +1316,23 @@ public:
   std::optional<MidiBinding> consolePedal(int n) const;
   // A source sets the pedal, none clears it; the organ loaded follows at once.
   void setConsolePedal(int n, std::optional<MidiSource> source);
-  // The swell shoe pedal n works on the organ loaded, 0 for none.
-  Id consolePedalShoe(int n) const;
+  // Its closed or open end, on every organ, where it stands now (#1872): the
+  // value taken, -1 when it is not learned, not heard yet, or both ends would
+  // be the same. A pedal learned again has its whole travel.
+  int setConsolePedalEnd(int n, bool open);
+  // The swell shoes pedal n works on the organ loaded, and the pedal that
+  // works a shoe, 0 for none: a shoe the organ maps itself has none.
+  std::vector<Id> consolePedalShoes(int n) const;
+  int consolePedalOn(Id shoe) const;
+  // The console's pedal chosen for a shoe of this organ (#1887): its number, 0
+  // for none, or by order. Saved with the organ; what the organ had learned
+  // for the shoe goes. Message thread.
+  static constexpr int kPedalByOrder = -1;
+  int consolePedalChoice(Id shoe) const;
+  void setConsolePedalChoice(Id shoe, int n);
+  // This organ's own mapping cleared: what the console does on every organ
+  // stays, its pedals too.
+  void clearOrganMidi();
   // The role a keyboard plays on a console: 0 the pedal, 1 the first manual,
   // -1 none.
   int consoleRoleOf(Id keyboardId) const;
@@ -2672,6 +2697,9 @@ public:
   }
   // The top bar's controls in the player's order, as writeTopBar() has them;
   // empty for the standard bar.
+  // The settings lock (#1843), one for the program.
+  SettingsLock& settingsLock() { return settingsLock_; }
+  const SettingsLock& settingsLock() const { return settingsLock_; }
   const std::string& topBar() const { return topBar_; }
   void setTopBar(const std::string& text) {
     if (topBar_ == text) return;
@@ -2681,6 +2709,15 @@ public:
   // MIDI messages in from every device since the start: the MIDI light looks
   // whether it moved.
   uint32_t midiInCount() const { return midiInCount_.load(std::memory_order_relaxed); }
+  // The messages themselves, for the MIDI monitor while its window shows.
+  MidiWatch& midiWatch() { return midiWatch_; }
+  // The open output port `i`, by its name; empty past the last.
+  juce::String midiOutLabel(int i) const {
+    return i >= 0 && i < static_cast<int>(outPortLabels_.size()) ? juce::String::fromUTF8(outPortLabels_[static_cast<size_t>(i)].c_str())
+                                                               : juce::String();
+  }
+  // MIDI messages sent to an open port so far, for the other light.
+  uint32_t midiOutCount() const { return midiOutCount_.load(std::memory_order_relaxed); }
   bool bigFrameNumber() const { return bigFrameNumber_; }
   void setBigFrameNumber(bool on) {
     if (bigFrameNumber_ == on) return;
@@ -3313,7 +3350,8 @@ public:
   }
   // The organ played while its samples load from the cache (LoadingOrder.h):
   // which pipes come in first, and how far the rest has got. Off, the organ
-  // opens with every sample in memory.
+  // opens with every sample in memory: the default. On, the voices come
+  // before the load, and the automatic limit is on until it is done.
   bool playWhileLoading() const { return playWhileLoading_.load(); }
   // Off for the tests, which play faster than the clock right after a load.
   void compressEarlierCache(const juce::File& odf);
@@ -3686,8 +3724,9 @@ private:
   // keyboard. `originalPitch` says whether the original pitch may be used:
   // a pipe that plays a neighbour's samples needs both pipes measured the
   // same way, and the mode needs both of them to say what they sounded at.
-  double pipeTargetHzFor(const Pipe& pipe, const PipeLayer& layer,
-                          bool originalPitch) const;
+  // `atRest`: with the detune knobs where the organ has them, for the samples
+  // tuned at load, when no knob of this organ stands anywhere yet.
+  double pipeTargetHzFor(const Pipe& pipe, const PipeLayer& layer, bool originalPitch, bool atRest = false) const;
   // The pipe whose samples this one plays, when it plays a neighbour's
   // because its own were left out of the load. Null when it plays its own.
   const Pipe* borrowedNeighbour(const Pipe& pipe) const;
@@ -3708,6 +3747,11 @@ private:
     if (graph_.engineSwitch.simpleWavOnly || layer.pitchControlId == 0)
       return 0;
     return net().value(layer.pitchControlId);
+  }
+
+  double detuneAtRest(const PipeLayer& layer) const {
+    const auto it = model_.continuousControls.find(layer.pitchControlId);
+    return it == model_.continuousControls.end() ? detuneCentre(layer) : it->second.defaultValue;
   }
 
   // The middle of that control's travel, which is where "no detuning" sits.
@@ -4039,6 +4083,7 @@ private:
   Spread<10, 400> blockPermille_;
   std::atomic<int64_t> lateBlocks_{0};
   std::atomic<bool> liveStats_{false};
+  int liveStatsUsers_ = 0;  // on the message thread
   std::array<std::atomic<int64_t>, kLoadBuckets> loadHist_{};
   std::atomic<int> phaseAttack_{0}, phaseLoop_{0}, phaseRelease_{0};
   std::atomic<int> worstBlockPermille_{0};
@@ -4221,8 +4266,17 @@ private:
   std::map<int, int> defaultConsole_;  // role -> channel
   // The console's pedals put on this organ's shoes (#1389): kept out of the
   // organ's own file, and taken back before they are put on again.
-  std::vector<std::pair<Id, MidiSource>> pedalsFromConsole_;
+  std::vector<PlacedPedal> pedalsFromConsole_;
+  bool isPedalFromConsole(const MidiBinding& b) const;
+  PedalChoices pedalChoices_;
+  uint32_t pedalsLearned_ = 0;  // learnedCount_ when the pedals were last placed
+  // The console's pedals put on the shoes again, after this organ's own
+  // mapping changed. Message thread.
+  void settleConsolePedals();
+  // The shoe's mapping is this organ's own from here on. Under the audio lock.
+  void takePedalForOrgan(Id shoe);
   void applyConsolePedals(const MidiMap& console);
+  void writeConsolePedals(const MidiMap& console, const MidiMap& previous);
   bool consoleAsked_ = false;          // see consoleAsked
   std::map<int, std::string> defaultConsoleDevice_;  // role -> device name
   void applyDefaultConsole();
@@ -4308,6 +4362,9 @@ private:
   juce::StringArray midiOutputNames_;
   // Every open port, the same messages.
   void sendOut(const juce::MidiBuffer& messages) {
+    if (!outPorts_.empty()) midiOutCount_.fetch_add(static_cast<uint32_t>(messages.getNumEvents()), std::memory_order_relaxed);
+    if (!outPorts_.empty() && midiWatch_.on())
+      for (const auto meta : messages) midiWatch_.add(meta.getMessage(), 0, true);
     for (auto* out : outPorts_)
       if (out != nullptr) out->sendBlockOfMessagesNow(messages);
   }
@@ -4341,7 +4398,10 @@ private:
   bool bigFrameNumber_ = false;
   bool showPlayerBar_ = true;
   std::string topBar_;
+  SettingsLock settingsLock_{mp::dataFolder().getChildFile("settings-lock.txt")};
   std::atomic<uint32_t> midiInCount_{0};
+  std::atomic<uint32_t> midiOutCount_{0};
+  MidiWatch midiWatch_;
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and
   // 0..127 or -1 for a Note Off.
@@ -4720,6 +4780,17 @@ private:
   // remembered switches. An explicit snapshot, unlike the remembered switches,
   // which only the organ's own marks decide.
   std::vector<std::pair<Id, bool>> snapshotStates_;
+  // The knobs an organ's start-up routine moves on its own, and where the
+  // saved state has them (#1847). Audio thread, under the lock.
+  struct StartHold {
+    Id switchId = 0;
+    bool on = false;
+  };
+  std::vector<StartHold> startHolds_;
+  double startHoldLeft_ = 0.0;  // seconds of playing until the routine is over
+  bool organMovesSwitch_ = false;
+  void findStartHolds();
+  void keepStartHolds(double seconds);
   // The stops drawn when the state was saved ("stopon" lines).
   std::vector<Id> snapshotStops_;
   // The controls the player keeps on ("keepon" lines), and every switch that
@@ -4928,7 +4999,7 @@ private:
   int combinationsFolded_ = 0;
   int frameButtons_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
-  static inline std::atomic<bool> playsWhileLoading_{true};
+  static inline std::atomic<bool> playsWhileLoading_{false};
   std::atomic<bool> playWhileLoading_{playsWhileLoading_.load()};
   std::atomic<bool> keepMostUsed_{true};
   // Audio blocks begun, for the sample library to give memory back by.
@@ -4960,6 +5031,7 @@ private:
   std::unordered_map<Id, std::vector<std::array<double, 3>>> bakeShelves_;
   // Before the samples load: who each sample is retuned for, and the loader
   // told to ask bakeRatioFor. Nothing when the setting is off.
+  void resolveTuning();
   void armBake();
   // The organ's own A where the definition states none, read from its A
   // pipes: `hzOf` gives what a sample holds, its pipe's nominal pitch in
@@ -5030,12 +5102,14 @@ private:
   // How many voices sounded in the last block, for the cache write that waits
   // for silence.
   std::atomic<int> soundingVoices_{0};
+  mutable std::atomic<int64_t> lastPlayedMs_{-kPlayedForMs};  // beingPlayed()
   std::atomic<int> highestVoices_{0};
   // The voice limit that follows the computer (#1388): the controller is the
   // audio thread's; the rest is read by the window.
   void followBlockLoad(int permille);
   void applyFullClock();
   AutoVoiceLimit autoVoices_;
+  bool limitedForLoad_ = false;  // the automatic limit on while samples come in; audio thread
   std::atomic<bool> autoVoicesOn_{false}, autoVoicesReset_{false}, blockRendered_{false};
   std::atomic<int> autoVoiceCap_{0}, voicesInTime_{0};
   // The engine's limit as the player set it (setPolyphonyLimit), 0 the pool.

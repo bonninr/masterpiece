@@ -436,6 +436,20 @@ A load cancelled while samples are being read keeps the samples already read. Th
 
 A load cancelled before any sample is read leaves no organ. The status line reads **Load cancelled - no organ is loaded**. Masterpiece then loads the console of the same organ without audio, so Organ settings can be opened from the **Organ** menu. The same happens when the computer has too little memory free for the samples, after the dialog **Not enough memory for this organ**.
 
+### The start screen {#start-screen}
+
+The start screen names the organ and says that it has no sound yet. It appears
+after a load cancelled before the first sample, and after a load that stopped
+for lack of memory with no sample read. The console waits behind it.
+
+| Button | What it does |
+|---|---|
+| **Load again** | Loads the same organ. |
+| **Organ settings** | Opens the organ's settings first. The load starts when they close. |
+| **Show console** | Closes the start screen and shows the silent console. |
+| **Open another organ** | Opens the [Open window](#the-favourites-window). |
+| **Recent organs** | Up to five organs, the last played first. One press loads the organ. The list shows as many as the window has room for. |
+
 ### Failures
 
 | Case | What Masterpiece does |

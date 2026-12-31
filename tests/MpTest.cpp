@@ -63,18 +63,25 @@ Timing measure(const std::function<void()>& fn) {
   return t;
 }
 
-int runAll(std::optional<Category> filter, const std::string& prefix) {
-  int failed = 0, ran = 0;
+int runAll(std::optional<Category> filter, const std::string& prefix, int part, int parts) {
+  int failed = 0, ran = 0, chosen = 0;
   std::printf("==================== MASTERPIECE TESTS ====================\n");
   for (Test* test : registry()) {
     if (filter && test->category() != *filter)
       continue;
     if (!prefix.empty() && test->name().rfind(prefix, 0) != 0)
       continue;
+    if (chosen++ % parts != part)
+      continue;
     ++ran;
     try {
+      const auto start = std::chrono::steady_clock::now();
       test->run();
-      std::printf("[PASS] %s\n", test->name().c_str());
+      const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+      if (took.count() >= 1.0)
+        std::printf("[PASS] %s (%.1f s)\n", test->name().c_str(), took.count());
+      else
+        std::printf("[PASS] %s\n", test->name().c_str());
     } catch (const Failure& f) {
       ++failed;
       std::printf("[FAIL] %s\n        %s\n", test->name().c_str(),

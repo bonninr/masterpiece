@@ -125,7 +125,9 @@ public:
     k.block(900, 5000);
     MP_CHECK(within(20s, [&] { return k.keeping(); }), "on again");
     MP_CHECK(within(20s, [&] { return !k.keeping(); }), "the clock stays low: given up");
-    MP_CHECK(lines == 3, "a line for the log at each change, " + std::to_string(lines.load()));
+    // The line follows the change: the keeper may still be writing it.
+    const bool three = within(20s, [&] { return lines >= 3; });
+    MP_CHECK(three && lines == 3, "a line for the log at each change, " + std::to_string(lines.load()));
     k.setOn(false);
 
     // Switched on and off while the audio thread plays.

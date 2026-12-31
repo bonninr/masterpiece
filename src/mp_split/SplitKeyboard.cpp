@@ -430,7 +430,11 @@ void SplitKeyboard::updateBass() {
     pedalHeld_ = true;
     pedalUntilMs_ = -1.0;
     const int target = low + layout_.transpose;
-    if (target < 0 || target > 127) return;
+    // Out of MIDI's range the bass is silent: the note before it ends (#1878).
+    if (target < 0 || target > 127) {
+      pedalOff();
+      return;
+    }
     // A new pedal note only when the lowest key changes.
     if (target != pedalNote_) {
       pedalOff();
