@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -156,13 +157,17 @@ void ConsoleView::rebuild() {
   heldKey_ = -1;
   routingTick_ = kRoutingEvery;  // the new keys are routed on the next look
   pageIds_.clear();
-  cache_.clear();
-  glows_.clear();
+  shifted_ = {};
+  if (look_ == nullptr) {
+    cache_.clear();
+    scaled_.clear();
+    glows_.clear();
+  }
   hasArtwork_ = false;
   extent_ = {};
   organRoot_ = proc_.organRootDir();
 
-  const auto& model = proc_.organModel();
+  const auto& model = this->model();
 
   // Which switch owns which drawn instance. Built once here rather than
   // searched per item: Nancy has 7983 switches.
@@ -170,6 +175,7 @@ void ConsoleView::rebuild() {
   for (const auto& [id, sw] : model.switches) {
     (void)id;
     if (sw.dispInstanceId != 0) switchByInstance[sw.dispInstanceId] = &sw;
+    for (const auto& also : sw.otherDrawings) switchByInstance[also.instanceId] = &sw;
   }
 
   // And which continuous control owns which. An organ declares a control for
@@ -186,7 +192,12 @@ void ConsoleView::rebuild() {
     (void)page;
     pageIds_.push_back(pageId);
   }
-  std::sort(pageIds_.begin(), pageIds_.end());
+  // The organ editor numbers the pages; the others go by their ids, after them.
+  const auto place = [&model](Id page) {
+    const int order = model.displayPages.at(page).order;
+    return std::make_pair(order > 0 ? order : std::numeric_limits<int>::max(), page);
+  };
+  std::sort(pageIds_.begin(), pageIds_.end(), [&place](Id a, Id b) { return place(a) < place(b); });
   if (pageIndex_ >= static_cast<int>(pageIds_.size())) pageIndex_ = 0;
   if (pageIds_.empty()) return;
 
@@ -240,8 +251,9 @@ void ConsoleView::rebuild() {
         key.litChannel = proc_.litChannelForKeyboard(key.keyboardId);
         key.imageSetId = inst.imageSetFor(drawLayout_);
         key.stock = setIt->second.name.find(MP_GRANDORGUE_STOCK_PREFIX) != std::string::npos;
-        key.engagedIndex = sit->second->dispIndexEngaged;
-        key.disengagedIndex = sit->second->dispIndexDisengaged;
+        const auto also = sit->second->drawingAt(inst.instanceId);
+        key.engagedIndex = also.indexEngaged;
+        key.disengagedIndex = also.indexDisengaged;
         const int kw = setIt->second.widthPx;
         const int kh = setIt->second.heightPx;
         key.bounds = {inst.leftFor(drawLayout_), inst.topFor(drawLayout_),
@@ -265,8 +277,9 @@ void ConsoleView::rebuild() {
       item.switchId = sit->second->switchId;
       item.shownSwitchId =
           sit->second->dispShownSwitchId != 0 ? sit->second->dispShownSwitchId : item.switchId;
-      item.engagedIndex = sit->second->dispIndexEngaged;
-      item.disengagedIndex = sit->second->dispIndexDisengaged;
+      const auto drawing = sit->second->drawingAt(inst.instanceId);
+      item.engagedIndex = drawing.indexEngaged;
+      item.disengagedIndex = drawing.indexDisengaged;
       item.clickable = sit->second->clickable;
       item.glows = item.clickable && sit->second->latching;
     }
@@ -302,7 +315,11 @@ void ConsoleView::rebuild() {
         h = setIt->second.clickBottomPx;
       }
     }
-    if (inst.tilesFor(drawLayout_)) {
+    if (const int own = inst.widthFor(drawLayout_), high = inst.heightFor(drawLayout_);
+        own > 0 && high > 0 && !inst.tilesFor(drawLayout_)) {
+      item.scaled = own != w || high != h;
+      item.bounds = {left, top, own, high};
+    } else if (inst.tilesFor(drawLayout_)) {
       item.tiled = true;
       item.bounds = {left, top, inst.tileRightFor(drawLayout_) - left,
                      inst.tileBottomFor(drawLayout_) - top};
@@ -312,7 +329,7 @@ void ConsoleView::rebuild() {
 
     // The organ may name a smaller live area inside the picture.
     item.hitBounds = item.bounds;
-    if (setIt->second.hasClickArea() && !item.tiled) {
+    if (setIt->second.hasClickArea() && !item.tiled && !item.scaled) {
       const auto& set = setIt->second;
       item.hitBounds = juce::Rectangle<int>(
           left + set.clickLeftPx, top + set.clickTopPx,
@@ -558,6 +575,7 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
       style = sit->second;
 
     TextItem item;
+    item.textId = t.textInstanceId;
     item.text = juce::String::fromUTF8(text.c_str());
     // The set names a Windows, a Mac and a Linux face for the same style.
     // Whichever this machine has is the one the engraver meant; JUCE falls
@@ -938,15 +956,92 @@ bool ConsoleView::lookForChanges() {
 
 juce::String ConsoleView::pageName(int index) const {
   if (index < 0 || index >= static_cast<int>(pageIds_.size())) return {};
-  const auto& pages = proc_.organModel().displayPages;
+  const auto& pages = model().displayPages;
   const auto it = pages.find(pageIds_[static_cast<size_t>(index)]);
   if (it == pages.end() || it->second.name.empty())
     return TRANS("Page %1").replace("%1", juce::String(index + 1));
-  return juce::String(it->second.name);
+  return juce::String::fromUTF8(it->second.name.c_str());
+}
+
+Id ConsoleView::currentPageId() const {
+  return pageIndex_ >= 0 && pageIndex_ < static_cast<int>(pageIds_.size()) ? pageIds_[static_cast<size_t>(pageIndex_)] : 0;
+}
+
+void ConsoleView::showLook(std::shared_ptr<const OrganModel> look) {
+  const bool same = (look_ != nullptr) == (look != nullptr);
+  if (!same) {
+    cache_.clear();
+    scaled_.clear();
+    glows_.clear();
+  }
+  look_ = std::move(look);
+  if (frozen_.isValid()) return;
+  rebuild();
+  repaint();
+}
+
+void ConsoleView::forgetPicture(Id imageSet) {
+  std::erase_if(cache_, [&](const auto& one) { return static_cast<Id>(one.first >> 20) == imageSet; });
+  std::erase_if(scaled_, [&](const auto& one) { return one.first[0] == imageSet; });
+  std::erase_if(glows_, [&](const auto& one) { return one.first[0] == imageSet; });
+}
+
+std::vector<ConsoleView::Drawn> ConsoleView::drawn() const {
+  std::vector<Drawn> out;
+  for (const auto& item : items_) {
+    Drawn d;
+    d.id = item.instanceId;
+    d.switchId = item.switchId;
+    d.controlId = item.controlId;
+    d.layer = item.layer;
+    d.bounds = item.bounds;
+    const bool wide = item.bounds.getWidth() * 3 > extent_.getWidth(), high = item.bounds.getHeight() * 3 > extent_.getHeight();
+    d.background = item.switchId == 0 && item.controlId == 0 && (item.tiled || (wide && high));
+    out.push_back(d);
+  }
+  for (const auto& t : texts_) {
+    Drawn d;
+    d.kind = Drawn::Kind::Text;
+    d.id = t.textId;
+    d.bounds = t.bounds;
+    out.push_back(d);
+  }
+  std::map<Id, juce::Rectangle<int>> manuals;
+  for (const auto& k : keys_) manuals[k.keyboardId] = manuals[k.keyboardId].getUnion(k.bounds);
+  for (const auto& [keyboard, bounds] : manuals) {
+    Drawn d;
+    d.kind = Drawn::Kind::Keyboard;
+    d.id = keyboard;
+    d.bounds = bounds;
+    out.push_back(d);
+  }
+  return out;
+}
+
+void ConsoleView::shift(const std::vector<Drawn>& things, juce::Point<int> by) {
+  const auto step = by - shifted_;
+  if (step == juce::Point<int>()) return;
+  shifted_ = by;
+  std::set<Id> pictures, texts, keyboards;
+  for (const auto& d : things) (d.kind == Drawn::Kind::Picture ? pictures : d.kind == Drawn::Kind::Text ? texts : keyboards).insert(d.id);
+  const auto move = [&](juce::Rectangle<int>& bounds) {
+    repaint(bounds.expanded(1));
+    bounds += step;
+    repaint(bounds.expanded(1));
+  };
+  for (auto& item : items_)
+    if (pictures.count(item.instanceId) != 0) {
+      move(item.bounds);
+      item.hitBounds += step;
+    }
+  for (auto& t : texts_)
+    if (texts.count(t.textId) != 0) move(t.bounds);
+  for (auto& k : keys_)
+    if (keyboards.count(k.keyboardId) != 0) move(k.bounds);
 }
 
 bool ConsoleView::isPortrait(int layout) const {
-  const auto& m = proc_.organModel();
+  const auto& m = model();
   return layout >= 0 && layout < 4 && m.consoleWidthPx[layout] > 0 &&
          m.consoleHeightPx[layout] > m.consoleWidthPx[layout];
 }
@@ -997,7 +1092,7 @@ int ConsoleView::frameIndexFor(const Item& item) const {
   // A dragged control picks its frame from its position, off the staircase
   // the organ declares for its image set.
   if (item.controlId != 0) {
-    const auto& stages = proc_.organModel().continuousControlStages;
+    const auto& stages = model().continuousControlStages;
     const auto it = stages.find(item.imageSetId);
     if (it == stages.end() || it->second.empty()) return item.defaultIndex;
     const int v = proc_.continuousControlValue(item.controlId);
@@ -1094,7 +1189,7 @@ void ConsoleView::paintGlows(juce::Graphics& g) {
     auto& glow = glows_[{static_cast<int64_t>(item.imageSetId), frame, item.bounds.getWidth(), item.bounds.getHeight(),
                          area.getX(), area.getY(), (static_cast<int64_t>(area.getWidth()) << 32) | area.getHeight()}];
     if (glow.isNull()) {
-      const juce::Image* img = imageFor(item.imageSetId, frame);
+      const juce::Image* img = pictureFor(item, frame);
       glow = glowFor(img != nullptr ? *img : juce::Image(), item.bounds.withZeroOrigin(), area, reach);
     }
     g.setOpacity(1.0f);
@@ -1108,7 +1203,7 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
   if (it != cache_.end())
     return it->second.isValid() ? &it->second : nullptr;
 
-  const auto& model = proc_.organModel();
+  const auto& model = this->model();
   const auto setIt = model.imageSets.find(imageSetId);
   if (setIt == model.imageSets.end()) {
     cache_[key] = juce::Image();
@@ -1130,6 +1225,9 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
 
   // The organ's root first, then the places its other packages were found in.
   const auto locate = [&](const std::string& fileName) {
+    // Beside the organ file, for the pictures the organ editor adds.
+    if (const auto folder = model.packageFolders.find(set.packageId); folder != model.packageFolders.end())
+      return resolveIgnoringCase(resolveBitmap(folder->second, fileName, set.packageId));
     const auto own = resolveIgnoringCase(resolveBitmap(organRoot_, fileName, set.packageId));
     std::error_code ec;
     if (proc_.artworkRoots().empty() || std::filesystem::exists(own, ec)) return own;
@@ -1198,6 +1296,15 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
   return img.isValid() ? &cache_[key] : nullptr;
 }
 
+const juce::Image* ConsoleView::pictureFor(const Item& item, int index) {
+  const juce::Image* own = imageFor(item.imageSetId, index);
+  if (own == nullptr || !item.scaled) return own;
+  auto& img = scaled_[{item.imageSetId, index, item.bounds.getWidth(), item.bounds.getHeight()}];
+  if (img.isNull())
+    img = own->rescaled(juce::jmax(1, item.bounds.getWidth()), juce::jmax(1, item.bounds.getHeight()), juce::Graphics::highResamplingQuality);
+  return &img;
+}
+
 std::filesystem::path ConsoleView::standardComponent(const std::filesystem::path& found,
                                                      const std::string& fileName,
                                                      Id packageId) const {
@@ -1243,7 +1350,7 @@ void ConsoleView::paint(juce::Graphics& g) {
     const bool moved = item.switchId != 0 && item.ownPlace && item.loadedIndex >= 0 &&
                        frameIndexFor(item) != item.loadedIndex;
     if (moved != (pass == 1)) continue;
-    const juce::Image* img = imageFor(item.imageSetId, frameIndexFor(item));
+    const juce::Image* img = pictureFor(item, frameIndexFor(item));
     if (img == nullptr) {
       ++missing;
       // A control whose picture is not here still has to be seen and clicked.
