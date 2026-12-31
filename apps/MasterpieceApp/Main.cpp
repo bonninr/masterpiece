@@ -35,6 +35,9 @@
 #ifdef MP_HAS_COMPOSITE
 #include "../../src/mp_composite/window/InstallComposite.h"
 #endif
+#ifdef MP_HAS_EDITOR
+#include "../../src/mp_editor/InstallEditor.h"
+#endif
 #if MP_ENABLE_API
 #include "../../src/mp_api/ApiServer.h"
 #include "../../src/mp_api/OscTransport.h"
@@ -397,6 +400,9 @@ public:
     mp::ui::restoreLinkedDocuments();
 #ifdef MP_HAS_COMPOSITE
     composite::install();
+#endif
+#ifdef MP_HAS_EDITOR
+    mp::editor::install();
 #endif
     win_ = std::make_unique<DocWindow>(*proc_, *devices_);
     win_->setVisible(true);
@@ -1113,6 +1119,10 @@ public:
   // only ever opens and quits never sees the Favourites list otherwise. Asked
   // once per organ; any answer quits.
   void systemRequestedQuit() override {
+    if (win_ != nullptr && win_->editor().editing()) {
+      win_->editor().leaveEditor([this] { systemRequestedQuit(); });
+      return;
+    }
     if (mp::ui::kMobile || !proc_ || quitAsked_ || !proc_->shouldOfferFavourite()) {
       quit();
       return;

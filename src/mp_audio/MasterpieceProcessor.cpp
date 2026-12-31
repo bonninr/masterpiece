@@ -8912,6 +8912,56 @@ void MasterpieceProcessor::buildPipeStarts() {
     }
 }
 
+void MasterpieceProcessor::takeLook(const OrganModel& look, const OrganEdits& edits) {
+  if (model_.edited == nullptr) return;
+  auto edited = std::make_shared<EditedOrgan>(*model_.edited);
+  edited->edits = edits;
+  // Copied before the audio waits, and freed after it goes on.
+  auto pages = look.displayPages;
+  auto sets = look.imageSets;
+  auto styles = look.textStyles;
+  auto keySets = look.keyImageSets;
+  auto folders = look.packageFolders;
+  {
+    const AudioLock audio(*this);
+    model_.organName = look.organName;
+    model_.displayPages.swap(pages);
+    model_.imageSets.swap(sets);
+    model_.textStyles.swap(styles);
+    model_.keyImageSets.swap(keySets);
+    model_.packageFolders.swap(folders);
+    // One thing of the look, for one there is.
+    const auto each = [](auto& mine, const auto& theirs, auto take) {
+      for (auto& [id, one] : mine)
+        if (const auto it = theirs.find(id); it != theirs.end()) take(one, it->second);
+    };
+    each(model_.stops, look.stops, [](Stop& s, const Stop& l) { s.name = l.name; });
+    each(model_.divisions, look.divisions, [](Division& d, const Division& l) { d.name = l.name; });
+    each(model_.switches, look.switches, [](Switch& s, const Switch& l) {
+      s.name = l.name;
+      s.dispInstanceId = l.dispInstanceId;
+      s.dispIndexEngaged = l.dispIndexEngaged;
+      s.dispIndexDisengaged = l.dispIndexDisengaged;
+      s.otherDrawings = l.otherDrawings;
+    });
+    each(model_.continuousControls, look.continuousControls, [](ContinuousControl& c, const ContinuousControl& l) {
+      c.name = l.name;
+      c.imageSetInstanceId = l.imageSetInstanceId;
+      c.otherInstanceIds = l.otherInstanceIds;
+    });
+    each(model_.keyboards, look.keyboards, [](Keyboard& k, const Keyboard& l) {
+      k.displayPageId = l.displayPageId;
+      k.keyImageSetId = l.keyImageSetId;
+      k.dispLeftPx = l.dispLeftPx;
+      k.dispTopPx = l.dispTopPx;
+      std::copy(std::begin(l.altKeyImageSetId), std::end(l.altKeyImageSetId), std::begin(k.altKeyImageSetId));
+      std::copy(std::begin(l.altLeftPx), std::end(l.altLeftPx), std::begin(k.altLeftPx));
+      std::copy(std::begin(l.altTopPx), std::end(l.altTopPx), std::begin(k.altTopPx));
+    });
+    model_.edited = std::move(edited);
+  }
+}
+
 void MasterpieceProcessor::takePipeSounds(const OrganModel& from) {
   std::unordered_map<Id, const Pipe*> theirs;
   for (const auto& [id, rank] : from.ranks)

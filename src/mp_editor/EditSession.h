@@ -73,6 +73,8 @@ public:
   // Changes with the same `merge` in a row are one step, until settle().
   bool change(const std::string& what, const std::function<void(OrganEdits&)>& f, const std::string& merge = {});
   void settle() { merge_.clear(); }
+  // All that `f` changes is one step.
+  void together(const std::function<void()>& f);
   bool canUndo() const { return !undo_.empty(); }
   bool canRedo() const { return !redo_.empty(); }
   std::string undoes() const { return undo_.empty() ? std::string() : undo_.back().what; }
@@ -181,6 +183,7 @@ private:
   std::vector<std::string> notes_;
   std::vector<Step> undo_, redo_;
   std::string merge_;
+  bool together_ = false;
   int version_ = 0;
   std::unordered_map<Id, std::pair<Id, size_t>> pictureAt_, textAt_;  // the page, and the place on it
   std::unordered_map<Id, Works> works_;

@@ -484,6 +484,10 @@ public:
   // `timeoutMs`.
   bool stopLoad(int timeoutMs);
   const OrganModel& organModel() const { return model_; }
+  // Takes the names, pages, pictures and knobs of `look`: this organ after
+  // changes to its organ file that leave the sound as it is. `edits` is what
+  // the file says now. Message thread.
+  void takeLook(const OrganModel& look, const OrganEdits& edits);
   // Takes from another reading of the same definition what its pipes state of
   // their sound (level apart): heard from the next note. Message thread.
   void takePipeSounds(const OrganModel& from);

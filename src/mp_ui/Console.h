@@ -239,6 +239,8 @@ public:
   // Shows these things so far from their places, while a drag lasts; the next
   // look takes them back.
   void shift(const std::vector<Drawn>& things, juce::Point<int> by);
+  // The page is drawn anew: another one, another layout, another look.
+  std::function<void()> onRebuilt;
   // The page on show, and the console layout it is drawn in.
   Id currentPageId() const;
   int drawnLayout() const { return drawLayout_; }
@@ -361,6 +363,7 @@ private:
   // The right-click menu on a drawstop: what it is mapped to now, and the
   // behaviours it can be taught.
   void showMidiMenu(Id switchId, juce::Rectangle<int> bounds);
+  void build();
   const juce::Image* imageFor(Id imageSetId, int index);
   // The picture of an item, at the size the item has.
   const juce::Image* pictureFor(const Item& item, int index);

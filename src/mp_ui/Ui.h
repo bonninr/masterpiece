@@ -23,6 +23,7 @@
 #include "TunerWindow.h"
 #include "StatisticsWindow.h"
 #include "CompositeTool.h"
+#include "EditTool.h"
 #include "MidiMonitorWindow.h"
 #include "VirtualDisplaysWindow.h"
 #include "ControllersWindow.h"
@@ -439,6 +440,18 @@ public:
   // set, holds it, and opens the package again.
   void askForFolderOf(const juce::File& package, bool graphicsOnly, bool settingsFirst);
 #endif
+  // For the organ editor (EditTool.h): the console it draws in; the pages
+  // are others now, or edit mode went on or off; a page brought on show.
+  ConsoleView& consoleView() { return console_; }
+  void consoleEdited();
+  void showConsolePageOf(Id page);
+  // The open organ has other names now: the lists that show them.
+  void namesChanged();
+  bool editing() const { return editTool_ != nullptr && editTool_->isOn(); }
+  // Edit mode left, then `then`; asks first about changes not saved.
+  void leaveEditor(std::function<void()> then);
+  void editForTest() { editTool()->toggle(); }
+  EditTool* editToolForTest() { return editTool(); }
   // Show one of the organ's console pages, counting from 1. A set with jambs
   // on their own pages cannot be photographed from a script otherwise, and
   // this is also what --console-page drives.
@@ -788,6 +801,9 @@ private:
   // The organ's pages that have a tab, in tab order: the player can take a
   // page off the strip (#1293).
   std::vector<int> pageTabPages_;
+  // The pages the strip was made for.
+  std::vector<std::pair<Id, juce::String>> tabbedPages_;
+  std::vector<std::pair<Id, juce::String>> pagesNow() const;
   void hidePageTab(int page);
   void setPanelTabHidden(int index, bool hidden);
 #if MP_HAS_SCORE
@@ -848,6 +864,10 @@ private:
   void toggleMidiMonitor();
   void toggleComposite();
   std::unique_ptr<CompositeTool> compositeTool_;
+  // The organ editor, made when it is first asked for. It draws in the
+  // console and in its pane beside it.
+  EditTool* editTool();
+  std::unique_ptr<EditTool> editTool_;
   void toggleVirtualDisplays();
   std::unique_ptr<juce::DocumentWindow> controllersWindow_;
   void toggleControllers();

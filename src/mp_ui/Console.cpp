@@ -149,6 +149,11 @@ void ConsoleView::freeze() {
 }
 
 void ConsoleView::rebuild() {
+  build();
+  if (onRebuilt) onRebuilt();
+}
+
+void ConsoleView::build() {
   frozen_ = juce::Image();
   items_.clear();
   texts_.clear();

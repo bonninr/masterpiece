@@ -92,14 +92,23 @@ bool EditSession::change(const std::string& what, const std::function<void(Organ
     now_ = std::move(before);
     return false;
   }
-  if (merge.empty() || merge != merge_ || undo_.empty()) {
+  const std::string key = together_ ? "together" : merge;
+  if (key.empty() || key != merge_ || undo_.empty()) {
     undo_.push_back({std::move(before), what});
     if (undo_.size() > kSteps) undo_.erase(undo_.begin());
   }
-  merge_ = merge;
+  merge_ = key;
   redo_.clear();
   refresh();
   return true;
+}
+
+void EditSession::together(const std::function<void()>& f) {
+  settle();
+  together_ = true;
+  f();
+  together_ = false;
+  settle();
 }
 
 bool EditSession::step(std::vector<Step>& from, std::vector<Step>& to) {
