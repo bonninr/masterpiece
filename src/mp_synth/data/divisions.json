@@ -1,0 +1,691 @@
+{"organs": [
+ {"name": "Small organ", "style": "", "panels": [
+  {"name": "Pedal 32' and 16'", "pedal": true, "stops": [
+   {"name": "Untersatz 32", "ranks": [{"type": "Soubasse", "feet": "32"}]},
+   {"name": "Contraposaune 32", "ranks": [{"type": "Contraposaune", "feet": "32"}]},
+   {"name": "Principal 16", "ranks": [{"type": "Contrebasse", "feet": "16"}]},
+   {"name": "Subbass 16", "ranks": [{"type": "Subbass", "feet": "16"}]},
+   {"name": "Quinte 10-2/3", "ranks": [{"type": "Bourdon", "feet": "10-2/3"}]},
+   {"name": "Octave 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Gedackt 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Choral bass 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Posaune 16", "ranks": [{"type": "Posaune", "feet": "16"}]},
+   {"name": "Trompete 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Manual 16'", "stops": [
+   {"name": "Principal 16", "ranks": [{"type": "Montre", "feet": "16"}]},
+   {"name": "Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Quintadena 16", "ranks": [{"type": "Quintaton", "feet": "16"}]},
+   {"name": "Salicional 16", "ranks": [{"type": "Salicional", "feet": "16"}]},
+   {"name": "Fagott 16", "ranks": [{"type": "Basson", "feet": "16"}]},
+   {"name": "Trompete 16", "ranks": [{"type": "Bombarde", "feet": "16"}]}
+  ]},
+  {"name": "Principal chorus", "stops": [
+   {"name": "Principal 8", "ranks": [{"type": "Montre", "feet": "8"}]},
+   {"name": "Octave 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Quinte 2-2/3", "ranks": [{"type": "Quinte", "feet": "2-2/3"}]},
+   {"name": "Octave 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Mixture IV", "ranks": [{"type": "Fourniture", "feet": "1-1/3", "breaks": "48:2,60:2-2/3,72:4"}, {"type": "Fourniture", "feet": "1", "breaks": "48:1-1/3,60:2,72:2-2/3"}, {"type": "Fourniture", "feet": "2/3", "breaks": "48:1,60:1-1/3,72:2"}, {"type": "Fourniture", "feet": "1/2", "breaks": "48:2/3,60:1,72:1-1/3"}]},
+   {"name": "Scharf III", "ranks": [{"type": "Cymbale", "feet": "2/3", "breaks": "48:1,60:1-1/3,72:2"}, {"type": "Cymbale", "feet": "1/2", "breaks": "48:2/3,60:1,72:1-1/3"}, {"type": "Cymbale", "feet": "1/3", "breaks": "48:1/2,60:2/3,72:1"}]}
+  ]},
+  {"name": "Mixtures and mutations", "stops": [
+   {"name": "Nasat 2-2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Terz 1-3/5", "ranks": [{"type": "Tierce", "feet": "1-3/5"}]},
+   {"name": "Larigot 1-1/3", "ranks": [{"type": "Larigot", "feet": "1-1/3"}]},
+   {"name": "Sesquialtera II", "ranks": [{"type": "Nasard", "feet": "2-2/3"}, {"type": "Tierce", "feet": "1-3/5"}]},
+   {"name": "Cornet V", "from": 60, "ranks": [{"type": "Bourdon", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Mixture III", "ranks": [{"type": "Mixture", "feet": "1-1/3", "breaks": "48:2,60:2-2/3,72:4"}, {"type": "Mixture", "feet": "1", "breaks": "48:1-1/3,60:2,72:2-2/3"}, {"type": "Mixture", "feet": "2/3", "breaks": "48:1,60:1-1/3,72:2"}]},
+   {"name": "Zimbel III", "ranks": [{"type": "Cymbale", "feet": "2/3", "breaks": "48:1,60:1-1/3,72:2"}, {"type": "Cymbale", "feet": "1/2", "breaks": "48:2/3,60:1,72:1-1/3"}, {"type": "Cymbale", "feet": "1/3", "breaks": "48:1/2,60:2/3,72:1"}]}
+  ]},
+  {"name": "Reeds", "stops": [
+   {"name": "Trompete 16", "ranks": [{"type": "Bombarde", "feet": "16"}]},
+   {"name": "Trompete 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]},
+   {"name": "Oboe 8", "ranks": [{"type": "Hautbois", "feet": "8"}]},
+   {"name": "Krummhorn 8", "ranks": [{"type": "Cromorne", "feet": "8"}]},
+   {"name": "Dulzian 16", "ranks": [{"type": "Dulzian", "feet": "16"}]},
+   {"name": "Schalmei 4", "ranks": [{"type": "Schalmei", "feet": "4"}]},
+   {"name": "Vox humana 8", "ranks": [{"type": "Voix humaine", "feet": "8"}]},
+   {"name": "Tuba 8", "ranks": [{"type": "Tuba", "feet": "8"}]}
+  ]},
+  {"name": "Strings and celestes", "stops": [
+   {"name": "Salicional 8", "ranks": [{"type": "Salicional", "feet": "8"}]},
+   {"name": "Viola da gamba 8", "ranks": [{"type": "Viole de gambe", "feet": "8"}]},
+   {"name": "Voix céleste 8", "from": 48, "ranks": [{"type": "Voix céleste", "feet": "8"}]},
+   {"name": "Aeoline 8", "ranks": [{"type": "Aeoline", "feet": "8"}]},
+   {"name": "Vox angelica 8", "from": 48, "ranks": [{"type": "Vox angelica", "feet": "8"}]},
+   {"name": "Fugara 4", "ranks": [{"type": "Fugara", "feet": "4"}]}
+  ]},
+  {"name": "Flutes and solo", "stops": [
+   {"name": "Bourdon 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Rohrflöte 8", "ranks": [{"type": "Rohrflöte", "feet": "8"}]},
+   {"name": "Flûte harmonique 8", "ranks": [{"type": "Flûte harmonique", "feet": "8"}]},
+   {"name": "Flauto traverso 4", "ranks": [{"type": "Flûte octaviante", "feet": "4"}]},
+   {"name": "Waldflöte 2", "ranks": [{"type": "Octavin", "feet": "2"}]},
+   {"name": "Clarinette 8", "ranks": [{"type": "Clarinette", "feet": "8"}]},
+   {"name": "Unda maris 8", "from": 48, "ranks": [{"type": "Unda maris", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "Dutch Baroque", "style": "dutch", "panels": [
+  {"name": "Pedaal", "pedal": true, "stops": [
+   {"name": "Prestant 16", "ranks": [{"type": "Contrebasse", "feet": "16"}]},
+   {"name": "Subbas 16", "ranks": [{"type": "Subbass", "feet": "16"}]},
+   {"name": "Octaaf 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Octaaf 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Bazuin 16", "ranks": [{"type": "Posaune", "feet": "16"}]},
+   {"name": "Trompet 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Hoofdwerk", "stops": [
+   {"name": "Prestant 16", "ranks": [{"type": "Montre", "feet": "16"}]},
+   {"name": "Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Octaaf 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Roerfluit 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Octaaf 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Quint 2 2/3", "ranks": [{"type": "Quinte", "feet": "2-2/3"}]},
+   {"name": "Octaaf 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Mixtuur VI", "ranks": [{"type": "Mixture", "feet": "2", "breaks": "48:4,60:5-1/3"}, {"type": "Mixture", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Mixture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Mixture", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Mixture", "feet": "1/2", "breaks": "48:1,60:2,72:4"}, {"type": "Mixture", "feet": "1/3", "breaks": "48:2/3,60:1-1/3,72:2-2/3"}]},
+   {"name": "Cornet V", "from": 60, "ranks": [{"type": "Cornet", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Trompet 16", "ranks": [{"type": "Posaune", "feet": "16"}]},
+   {"name": "Trompet 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Rugwerk", "stops": [
+   {"name": "Prestant 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Holpijp 8", "ranks": [{"type": "Stopped Diapason", "feet": "8"}]},
+   {"name": "Octaaf 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Fluit 4", "ranks": [{"type": "Flûte", "feet": "4"}]},
+   {"name": "Nasard 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Woudfluit 2", "ranks": [{"type": "Piccolo", "feet": "2"}]},
+   {"name": "Sesquialter II", "ranks": [{"type": "Sesquialtera", "feet": "2-2/3"}, {"type": "Sesquialtera", "feet": "1-3/5"}]},
+   {"name": "Scherp IV", "ranks": [{"type": "Scharf", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Scharf", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Scharf", "feet": "1/2", "breaks": "48:1,60:2,72:4"}, {"type": "Scharf", "feet": "1/3", "breaks": "48:2/3,60:1-1/3,72:2-2/3"}]},
+   {"name": "Kromhoorn 8", "ranks": [{"type": "Cromorne", "feet": "8"}]}
+  ]},
+  {"name": "Bovenwerk", "stops": [
+   {"name": "Quintadeen 8", "ranks": [{"type": "Quintaton", "feet": "8"}]},
+   {"name": "Viola di gamba 8", "ranks": [{"type": "Gambe", "feet": "8"}]},
+   {"name": "Fluit dous 4", "ranks": [{"type": "Flûte douce", "feet": "4"}]},
+   {"name": "Gemshoorn 2", "ranks": [{"type": "Gemshorn", "feet": "2"}]},
+   {"name": "Vox humana 8", "ranks": [{"type": "Voix humaine", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "English Cathedral", "style": "english", "panels": [
+  {"name": "Pedal", "pedal": true, "stops": [
+   {"name": "Open Wood 16", "ranks": [{"type": "Open Wood", "feet": "16"}]},
+   {"name": "Open Diapason 16", "ranks": [{"type": "Contrebasse", "feet": "16"}]},
+   {"name": "Bourdon 16", "ranks": [{"type": "Soubasse", "feet": "16"}]},
+   {"name": "Octave 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Bass Flute 8", "ranks": [{"type": "Bourdon de pédale", "feet": "8"}]},
+   {"name": "Trombone 16", "ranks": [{"type": "Posaune", "feet": "16"}]},
+   {"name": "Tromba 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Great", "stops": [
+   {"name": "Double Open Diapason 16", "ranks": [{"type": "Open Diapason", "feet": "16"}]},
+   {"name": "Open Diapason I 8", "ranks": [{"type": "Open Diapason", "feet": "8"}]},
+   {"name": "Open Diapason II 8", "ranks": [{"type": "Diapason", "feet": "8"}]},
+   {"name": "Claribel Flute 8", "ranks": [{"type": "Clarabella", "feet": "8"}]},
+   {"name": "Principal 4", "ranks": [{"type": "Principal", "feet": "4"}]},
+   {"name": "Wald Flute 4", "ranks": [{"type": "Flauto", "feet": "4"}]},
+   {"name": "Twelfth 2 2/3", "ranks": [{"type": "Quinte", "feet": "2-2/3"}]},
+   {"name": "Fifteenth 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Mixture IV", "ranks": [{"type": "Mixture", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Mixture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Mixture", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Mixture", "feet": "1/2", "breaks": "48:1,60:2,72:4"}]},
+   {"name": "Tromba 8", "ranks": [{"type": "Tuba", "feet": "8"}]}
+  ]},
+  {"name": "Swell", "stops": [
+   {"name": "Lieblich Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Open Diapason 8", "ranks": [{"type": "Diapason", "feet": "8"}]},
+   {"name": "Stopped Diapason 8", "ranks": [{"type": "Stopped Diapason", "feet": "8"}]},
+   {"name": "Echo Gamba 8", "ranks": [{"type": "Gambe", "feet": "8"}]},
+   {"name": "Voix Célestes 8", "from": 48, "ranks": [{"type": "Voix céleste", "feet": "8"}]},
+   {"name": "Principal 4", "ranks": [{"type": "Principal", "feet": "4"}]},
+   {"name": "Fifteenth 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Mixture III", "ranks": [{"type": "Mixture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Mixture", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Mixture", "feet": "1/2", "breaks": "48:1,60:2,72:4"}]},
+   {"name": "Contra Fagotto 16", "ranks": [{"type": "Basson", "feet": "16"}]},
+   {"name": "Cornopean 8", "ranks": [{"type": "Cornopean", "feet": "8"}]},
+   {"name": "Oboe 8", "ranks": [{"type": "Oboe", "feet": "8"}]},
+   {"name": "Clarion 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Choir", "stops": [
+   {"name": "Viola 8", "ranks": [{"type": "Fugara", "feet": "8"}]},
+   {"name": "Dulciana 8", "ranks": [{"type": "Dulciana", "feet": "8"}]},
+   {"name": "Lieblich Gedeckt 8", "ranks": [{"type": "Cor de nuit", "feet": "8"}]},
+   {"name": "Flauto Traverso 4", "ranks": [{"type": "Flûte traversière", "feet": "4"}]},
+   {"name": "Nazard 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Piccolo 2", "ranks": [{"type": "Piccolo", "feet": "2"}]},
+   {"name": "Clarinet 8", "ranks": [{"type": "Clarinette", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "English Romantic", "style": "english", "panels": [
+  {"name": "Pedal", "pedal": true, "stops": [
+   {"name": "Open Diapason 16", "ranks": [{"type": "Open Wood", "feet": "16"}]},
+   {"name": "Bourdon 16", "ranks": [{"type": "Soubasse", "feet": "16"}]},
+   {"name": "Violone 16", "ranks": [{"type": "Violoncelle", "feet": "16"}]},
+   {"name": "Principal 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Flute 8", "ranks": [{"type": "Bourdon de pédale", "feet": "8"}]},
+   {"name": "Ophicleide 16", "ranks": [{"type": "Bombarde", "feet": "16"}]}
+  ]},
+  {"name": "Great", "stops": [
+   {"name": "Open Diapason 8", "ranks": [{"type": "Open Diapason", "feet": "8"}]},
+   {"name": "Small Open Diapason 8", "ranks": [{"type": "Diapason", "feet": "8"}]},
+   {"name": "Hohl Flute 8", "ranks": [{"type": "Clarabella", "feet": "8"}]},
+   {"name": "Dulciana 8", "ranks": [{"type": "Dulciana", "feet": "8"}]},
+   {"name": "Principal 4", "ranks": [{"type": "Principal", "feet": "4"}]},
+   {"name": "Harmonic Flute 4", "ranks": [{"type": "Flûte octaviante", "feet": "4"}]},
+   {"name": "Twelfth 2 2/3", "ranks": [{"type": "Quinte", "feet": "2-2/3"}]},
+   {"name": "Fifteenth 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Sesquialtera III", "ranks": [{"type": "Mixture", "feet": "2"}, {"type": "Mixture", "feet": "1-3/5"}, {"type": "Mixture", "feet": "1-1/3"}]},
+   {"name": "Trumpet 8", "ranks": [{"type": "Cornopean", "feet": "8"}]}
+  ]},
+  {"name": "Swell", "stops": [
+   {"name": "Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Open Diapason 8", "ranks": [{"type": "Diapason", "feet": "8"}]},
+   {"name": "Rohr Flute 8", "ranks": [{"type": "Stopped Diapason", "feet": "8"}]},
+   {"name": "Salicional 8", "ranks": [{"type": "Salicional", "feet": "8"}]},
+   {"name": "Vox Angelica 8", "from": 48, "ranks": [{"type": "Vox angelica", "feet": "8"}]},
+   {"name": "Gemshorn 4", "ranks": [{"type": "Gemshorn", "feet": "4"}]},
+   {"name": "Mixture III", "ranks": [{"type": "Mixture", "feet": "2", "breaks": "48:4,60:5-1/3"}, {"type": "Mixture", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Mixture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}]},
+   {"name": "Contra Fagotto 16", "ranks": [{"type": "Basson", "feet": "16"}]},
+   {"name": "Horn 8", "ranks": [{"type": "Cornopean", "feet": "8"}]},
+   {"name": "Oboe 8", "ranks": [{"type": "Oboe", "feet": "8"}]},
+   {"name": "Clarion 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Choir", "stops": [
+   {"name": "Lieblich Gedact 8", "ranks": [{"type": "Cor de nuit", "feet": "8"}]},
+   {"name": "Viol d'Amour 8", "ranks": [{"type": "Dulciana", "feet": "8"}]},
+   {"name": "Suabe Flute 4", "ranks": [{"type": "Flauto", "feet": "4"}]},
+   {"name": "Flageolet 2", "ranks": [{"type": "Piccolo", "feet": "2"}]},
+   {"name": "Clarinet 8", "ranks": [{"type": "Clarinette", "feet": "8"}]},
+   {"name": "Orchestral Oboe 8", "ranks": [{"type": "Hautbois", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "French Classical", "style": "french-classical", "panels": [
+  {"name": "Pédale", "pedal": true, "stops": [
+   {"name": "Flûte 16", "ranks": [{"type": "Soubasse", "feet": "16"}]},
+   {"name": "Flûte 8", "ranks": [{"type": "Bourdon de pédale", "feet": "8"}]},
+   {"name": "Flûte 4", "ranks": [{"type": "Flûte", "feet": "4"}]},
+   {"name": "Bombarde 16", "ranks": [{"type": "Bombarde", "feet": "16"}]},
+   {"name": "Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Grand Orgue", "stops": [
+   {"name": "Montre 16", "ranks": [{"type": "Montre", "feet": "16"}]},
+   {"name": "Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Montre 8", "ranks": [{"type": "Montre", "feet": "8"}]},
+   {"name": "Bourdon 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Prestant 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Nasard 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Doublette 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Quarte de nasard 2", "ranks": [{"type": "Quarte", "feet": "2"}]},
+   {"name": "Tierce 1 3/5", "ranks": [{"type": "Tierce", "feet": "1-3/5"}]},
+   {"name": "Fourniture IV", "ranks": [{"type": "Fourniture", "feet": "2", "breaks": "48:4,60:5-1/3"}, {"type": "Fourniture", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Fourniture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Fourniture", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}]},
+   {"name": "Cymbale III", "ranks": [{"type": "Cymbale", "feet": "1", "breaks": "42:2,54:4,66:5-1/3"}, {"type": "Cymbale", "feet": "2/3", "breaks": "42:1-1/3,54:2-2/3,66:5-1/3"}, {"type": "Cymbale", "feet": "1/2", "breaks": "42:1,54:2,66:4,78:5-1/3"}]},
+   {"name": "Grand Cornet V", "from": 60, "ranks": [{"type": "Cornet", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]},
+   {"name": "Voix humaine 8", "ranks": [{"type": "Voix humaine", "feet": "8"}]}
+  ]},
+  {"name": "Positif", "stops": [
+   {"name": "Montre 8", "ranks": [{"type": "Montre", "feet": "8"}]},
+   {"name": "Bourdon 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Prestant 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Flûte 4", "ranks": [{"type": "Flûte", "feet": "4"}]},
+   {"name": "Nasard 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Doublette 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Tierce 1 3/5", "ranks": [{"type": "Tierce", "feet": "1-3/5"}]},
+   {"name": "Larigot 1 1/3", "ranks": [{"type": "Larigot", "feet": "1-1/3"}]},
+   {"name": "Plein jeu V", "ranks": [{"type": "Plein jeu", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Plein jeu", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Plein jeu", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Plein jeu", "feet": "1/2", "breaks": "48:1,60:2,72:4"}, {"type": "Plein jeu", "feet": "1/3", "breaks": "48:2/3,60:1-1/3,72:2-2/3"}]},
+   {"name": "Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Cromorne 8", "ranks": [{"type": "Cromorne", "feet": "8"}]}
+  ]},
+  {"name": "Récit", "stops": [
+   {"name": "Cornet V", "from": 60, "ranks": [{"type": "Cornet", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Trompette 8", "from": 60, "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Écho", "stops": [
+   {"name": "Bourdon 8", "ranks": [{"type": "Cor de nuit", "feet": "8"}]},
+   {"name": "Flûte 4", "ranks": [{"type": "Flûte douce", "feet": "4"}]},
+   {"name": "Cornet d'écho III", "from": 60, "ranks": [{"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Voix humaine 8", "ranks": [{"type": "Voix humaine", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "French Symphonic", "style": "french-symphonic", "panels": [
+  {"name": "Pédale", "pedal": true, "stops": [
+   {"name": "Soubasse 32", "ranks": [{"type": "Soubasse", "feet": "32"}]},
+   {"name": "Contrebasse 16", "ranks": [{"type": "Contrebasse", "feet": "16"}]},
+   {"name": "Soubasse 16", "ranks": [{"type": "Soubasse", "feet": "16"}]},
+   {"name": "Violoncelle 8", "ranks": [{"type": "Violoncelle", "feet": "8"}]},
+   {"name": "Flûte 8", "ranks": [{"type": "Flûte harmonique", "feet": "8"}]},
+   {"name": "Bombarde 16", "ranks": [{"type": "Bombarde", "feet": "16"}]},
+   {"name": "Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Grand-Orgue", "stops": [
+   {"name": "Montre 16", "ranks": [{"type": "Montre", "feet": "16"}]},
+   {"name": "Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Montre 8", "ranks": [{"type": "Montre", "feet": "8"}]},
+   {"name": "Flûte harmonique 8", "ranks": [{"type": "Flûte harmonique", "feet": "8"}]},
+   {"name": "Bourdon 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Gambe 8", "ranks": [{"type": "Gambe", "feet": "8"}]},
+   {"name": "Prestant 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Doublette 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Plein jeu IV", "ranks": [{"type": "Plein jeu", "feet": "2", "breaks": "48:4,60:5-1/3"}, {"type": "Plein jeu", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Plein jeu", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Plein jeu", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}]},
+   {"name": "Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Positif", "stops": [
+   {"name": "Principal 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Cor de nuit 8", "ranks": [{"type": "Cor de nuit", "feet": "8"}]},
+   {"name": "Salicional 8", "ranks": [{"type": "Salicional", "feet": "8"}]},
+   {"name": "Unda maris 8", "from": 48, "ranks": [{"type": "Unda maris", "feet": "8"}]},
+   {"name": "Flûte douce 4", "ranks": [{"type": "Flûte douce", "feet": "4"}]},
+   {"name": "Nasard 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Piccolo 2", "ranks": [{"type": "Piccolo", "feet": "2"}]},
+   {"name": "Clarinette 8", "ranks": [{"type": "Clarinette", "feet": "8"}]}
+  ]},
+  {"name": "Récit expressif", "stops": [
+   {"name": "Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Diapason 8", "ranks": [{"type": "Diapason", "feet": "8"}]},
+   {"name": "Flûte traversière 8", "ranks": [{"type": "Flûte traversière", "feet": "8"}]},
+   {"name": "Viole de gambe 8", "ranks": [{"type": "Viole de gambe", "feet": "8"}]},
+   {"name": "Voix céleste 8", "from": 48, "ranks": [{"type": "Voix céleste", "feet": "8"}]},
+   {"name": "Flûte octaviante 4", "ranks": [{"type": "Flûte octaviante", "feet": "4"}]},
+   {"name": "Octavin 2", "ranks": [{"type": "Octavin", "feet": "2"}]},
+   {"name": "Cornet III", "ranks": [{"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Basson 16", "ranks": [{"type": "Basson", "feet": "16"}]},
+   {"name": "Trompette harmonique 8", "ranks": [{"type": "Trompette harmonique", "feet": "8"}]},
+   {"name": "Basson-Hautbois 8", "ranks": [{"type": "Hautbois", "feet": "8"}]},
+   {"name": "Voix humaine 8", "ranks": [{"type": "Voix humaine", "feet": "8"}]},
+   {"name": "Clairon harmonique 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]}
+ ]},
+ {"name": "German Romantic", "style": "german-romantic", "panels": [
+  {"name": "Pedal", "pedal": true, "stops": [
+   {"name": "Untersatz 32", "ranks": [{"type": "Soubasse", "feet": "32"}]},
+   {"name": "Principalbaß 16", "ranks": [{"type": "Contrebasse", "feet": "16"}]},
+   {"name": "Violonbaß 16", "ranks": [{"type": "Violoncelle", "feet": "16"}]},
+   {"name": "Subbaß 16", "ranks": [{"type": "Subbass", "feet": "16"}]},
+   {"name": "Octavbaß 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Cello 8", "ranks": [{"type": "Violoncelle", "feet": "8"}]},
+   {"name": "Posaune 16", "ranks": [{"type": "Posaune", "feet": "16"}]}
+  ]},
+  {"name": "Hauptwerk", "stops": [
+   {"name": "Bordun 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Principal 8", "ranks": [{"type": "Open Diapason", "feet": "8"}]},
+   {"name": "Doppelflöte 8", "ranks": [{"type": "Clarabella", "feet": "8"}]},
+   {"name": "Gamba 8", "ranks": [{"type": "Gambe", "feet": "8"}]},
+   {"name": "Gemshorn 8", "ranks": [{"type": "Gemshorn", "feet": "8"}]},
+   {"name": "Octave 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Rohrflöte 4", "ranks": [{"type": "Rohrflöte", "feet": "4"}]},
+   {"name": "Octave 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Mixtur IV", "ranks": [{"type": "Mixture", "feet": "2-2/3", "breaks": "48:5-1/3"}, {"type": "Mixture", "feet": "2", "breaks": "48:4,60:5-1/3"}, {"type": "Mixture", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Mixture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}]},
+   {"name": "Trompete 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Oberwerk", "stops": [
+   {"name": "Lieblich Gedeckt 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Geigenprincipal 8", "ranks": [{"type": "Geigenprincipal", "feet": "8"}]},
+   {"name": "Konzertflöte 8", "ranks": [{"type": "Flûte harmonique", "feet": "8"}]},
+   {"name": "Salicional 8", "ranks": [{"type": "Salicional", "feet": "8"}]},
+   {"name": "Fugara 4", "ranks": [{"type": "Fugara", "feet": "4"}]},
+   {"name": "Traversflöte 4", "ranks": [{"type": "Flûte octaviante", "feet": "4"}]},
+   {"name": "Cornett III", "ranks": [{"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Oboe 8", "ranks": [{"type": "Oboe", "feet": "8"}]}
+  ]},
+  {"name": "Schwellwerk", "stops": [
+   {"name": "Geigenprincipal 8", "ranks": [{"type": "Geigenprincipal", "feet": "8"}]},
+   {"name": "Flauto amabile 8", "ranks": [{"type": "Cor de nuit", "feet": "8"}]},
+   {"name": "Aeoline 8", "ranks": [{"type": "Aeoline", "feet": "8"}]},
+   {"name": "Vox coelestis 8", "from": 48, "ranks": [{"type": "Vox angelica", "feet": "8"}]},
+   {"name": "Flauto dolce 4", "ranks": [{"type": "Flûte douce", "feet": "4"}]},
+   {"name": "Harmonia aetherea III", "ranks": [{"type": "Plein jeu", "feet": "2-2/3"}, {"type": "Plein jeu", "feet": "2"}, {"type": "Plein jeu", "feet": "1-3/5"}]},
+   {"name": "Klarinette 8", "ranks": [{"type": "Clarinette", "feet": "8"}]},
+   {"name": "Vox humana 8", "ranks": [{"type": "Voix humaine", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "Italian Baroque", "style": "italian", "panels": [
+  {"name": "Pedale", "pedal": true, "stops": [
+   {"name": "Contrabbassi 16", "ranks": [{"type": "Contrabbasso", "feet": "16"}]},
+   {"name": "Ottava di contrabbassi 8", "ranks": [{"type": "Contrabbasso", "feet": "8"}]},
+   {"name": "Bombarda 16", "ranks": [{"type": "Bombarde", "feet": "16"}]},
+   {"name": "Tromboni 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Grand'Organo", "stops": [
+   {"name": "Principale 16", "ranks": [{"type": "Ripieno", "feet": "16"}]},
+   {"name": "Principale 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Principale II 8", "from": 60, "ranks": [{"type": "Diapason", "feet": "8"}]},
+   {"name": "Ottava 4", "ranks": [{"type": "Ripieno", "feet": "4"}]},
+   {"name": "Decimaquinta 2", "ranks": [{"type": "Ripieno", "feet": "2"}]},
+   {"name": "Decimanona 1 1/3", "ranks": [{"type": "Ripieno", "feet": "1-1/3", "breaks": "72:2-2/3"}]},
+   {"name": "Vigesimaseconda 1", "ranks": [{"type": "Ripieno", "feet": "1", "breaks": "66:2"}]},
+   {"name": "Vigesimasesta 2/3", "ranks": [{"type": "Ripieno", "feet": "2/3", "breaks": "60:1-1/3,72:2-2/3"}]},
+   {"name": "Vigesimanona 1/2", "ranks": [{"type": "Ripieno", "feet": "1/2", "breaks": "54:1,66:2"}]},
+   {"name": "Trigesimaterza 1/3", "ranks": [{"type": "Ripieno", "feet": "1/3", "breaks": "48:2/3,60:1-1/3,72:2-2/3"}]},
+   {"name": "Trigesimasesta 1/4", "ranks": [{"type": "Ripieno", "feet": "1/4", "breaks": "42:1/2,54:1,66:2"}]},
+   {"name": "Voce umana 8", "from": 60, "ranks": [{"type": "Voce umana", "feet": "8"}]},
+   {"name": "Flauto in VIII 4", "ranks": [{"type": "Flauto", "feet": "4"}]},
+   {"name": "Flauto in XII 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Flauto in XVII 1 3/5", "ranks": [{"type": "Tierce", "feet": "1-3/5"}]},
+   {"name": "Cornetto III", "from": 60, "ranks": [{"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Tromba 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Tromboncini 8", "ranks": [{"type": "Tromboncini", "feet": "8"}]},
+   {"name": "Corno inglese 16", "from": 60, "ranks": [{"type": "Basson", "feet": "16"}]}
+  ]},
+  {"name": "Organo Eco", "stops": [
+   {"name": "Principale 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Bordone 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Ottava 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Flauto 4", "ranks": [{"type": "Flauto", "feet": "4"}]},
+   {"name": "Decimaquinta 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Decimanona 1 1/3", "ranks": [{"type": "Ripieno", "feet": "1-1/3", "breaks": "72:2-2/3"}]},
+   {"name": "Vigesimaseconda 1", "ranks": [{"type": "Ripieno", "feet": "1", "breaks": "66:2"}]},
+   {"name": "Viola 4", "ranks": [{"type": "Fugara", "feet": "4"}]},
+   {"name": "Oboe 8", "from": 60, "ranks": [{"type": "Oboe", "feet": "8"}]},
+   {"name": "Fagotto 8", "ranks": [{"type": "Dulzian", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "North German Baroque", "style": "north-german", "panels": [
+  {"name": "Pedal", "pedal": true, "stops": [
+   {"name": "Principal 16", "ranks": [{"type": "Contrebasse", "feet": "16"}]},
+   {"name": "Subbaß 16", "ranks": [{"type": "Subbass", "feet": "16"}]},
+   {"name": "Octave 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Octave 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Nachthorn 2", "ranks": [{"type": "Flûte", "feet": "2"}]},
+   {"name": "Mixtur V", "ranks": [{"type": "Mixture", "feet": "2"}, {"type": "Mixture", "feet": "1-1/3"}, {"type": "Mixture", "feet": "1"}, {"type": "Mixture", "feet": "2/3"}, {"type": "Mixture", "feet": "1/2"}]},
+   {"name": "Posaune 16", "ranks": [{"type": "Posaune", "feet": "16"}]},
+   {"name": "Trompete 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Cornet 2", "ranks": [{"type": "Schalmei", "feet": "2"}]},
+   {"name": "Posaune 32", "ranks": [{"type": "Contraposaune", "feet": "32"}]}
+  ]},
+  {"name": "Hauptwerk", "stops": [
+   {"name": "Quintadena 16", "ranks": [{"type": "Quintaton", "feet": "16"}]},
+   {"name": "Principal 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Rohrflöte 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Octave 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Spitzflöte 4", "ranks": [{"type": "Spitzflöte", "feet": "4"}]},
+   {"name": "Nasat 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Octave 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Mixtur V", "ranks": [{"type": "Mixture", "feet": "2", "breaks": "48:4,60:5-1/3"}, {"type": "Mixture", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Mixture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Mixture", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Mixture", "feet": "1/2", "breaks": "48:1,60:2,72:4"}]},
+   {"name": "Scharff III", "ranks": [{"type": "Scharf", "feet": "1", "breaks": "42:2,54:4,66:5-1/3"}, {"type": "Scharf", "feet": "2/3", "breaks": "42:1-1/3,54:2-2/3,66:5-1/3"}, {"type": "Scharf", "feet": "1/2", "breaks": "42:1,54:2,66:4,78:5-1/3"}]},
+   {"name": "Trompete 16", "ranks": [{"type": "Posaune", "feet": "16"}]},
+   {"name": "Trompete 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Rückpositiv", "stops": [
+   {"name": "Principal 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Gedackt 8", "ranks": [{"type": "Stopped Diapason", "feet": "8"}]},
+   {"name": "Octave 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Rohrflöte 4", "ranks": [{"type": "Rohrflöte", "feet": "4"}]},
+   {"name": "Sesquialtera II", "ranks": [{"type": "Sesquialtera", "feet": "2-2/3"}, {"type": "Sesquialtera", "feet": "1-3/5"}]},
+   {"name": "Octave 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Scharff IV", "ranks": [{"type": "Scharf", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Scharf", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Scharf", "feet": "1/2", "breaks": "48:1,60:2,72:4"}, {"type": "Scharf", "feet": "1/3", "breaks": "48:2/3,60:1-1/3,72:2-2/3"}]},
+   {"name": "Dulcian 16", "ranks": [{"type": "Dulzian", "feet": "16"}]},
+   {"name": "Krummhorn 8", "ranks": [{"type": "Cromorne", "feet": "8"}]}
+  ]},
+  {"name": "Brustwerk", "stops": [
+   {"name": "Gedackt 8", "ranks": [{"type": "Cor de nuit", "feet": "8"}]},
+   {"name": "Rohrflöte 4", "ranks": [{"type": "Flûte douce", "feet": "4"}]},
+   {"name": "Octave 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Quinte 1 1/3", "ranks": [{"type": "Larigot", "feet": "1-1/3"}]},
+   {"name": "Regal 8", "ranks": [{"type": "Regal", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "Saint Maximin", "style": "french-classical", "panels": [
+  {"name": "Pédale", "pedal": true, "stops": [
+   {"name": "Flûte 16", "ranks": [{"type": "Soubasse", "feet": "16"}]},
+   {"name": "Flûte 8", "ranks": [{"type": "Bourdon de pédale", "feet": "8"}]},
+   {"name": "Flûte 4", "ranks": [{"type": "Flûte", "feet": "4"}]},
+   {"name": "1ère Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "2e Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Positif", "stops": [
+   {"name": "Montre 8", "ranks": [{"type": "Montre", "feet": "8"}]},
+   {"name": "Bourdon 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Flûte 8", "ranks": [{"type": "Flûte", "feet": "8"}]},
+   {"name": "Dessus de Cornet V", "from": 60, "ranks": [{"type": "Cornet", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Prestant 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Nazard 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Doublette 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Quarte 2", "ranks": [{"type": "Quarte", "feet": "2"}]},
+   {"name": "Tierce 1 3/5", "ranks": [{"type": "Tierce", "feet": "1-3/5"}]},
+   {"name": "Larigot 1 1/3", "ranks": [{"type": "Larigot", "feet": "1-1/3"}]},
+   {"name": "Fourniture III", "ranks": [{"type": "Fourniture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Fourniture", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Fourniture", "feet": "1/2", "breaks": "48:1,60:2,72:4"}]},
+   {"name": "Cymbale III", "ranks": [{"type": "Cymbale", "feet": "1/2", "breaks": "42:1,54:2,66:4,78:5-1/3"}, {"type": "Cymbale", "feet": "1/3", "breaks": "42:2/3,54:1-1/3,66:2-2/3,78:5-1/3"}, {"type": "Cymbale", "feet": "1/4", "breaks": "42:1/2,54:1,66:2,78:4"}]},
+   {"name": "Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Cromorne 8", "ranks": [{"type": "Cromorne", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Grand Orgue", "stops": [
+   {"name": "Montre 16", "ranks": [{"type": "Montre", "feet": "16"}]},
+   {"name": "Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Montre 8", "ranks": [{"type": "Montre", "feet": "8"}]},
+   {"name": "Bourdon 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Dessus de Cornet V", "from": 60, "ranks": [{"type": "Cornet", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Prestant 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Double Nazard 5 1/3", "ranks": [{"type": "Nasard", "feet": "5-1/3"}]},
+   {"name": "Double Tierce 3 1/5", "ranks": [{"type": "Tierce", "feet": "3-1/5"}]},
+   {"name": "Grande Fourniture II", "ranks": [{"type": "Fourniture", "feet": "2-2/3", "breaks": "60:5-1/3,72:8"}, {"type": "Fourniture", "feet": "2", "breaks": "60:4,72:8"}]},
+   {"name": "Petite Fourniture IV", "ranks": [{"type": "Fourniture", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Fourniture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Fourniture", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Fourniture", "feet": "1/2", "breaks": "48:1,60:2,72:4"}]},
+   {"name": "Cymbale IV", "ranks": [{"type": "Cymbale", "feet": "1", "breaks": "42:2,54:4,66:5-1/3"}, {"type": "Cymbale", "feet": "2/3", "breaks": "42:1-1/3,54:2-2/3,66:5-1/3"}, {"type": "Cymbale", "feet": "1/2", "breaks": "42:1,54:2,66:4,78:5-1/3"}, {"type": "Cymbale", "feet": "1/3", "breaks": "42:2/3,54:1-1/3,66:2-2/3,78:5-1/3"}]},
+   {"name": "Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Dessus de Trompette 8", "from": 60, "ranks": [{"type": "Trompeta real", "feet": "8"}]},
+   {"name": "Voix humaine 8", "ranks": [{"type": "Voix humaine", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Résonance", "stops": [
+   {"name": "Flûte 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Flûte 8", "ranks": [{"type": "Flûte", "feet": "8"}]},
+   {"name": "Dessus de Flûte 8", "from": 60, "ranks": [{"type": "Flûte harmonique", "feet": "8"}]},
+   {"name": "Dessus de Cornet V", "from": 60, "ranks": [{"type": "Cornet", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Flûte 4", "ranks": [{"type": "Flûte", "feet": "4"}]},
+   {"name": "1ère Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "2e Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Dessus de Trompette 8", "from": 60, "ranks": [{"type": "Trompeta real", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Récit", "stops": [
+   {"name": "Cornet V", "from": 60, "ranks": [{"type": "Cornet", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Trompette 8", "from": 60, "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Hautbois 8", "from": 60, "ranks": [{"type": "Hautbois", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "Spanish Baroque", "style": "spanish", "panels": [
+  {"name": "Pedal", "pedal": true, "stops": [
+   {"name": "Contras 16", "ranks": [{"type": "Contrabbasso", "feet": "16"}]},
+   {"name": "Contras 8", "ranks": [{"type": "Contrabbasso", "feet": "8"}]},
+   {"name": "Bombarda 16", "ranks": [{"type": "Bombarde", "feet": "16"}]},
+   {"name": "Clarín 8", "ranks": [{"type": "Clarín", "feet": "8"}]}
+  ]},
+  {"name": "Órgano mayor", "stops": [
+   {"name": "Flautado 16", "ranks": [{"type": "Montre", "feet": "16"}]},
+   {"name": "Flautado 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Violón 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Octava 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Tapadillo 4", "ranks": [{"type": "Flûte", "feet": "4"}]},
+   {"name": "Docena 2 2/3", "ranks": [{"type": "Quinte", "feet": "2-2/3"}]},
+   {"name": "Quincena 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Diecinovena 1 1/3", "ranks": [{"type": "Ripieno", "feet": "1-1/3"}]},
+   {"name": "Lleno IV", "ranks": [{"type": "Mixture", "feet": "1-1/3", "breaks": "42:2-2/3,54:5-1/3"}, {"type": "Mixture", "feet": "1", "breaks": "42:2,54:4,66:5-1/3"}, {"type": "Mixture", "feet": "2/3", "breaks": "42:1-1/3,54:2-2/3,66:5-1/3"}, {"type": "Mixture", "feet": "1/2", "breaks": "42:1,54:2,66:4"}]},
+   {"name": "Címbala III", "ranks": [{"type": "Cymbale", "feet": "1/2", "breaks": "42:2/3,48:1,54:1-1/3,60:2,66:2-2/3,72:4"}, {"type": "Cymbale", "feet": "1/3", "breaks": "42:1/2,48:2/3,54:1,60:1-1/3,66:2,72:2-2/3"}, {"type": "Cymbale", "feet": "1/4", "breaks": "42:1/3,48:1/2,54:2/3,60:1,66:1-1/3,72:2"}]},
+   {"name": "Corneta magna VI", "from": 60, "ranks": [{"type": "Cornet", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}, {"type": "Cornet", "feet": "1"}]},
+   {"name": "Trompeta real 8", "ranks": [{"type": "Trompeta real", "feet": "8"}]},
+   {"name": "Trompeta magna 16", "from": 60, "ranks": [{"type": "Bombarde", "feet": "16"}]},
+   {"name": "Bajoncillo 4", "ranks": [{"type": "Bajoncillo", "feet": "4"}]},
+   {"name": "Clarín 8", "from": 60, "ranks": [{"type": "Clarín", "feet": "8"}]},
+   {"name": "Chirimía 2", "ranks": [{"type": "Regal", "feet": "2"}]},
+   {"name": "Orlos 8", "ranks": [{"type": "Regal", "feet": "8"}]}
+  ]},
+  {"name": "Cadereta", "stops": [
+   {"name": "Flautado 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Tapadillo 4", "ranks": [{"type": "Flûte douce", "feet": "4"}]},
+   {"name": "Octava 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Nasardo 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Nasardo 1 3/5", "ranks": [{"type": "Tierce", "feet": "1-3/5"}]},
+   {"name": "Lleno III", "ranks": [{"type": "Mixture", "feet": "1", "breaks": "42:2,54:4,66:5-1/3"}, {"type": "Mixture", "feet": "2/3", "breaks": "42:1-1/3,54:2-2/3,66:5-1/3"}, {"type": "Mixture", "feet": "1/2", "breaks": "42:1,54:2,66:4"}]},
+   {"name": "Violón 8", "ranks": [{"type": "Stopped Diapason", "feet": "8"}]},
+   {"name": "Cromorno 8", "ranks": [{"type": "Cromorne", "feet": "8"}]},
+   {"name": "Voz humana 8", "ranks": [{"type": "Voix humaine", "feet": "8"}]}
+  ]}
+ ]},
+ {"name": "Stralsund", "style": "north-german", "panels": [
+  {"name": "Pedal", "pedal": true, "stops": [
+   {"name": "Gross Principall Bas 32", "ranks": [{"type": "Contrebasse", "feet": "32", "levelDb": 2.0}]},
+   {"name": "Principall Bas 16", "ranks": [{"type": "Contrebasse", "feet": "16", "levelDb": 2.0}]},
+   {"name": "Gedackt Untersatz 16", "ranks": [{"type": "Bourdon", "feet": "16", "levelDb": 2.0}]},
+   {"name": "Octaven Bas 8", "ranks": [{"type": "Principal", "feet": "8", "levelDb": 2.0}]},
+   {"name": "Spitzflött Bas 8", "ranks": [{"type": "Spitzflöte", "feet": "8"}]},
+   {"name": "Superoctav Bas 4", "ranks": [{"type": "Prestant", "feet": "4", "levelDb": 8.0}]},
+   {"name": "Nachthoren 4", "ranks": [{"type": "Flûte", "feet": "4"}]},
+   {"name": "Feltpfeiffen Bas 2", "ranks": [{"type": "Flûte", "feet": "2"}]},
+   {"name": "Mixtur Bas IV", "ranks": [{"type": "Mixture", "feet": "2-2/3"}, {"type": "Mixture", "feet": "2"}, {"type": "Mixture", "feet": "1-1/3"}, {"type": "Mixture", "feet": "1"}]},
+   {"name": "Posaunen 16", "ranks": [{"type": "Posaune", "feet": "16", "levelDb": 2.0}]},
+   {"name": "Trommet Bas 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Dulcian Bas 8", "ranks": [{"type": "Dulzian", "feet": "8"}]},
+   {"name": "Schalmey Bas 4", "ranks": [{"type": "Schalmei", "feet": "4"}]},
+   {"name": "Cornet Bas 2", "ranks": [{"type": "Schalmei", "feet": "2"}]},
+   {"name": "Gross Posaunen 32", "ranks": [{"type": "Contraposaune", "feet": "32", "levelDb": 2.0}]}
+  ]},
+  {"name": "Rückpositiv", "stops": [
+   {"name": "Gross Quintadena 16", "ranks": [{"type": "Quintaton", "feet": "16"}]},
+   {"name": "Principall 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Gedackt 8", "ranks": [{"type": "Stopped Diapason", "feet": "8"}]},
+   {"name": "Quintadeen 8", "ranks": [{"type": "Quintaton", "feet": "8"}]},
+   {"name": "Octava 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Dultz Flött 4", "ranks": [{"type": "Flûte douce", "feet": "4"}]},
+   {"name": "Feltpfeiffe 2", "ranks": [{"type": "Flûte", "feet": "2"}]},
+   {"name": "Sifflitt 1 1/3", "ranks": [{"type": "Larigot", "feet": "1-1/3"}]},
+   {"name": "Sesquialtera II", "ranks": [{"type": "Sesquialtera", "feet": "2-2/3"}, {"type": "Sesquialtera", "feet": "1-3/5"}]},
+   {"name": "Scharffs VI-VIII", "ranks": [{"type": "Scharf", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Scharf", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Scharf", "feet": "1/2", "breaks": "48:1,60:2,72:4"}, {"type": "Scharf", "feet": "1/3", "breaks": "48:2/3,60:1-1/3,72:2-2/3"}, {"type": "Scharf", "feet": "1/4", "breaks": "48:1/2,60:1,72:2"}, {"type": "Scharf", "feet": "1/6", "breaks": "48:1/3,60:2/3,72:1-1/3"}]},
+   {"name": "Zimbel III", "ranks": [{"type": "Cymbale", "feet": "1/3", "breaks": "42:2/3,54:1-1/3,66:2-2/3,78:5-1/3"}, {"type": "Cymbale", "feet": "1/4", "breaks": "42:1/2,54:1,66:2,78:4"}, {"type": "Cymbale", "feet": "1/6", "breaks": "42:1/3,54:2/3,66:1-1/3,78:2-2/3"}]},
+   {"name": "Dulcian 16", "ranks": [{"type": "Dulzian", "feet": "16"}]},
+   {"name": "Trächter Regal 8", "ranks": [{"type": "Regal", "feet": "8"}]}
+  ]},
+  {"name": "Hauptwerk", "stops": [
+   {"name": "Principall 16", "ranks": [{"type": "Montre", "feet": "16"}]},
+   {"name": "Bordun 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Octava 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Spitz Flött 8", "ranks": [{"type": "Spitzflöte", "feet": "8"}]},
+   {"name": "Hohllquinta 5 1/3", "ranks": [{"type": "Nasard", "feet": "5-1/3"}]},
+   {"name": "Super Octav 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Hohll Flött 4", "ranks": [{"type": "Flûte", "feet": "4"}]},
+   {"name": "Flachflött 2", "ranks": [{"type": "Flûte", "feet": "2"}]},
+   {"name": "Rauschpfeife II-IV", "ranks": [{"type": "Mixture", "feet": "2-2/3", "breaks": "60:5-1/3"}, {"type": "Mixture", "feet": "2", "breaks": "60:4"}]},
+   {"name": "Mixtur VI-X", "ranks": [{"type": "Mixture", "feet": "2", "breaks": "48:4,60:5-1/3"}, {"type": "Mixture", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Mixture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Mixture", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Mixture", "feet": "1/2", "breaks": "48:1,60:2,72:4"}, {"type": "Mixture", "feet": "1/3", "breaks": "48:2/3,60:1-1/3,72:2-2/3"}]},
+   {"name": "Scharffs IV-VI", "ranks": [{"type": "Scharf", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Scharf", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Scharf", "feet": "1/2", "breaks": "48:1,60:2,72:4"}, {"type": "Scharf", "feet": "1/3", "breaks": "48:2/3,60:1-1/3,72:2-2/3"}]},
+   {"name": "Gross Trommet 16", "ranks": [{"type": "Posaune", "feet": "16"}]},
+   {"name": "Sup. Regal 4", "ranks": [{"type": "Regal", "feet": "4"}]}
+  ]},
+  {"name": "Oberpositiv", "stops": [
+   {"name": "Principall 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Hohlflött 8", "ranks": [{"type": "Clarabella", "feet": "8"}]},
+   {"name": "Octava 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "G. Plockflött 4", "ranks": [{"type": "Flûte", "feet": "4"}]},
+   {"name": "Kleine Quintadeen 4", "ranks": [{"type": "Quintaton", "feet": "4"}]},
+   {"name": "Nasatt 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Gemshornen 2", "ranks": [{"type": "Gemshorn", "feet": "2"}]},
+   {"name": "Scharffs IV-VII", "ranks": [{"type": "Scharf", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}, {"type": "Scharf", "feet": "2/3", "breaks": "48:1-1/3,60:2-2/3,72:5-1/3"}, {"type": "Scharf", "feet": "1/2", "breaks": "48:1,60:2,72:4"}, {"type": "Scharf", "feet": "1/3", "breaks": "48:2/3,60:1-1/3,72:2-2/3"}]},
+   {"name": "Trommete 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Krummhornen 8", "ranks": [{"type": "Cromorne", "feet": "8"}]},
+   {"name": "Schalmey 4", "ranks": [{"type": "Schalmei", "feet": "4"}]}
+  ]}
+ ]},
+ {"name": "Swedish Romantic", "style": "swedish", "panels": [
+  {"name": "Pedal", "pedal": true, "stops": [
+   {"name": "Subbas 16", "ranks": [{"type": "Subbass", "feet": "16"}]},
+   {"name": "Violon 16", "ranks": [{"type": "Violoncelle", "feet": "16"}]},
+   {"name": "Gedacktbas 8", "ranks": [{"type": "Bourdon de pédale", "feet": "8"}]},
+   {"name": "Violoncell 8", "ranks": [{"type": "Violoncelle", "feet": "8"}]},
+   {"name": "Oktavbas 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Koralbas 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Basun 16", "ranks": [{"type": "Posaune", "feet": "16"}]},
+   {"name": "Trumpet 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Manual I", "stops": [
+   {"name": "Borduna 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Principal 8", "ranks": [{"type": "Open Diapason", "feet": "8"}]},
+   {"name": "Rörflöjt 8", "ranks": [{"type": "Stopped Diapason", "feet": "8"}]},
+   {"name": "Gamba 8", "ranks": [{"type": "Gambe", "feet": "8"}]},
+   {"name": "Dubbelflöjt 8", "ranks": [{"type": "Clarabella", "feet": "8"}]},
+   {"name": "Oktava 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Flöjt 4", "ranks": [{"type": "Flauto", "feet": "4"}]},
+   {"name": "Kvinta 2 2/3", "ranks": [{"type": "Quinte", "feet": "2-2/3"}]},
+   {"name": "Oktava 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Mixtur III", "ranks": [{"type": "Mixture", "feet": "2", "breaks": "48:4,60:5-1/3"}, {"type": "Mixture", "feet": "1-1/3", "breaks": "48:2-2/3,60:5-1/3"}, {"type": "Mixture", "feet": "1", "breaks": "48:2,60:4,72:5-1/3"}]},
+   {"name": "Trumpet 8", "ranks": [{"type": "Trompette", "feet": "8"}]}
+  ]},
+  {"name": "Manual II", "stops": [
+   {"name": "Fugara 8", "ranks": [{"type": "Fugara", "feet": "8"}]},
+   {"name": "Gedackt 8", "ranks": [{"type": "Cor de nuit", "feet": "8"}]},
+   {"name": "Salicional 8", "ranks": [{"type": "Salicional", "feet": "8"}]},
+   {"name": "Voix céleste 8", "from": 48, "ranks": [{"type": "Voix céleste", "feet": "8"}]},
+   {"name": "Fugara 4", "ranks": [{"type": "Fugara", "feet": "4"}]},
+   {"name": "Flûte octaviante 4", "ranks": [{"type": "Flûte octaviante", "feet": "4"}]},
+   {"name": "Piccolo 2", "ranks": [{"type": "Piccolo", "feet": "2"}]},
+   {"name": "Kornett III", "ranks": [{"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Klarinett 8", "ranks": [{"type": "Clarinette", "feet": "8"}]},
+   {"name": "Oboe 8", "ranks": [{"type": "Oboe", "feet": "8"}]},
+   {"name": "Basun 16", "ranks": [{"type": "Basson", "feet": "16"}]}
+  ]}
+ ]},
+ {"name": "Symphonic", "style": "french-symphonic", "panels": [
+  {"name": "Pédale", "pedal": true, "stops": [
+   {"name": "Soubasse 32", "ranks": [{"type": "Soubasse", "feet": "32"}]},
+   {"name": "Contrebasse 16", "ranks": [{"type": "Contrebasse", "feet": "16"}]},
+   {"name": "Soubasse 16", "ranks": [{"type": "Soubasse", "feet": "16"}]},
+   {"name": "Violoncelle 8", "ranks": [{"type": "Violoncelle", "feet": "8"}]},
+   {"name": "Flûte 8", "ranks": [{"type": "Flûte harmonique", "feet": "8"}]},
+   {"name": "Bourdon 8", "ranks": [{"type": "Bourdon de pédale", "feet": "8"}]},
+   {"name": "Flûte 4", "ranks": [{"type": "Flûte octaviante", "feet": "4"}]},
+   {"name": "Contre-bombarde 32", "ranks": [{"type": "Contre-bombarde", "feet": "32"}]},
+   {"name": "Bombarde 16", "ranks": [{"type": "Bombarde", "feet": "16"}]},
+   {"name": "Basson 16", "ranks": [{"type": "Basson", "feet": "16"}]},
+   {"name": "Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Grand-Orgue", "stops": [
+   {"name": "Montre 16", "ranks": [{"type": "Montre", "feet": "16"}]},
+   {"name": "Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Montre 8", "ranks": [{"type": "Montre", "feet": "8"}]},
+   {"name": "Flûte harmonique 8", "ranks": [{"type": "Flûte harmonique", "feet": "8"}]},
+   {"name": "Bourdon 8", "ranks": [{"type": "Bourdon", "feet": "8"}]},
+   {"name": "Gambe 8", "ranks": [{"type": "Gambe", "feet": "8"}]},
+   {"name": "Prestant 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Flûte octaviante 4", "ranks": [{"type": "Flûte octaviante", "feet": "4"}]},
+   {"name": "Quinte 2 2/3", "ranks": [{"type": "Quinte", "feet": "2-2/3"}]},
+   {"name": "Doublette 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Fourniture IV", "ranks": [{"type": "Fourniture", "feet": "2-2/3", "breaks": "60:5-1/3,72:8"}, {"type": "Fourniture", "feet": "2", "breaks": "48:2-2/3,60:4,72:5-1/3"}, {"type": "Fourniture", "feet": "1-1/3", "breaks": "48:2,60:2-2/3,72:4"}, {"type": "Fourniture", "feet": "1", "breaks": "48:1-1/3,60:2,72:2-2/3"}]},
+   {"name": "Cymbale III", "ranks": [{"type": "Cymbale", "feet": "1", "breaks": "48:1-1/3,60:2,72:2-2/3"}, {"type": "Cymbale", "feet": "2/3", "breaks": "48:1,60:1-1/3,72:2"}, {"type": "Cymbale", "feet": "1/2", "breaks": "48:2/3,60:1,72:1-1/3"}]},
+   {"name": "Bombarde 16", "ranks": [{"type": "Bombarde", "feet": "16"}]},
+   {"name": "Trompette 8", "ranks": [{"type": "Trompette", "feet": "8"}]},
+   {"name": "Clairon 4", "ranks": [{"type": "Clairon", "feet": "4"}]}
+  ]},
+  {"name": "Positif", "stops": [
+   {"name": "Quintaton 16", "ranks": [{"type": "Quintaton", "feet": "16"}]},
+   {"name": "Principal 8", "ranks": [{"type": "Principal", "feet": "8"}]},
+   {"name": "Cor de nuit 8", "ranks": [{"type": "Cor de nuit", "feet": "8"}]},
+   {"name": "Salicional 8", "ranks": [{"type": "Salicional", "feet": "8"}]},
+   {"name": "Unda maris 8", "ranks": [{"type": "Unda maris", "feet": "8"}]},
+   {"name": "Prestant 4", "ranks": [{"type": "Prestant", "feet": "4"}]},
+   {"name": "Flûte douce 4", "ranks": [{"type": "Flûte douce", "feet": "4"}]},
+   {"name": "Nasard 2 2/3", "ranks": [{"type": "Nasard", "feet": "2-2/3"}]},
+   {"name": "Doublette 2", "ranks": [{"type": "Doublette", "feet": "2"}]},
+   {"name": "Tierce 1 3/5", "ranks": [{"type": "Tierce", "feet": "1-3/5"}]},
+   {"name": "Piccolo 1", "ranks": [{"type": "Piccolo", "feet": "1"}]},
+   {"name": "Plein jeu IV", "ranks": [{"type": "Plein jeu", "feet": "2", "breaks": "54:2-2/3,66:4"}, {"type": "Plein jeu", "feet": "1-1/3", "breaks": "54:2,66:2-2/3"}, {"type": "Plein jeu", "feet": "1", "breaks": "54:1-1/3,66:2"}, {"type": "Plein jeu", "feet": "2/3", "breaks": "54:1,66:1-1/3"}]},
+   {"name": "Cromorne 8", "ranks": [{"type": "Cromorne", "feet": "8"}]},
+   {"name": "Clarinette 8", "ranks": [{"type": "Clarinette", "feet": "8"}]}
+  ]},
+  {"name": "Récit expressif", "stops": [
+   {"name": "Bourdon 16", "ranks": [{"type": "Bourdon", "feet": "16"}]},
+   {"name": "Diapason 8", "ranks": [{"type": "Diapason", "feet": "8"}]},
+   {"name": "Flûte traversière 8", "ranks": [{"type": "Flûte traversière", "feet": "8"}]},
+   {"name": "Viole de gambe 8", "ranks": [{"type": "Viole de gambe", "feet": "8"}]},
+   {"name": "Voix céleste 8", "ranks": [{"type": "Voix céleste", "feet": "8"}]},
+   {"name": "Flûte octaviante 4", "ranks": [{"type": "Flûte octaviante", "feet": "4"}]},
+   {"name": "Octavin 2", "ranks": [{"type": "Octavin", "feet": "2"}]},
+   {"name": "Cornet V", "ranks": [{"type": "Cornet", "feet": "8"}, {"type": "Cornet", "feet": "4"}, {"type": "Cornet", "feet": "2-2/3"}, {"type": "Cornet", "feet": "2"}, {"type": "Cornet", "feet": "1-3/5"}]},
+   {"name": "Plein jeu III", "ranks": [{"type": "Plein jeu", "feet": "2", "breaks": "60:2-2/3,72:4"}, {"type": "Plein jeu", "feet": "1-1/3", "breaks": "60:2,72:2-2/3"}, {"type": "Plein jeu", "feet": "1", "breaks": "60:1-1/3,72:2"}]},
+   {"name": "Basson 16", "ranks": [{"type": "Basson", "feet": "16"}]},
+   {"name": "Trompette harmonique 8", "ranks": [{"type": "Trompette harmonique", "feet": "8"}]},
+   {"name": "Basson-Hautbois 8", "ranks": [{"type": "Hautbois", "feet": "8"}]},
+   {"name": "Voix humaine 8", "ranks": [{"type": "Voix humaine", "feet": "8"}]},
+   {"name": "Clairon harmonique 4", "ranks": [{"type": "Clairon", "feet": "4"}]},
+   {"name": "Larigot 1 1/3", "ranks": [{"type": "Larigot", "feet": "1-1/3"}]}
+  ]}
+ ]}
+]}

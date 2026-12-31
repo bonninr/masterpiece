@@ -4,7 +4,20 @@ Masterpiece is a player. The instruments and the performances heard through it
 were produced by third parties and are credited here.
 
 None of the material listed on this page is included in this repository or
-redistributed with the software. Each item links to its source.
+redistributed with the software, except the [measured pipes](#measured-pipes).
+Each item links to its source.
+
+---
+
+## Measured pipes
+
+The synthetic stops use harmonic spectra, speech and life parameters measured
+from sample sets by [Lars Palo](http://www.familjenpalo.se/vpo/): the Bureå Church
+organ (recorded May 2010, updated 2023) and the Norrfjärden Church organ
+(Quintadena 8'), licensed under
+[CC BY-SA 2.5 SE](http://creativecommons.org/licenses/by-sa/2.5/se/). The
+measurements are in `src/mp_synth/data/measured-pipes.json`, shared under the
+same licence. No recording is included.
 
 ---
 
