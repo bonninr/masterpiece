@@ -609,10 +609,6 @@ struct Voice {
   // a treble shelf at 3 kHz, as a rank's are. 0 dB is no shelf.
   float pipeBassDb = 0.0f;
   float pipeBrightDb = 0.0f;
-  // The largest sample this pipe has added to the output since the meters
-  // last took it, every gain applied. Measured only while the mixer's meters
-  // are on (setMetering).
-  float meterPeak = 0.0f;
   float windTiltLp[2] = {0.0f, 0.0f};
 
   bool active() const { return phase != VoicePhase::Idle; }
@@ -1274,6 +1270,8 @@ public:
   // buffer, their peak taken, and then added to the output; the others
   // render as they always did. slices 0 is off: nothing is measured. Over
   // `slices` blocks every pipe is measured once, and each block costs the same.
+  // A tail rendered ahead of its time is measured at each visit instead,
+  // several times a reading.
   void setMetering(int slice, int slices) {
     meterSlice_ = slice;
     meterSlices_ = slices > 0 ? slices : 0;
@@ -1284,11 +1282,10 @@ public:
   // thread, once the render is done.
   template <typename F>
   void takeMeterPeaks(F&& f) {
-    for (size_t i = 0; i < scanEnd_ && i < voices_.size(); ++i) {
-      Voice& v = voices_[i];
-      if (v.meterPeak <= 0.0f) continue;
-      f(v.rankIndex, v.mixBus, v.meterPeak);
-      v.meterPeak = 0.0f;
+    for (MeterPeak& m : meterPeaks_) {
+      if (m.peak <= 0.0f) continue;
+      f(m.rank, m.pair, m.peak);
+      m.peak = 0.0f;
     }
   }
   float liveGainFor(const Voice& v) const {
@@ -1974,6 +1971,19 @@ private:
   // tens of thousands of empty slots a block for a few hundred sounding.
   size_t scanEnd_ = 0;
   int meterSlice_ = 0, meterSlices_ = 0;
+  // The largest sample the pipe of each voice slot has added to the output since
+  // the meters last took it, every gain applied; written only while they are on.
+  struct MeterPeak {
+    float peak = 0.0f;
+    int16_t rank = -1, pair = -1;
+  };
+  std::vector<MeterPeak> meterPeaks_;
+  void heard(size_t slot, float peak, int rank, int pair) {
+    MeterPeak& m = meterPeaks_[slot];
+    const auto r = static_cast<int16_t>(rank), p = static_cast<int16_t>(pair);
+    if (m.rank != r || m.pair != p) m = {0.0f, r, p};
+    m.peak = std::max(m.peak, peak);
+  }
   float releaseCutoff_ = 0.0f;
   float releaseXfadeMinMs_ = 0.0f;
   ReleaseCurve releaseCurve_ = ReleaseCurve::Linear;

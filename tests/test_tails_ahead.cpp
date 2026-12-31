@@ -13,6 +13,7 @@
 #include "../src/mp_sampler/VoiceEngine.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -311,6 +312,7 @@ struct Playing {
   int bits = 16;          // how its samples are held
   bool runs = true;       // tails read straight into a sum where they can be
   size_t walk = 0;        // the slots a thread takes of the pass over the pool, 0 the engine's own number
+  bool meters = false;    // the mixer's meters are on, read four times a second
 };
 
 struct Played {
@@ -321,6 +323,7 @@ struct Played {
   uint64_t walks = 0;     // passes over the pool on several threads
   bool glances = true;
   int most = 0;
+  std::vector<std::array<double, 3>> strips;  // a reading of the meters after another: a level for each rank
 };
 
 constexpr int kStill = 48000;  // frames at the end in which no key moves
@@ -358,7 +361,12 @@ Played play(const Playing& p, bool ahead) {
   mp::VoiceEngine::WindMod wind[1];
   size_t turn = 0;
   int64_t strike = 0;
+  // As the mixer has them: a slice of the voices for a fiftieth of a second.
+  const int watched = std::max(1, static_cast<int>(std::ceil(0.02 * kRate / largest)));
+  const int slices = std::max(1, static_cast<int>(kRate / 4.0 / (largest * watched)));
+  int metered = 0;
   for (int at = 0; at < frames;) {
+    if (p.meters) engine.setMetering(metered / watched, slices);
     const int n = p.blocks[turn++ % p.blocks.size()];
     const double t = at / kRate, end = (at + n) / kRate;
     engine.setTailsAhead(!(p.pauses && turn % 40 < 3));
@@ -415,6 +423,13 @@ Played play(const Playing& p, bool ahead) {
         for (int m = 0; m < Organ::kPairs; ++m)
           engine.renderBuses(outs.data() + m * Organ::kBuses, Organ::kBuses, 2, n, m);
         break;
+    }
+    if (p.meters && ++metered == watched * slices) {
+      metered = 0;
+      std::array<double, 3> power{};
+      engine.takeMeterPeaks([&](int of, int, float peak) { power.at(static_cast<size_t>(of)) += static_cast<double>(peak) * peak; });
+      for (double& x : power) x = std::sqrt(x);
+      r.strips.push_back(power);
     }
     r.glances = r.glances && engine.glancesTrue();
     r.voices.push_back(engine.stats().activeVoices);
@@ -531,9 +546,52 @@ public:
     }
     moving();
     cutShort();
+    metering();
   }
 
 private:
+  // The mixer's meters leave the tails ahead of their time and in their runs,
+  // and a rank's strip reads its tails as the common route has them.
+  static void metering() {
+    for (const int bits : {16, 20, 24, 32})
+      for (const bool wind : {false, true}) {
+        Playing p;
+        p.bits = bits;
+        p.wind = p.boxes = wind;
+        p.threads = wind ? 4 : 0;
+        const Played dark = play(p, true);
+        p.meters = true;
+        const Played off = play(p, false), on = play(p, true);
+        const std::string what = std::to_string(bits) + " bits" + (wind ? ", the wind and the shades moving" : "");
+        p.meters = false;
+        const double held = apart(play(p, false), off);
+        std::printf("tails-ahead: metered, %-44s %.2e and %.2e apart from the sound without\n", what.c_str(), held, apart(dark, on));
+        MP_CHECK(held < 3.0e-6, what + ": metered, no tail ahead, the same sound: apart " + std::to_string(held));
+        MP_CHECK(apart(dark, on) < 3.0e-6, what + ": metered, the same sound: apart " + std::to_string(apart(dark, on)));
+        MP_CHECK(on.ahead == dark.ahead && on.inRuns == dark.inRuns, what + ": metered, as much work ahead");
+        MP_CHECK(on.strips.size() == off.strips.size() && on.strips.size() > 12, what + ": the readings");
+        double least = 1.0e9, most = 0.0, sum = 0.0;
+        int read = 0;
+        for (size_t k = 0; k < on.strips.size(); ++k)
+          for (size_t rank = 0; rank < 3; ++rank) {
+            const double a = off.strips[k][rank], b = on.strips[k][rank];
+            MP_CHECK((a > 0.01) <= (b > 0.0), what + ": a rank that sounds is read");
+            if (a < 0.01) continue;
+            const double db = 20.0 * std::log10(b / a);
+            least = std::min(least, db);
+            most = std::max(most, db);
+            sum += db;
+            ++read;
+          }
+        std::printf("tails-ahead: metered, %-44s %d readings, %.1f dB apart on average, from %.1f to %.1f\n", what.c_str(), read,
+                    sum / std::max(1, read), least, most);
+        MP_CHECK(read > 24, what + ": strips that light");
+        // The loudest of a quarter of a second, against one fiftieth of it: a tail
+        // that dies fast reads higher.
+        MP_CHECK(std::fabs(sum / read) < 2.5 && least > -3.0 && most < 9.0, what + ": and read about the same");
+      }
+  }
+
   static void compare(const Playing& p, const std::string& what, double most, bool ahead = true) {
     const Played off = play(p, false), on = play(p, true);
     std::string where;

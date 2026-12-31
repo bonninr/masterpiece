@@ -243,6 +243,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   numChannels_ = numChannels > 0 ? numChannels : 2;
   maxFrames_ = maxBlockFrames > 0 ? maxBlockFrames : 2048;
   voices_.assign(static_cast<size_t>(std::max(1, maxVoices)), Voice{});
+  meterPeaks_.assign(voices_.size(), MeterPeak{});
   speaking_.assign(voices_.size(), SpeakingPipe{});
   {
     size_t buckets = 64;
@@ -2316,7 +2317,7 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
     renderVoiceRaw(v, index, out, numChannels, numFrames, scratch, frameOffset);
     return;
   }
-  const int group = (tilt != 0.0f || v.windTiltWas != 0.0f) && !v.shelf && !meter
+  const int group = (tilt != 0.0f || v.windTiltWas != 0.0f) && !v.shelf
                         ? tiltGroupFor(v, thread, frameOffset + numFrames)
                         : -1;
   renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter, tilt, group, frameOffset);
@@ -2343,7 +2344,8 @@ float VoiceEngine::windTiltFor(const Voice& v) const {
 
 // A shelved voice, or a voice the meters measure this block, is rendered
 // alone into this thread's buffer, a chunk at a time, passed through its shelf
-// channel by channel and added to the output. A metered voice keeps its peak.
+// channel by channel and added to the output. A metered voice leaves its peak,
+// taken before a filter it shares with its chest, and sounds as it did.
 void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels,
                                  int numFrames, int thread, DecodeScratch* scratch, bool meter, float tilt,
                                  int tiltGroup, int frameOffset, float* const* tiltInto) {
@@ -2361,7 +2363,7 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
   for (int c = 0; c < channels; ++c) planes[c] = buf->data() + static_cast<size_t>(c) * kShelfChunk;
   const ShelfFigures& f = shelfFigures_[index];
   const int sections = v.shelf ? f.count : 0;
-  float peak = v.meterPeak;
+  float peak = 0.0f;
   float* const state = shelfState_.data() + index * static_cast<size_t>(numChannels_) * kShelfStates;
   for (int done = 0; done < numFrames && v.active();) {
     const int n = std::min(kShelfChunk, numFrames - done);
@@ -2456,7 +2458,8 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
     }
     done += n;
   }
-  if (meter) v.meterPeak = peak;
+  // A tail ahead of its time goes through its swell box as it is played.
+  if (meter) heard(index, peak * (v.ahead ? overBox(boxNow_, v.busIndex) : 1.0f), v.rankIndex, v.mixBus);
   v.windTiltWas = tilt;
 }
 
@@ -5095,7 +5098,7 @@ bool VoiceEngine::beginTails(int lists, int numFrames, int numChannels, int mixB
   if (rings_.count() == 0) return false;
   // Every voice in one call, so each block's work is planned as a whole. The
   // enclosures' levels belong to buses: a call that mixes them has none.
-  aheadNow_ = tailsAhead_ && callerCountsBlocks_ && mixBus < 0 && meterSlices_ <= 0 && numChannels <= numChannels_ &&
+  aheadNow_ = tailsAhead_ && callerCountsBlocks_ && mixBus < 0 && numChannels <= numChannels_ &&
               2 * numFrames <= rings_.reach() - kAdaptiveFrames && !(every && enclosureLevels_ != nullptr && enclosureCount_ > 0) &&
               (workers_.empty() || (tuning_.dynamic && chunkSlots_ > 0 && tailSlots_ > 0));
   if (!aheadNow_ && rings_.used() == 0) return false;
@@ -5442,7 +5445,7 @@ int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
     std::fill(into, into + static_cast<ptrdiff_t>(n) * channels, 0.0f);
   }
   float loudest = 0.0f;
-  const bool look = releaseCutoff_ > 0.0f && (r.rest -= n) <= 0;
+  const bool look = releaseCutoff_ > 0.0f && (r.rest -= n) <= 0, meter = meterSlices_ > 0;
   if (groups) {
     constexpr int kBlockGroups = static_cast<int>(kSplitRiceBlockFrames) / kAdaptiveFrames;
     const AdaptiveCode code = splitRiceAdaptiveCode();
@@ -5457,7 +5460,7 @@ int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
         n = done;
         break;
       }
-      if (look) loudest = std::max(loudest, static_cast<float>(adaptiveReaches(r.at, count, channels)));
+      if (look || meter) loudest = std::max(loudest, static_cast<float>(adaptiveReaches(r.at, count, channels)));
       r.frame += static_cast<uint32_t>(frames);
       r.left -= frames;
       done += frames;
@@ -5474,7 +5477,7 @@ int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
     const int count = n * channels;
     const auto play = [&](const auto* data, auto&& value) {
       simd::addPlain(isa_, data, first, count, env, into);
-      if (!look) return;
+      if (!look && !meter) return;
       for (int k = 0; k < 16; ++k)
         for (int c = 0; c < channels; ++c)
           loudest = std::max(loudest, std::fabs(static_cast<float>(value(first + static_cast<int64_t>(n * (2 * k + 1) / 32) * channels + c))));
@@ -5515,8 +5518,9 @@ int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
   if (n > 0) sums.wrote(channels, false, from, at);
   sums.frames += static_cast<uint64_t>(n);
   simdFramesHere += static_cast<uint64_t>(n);
+  const float level = loudest * env * overBox(boxNow_, r.box);
+  if (meter) heard(slot, level, r.rank, r.pair);
   if (look && n > 0) {
-    const float level = loudest * env * overBox(boxNow_, r.box);
     if (level < releaseCutoff_) {
       closeQuiet(slot, n);
       return at;
@@ -5544,7 +5548,7 @@ int VoiceEngine::playShifted(size_t slot, int at, int to, float level, RunSums& 
       if (c < channels) std::fill(plane[c], plane[c] + (to - at), 0.0f);
     }
   }
-  const bool look = releaseCutoff_ > 0.0f && (r.rest -= to - at) <= 0;
+  const bool look = releaseCutoff_ > 0.0f && (r.rest -= to - at) <= 0, meter = meterSlices_ > 0;
   float loudest = 0.0f;
   bool over = false;
   // The frames held: `have` of them from `first` on. Of groups, where each one
@@ -5611,7 +5615,7 @@ int VoiceEngine::playShifted(size_t slot, int at, int to, float level, RunSums& 
       const auto skip = static_cast<int64_t>(pos >> 32) - kBefore - first;
       const float* const x[2] = {sums.held[0] + skip, sums.held[1] + skip};
       simd::addShifted(isa_, x, channels, pos & 0xFFFFFFFFu, step, n, level, plane, taps);
-      if (look)
+      if (look || meter)
         for (int c = 0; c < channels; ++c)
           for (int k = 0; k < 16; ++k) loudest = std::max(loudest, std::fabs(sums.held[c][skip + (have - skip) * (2 * k + 1) / 32]));
       pos += step * static_cast<uint64_t>(n);
@@ -5658,13 +5662,14 @@ int VoiceEngine::playShifted(size_t slot, int at, int to, float level, RunSums& 
   }
   sums.frames += static_cast<uint64_t>(n);
   simdFramesHere += static_cast<uint64_t>(n);
+  const float loud = loudest * level * overBox(boxNow_, r.box);
+  if (meter) heard(slot, loud, r.rank, r.pair);
   if (look && n > 0) {
-    const float heard = loudest * level * overBox(boxNow_, r.box);
-    if (heard < releaseCutoff_) {
+    if (loud < releaseCutoff_) {
       closeQuiet(slot, n);
       return at;
     }
-    r.rest = loudRest(heard);
+    r.rest = loudRest(loud);
   }
   // The common route plays the last of it, and looks for the end.
   if (over || r.at == nullptr || r.left < 2 * kAdaptiveFrames) closeRun(slot);
@@ -5701,6 +5706,7 @@ void VoiceEngine::renderTail(const TailVisit& visit, TailInto& into, RunSums* su
   const float tilt = windTiltFor(v);
   // A level that falls by a step a block falls by the same steps here.
   const int piece = v.releaseLevelStep > 0.0f ? tailStep_ : kTailPiece;
+  const bool meter = meterSlices_ > 0;
   bool mayRun = sums != nullptr && at == visit.from;
   while (at < visit.to && v.active()) {
     int n = std::min<int>(piece, visit.to - at);
@@ -5719,7 +5725,7 @@ void VoiceEngine::renderTail(const TailVisit& visit, TailInto& into, RunSums* su
     const double from = v.cursor;
     float* out[kTailChannels];
     for (int c = 0; c < numChannels; ++c) out[c] = into.planes[c] + at;
-    if (!v.shelf && tilt == 0.0f && v.windTiltWas == 0.0f) {
+    if (!v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f) {
       // A tail goes ahead only while its tremulant rests (placeTail), so no
       // frame of it lies further along a swing than another.
       renderVoiceRaw(v, slot, out, numChannels, n, scratch, 0);
@@ -5727,7 +5733,7 @@ void VoiceEngine::renderTail(const TailVisit& visit, TailInto& into, RunSums* su
       float* beside[TailRings::kTilts];
       for (int c = 0; c < TailRings::kTilts; ++c) beside[c] = into.tilt[c] + at;
       const bool shared = !v.shelf && (tilt != 0.0f || v.windTiltWas != 0.0f) && tiltGroupOf(v) >= 0;
-      renderVoiceNow(v, slot, out, numChannels, n, thread, scratch, false, tilt, -1, 0, shared ? beside : nullptr);
+      renderVoiceNow(v, slot, out, numChannels, n, thread, scratch, meter, tilt, -1, 0, shared ? beside : nullptr);
       into.tilted = into.tilted || shared;
     }
     // One that ended on the way sounded up to where it stopped reading.
