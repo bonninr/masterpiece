@@ -337,8 +337,18 @@ struct alignas(64) SampleBuffer {
 // packs the blocks for less work at decode. A lossy level (#1477) rounds
 // away the bits under each block's noise floor first, the same shift on both
 // sides of every loop's seam; None codes the counts as they are.
+//
+// `room` is the memory it works in, kept by who codes many samples in a row;
+// the plain counts the buffer had stay in it for the next. `ready`: `values` has
+// this sample's counts already, at 24 bits, and the buffer none.
+struct CodeRoom {
+  std::vector<int32_t> values;
+  bool ready = false;
+  SampleBytes coded;
+  decltype(SampleBuffer::pcm24) counts;
+};
 bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level = SplitRiceLevel::Medium,
-                      LossyLevel lossy = LossyLevel::None);
+                      LossyLevel lossy = LossyLevel::None, CodeRoom* room = nullptr);
 
 // The way back: the counts plain again, at 16 or 24 bits as they were coded.
 // False, and the buffer left as it was, when it is not coded or does not

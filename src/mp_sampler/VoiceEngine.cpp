@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>  // _mm_pause
@@ -1696,26 +1697,37 @@ bool narrowSampleBuffer(SampleBuffer& buf) {
   return true;
 }
 
-bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level, LossyLevel lossy) {
+bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level, LossyLevel lossy, CodeRoom* room) {
+  const bool ready = room != nullptr && std::exchange(room->ready, false);
   if (buf.coded != nullptr) return true;
   if (buf.numFrames <= 0 || buf.numChannels < 1 || buf.numChannels > kSplitRiceMaxChannels)
     return false;
-  const bool wide = !buf.pcm24.empty();
+  const bool wide = ready || !buf.pcm24.empty();
   if (!wide && buf.pcm16.empty()) return false;
   const auto count = static_cast<size_t>(buf.numFrames) * static_cast<size_t>(buf.numChannels);
-  if ((wide ? buf.pcm24.size() : buf.pcm16.size()) != count) return false;
-  std::vector<int32_t> values(count);
+  std::vector<int32_t> own;
+  std::vector<int32_t>& values = room != nullptr ? room->values : own;
+  if ((ready ? values.size() : wide ? buf.pcm24.size() : buf.pcm16.size()) != count) return false;
+  values.resize(count);
   uint32_t bits = 0;  // every value's bits, or'ed: the low ones no value uses
-  for (size_t i = 0; i < count; ++i) {
-    if (wide) {
-      const auto& p = buf.pcm24[i];
-      int32_t v = p.b[0] | (p.b[1] << 8) | (p.b[2] << 16);
-      if (v & 0x800000) v -= 0x1000000;
-      values[i] = v;
-    } else {
-      values[i] = buf.pcm16[i];
+  if (ready) {
+    for (const int32_t v : values) bits |= static_cast<uint32_t>(v);
+  } else if (wide) {
+    // A count and the byte before it are one read of four bytes; its sign
+    // comes down with the shift. The first has no byte before it.
+    const unsigned char* const p = buf.pcm24.data()->b;
+    const auto count24 = [](uint32_t b0, uint32_t b1, uint32_t b2) {
+      return static_cast<int32_t>(b0 << 8 | b1 << 16 | b2 << 24) >> 8;
+    };
+    bits = static_cast<uint32_t>(values[0] = count24(p[0], p[1], p[2]));
+    for (size_t i = 1; i < count; ++i) {
+      const unsigned char* const b = p + 3 * i - 1;
+      values[i] = static_cast<int32_t>(static_cast<uint32_t>(b[0]) | static_cast<uint32_t>(b[1]) << 8 |
+                                       static_cast<uint32_t>(b[2]) << 16 | static_cast<uint32_t>(b[3]) << 24) >> 8;
+      bits |= static_cast<uint32_t>(values[i]);
     }
-    bits |=static_cast<uint32_t>(values[i]);
+  } else {
+    for (size_t i = 0; i < count; ++i) bits |= static_cast<uint32_t>(values[i] = buf.pcm16[i]);
   }
   // A 16-bit recording held at 24 bits has eight zero bits under every
   // value, and a 20-bit one four: coded as they are, they cost those bits in
@@ -1743,11 +1755,20 @@ bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level, LossyLevel lossy)
     }
   }
   auto stream = std::make_shared<SplitRiceStream>();
-  if (!encodeSplitRice(values.data(), frames, buf.numChannels, depth, *stream, nullptr, level))
+  if (!encodeSplitRice(values.data(), frames, buf.numChannels, depth, *stream, nullptr, level,
+                       room != nullptr ? &room->coded : nullptr)) {
+    // Not coded: the counts the buffer never had are put in it.
+    if (ready) buf.pcm24.resize(count);
+    for (size_t i = 0; ready && i < count; ++i) {
+      const auto v = static_cast<uint32_t>(values[i]) << shift;
+      buf.pcm24[i] = {{static_cast<unsigned char>(v), static_cast<unsigned char>(v >> 8), static_cast<unsigned char>(v >> 16)}};
+    }
     return false;
+  }
   stream->shifts = std::move(shifts);
   buf.coded = std::move(stream);
   buf.pcmScale = std::ldexp(buf.pcmScale, shift);
+  if (room != nullptr) room->counts.swap(buf.pcm24);
   decltype(buf.pcm24)().swap(buf.pcm24);
   decltype(buf.pcm16)().swap(buf.pcm16);
   return true;
