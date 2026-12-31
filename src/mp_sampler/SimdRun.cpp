@@ -2084,8 +2084,36 @@ inline __m128 plain4(const Pcm24* p) { return _mm_cvtepi32_ps(widen24(p)); }
 inline __m128 plain4(const Pcm20* p) {
   return _mm_cvtepi32_ps(_mm_setr_epi32(pcm20At(p, 0), pcm20At(p, 1), pcm20At(p, 2), pcm20At(p, 3)));
 }
+// Four counts of three bytes, or of two and a half, put in their places by one
+// shuffle: every processor since 2006 has it.
+MP_SSSE3 inline __m128 shuffled4(const Pcm24* p) {
+  const __m128i pick = _mm_setr_epi8(-1, 0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11);
+  const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+  return _mm_cvtepi32_ps(_mm_srai_epi32(_mm_shuffle_epi8(v, pick), 8));
+}
+MP_SSSE3 inline __m128 shuffled4(const Pcm20* p) {
+  const __m128i pick = _mm_setr_epi8(-1, 0, 1, 2, -1, 2, 3, 4, -1, 5, 6, 7, -1, 7, 8, 9);
+  const __m128i even = _mm_setr_epi32(-1, 0, -1, 0);
+  const __m128i v = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)), pick);
+  const __m128i up = _mm_or_si128(_mm_and_si128(even, _mm_slli_epi32(v, 4)), _mm_andnot_si128(even, v));
+  return _mm_cvtepi32_ps(_mm_srai_epi32(up, 12));
+}
+template <typename T>
+MP_SSSE3 int plainSsse3(const T* data, int64_t first, int count, float level, float* sum) {
+  const __m128 l = _mm_set1_ps(level);
+  int i = 0;
+  for (; i + 8 <= count; i += 8) {
+    const __m128 a = _mm_mul_ps(shuffled4(placeOf(data, first + i)), l);
+    const __m128 b = _mm_mul_ps(shuffled4(placeOf(data, first + i + 4)), l);
+    _mm_storeu_ps(sum + i, _mm_add_ps(_mm_loadu_ps(sum + i), a));
+    _mm_storeu_ps(sum + i + 4, _mm_add_ps(_mm_loadu_ps(sum + i + 4), b));
+  }
+  return i;
+}
 template <typename T>
 int plainSse2(const T* data, int64_t first, int count, float level, float* sum) {
+  if constexpr (std::is_same_v<T, Pcm24> || std::is_same_v<T, Pcm20>)
+    if (ssse3Unity()) return plainSsse3(data, first, count, level, sum);
   const __m128 l = _mm_set1_ps(level);
   int i = 0;
   for (; i + 4 <= count; i += 4)
