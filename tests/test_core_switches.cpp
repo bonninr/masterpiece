@@ -1897,6 +1897,8 @@ public:
         "celeste" + juce::String(static_cast<int>(cents)) + ".Organ_Hauptwerk_xml");
     odf.replaceWithText(xml);
     mp::MasterpieceProcessor proc;
+    // Settings another test left for this organ would change what is heard.
+    proc.settingsFileFor(odf).deleteFile();
     proc.prepareToPlay(48000.0, 256);
     if (!proc.loadOrgan(odf, 0, false).ok) return 0.0;
     proc.engageAllStops();
@@ -1963,7 +1965,7 @@ public:
     const double octave = hzOf(root, 1200.0);
     MP_CHECK(plain > 10.0, "the plain pipe sounds, at " + std::to_string(plain) + " Hz");
     MP_CHECK(std::abs(octave / plain - 2.0) < 0.05,
-             "a 1200-cent detune sounds an octave up, got " + std::to_string(octave) + " Hz");
+             "a 1200-cent detune sounds an octave up, got " + std::to_string(octave) + " Hz against " + std::to_string(plain) + " Hz");
     root.deleteRecursively();
   }
 };

@@ -73,6 +73,19 @@ public:
 
   void round(uint32_t seed) {
     std::mt19937 rng(seed);
+    // A data folder of its own: the windows save the organ's settings too, and
+    // other tests open the same organ after this one.
+    struct OwnData {
+      juce::File before = mp::dataFolder(), own = juce::File::createTempFile("mp-fuzz-windows");
+      OwnData() {
+        own.createDirectory();
+        mp::setDataFolder(own);
+      }
+      ~OwnData() {
+        mp::setDataFolder(before);
+        own.deleteRecursively();
+      }
+    } data;
     mp::MasterpieceProcessor p;
     const juce::File global = p.globalSettingsFile();
     const juce::String before = global.loadFileAsString();
