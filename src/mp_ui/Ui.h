@@ -445,7 +445,7 @@ public:
 private:
   // `playable`: the organ plays already and the rest of its samples come in.
   // The window then stands beside the console and takes no click from it.
-  void showLoadingDialog(const juce::File& file, bool playable = false);
+  void showLoadingDialog(const juce::File& file);
   // The message-thread half of a load, run once the loader thread is done.
   void finishLoad(const juce::File& odf, bool graphicsOnly,
                   const MasterpieceProcessor::LoadResult& result);
@@ -581,6 +581,7 @@ public:
   }
   // The window a load shows, as it opens; and the one there is now.
   void showLoadingForTest() { showLoadingDialog(proc_.loadedOrganFile()); }
+  juce::TextButton& cancelFillForTest() { return cancelFill_; }
   juce::DialogWindow* loadWindowForTest() const { return loadWindow_.getComponent(); }
   MainView viewForTest() const { return view_; }
   int currentTabForTest() const { return pageTabs_.getCurrentTabIndex(); }
@@ -683,6 +684,7 @@ private:
   // At the left of the status line: the highest voice count and the late
   // blocks back to zero (#1370).
   juce::TextButton resetCounters_;
+  juce::TextButton cancelFill_;
   ConsoleView console_;
   // A learn that took, shown briefly over the console (#1508).
   LearnToast learnToast_;

@@ -192,6 +192,7 @@ private:
   juce::Label cacheWhenLabel_;
   juce::ComboBox cacheWhen_;
   juce::ToggleButton playWhileLoading_{TRANS("Play while loading")};
+  juce::Label playTradeoff_;
   juce::Label memoryFullLabel_;
   juce::ComboBox memoryFull_;
   juce::Label loadFirstLabel_;

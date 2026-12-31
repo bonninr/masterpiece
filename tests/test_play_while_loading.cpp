@@ -809,9 +809,9 @@ public:
 };
 static KeyBeforeItsPipeTest g_keyBeforeItsPipe;
 
-// While the rest of the samples come in, the console is the player's: the
-// window that says so takes no click from it (#1862), the mixer keeps its
-// strips (#1859), and a blower left running does not count as playing (#1861).
+// While the rest of the samples come in, the console is the player's: no
+// window is over it (#1862), the status bar shows the progress with a button
+// to cancel it, the mixer keeps its strips (#1859), and a blower left running does not count as playing (#1861).
 class ConsoleWhileLoadingTest final : public mp::test::Test {
 public:
   ConsoleWhileLoadingTest() : Test("functional.load.console-while-loading", Category::Functional) {}
@@ -870,9 +870,21 @@ public:
       editor.showLoadingForTest();
       MP_CHECK(modal() == before + 1, "the load itself keeps the console from being touched");
       editor.organLoadedForTest(loaded, false);
-      MP_CHECK(editor.loadWindowForTest() != nullptr, "the window stays while samples come in");
+      MP_CHECK(editor.loadWindowForTest() == nullptr, "the window goes when the organ can play");
       MP_CHECK(modal() == before, "and the console takes clicks");
-      delete editor.loadWindowForTest();
+      const auto look = [] {
+        juce::Thread::sleep(300);
+        juce::Timer::callPendingTimersSynchronously();
+      };
+      look();
+      auto& cancel = editor.cancelFillForTest();
+      MP_CHECK(editor.statusForTest().startsWith("reduced performance while loading: "), "the status bar says so: " + editor.statusForTest().toStdString());
+      MP_CHECK(cancel.isVisible() && cancel.getWidth() > 60 && cancel.getY() >= 670, "with Cancel loading beside it");
+      cancel.onClick();
+      look();
+      MP_CHECK(p.samplesFilling().samples == 0 && !cancel.isVisible(), "pressed, the load ends and the button goes");
+      MP_CHECK(editor.statusForTest().contains("INCOMPLETE") && !editor.statusForTest().contains("reduced performance"),
+               "and the organ is said to be incomplete: " + editor.statusForTest().toStdString());
     }
     p.holdSampleFill(false);
     p.finishLoadingSamples();

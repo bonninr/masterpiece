@@ -23,20 +23,9 @@ LoadingDialog::LoadingDialog(MasterpieceProcessor& proc,
   // display while a phase has nothing countable to report.
   barValue_ = -1.0;
 
-  addChildComponent(background_);
-  background_.onClick = [this] {
-    if (onDone) onDone();
-  };
-
   addAndMakeVisible(cancel_);
   cancel_.onClick = [this] {
     if (cancelling_) return;
-    if (filling_) {
-      cancelling_ = true;
-      proc_.stopLoadingSamples();
-      if (onDone) onDone();
-      return;
-    }
     // While the cache is saved, the organ is loaded: the button opens it
     // without the cache.
     if (proc_.loadProgress().phase.load() == LoadProgress::Phase::SavingCache) {
@@ -122,36 +111,7 @@ juce::String LoadingDialog::estimateRemaining() {
   return humanise(etaSeconds_);
 }
 
-void LoadingDialog::showFilling() {
-  filling_ = true;
-  phase_.setText(proc_.migratesCache() ? TRANS("You can play now. The sample cache is migrating.")
-                                       : TRANS("You can play now. The other pipes are still loading."),
-                 juce::dontSendNotification);
-  phase_.setColour(juce::Label::textColourId, juce::Colours::white);
-  cancel_.setButtonText(TRANS("Cancel"));
-  cancel_.setEnabled(true);
-  background_.setVisible(true);
-  resized();
-  timerCallback();
-}
-
 void LoadingDialog::timerCallback() {
-  if (filling_) {
-    const auto coming = proc_.samplesFilling();
-    if (coming.samples == 0) {
-      // The callback deletes this window: nothing of it is touched after.
-      if (const auto done = onDone) juce::MessageManager::callAsync(done);
-      stopTimer();
-      return;
-    }
-    barValue_ = 1.0 - static_cast<double>(coming.bytes) / static_cast<double>(std::max<int64_t>(1, coming.bytesTotal));
-    detail_.setColour(juce::Label::textColourId, juce::Colours::grey);
-    detail_.setText(TRANS("%1 of %2 samples")
-                        .replace("%1", juce::String(coming.samplesTotal - coming.samples))
-                        .replace("%2", juce::String(coming.samplesTotal)),
-                    juce::dontSendNotification);
-    return;
-  }
   const auto& p = proc_.loadProgress();
   const auto phase = p.phase.load(std::memory_order_acquire);
 
@@ -288,7 +248,6 @@ void LoadingDialog::resized() {
   detail_.setBounds(r.removeFromTop(20));
   auto foot = r.removeFromBottom(30);
   cancel_.setBounds(foot.removeFromRight(120).reduced(2, 2));
-  background_.setBounds(foot.removeFromRight(190).reduced(2, 2));
 }
 
 }  // namespace mp::ui

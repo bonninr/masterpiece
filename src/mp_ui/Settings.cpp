@@ -431,6 +431,13 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     proc_.setPlayWhileLoading(playWhileLoading_.getToggleState());
     showLoadFirst();
   };
+  addAndMakeVisible(playTradeoff_);
+  styleLabel(playTradeoff_, TRANS("You can play sooner. Until every pipe is loaded, notes may start late, the sound may have "
+                                  "gaps and fewer voices may play. The full load takes longer."));
+  playTradeoff_.setFont(juce::Font(juce::FontOptions(12.0f)));
+  playTradeoff_.setColour(juce::Label::textColourId, juce::Colour(0xffe0b050));
+  playTradeoff_.setJustificationType(juce::Justification::topLeft);
+  playTradeoff_.setMinimumHorizontalScale(0.8f);
   addAndMakeVisible(memoryFullLabel_);
   styleLabel(memoryFullLabel_, TRANS("When memory is full"));
   addAndMakeVisible(memoryFull_);
@@ -1537,7 +1544,7 @@ void EnginePanel::applyPart() {
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
                      &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
-                     &cacheWhenLabel_, &cacheWhen_, &playWhileLoading_, &memoryFullLabel_, &memoryFull_, &loadFirstLabel_, &loadFirst_, &forgetPlayed_, &countPlayed_, &showLoaded_};
+                     &cacheWhenLabel_, &cacheWhen_, &playWhileLoading_, &playTradeoff_, &memoryFullLabel_, &memoryFull_, &loadFirstLabel_, &loadFirst_, &forgetPlayed_, &countPlayed_, &showLoaded_};
   // The cache's choices too: the first load of a large organ waits on it (#565).
   const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &cacheLabel_, &cache_,
                            &cacheWhenLabel_, &cacheWhen_};
@@ -1723,6 +1730,10 @@ void EnginePanel::resized() {
   pair(cacheWhenLabel_, cacheWhen_, 300);
   if (playWhileLoading_.isVisible()) r.removeFromTop(4);
   line(playWhileLoading_);
+  if (playTradeoff_.isVisible()) {
+    playTradeoff_.setBounds(r.removeFromTop(48).withTrimmedLeft(kIndent));
+    r.removeFromTop(4);
+  }
   pair(memoryFullLabel_, memoryFull_, 300);
   if (loadFirst_.isVisible()) {
     auto row = r.removeFromTop(kRow);
