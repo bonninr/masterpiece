@@ -1,0 +1,413 @@
+// The organ editor without its window: a session on the organ that is open,
+// the file it is saved in, and that organ played.
+#include "MpTest.h"
+
+#if defined(MP_TEST_HAS_EDITOR) && defined(MP_TEST_HAS_AUDIO)
+
+#include "EditorTestOrgan.h"
+
+#include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_editor/EditSession.h"
+#include "../src/mp_editor/OrganFile.h"
+#include "../src/mp_ui/Console.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+using mp::test::Category;
+using mp::test::ConsoleOrgan;
+using mp::test::EditorFolder;
+using mp::test::writeConsoleOrgan;
+
+namespace {
+
+using mp::EditKind;
+using mp::EditRef;
+using mp::Id;
+using mp::OrganEdits;
+using mp::editor::Box;
+using mp::editor::EditSession;
+using mp::editor::NewStop;
+using mp::editor::Thing;
+using Msg = juce::MidiMessage;
+
+std::string pathOf(const juce::File& f) { return f.getFullPathName().toStdString(); }
+
+struct Heard {
+  float peak = 0.0f;
+  std::vector<float> left;
+  double at(double hz) const {
+    double re = 0.0, im = 0.0, w = 0.0;
+    for (size_t i = 0; i < left.size(); ++i) {
+      const double window = 0.5 - 0.5 * std::cos(2.0 * 3.141592653589793 * static_cast<double>(i) / static_cast<double>(left.size()));
+      const double a = 2.0 * 3.141592653589793 * hz * static_cast<double>(i) / 48000.0;
+      re += left[i] * window * std::cos(a);
+      im += left[i] * window * std::sin(a);
+      w += window;
+    }
+    return 2.0 * std::sqrt(re * re + im * im) / w;
+  }
+};
+
+Heard play(mp::MasterpieceProcessor& p, int blocks) {
+  Heard h;
+  for (int b = 0; b < blocks; ++b) {
+    juce::AudioBuffer<float> buf(2, 256);
+    buf.clear();
+    juce::MidiBuffer m;
+    p.processBlock(buf, m);
+    h.peak = std::max(h.peak, buf.getMagnitude(0, 256));
+    for (int i = 0; i < 256; ++i) h.left.push_back(buf.getSample(0, i));
+  }
+  return h;
+}
+
+// One stop alone on one key, from the press on.
+Heard hear(mp::MasterpieceProcessor& p, Id stop, Id keyboard, int note) {
+  play(p, 800);
+  p.setStopEngaged(stop, true);
+  play(p, 8);
+  p.pressKeyDirect(keyboard, note, true);
+  Heard h = play(p, 100);
+  p.pressKeyDirect(keyboard, note, false);
+  play(p, 200);
+  p.setStopEngaged(stop, false);
+  return h;
+}
+
+// Where the test organ's things are; what the console view says in the
+// program.
+std::optional<Box> boxIn(const mp::OrganModel& m, Thing t) {
+  for (const auto& [page, p] : m.displayPages) {
+    if (t.kind == Thing::Kind::Picture)
+      for (const auto& i : p.instances)
+        if (i.instanceId == t.id) return Box{i.leftPx, i.topPx, i.widthPx > 0 ? i.widthPx : i.imageSetId == 12 ? 800 : 60, i.heightPx > 0 ? i.heightPx : i.imageSetId == 12 ? 600 : 50};
+    if (t.kind == Thing::Kind::Text)
+      for (const auto& x : p.texts)
+        if (x.textInstanceId == t.id) {
+          Box b{x.xPx, x.yPx, x.boxWidthPx, x.boxHeightPx};
+          if (const auto on = boxIn(m, {Thing::Kind::Picture, x.attachedInstanceId}); on && x.posRelativeToInstance) {
+            b.x += on->x;
+            b.y += on->y;
+          }
+          return b;
+        }
+  }
+  return std::nullopt;
+}
+
+struct Session {
+  std::unique_ptr<EditSession> s;
+  explicit Session(mp::MasterpieceProcessor& p) {
+    s = mp::editor::openSession(p, [this](Thing t) { return s != nullptr ? boxIn(*s->look(), t) : std::nullopt; });
+  }
+  EditSession* operator->() { return s.get(); }
+  const mp::ImageSetInstance& picture(Id id) { return *s->picture(id); }
+  const mp::TextInstance& text(Id id) { return *s->text(id); }
+};
+Thing knob(Id id) { return {Thing::Kind::Picture, id}; }
+Thing words(Id id) { return {Thing::Kind::Text, id}; }
+
+class EditorSessionTest final : public mp::test::Test {
+public:
+  EditorSessionTest() : Test("functional.editor.session", Category::Functional) {}
+  void run() override {
+    EditorFolder folder("mp-editor-session");
+    const auto odf = writeConsoleOrgan(folder.dir);
+    mp::MasterpieceProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
+    Session s(p);
+    const auto start = s->look();
+    MP_CHECK(!s->changed() && !s->canUndo() && !s->soundsOther(), "a session begins with no change");
+    MP_CHECK(s->stopOf(32) == 902 && s->switchOf(35) == 1201 && s->stopOf(35) == 0 && s->controlOf(39) == 5 && s->knobsOf(902) == std::vector<Id>{32},
+             "it knows what each knob works");
+    MP_CHECK(s->textsOf(32) == std::vector<Id>{52} && s->textsOf(34) == std::vector<Id>{54} && s->textsOf(35).empty() && s->textsOf(21).empty(),
+             "and which text goes with it, placed from it or beside it with its name");
+
+    // A drag is one step, and the text comes along.
+    MP_CHECK(s->move({{knob(32), 5, 3}}, 0, "drag") && s->move({{knob(32), 5, 7}}, 0, "drag"), "a knob moves");
+    s->settle();
+    MP_CHECK(s.picture(32).leftPx == 170 && s.picture(32).topPx == 110 && s.text(52).xPx == -15 && s->changed() && !s->soundsOther(),
+             "by both moves, and its text is placed from it as before");
+    MP_CHECK(s->move({{knob(34), 0, 40}}, 0) && s.text(54).yPx == 195, "a text with a place of its own moves too");
+    MP_CHECK(s->undo() && s.picture(34).topPx == 100 && s.text(54).yPx == 155 && s->undoes() == "Move" && s->undo() && s.picture(32).leftPx == 160 && !s->canUndo() &&
+                 !s->changed(),
+             "each drag is one step back");
+    MP_CHECK(s->redo() && s->redo() && !s->redo() && s.text(54).yPx == 195 && s.picture(32).leftPx == 170, "and forward");
+    MP_CHECK(s->move({{knob(32), 10, 0}, {words(52), 10, 0}}, 0) && s.picture(32).leftPx == 180 && s.text(52).xPx == -15, "marked with its text, it is not moved twice");
+    MP_CHECK(!s->move({{knob(32), 0, 0}}, 0) && !s->move({}, 0) && !s->move({{knob(12345), 1, 1}}, 0), "nothing moved is no step");
+
+    // Another size, another layer.
+    MP_CHECK(s->place(knob(33), 300, {}, 90, 75, 0) && s.picture(33).leftPx == 300 && s.picture(33).topPx == 100 && s.picture(33).widthPx == 90 && s.picture(33).heightPx == 75,
+             "a knob gets a size");
+    MP_CHECK(s->place(words(53), 400, 200, {}, {}, 0) && s.text(53).xPx == 100 && s.text(53).yPx == 100, "a text is placed on the page, and stays bound to its knob");
+    MP_CHECK(s->layer({knob(31)}, true) && s.picture(31).layer == 3 && !s->layer({knob(31)}, true) && s->layer({knob(31)}, false) && s.picture(31).layer == 0 &&
+                 !s->layer({knob(31)}, false),
+             "to the front and back over the wood");
+
+    // Names, with the text on the console.
+    MP_CHECK(s->renameStop(902, "Prestant 8", "typing") && s.text(52).text == "Prestant 8" && s->look()->stops.at(902).name == "Prestant 8" && !s->soundsOther(), "a stop's name");
+    MP_CHECK(s->renameSwitch(1201, "II/I") && s->look()->switches.at(1201).name == "II/I", "a coupler's");
+    MP_CHECK(s->renameControl(5, "Box") && s->look()->continuousControls.at(5).name == "Box" && s->renameDivision(801, "Pedaal") && s->look()->divisions.at(801).name == "Pedaal",
+             "a shoe's and a division's");
+    s->label(52, "Text", [](OrganEdits::Label& l) { l.size = 20; });
+    MP_CHECK(s->look()->textStyles.at(s.text(52).styleId).sizePx == 20 && s->look()->textStyles.at(1).sizePx == 14, "one text in larger letters, the others as they were");
+
+    // A knob copied: a stop of its own, with the text.
+    const auto made = s->clone({knob(33)}, 0, 120);
+    MP_CHECK(made.size() == 1 && s->soundsOther(), "a knob is copied");
+    const Id copy = made[0].id, stop = s->stopOf(copy);
+    MP_CHECK(mp::isEditId(copy) && mp::isEditId(stop) && s.picture(copy).leftPx == 300 && s.picture(copy).topPx == 220 && s.picture(copy).widthPx == 90 && s.picture(copy).imageSetId == 11,
+             "beside the first, of its size and with its picture");
+    const auto written = s->textsOf(copy);
+    MP_CHECK(written.size() == 1 && s.text(written[0]).text == "Octave 4" && s.text(written[0]).posRelativeToInstance && s.text(written[0]).xPx == 100 &&
+                 s->look()->textStyles.at(s.text(written[0]).styleId).sizePx == 14 && s->look()->textStyles.at(s.text(written[0]).styleId).faceWindows == "Arial",
+             "and its text in the same letters");
+    const auto& e = s->edits().stops.at(mp::editNumber(EditKind::Stop, stop));
+    MP_CHECK(e.name == "Octave 4" && e.division == 802 && e.ranks.size() == 1 && e.ranks[0].rank == EditRef::of(203) && e.ranks[0].firstKey == 36 && e.ranks[0].keys == 61,
+             "on the ranks of the first");
+    MP_CHECK(s->renameStop(stop, "Quint 3") && s.text(written[0]).text == "Quint 3" && s.text(53).text == "Octave 4", "it takes a name of its own");
+    // A second knob for one thing.
+    const auto twin = s->clone({knob(32), knob(35), knob(39)}, 10, 10, true);
+    MP_CHECK(twin.size() == 3 && s->stopOf(twin[0].id) == 902 && s->switchOf(twin[1].id) == 1201 && s->controlOf(twin[2].id) == 5 && s->knobsOf(902).size() == 2,
+             "or it is a second knob of the same stop, coupler and shoe");
+    MP_CHECK(s->remove({twin[0]}) && s->look()->stops.count(902) == 1 && s->remove({knob(32)}) && s->look()->stops.count(902) == 0 && s->text(52) == nullptr,
+             "a stop goes with its last knob, and so does the text");
+    MP_CHECK(s->undo() && s->look()->stops.count(902) == 1 && s->text(52) != nullptr, "and comes back with it");
+
+    // What is taken away leaves nothing in the file.
+    const size_t stops = s->edits().stops.size();
+    MP_CHECK(s->remove({made[0]}) && s->edits().stops.size() == stops - 1 && s->picture(copy) == nullptr, "a copy is taken away again");
+
+    // Pages.
+    const Id echo = s->addPage("Echo", 640, 480);
+    MP_CHECK(s->pages() == std::vector<Id>({1, 2, echo}) && s->movePage(echo, -1) && s->pages() == std::vector<Id>({1, echo, 2}) && !s->movePage(1, -1), "a page comes and moves");
+    MP_CHECK(s->toPage({knob(33)}, echo) && s->renamePage(echo, "Positif") && s->look()->displayPages.at(echo).instances.size() == 1 && s->look()->displayPages.at(echo).texts.size() == 1,
+             "a knob goes there with its text");
+    const auto text = s->addText(echo, "Positif", 100, 20);
+    MP_CHECK(text.id != 0 && s->text(text.id) != nullptr, "and gets a heading");
+    MP_CHECK(s->removePage(2) && s->pages() == std::vector<Id>({1, echo}) && s->removePage(1) && !s->removePage(echo), "a page goes, but never the last");
+    MP_CHECK(s->undo(), "back");
+
+    // A stop from nothing but its description.
+    NewStop fresh;
+    fresh.name = "Gedackt 8";
+    fresh.division = 803;
+    fresh.ranks.push_back({});
+    fresh.ranks[0].made.recipe = {{"StopType", "Gedackt"}, {"Footage", "8"}};
+    fresh.ranks.push_back({204, {}, 60, 12, -12});
+    const Id gedackt = s->addStop(fresh, 1, EditRef::of(11), 400, 220, 2, 1, 31);
+    const auto knobs = s->knobsOf(gedackt);
+    MP_CHECK(gedackt != 0 && knobs.size() == 1 && s->textsOf(knobs[0]).size() == 1 && s.text(s->textsOf(knobs[0])[0]).text == "Gedackt 8" && s->edits().ranks.size() == 1,
+             "a stop of one rank of each kind, with a knob like another's");
+
+    // All of it undone is the organ as it was.
+    while (s->undo()) {}
+    MP_CHECK(!s->changed() && s->look()->stops.size() == start->stops.size() && s->look()->displayPages.at(1).instances.size() == start->displayPages.at(1).instances.size() &&
+                 s.picture(32).leftPx == 160 && s.text(52).text == "Principal 8",
+             "all steps back, the organ is as it was");
+  }
+};
+static EditorSessionTest g_session;
+
+class EditorSoundTest final : public mp::test::Test {
+public:
+  EditorSoundTest() : Test("functional.editor.saved-and-played", Category::Functional) {}
+  void run() override {
+    EditorFolder folder("mp-editor-sound");
+    const auto odf = writeConsoleOrgan(folder.dir);
+    const std::string before = odf.loadFileAsString().toStdString();
+    const auto organs = folder.dir.getChildFile("Organs");
+    mp::MasterpieceProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
+    const std::string key = p.organKey();
+    const Heard principal = hear(p, 902, 702, 60), flute = hear(p, 904, 703, 60), octave = hear(p, 903, 702, 60);
+    MP_CHECK(principal.peak > 0.01f && principal.at(261.6256) > 0.01 && octave.at(2.0 * 261.6256) > 0.01, "it plays");
+    MP_CHECK(hear(p, 902, 702, 60).left == principal.left, "the same each time");
+
+    Session s(p);
+    s->move({{knob(32), 100, 200}}, 0);
+    s->renameStop(902, "Prestant 8");
+    const Id copy = s->stopOf(s->clone({knob(32)}, 0, 80)[0].id);
+    s->renameStop(copy, "Second 8");
+    s->stop(copy, "Ranks", [](OrganEdits::Stop& stop) { stop.ranks[0].shift = 12; });
+    const Id swell = s->stopOf(s->clone({knob(32)}, 0, 160)[0].id);
+    s->toDivision(swell, 803);
+    MP_CHECK(mp::editor::fileOf(p) == juce::File(), "a set as it was installed is not written to");
+    const auto file = mp::editor::freeFileFor(organs, "Mine: one/two");
+    MP_CHECK(file.getFileName() == "Mine onetwo.organ" && file.getParentDirectory().getFileName() == "Mine onetwo" &&
+                 file.getParentDirectory().getParentDirectory() == organs.getChildFile("GrandOrgue"),
+             "the new organ has a folder beside the installed ones: " + pathOf(file));
+    mp::editor::christen(*s.s, "Mine: one/two");
+    MP_CHECK(mp::editor::writeOrgan(*s.s, file).wasOk() && !s->changed(), "it is saved");
+    const std::string text = file.loadFileAsString().toStdString();
+    MP_CHECK(text.find('\r') == std::string::npos && text.find("[MasterpieceStop") != std::string::npos && text.find("Sample") == std::string::npos,
+             "in a text of its changes alone:\n" + text);
+
+    // The organ file, played.
+    MP_CHECK(p.loadOrgan(file, 0, false).ok, "the organ file opens");
+    MP_CHECK(p.organModel().organName == "Mine: one/two" && p.organKey() != key && p.stopList().size() == 6, "under its own name, with two stops more");
+    MP_CHECK(hear(p, 902, 702, 60).left == principal.left && hear(p, 904, 703, 60).left == flute.left && hear(p, 903, 702, 60).left == octave.left,
+             "the organ's own stops sound to the bit as they did");
+    const Heard up = hear(p, copy, 702, 60);
+    MP_CHECK(up.peak > 0.01f && up.at(2.0 * 261.6256) > 20.0 * up.at(261.6256), "the copy an octave up");
+    MP_CHECK(hear(p, swell, 703, 60).left == principal.left && hear(p, swell, 702, 60).peak < 1e-5f, "and the other one in the Swell alone");
+    MP_CHECK(p.organModel().displayPages.at(1).instances.size() == 12, "their knobs are on the console");
+
+    // On from there, in the same file.
+    MP_CHECK(mp::editor::fileOf(p) == file, "the organ file is the one to save in");
+    Session again(p);
+    MP_CHECK(!again->changed() && again->stopOf(32) == 902 && again.text(52).text == "Prestant 8" && again->base().stops.at(902).name == "Principal 8",
+             "a session on it has its changes, and the organ under them");
+    again->remove({knob(again->knobsOf(copy)[0])});
+    again->move({{knob(32), -100, -200}}, 0);
+    MP_CHECK(mp::editor::writeOrgan(*again.s, file).wasOk() && p.loadOrgan(file, 0, false).ok && p.stopList().size() == 5 && p.organModel().displayPages.at(1).instances.size() == 11,
+             "changed again, it opens again");
+    MP_CHECK(hear(p, swell, 703, 60).left == principal.left, "and plays");
+    MP_CHECK(odf.loadFileAsString().toStdString() == before, "the organ under it is as it was");
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok && p.stopList().size() == 4 && p.organKey() == key && hear(p, 902, 702, 60).left == principal.left, "and opens as before");
+  }
+};
+static EditorSoundTest g_sound;
+
+class EditorOtherOrgansTest final : public mp::test::Test {
+public:
+  EditorOtherOrgansTest() : Test("functional.editor.stops-of-other-organs", Category::Functional) {}
+  void run() override {
+    EditorFolder folder("mp-editor-others");
+    const auto odf = writeConsoleOrgan(folder.dir.getChildFile("One"));
+    ConsoleOrgan two;
+    two.name = "Other set";
+    two.id = 9202;
+    two.package = 921;
+    two.harmonics = 3;
+    const auto other = writeConsoleOrgan(folder.dir.getChildFile("Two"), two);
+    mp::MasterpieceProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(other, 0, false).ok, "the other organ opens");
+    const Heard there = hear(p, 902, 702, 60);
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
+    const Heard principal = hear(p, 902, 702, 60), flute = hear(p, 904, 703, 60);
+    MP_CHECK(there.left != principal.left && there.at(3.0 * 261.6256) > 0.01, "the two sound unlike");
+
+    Session s(p);
+    NewStop stop;
+    stop.name = "From there 8";
+    stop.division = 802;
+    // Its samples, one of this organ and one the program makes: one stop.
+    for (const bool boxed : {false, true}) {
+      stop.ranks.clear();
+      stop.ranks.push_back({});
+      stop.division = boxed ? 803 : 802;
+      s->change("Stop", [&](OrganEdits& e) { stop.ranks[0].made.source = EditSession::source(e, "Other set", 9202, pathOf(other)); });
+      stop.ranks[0].made.rank = 202;
+      stop.ranks[0].made.rankName = "Principal 8";
+      s->addStop(stop, 1, EditRef::of(11), 500, boxed ? 220 : 100, 2, 1, 31);
+    }
+    MP_CHECK(s->edits().sources.size() == 1 && s->edits().stops.size() == 2, "two stops of one other organ");
+    const Id great = mp::editId(EditKind::Stop, s->edits().stops.begin()->first), swell = mp::editId(EditKind::Stop, s->edits().stops.rbegin()->first);
+    const auto file = mp::editor::freeFileFor(folder.dir.getChildFile("Organs"), "Both");
+    mp::editor::christen(*s.s, "Both");
+    MP_CHECK(mp::editor::writeOrgan(*s.s, file).wasOk() && p.loadOrgan(file, 0, false).ok && p.stopList().size() == 6, "the organ opens with them");
+    MP_CHECK(hear(p, 902, 702, 60).left == principal.left && hear(p, 904, 703, 60).left == flute.left, "its own stops sound as they did");
+    MP_CHECK(hear(p, great, 702, 60).left == there.left, "the other organ's as it does at home");
+    p.setControlValue(5, 0);
+    const Heard shut = hear(p, swell, 703, 60);
+    p.setControlValue(5, 127);
+    const Heard open = hear(p, swell, 703, 60);
+    MP_CHECK(open.peak > 5.0f * shut.peak && shut.peak > 0.0f, "in the Swell it stands in the box: " + std::to_string(open.peak) + " and " + std::to_string(shut.peak));
+
+    // Its sound came and nothing else.
+    const auto& m = p.organModel();
+    for (const auto& [id, set] : m.imageSets) MP_CHECK(set.packageId == 920 || set.packageId == mp::kOwnFolderPackage, "no picture is the other organ's");
+    for (const auto& [id, page] : m.displayPages)
+      for (const auto& in : page.instances) MP_CHECK(m.imageSets.at(in.imageSetId).packageId == 920, "and every knob is this organ's");
+
+    // The other organ gone: the stop stays, silent, and says so.
+    MP_CHECK(folder.dir.getChildFile("Two").moveFileTo(folder.dir.getChildFile("Away")), "the other organ goes");
+    const auto less = p.loadOrgan(file, 0, false);
+    MP_CHECK(less.ok && p.stopList().size() == 6 && p.organModel().silentStops.size() == 2 && p.organModel().silentStops.at(great) == "Other set", "the stops are still there");
+    bool said = false;
+    for (const auto& w : less.diagnostics.warnings) said = said || (w.find("Other set") != std::string::npos && w.find("organ file: ") == 0);
+    MP_CHECK(said, "and the log says which organ is missing");
+    MP_CHECK(hear(p, great, 702, 60).peak < 1e-5f && hear(p, 902, 702, 60).left == principal.left, "silent, and the others play");
+  }
+};
+static EditorOtherOrgansTest g_others;
+
+class EditorConsoleTest final : public mp::test::Test {
+public:
+  EditorConsoleTest() : Test("functional.editor.console", Category::Functional) {}
+  void run() override {
+    using Drawn = mp::ui::ConsoleView::Drawn;
+    EditorFolder folder("mp-editor-console");
+    const auto odf = writeConsoleOrgan(folder.dir);
+    mp::MasterpieceProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(odf, 0, true).ok, "the organ opens");
+    mp::ui::ConsoleView console(p);
+    Session s(p);
+    const auto find = [&](Drawn::Kind kind, Id id) -> std::optional<Drawn> {
+      for (const auto& d : console.drawn())
+        if (d.kind == kind && d.id == id) return d;
+      return std::nullopt;
+    };
+    const auto pixels = [&] {
+      const auto img = console.createComponentSnapshot(console.getLocalBounds(), false);
+      std::vector<juce::uint32> all;
+      for (int y = 0; y < img.getHeight(); ++y)
+        for (int x = 0; x < img.getWidth(); ++x) all.push_back(img.getPixelAt(x, y).getARGB());
+      return all;
+    };
+    const auto colourAt = [&](int x, int y) { return console.createComponentSnapshot(console.getLocalBounds(), false).getPixelAt(x, y); };
+    const auto plain = pixels();
+    MP_CHECK(console.pageCount() == 2 && console.artworkBounds() == juce::Rectangle<int>(0, 0, 800, 600) && console.drawn().size() == 14, "the console draws its page");
+    MP_CHECK(find(Drawn::Kind::Picture, 21)->background && !find(Drawn::Kind::Picture, 32)->background && find(Drawn::Kind::Picture, 32)->switchId == 1102 &&
+                 find(Drawn::Kind::Picture, 39)->controlId == 5 && find(Drawn::Kind::Text, 52)->bounds == juce::Rectangle<int>(145, 155, 90, 30),
+             "and says what is on it");
+    console.showLook(s->look());
+    MP_CHECK(pixels() == plain, "the session's look without a change is the console to the pixel");
+
+    // Moved, larger, copied: seen at once.
+    s->move({{knob(32), 0, 100}}, 0);
+    s->place(knob(33), {}, {}, 120, 100, 0);
+    const Id copy = s->clone({knob(31)}, 0, 300)[0].id;
+    console.showLook(s->look());
+    const auto ivory = juce::Colours::ivory;
+    MP_CHECK(find(Drawn::Kind::Picture, 32)->bounds == juce::Rectangle<int>(160, 200, 60, 50) && find(Drawn::Kind::Text, 52)->bounds.getY() == 255, "a knob stands elsewhere");
+    MP_CHECK(find(Drawn::Kind::Picture, 33)->bounds == juce::Rectangle<int>(270, 100, 120, 100) && colourAt(385, 195) == ivory, "another is larger, drawn to its size");
+    MP_CHECK(find(Drawn::Kind::Picture, copy).has_value() && colourAt(75, 410) == ivory && find(Drawn::Kind::Picture, copy)->switchId != 0, "and the copy is there before the organ has the stop");
+    // While it is dragged, only the things in hand move.
+    const auto held = *find(Drawn::Kind::Picture, 34);
+    console.shift({held}, {30, 0});
+    console.shift({held}, {40, 10});
+    MP_CHECK(find(Drawn::Kind::Picture, 34)->bounds == held.bounds.translated(40, 10), "in a drag it goes with the mouse");
+    console.showLook(s->look());
+    MP_CHECK(find(Drawn::Kind::Picture, 34)->bounds == held.bounds, "and is back in its place without it");
+    // A second drawing of a stop shows its state.
+    const Id twin = s->clone({knob(34)}, 0, 300, true)[0].id;
+    console.showLook(s->look());
+    p.setStopEngaged(904, true);
+    play(p, 2);
+    MP_CHECK(find(Drawn::Kind::Picture, twin)->switchId == 1104 && colourAt(400, 410) == juce::Colours::orange && colourAt(400, 120) == juce::Colours::orange, "two knobs of one stop come out together");
+    p.setStopEngaged(904, false);
+    play(p, 2);
+    const Id echo = s->addPage("Echo", 0, 0);
+    s->movePage(echo, -1);
+    console.showLook(s->look());
+    MP_CHECK(console.pageCount() == 3 && console.pageName(1) == "Echo" && console.pageName(2) == "Jamb", "a page stands where it was put");
+    console.showLook(nullptr);
+    MP_CHECK(console.pageCount() == 2 && pixels() == plain, "and the organ that plays has its own console");
+  }
+};
+static EditorConsoleTest g_console;
+
+}  // namespace
+
+#endif  // MP_TEST_HAS_EDITOR && MP_TEST_HAS_AUDIO

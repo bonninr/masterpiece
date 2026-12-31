@@ -516,6 +516,12 @@ if(MP_ENABLE_COMPOSITE AND NOT MP_MOBILE AND TARGET mp_audio AND TARGET juce::ju
   add_subdirectory(src/mp_composite)
 endif()
 
+# The organ editor, in the desktop program.
+option(MP_ENABLE_EDITOR "Compile the organ editor" ON)
+if(MP_ENABLE_EDITOR AND NOT MP_MOBILE AND TARGET mp_audio AND TARGET juce::juce_gui_basics)
+  add_subdirectory(src/mp_editor)
+endif()
+
 if(MP_BUILD_STANDALONE)
   add_subdirectory(apps/MasterpieceApp)
 endif()
