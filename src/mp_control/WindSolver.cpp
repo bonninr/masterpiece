@@ -666,8 +666,13 @@ void WindSolver::chooseStep() {
   constexpr double kFloor = 5.0e-6;
   maxStep_ = std::clamp(smallest, kFloor, 0.002);
   // Under the floor, the implicit step (#1130), at a length that follows the
-  // boards and the player's hands, whatever the compartments' own speed.
-  implicit_ = smallest < kFloor;
+  // boards and the player's hands, whatever the compartments' own speed. And
+  // under a tenth of a millisecond, where a few of those a block track the same
+  // pressures for a fraction of what hundreds of short ones cost the audio
+  // thread. Not with a regulator built from switches (#1121): its valves answer
+  // in the step its board reaches a stop, and keep the short ones.
+  constexpr double kShort = 1.0e-4;
+  implicit_ = smallest < kFloor || (smallest < kShort && relayControls_.empty());
   const size_t n = order_.size();
   if (implicit_) {
     maxStep_ = 5.0e-4;
