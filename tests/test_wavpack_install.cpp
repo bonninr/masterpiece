@@ -343,10 +343,86 @@ public:
   }
 };
 
+// A WAV reader that cannot open a file the first times it is asked, before
+// the system's own, which hands every file over as floating point.
+class UnsureWav final : public juce::WavAudioFormat {
+public:
+  explicit UnsureWav(int& failures) : failures_(failures) {}
+  juce::AudioFormatReader* createReaderFor(juce::InputStream* in, bool deleteStream) override {
+    if (failures_ <= 0) return juce::WavAudioFormat::createReaderFor(in, deleteStream);
+    --failures_;
+    if (deleteStream) delete in;
+    return nullptr;
+  }
+
+private:
+  int& failures_;
+};
+class SystemReader final : public juce::AudioFormat {
+public:
+  SystemReader() : juce::AudioFormat("CoreAudio supported file", juce::StringArray{".wav"}) {}
+  juce::Array<int> getPossibleSampleRates() override { return {}; }
+  juce::Array<int> getPossibleBitDepths() override { return {}; }
+  bool canDoStereo() override { return true; }
+  bool canDoMono() override { return true; }
+  using juce::AudioFormat::createWriterFor;
+  std::unique_ptr<juce::AudioFormatWriter> createWriterFor(std::unique_ptr<juce::OutputStream>&,
+                                                           const juce::AudioFormatWriterOptions&) override {
+    return nullptr;
+  }
+  juce::AudioFormatReader* createReaderFor(juce::InputStream* in, bool) override {
+    struct Reader final : juce::AudioFormatReader {
+      explicit Reader(juce::InputStream* s) : juce::AudioFormatReader(s, "CoreAudio supported file") {
+        sampleRate = 48000.0;
+        bitsPerSample = 32;
+        lengthInSamples = 480;
+        numChannels = 1;
+        usesFloatingPointData = true;
+      }
+      bool readSamples(int* const*, int, int, juce::int64, int) override { return true; }
+    };
+    return new Reader(in);
+  }
+};
+
+class SecondAttemptTest final : public mp::test::Test {
+public:
+  SecondAttemptTest() : Test("functional.load.second-attempt", Category::Functional) {}
+  void run() override {
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("mp_second", ".wav");
+    {
+      juce::WavAudioFormat wav;
+      std::unique_ptr<juce::OutputStream> os(file.createOutputStream());
+      const auto writer = wav.createWriterFor(
+          os, juce::AudioFormatWriterOptions{}.withSampleRate(48000.0).withNumChannels(1).withBitsPerSample(16));
+      MP_CHECK(writer != nullptr, "the file is made");
+      juce::AudioBuffer<float> tone(1, 480);
+      tone.clear();
+      writer->writeFromAudioSampleBuffer(tone, 0, 480);
+    }
+    // Opened by the WAV reader at the first, second and third attempt; the
+    // system's answer stands when only the system reads the file.
+    for (const int failures : {0, 1, 2, 100}) {
+      int left = failures;
+      juce::AudioFormatManager formats;
+      formats.registerFormat(new UnsureWav(left), true);
+      formats.registerFormat(new SystemReader(), false);
+      const auto reader = mp::openSampleFile(formats, file);
+      const std::string what = std::to_string(failures) + " failures: ";
+      MP_CHECK(reader != nullptr, what + "the file opens");
+      const bool own = failures < 100;
+      MP_CHECK(reader->bitsPerSample == (own ? 16u : 32u) && reader->usesFloatingPointData == !own,
+               what + "at " + std::to_string(reader->bitsPerSample) + " bits");
+    }
+    file.deleteFile();
+  }
+};
+
 LosslessTest g_lossless;
 LoadTest g_load;
 CancelTest g_cancel;
 SkipTest g_skip;
+SecondAttemptTest g_secondAttempt;
 
 }  // namespace
 
