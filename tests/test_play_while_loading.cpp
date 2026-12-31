@@ -872,16 +872,21 @@ public:
       editor.organLoadedForTest(loaded, false);
       MP_CHECK(editor.loadWindowForTest() == nullptr, "the window goes when the organ can play");
       MP_CHECK(modal() == before, "and the console takes clicks");
-      const auto look = [] {
-        juce::Thread::sleep(300);
-        juce::Timer::callPendingTimersSynchronously();
+      // Until the status bar's timer has said it: a busy Mac needs longer than
+      // a few ticks of it.
+      const auto look = [&editor](const char* until) {
+        for (int i = 0; i < 100; ++i) {
+          juce::Thread::sleep(100);
+          juce::Timer::callPendingTimersSynchronously();
+          if (editor.statusForTest().contains(until)) return;
+        }
       };
-      look();
+      look("reduced performance");
       auto& cancel = editor.cancelFillForTest();
       MP_CHECK(editor.statusForTest().startsWith("reduced performance while loading: "), "the status bar says so: " + editor.statusForTest().toStdString());
       MP_CHECK(cancel.isVisible() && cancel.getWidth() > 60 && cancel.getY() >= 670, "with Cancel loading beside it");
       cancel.onClick();
-      look();
+      look("INCOMPLETE");
       MP_CHECK(p.samplesFilling().samples == 0 && !cancel.isVisible(), "pressed, the load ends and the button goes");
       MP_CHECK(editor.statusForTest().contains("INCOMPLETE") && !editor.statusForTest().contains("reduced performance"),
                "and the organ is said to be incomplete: " + editor.statusForTest().toStdString());
