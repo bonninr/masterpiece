@@ -3724,8 +3724,9 @@ private:
   // keyboard. `originalPitch` says whether the original pitch may be used:
   // a pipe that plays a neighbour's samples needs both pipes measured the
   // same way, and the mode needs both of them to say what they sounded at.
-  double pipeTargetHzFor(const Pipe& pipe, const PipeLayer& layer,
-                          bool originalPitch) const;
+  // `atRest`: with the detune knobs where the organ has them, for the samples
+  // tuned at load, when no knob of this organ stands anywhere yet.
+  double pipeTargetHzFor(const Pipe& pipe, const PipeLayer& layer, bool originalPitch, bool atRest = false) const;
   // The pipe whose samples this one plays, when it plays a neighbour's
   // because its own were left out of the load. Null when it plays its own.
   const Pipe* borrowedNeighbour(const Pipe& pipe) const;
@@ -3746,6 +3747,11 @@ private:
     if (graph_.engineSwitch.simpleWavOnly || layer.pitchControlId == 0)
       return 0;
     return net().value(layer.pitchControlId);
+  }
+
+  double detuneAtRest(const PipeLayer& layer) const {
+    const auto it = model_.continuousControls.find(layer.pitchControlId);
+    return it == model_.continuousControls.end() ? detuneCentre(layer) : it->second.defaultValue;
   }
 
   // The middle of that control's travel, which is where "no detuning" sits.
@@ -5025,6 +5031,7 @@ private:
   std::unordered_map<Id, std::vector<std::array<double, 3>>> bakeShelves_;
   // Before the samples load: who each sample is retuned for, and the loader
   // told to ask bakeRatioFor. Nothing when the setting is off.
+  void resolveTuning();
   void armBake();
   // The organ's own A where the definition states none, read from its A
   // pipes: `hzOf` gives what a sample holds, its pipe's nominal pitch in

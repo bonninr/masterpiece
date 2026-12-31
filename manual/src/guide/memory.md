@@ -405,7 +405,7 @@ The cache settings are on the **General** tab of the settings window, the same f
 
 | Option | What it does |
 |---|---|
-| **On** | Each organ keeps one file, `samples-<organ name>-<organ id>.mpcache`, rebuilt in place when its loading settings change. |
+| **On** | Each organ keeps one file, `samples-<organ name>-<organ id>.mpcache`, rebuilt in place when its loading settings, its pitch or its temperament change. A 48 kHz organ keeps one file for the audio device at 48 and at 96 kHz. |
 | **Off** | No cache is read or written. |
 
 **Default:** **On**. **Takes effect:** at the next load. `settings.mpglobal` stores `samplecache 0` for **Off**. **Organ cache** offers **As in Settings** (the default), **Own cache** and **No cache**. The command line option `--cache <off | single | per-organ>` holds for that session over the setting and is never written; `single` keeps one file, `samples.mpcache`, which each organ replaces.

@@ -1077,7 +1077,10 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   if (asked > 0.0) {
     bakePitch = asked;
     if (!(bakePitch > 0.5 && bakePitch < 2.0)) bakePitch = 1.0;
-    if (bakeTo <= 0.0 && bake->rate > 0.0) bakeTo = retunedRate(out.sampleRate, bake->rate, bake->keepHalfRate);
+    if (bakeTo <= 0.0 && bake->rate > 0.0) {
+      if (bake->bothRates != nullptr && !sameAtBothRates(out.sampleRate, bake->rate)) bake->bothRates->store(false);
+      bakeTo = retunedRate(out.sampleRate, bake->rate, bake->keepHalfRate);
+    }
     const bool bakeRateMoves = bakeTo > 0.0 && std::abs(bakeTo - out.sampleRate) > 1.0;
     if (bakePitch != 1.0 || bakeRateMoves) {
       const double step = bakePitch * (bakeRateMoves ? out.sampleRate / bakeTo : 1.0);
@@ -2096,6 +2099,13 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   }
   const std::string fingerprint =
       cacheFingerprint(onlyRanks, maxFramesPerSample, loopSelection, licensedLeftOut);
+  // A cache whose samples are the same with the device at 48 and at 96 kHz
+  // says so, and serves at both (#1896).
+  const std::string forBoth = bakes() && bakeHalfRate_ && bakeRate_ > 0.0
+                                  ? cacheFingerprint(onlyRanks, maxFramesPerSample, loopSelection, licensedLeftOut, true)
+                                  : std::string();
+  servesBothRates_.store(!forBoth.empty());
+  const auto writtenAs = [&]() -> const std::string& { return servesBothRates_.load() ? forBoth : fingerprint; };
   if (cacheMode_ != CacheMode::Off && !cacheDir_.empty() && !standIns_) {
     auto cached = std::make_shared<Store>();
     // A cache that throws as it is read -- damaged, or more than memory
@@ -2111,7 +2121,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
         return e;
       };
       const bool filesAway = archive_ == nullptr && samplesStamp_.rfind("0-", 0) == 0;
-      fromCache = readCache(*cached, fingerprint, progress, &why, earlier, filesAway, &recoded);
+      fromCache = readCache(*cached, fingerprint, progress, &why, earlier, filesAway, &recoded, forBoth);
       if (fromCache && filesAway)
         juce::Logger::writeToLog("cache: the organ's sample files are not there; it plays from its cache");
       // Said in the log: a cache passed over looks, from outside, like a cache
@@ -2141,7 +2151,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
         progress->total.store(report.loaded, std::memory_order_release);
         progress->done.store(report.loaded, std::memory_order_release);
       }
-      if (recoded) startCacheWrite(std::move(written), fingerprint);
+      if (recoded) startCacheWrite(std::move(written), writtenAs());
       return report;
     }
     // Over the ceiling on the cache's own size: stopped before reading it.
@@ -2149,6 +2159,8 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       return report;
     // Cancelled part way through the cache: nothing more to read.
     if (progress != nullptr && progress->isCancelled()) return report;
+    // From here on the files say it, one by one.
+    servesBothRates_.store(!forBoth.empty());
   }
 
   // Only what the pipework can actually play. A Sample row for a rank with no
@@ -2380,7 +2392,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       const bool keep = cacheMode_ != CacheMode::Off && !cacheDir_.empty() && report.failed == 0 && !cut;
       std::shared_ptr<const Store> written = next;
       publish(std::move(next));
-      if (keep) startCacheWrite(std::move(written), fingerprint);
+      if (keep) startCacheWrite(std::move(written), writtenAs());
       return report;
     }
     if (progress != nullptr && progress->isCancelled()) return report;
@@ -2739,7 +2751,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   }
   std::shared_ptr<const Store> written = next;
   publish(std::move(next));
-  if (keep) startCacheWrite(std::move(written), fingerprint);
+  if (keep) startCacheWrite(std::move(written), writtenAs());
   return report;
 }
 
@@ -3625,7 +3637,7 @@ bool SampleLibrary::sampleFilesAway(const OrganModel& model, const std::string& 
 std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRanks,
                                             int64_t maxFramesPerSample,
                                             LoopSelection loopSelection,
-                                            size_t licensedLeftOut) const {
+                                            size_t licensedLeftOut, bool bothRates) const {
   std::string s = "v1|" + cacheOdfStamp_;
   // The resident width, by the enum's ordinal: the widths are distinct
   // ordinals, and a new one goes at the end of the enum, so a cache written
@@ -3648,10 +3660,12 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // Retuned samples are what they were retuned for, and nothing else: the
   // tuning, the pitch and the device's rate, as the stamp names them. A
   // library that retunes nothing keeps the fingerprint it had.
-  if (bakes()) s += "|b" + std::to_string(static_cast<int64_t>(bakeRate_)) + (!bakeHalfRate_ ? "" : bakeRate_ > 80000.0 ? "H" : "h") + ":" + bakeStamp_;
+  // "e": the same samples at the device rate named and at twice that rate.
+  if (bakes() && bothRates) s += "|b" + std::to_string(static_cast<int64_t>(sharedRate(bakeRate_))) + "e:" + bakeStamp_;
+  else if (bakes()) s += "|b" + std::to_string(static_cast<int64_t>(bakeRate_)) + (!bakeHalfRate_ ? "" : bakeRate_ > 80000.0 ? "H" : "h") + ":" + bakeStamp_;
   // Filtered samples are filtered for their pipes' shelves (#1749). A
   // library that filters nothing keeps the fingerprint it had.
-  if (!shelfStamp_.empty()) s += "|sh" + shelfStamp_;
+  if (!shelfStamp_.empty()) s += "|sh" + (bothRates ? sharedShelfStamp_ : shelfStamp_);
   s += "|h" + std::to_string(maxFramesPerSample);
   s += "|l" + std::to_string(static_cast<int>(loopSelection));
   // GrandOrgue's loop rules hold other loops (usableLoops).
@@ -3769,6 +3783,29 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
   const auto isFiles = [](const std::string& p) {
     return p.size() > 1 && (p[0] == 'n' || p[0] == 'f') && std::isdigit(static_cast<unsigned char>(p[1]));
   };
+  // The samples are held tuned: the pitch, the temperament and the device's
+  // rate ("b48000h:<tuning>") are no loading settings, and are named apart
+  // (#1896). With the tuning at load turned on or off, one side has none.
+  const auto tuningAt = [](std::vector<std::string>& parts, size_t from) {
+    for (size_t i = from; i < parts.size(); ++i)
+      if (parts[i].size() > 1 && parts[i][0] == 'b' && std::isdigit(static_cast<unsigned char>(parts[i][1])) &&
+          parts[i].find(':') != std::string::npos)
+        return i;
+    return parts.size();
+  };
+  std::string tuning;
+  const size_t wt = tuningAt(w, ws), nt = tuningAt(n, ns);
+  if (wt < w.size() && nt < n.size()) {
+    const auto wc = w[wt].find(':'), nc = n[nt].find(':');
+    const bool rate = std::atof(w[wt].c_str() + 1) != std::atof(n[nt].c_str() + 1);
+    if (rate || w[wt].substr(wc) != n[nt].substr(nc)) {
+      tuning = std::string("was written for ") +
+               (rate ? "another sample rate of the audio device" : "another pitch or temperament") + ": " + w[wt] +
+               " -> " + n[nt];
+      w.erase(w.begin() + static_cast<std::ptrdiff_t>(wt));
+      n.erase(n.begin() + static_cast<std::ptrdiff_t>(nt));
+    }
+  }
   std::string was, now;
   bool filesDiffer = false;
   for (size_t i = ws; i < w.size(); ++i)
@@ -3781,6 +3818,7 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
       if (isFiles(n[i])) filesDiffer = true;
       else now += (now.empty() ? "" : " ") + n[i];
     }
+  if (!tuning.empty()) out += (out.empty() ? "" : "; ") + tuning;
   if (loopRulesDiffer)
     out += (out.empty() ? "" : "; ") +
            std::string("was written by another version of Masterpiece, which reads the samples' loops differently");
@@ -4213,7 +4251,8 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
 
 bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
                               LoadProgress* progress, std::string* why,
-                              const std::function<std::string()>& earlier, bool filesAway, bool* recoded) {
+                              const std::function<std::string()>& earlier, bool filesAway, bool* recoded,
+                              const std::string& bothRates) {
   const auto passedOver = [why](std::string reason) {
     if (why != nullptr) *why = std::move(reason);
     return false;
@@ -4253,8 +4292,10 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     const auto at = s.find("|z");
     return at == std::string::npos ? std::string() : s.substr(at, std::min(s.find('|', at + 1), s.size()) - at);
   };
+  const bool serves = !bothRates.empty() && got.find("|b" + std::to_string(static_cast<int64_t>(sharedRate(bakeRate_))) + "e:") != std::string::npos;
+  servesBothRates_.store(serves);
   const auto same = [&](const auto& but) {
-    const std::string a = but(got), b = but(fingerprint);
+    const std::string a = but(got), b = but(serves ? bothRates : fingerprint);
     return a == b || (filesAway && butFiles(a) == butFiles(b)) ||
            (earlier && got.find("|f") != std::string::npos && a == but(earlier()));
   };
@@ -4270,7 +4311,7 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
                if (!mark.empty()) s.erase(s.find(mark), mark.size());
                return s;
              });
-    if (!recode) return passedOver(path + " " + cacheDifference(got, fingerprint));
+    if (!recode) return passedOver(path + " " + cacheDifference(got, serves ? bothRates : fingerprint));
     juce::Logger::writeToLog("cache: the same samples in another compression; compressed anew from the cache");
   }
 

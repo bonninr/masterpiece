@@ -840,15 +840,7 @@ void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock)
 #else
   (void)samplesPerBlock;
 #endif
-  // Resolve the organ's tuning once. An unresolved temperament leaves this
-  // empty, which the solver reads as equal — the loader has already warned.
-  organTuning_ = Temperament{};
-  const auto tIt = model_.temperaments.find(model_.defaultTemperamentId);
-  if (tIt != model_.temperaments.end() && tIt->second.resolved) {
-    organTuning_.name = tIt->second.name;
-    organTuning_.centsOffset12 = tIt->second.centsOffset12;
-  }
-  setTemperament(temperamentChoice_, nullptr, /*remember=*/false);
+  resolveTuning();
 
   // The producer's output trim, resolved once here rather than per block.
   // Clamped because this multiplies everything the organ makes and a corrupt
@@ -7885,7 +7877,7 @@ void MasterpieceProcessor::loadTremulantShapes(const std::string& organRootDir) 
 }
 
 double MasterpieceProcessor::pipeTargetHzFor(const Pipe& pipe, const PipeLayer& layer,
-                                              bool originalPitch) const {
+                                              bool originalPitch, bool atRest) const {
   // What this pipe must sound at. Two modes: at the original instrument's own
   // pitch (which is why anyone samples a particular organ), or at a tempered
   // pitch derived from the keyboard. A pipe with no declared original pitch
@@ -7915,10 +7907,23 @@ double MasterpieceProcessor::pipeTargetHzFor(const Pipe& pipe, const PipeLayer& 
   // Applied to the original-organ path too — an instrument left out of tune
   // was out of tune at its own pitch as well. Zero under simpleWavOnly.
   if (layer.pitchControlId != 0)
-    targetHz = detunedTargetHz(targetHz, detuneControlValue(layer),
+    targetHz = detunedTargetHz(targetHz, atRest ? detuneAtRest(layer) : detuneControlValue(layer),
                                detuneCentre(layer),
                                layer.pitchSensitivityHzPerUnit);
   return targetHz;
+}
+
+// The temperament this organ sounds in: the player's choice for it, else the
+// organ's own. An unresolved one leaves this empty, which the solver reads as
+// equal; the loader has already warned.
+void MasterpieceProcessor::resolveTuning() {
+  organTuning_ = Temperament{};
+  const auto it = model_.temperaments.find(model_.defaultTemperamentId);
+  if (it != model_.temperaments.end() && it->second.resolved) {
+    organTuning_.name = it->second.name;
+    organTuning_.centsOffset12 = it->second.centsOffset12;
+  }
+  setTemperament(temperamentChoice_, nullptr, /*remember=*/false);
 }
 
 void MasterpieceProcessor::armBake() {
@@ -7985,7 +7990,7 @@ void MasterpieceProcessor::armBake() {
       for (const auto& layer : pipe.layers) {
         const bool original =
             graph_.engineSwitch.playAtOriginalOrganPitch && pipe.originalOrganPitchHz > 0.0;
-        const double target = pipeTargetHzFor(pipe, layer, original);
+        const double target = pipeTargetHzFor(pipe, layer, original, true);
         // A layer that states its loop in frames of the file counts them in
         // the file as recorded: its samples stay as they are.
         const bool framesStated = layer.loopStartFrames >= 0 && layer.loopEndFrames > layer.loopStartFrames;
@@ -8033,14 +8038,20 @@ void MasterpieceProcessor::armBake() {
       std::memcpy(&bits, &v, sizeof(bits));
       sh = (sh ^ bits) * 1099511628211ull;
     };
-    put(sampleRate_);
-    for (Id id : ids) {
-      put(static_cast<double>(id));
-      for (const auto& one : bakeShelves_.at(id))
-        for (double v : one) put(v);
-    }
-    samples_.setBakeShelves([this](Id id, double note) { return bakeShelvesFor(id, note); },
-        juce::String::toHexString(static_cast<juce::int64>(sh)).toStdString());
+    // Under the rate the samples share at the device's rate and at half of it
+    // too, for a cache that serves both (SampleLibrary::sharedRate).
+    const auto stampAt = [&](double rate) {
+      sh = 1469598103934665603ull;
+      put(rate);
+      for (Id id : ids) {
+        put(static_cast<double>(id));
+        for (const auto& one : bakeShelves_.at(id))
+          for (double v : one) put(v);
+      }
+      return juce::String::toHexString(static_cast<juce::int64>(sh)).toStdString();
+    };
+    samples_.setBakeShelves([this](Id id, double note) { return bakeShelvesFor(id, note); }, stampAt(sampleRate_),
+                            stampAt(SampleLibrary::sharedRate(sampleRate_)));
   }
   // The loop's fade its pipe's layer asks of a voice; none for a pipe that is
   // struck, which plays through its file's loop.
@@ -8092,7 +8103,7 @@ double MasterpieceProcessor::bakeRatioFor(Id sampleId, double fileMidiNote) cons
   if (!(hz > 0.0)) return 1.0;
   const bool original =
       graph_.engineSwitch.playAtOriginalOrganPitch && o.pipe->originalOrganPitchHz > 0.0;
-  const double target = pipeTargetHzFor(*o.pipe, *o.layer, original);
+  const double target = pipeTargetHzFor(*o.pipe, *o.layer, original, true);
   return target > 0.0 ? playbackRatio(target, hz) : 1.0;
 }
 
@@ -15801,6 +15812,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // it streams and holds samples compressed decides what its pool takes.
     armLoadBudget(graphicsOnly);
     findOwnPitchBeforeLoad(opts.organRootDir);
+    // The samples are tuned as they are read, so the temperament is known
+    // first: else they were tuned to the organ opened before, and the cache
+    // was made again with the order organs were opened in (#1896).
+    resolveTuning();
     armBake();
     // Part of the set encrypted (#1775): said before a sample is read, so a
     // player who meant the full set, which plays only in the program it was

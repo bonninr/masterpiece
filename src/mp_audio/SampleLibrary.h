@@ -294,8 +294,12 @@ public:
   // have.
   // `stamp` names every sample's shelves, for the sample cache; an empty
   // function turns it off.
-  void setBakeShelves(std::function<std::vector<std::array<double, 3>>(Id, double)> shelves, std::string stamp) {
+  // `sharedStamp` is the stamp at sharedRate(), for a cache that serves two
+  // device rates.
+  void setBakeShelves(std::function<std::vector<std::array<double, 3>>(Id, double)> shelves, std::string stamp,
+                      std::string sharedStamp = {}) {
     bakeShelves_ = std::move(shelves);
+    sharedShelfStamp_ = !bakeShelves_ ? std::string() : sharedStamp.empty() ? stamp : std::move(sharedStamp);
     shelfStamp_ = bakeShelves_ ? std::move(stamp) : std::string();
   }
   bool bakes() const { return static_cast<bool>(bakeRatio_); }
@@ -309,6 +313,14 @@ public:
     return !keepHalfRate || fileRate > 0.5 * deviceRate + 1.0 ? deviceRate
            : std::abs(deviceRate - 2.0 * fileRate) <= 2.0     ? fileRate
                                                               : 0.5 * deviceRate;
+  }
+  // A device at 48 kHz and one at 96 kHz hold a 48 kHz file in the same
+  // frames, with the half rate kept: at 48 kHz. That rate, for either device.
+  static double sharedRate(double deviceRate) { return deviceRate > 80000.0 ? 0.5 * deviceRate : deviceRate; }
+  // Whether a file is held in the same frames at both.
+  static bool sameAtBothRates(double fileRate, double deviceRate) {
+    const double shared = sharedRate(deviceRate);
+    return retunedRate(fileRate, shared, true) == retunedRate(fileRate, 2.0 * shared, true);
   }
   // The rate the samples held have, the rate the voices can render at. A few
   // at a lower rate, up to one in ten, do not count: many sets have noises at
@@ -326,6 +338,7 @@ public:
     std::function<double(double)> ratio;   // from the file's note
     double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
     bool keepHalfRate = false;             // a file at half the device's rate or lower is held at half
+    std::atomic<bool>* bothRates = nullptr;  // cleared by a file that is not sameAtBothRates()
     // The pipe's own shelves to filter into the frames, from the file's note:
     // transition kHz, width in percent of it, and dB, each a high shelf
     // (layerShelfFigures).
@@ -682,7 +695,7 @@ private:
   std::string cacheFingerprint(const std::unordered_set<Id>* onlyRanks,
                                int64_t maxFramesPerSample,
                                LoopSelection loopSelection,
-                               size_t licensedLeftOut) const;
+                               size_t licensedLeftOut, bool bothRates = false) const;
   std::string cachePath() const;
   bool writeCache(const Store& store, const std::string& fingerprint,
                   const std::string& path) const;
@@ -713,7 +726,7 @@ private:
   bool readCache(Store& out, const std::string& fingerprint,
                  LoadProgress* progress = nullptr, std::string* why = nullptr,
                  const std::function<std::string()>& earlier = {}, bool filesAway = false,
-                 bool* recoded = nullptr);
+                 bool* recoded = nullptr, const std::string& bothRates = {});
   // The samples read while the organ plays (SampleLibrary.cpp). Opens the
   // cache by its index: every sample described, the first ones read.
   struct Fill;
@@ -888,12 +901,16 @@ private:
   std::function<double(Id)> bakeFadeMs_;
   std::function<double(Id)> loopFadeMs_;
   std::function<std::vector<std::array<double, 3>>(Id, double)> bakeShelves_;
-  std::string shelfStamp_;
+  std::string shelfStamp_, sharedShelfStamp_;
+  // Whether every sample of this load is held in the same frames at both of
+  // the device rates sharedRate() stands for, and the cache says so.
+  mutable std::atomic<bool> servesBothRates_{true};
   // One sample's request, in `one`; null while nothing is retuned.
   const Bake* bakeFor(Id id, Bake& one) const {
     if (!bakeRatio_ && !bakeShelves_) return nullptr;
     one.rate = bakeRatio_ ? bakeRate_ : 0.0;
     one.keepHalfRate = bakeHalfRate_;
+    one.bothRates = &servesBothRates_;
     one.loopFadeMs = bakeRatio_ && bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
     one.shelves = nullptr;
     if (bakeShelves_) one.shelves = [this, id](double note) { return bakeShelves_(id, note); };
