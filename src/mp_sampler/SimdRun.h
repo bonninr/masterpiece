@@ -133,6 +133,9 @@ void addPlain(Isa isa, const int16_t* data, int64_t first, int count, float leve
 void addPlain(Isa isa, const Pcm24* data, int64_t first, int count, float level, float* sum);
 void addPlain(Isa isa, const Pcm20* data, int64_t first, int count, float level, float* sum);
 
+// `x` into `sum`, and times `tilt` into `tilted`.
+void addTwo(Isa isa, const float* x, int count, float tilt, float* sum, float* tilted);
+
 // `count` frames of a sample from frame `first` on as floats, a channel each.
 void holdFloats(Isa isa, const float* data, int channels, int64_t first, int count, float* l, float* r);
 void holdFloats(Isa isa, const int16_t* data, int channels, int64_t first, int count, float* l, float* r);

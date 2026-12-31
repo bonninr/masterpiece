@@ -175,6 +175,8 @@ A chord takes the same threads before the voices. `EventNetwork` hands over the 
 
 The engine renders release tails ahead of their blocks (`TailsAhead.h`). Nothing the player does reaches the tail of a pipe let go, so one visit renders it for up to 1,792 frames, in the blocks that have time for it, into a stretch of its bus. The swell shades act on the stretch as it plays. Tails under a moving tremulant or read from the disk go block by block, and so do renders to a file. `MP_FEAT_TAILS_AHEAD=0` turns the stretches off.
 
+Pipes of one chest that stop together keep the pitch the wind gave them, so their tails read at the same places between the frames of their samples. A thread adds up such tails as the memory holds them and reads the sum between its frames once (`RunClock`). `MP_FEAT_SHARED_CLOCKS=0` reads every tail by itself.
+
 A worker looks for its next job for 40 µs before it sleeps, and for a block's time when a chord is struck, because the jobs of a block follow each other more closely than a thread can be woken. Under Linux it lets another worker on its processor go first between two looks.
 
 `ClockKeeper` raises a low processor clock under Linux on Intel and AMD processors. Ten times a second it compares the longest block with its time and the clock of the audio thread's processor with the highest one. From 45% of the time and below 60% of the clock, a thread of the idle class (`SCHED_IDLE`) on every processor keeps it busy, and steps aside every four microseconds. The threads rest after ten seconds with few voices, or after half a second where the clock stays low. The log has a line at each change. **Full processor speed** and `MP_FEAT_FULL_CLOCK=0` turn the keeper off.

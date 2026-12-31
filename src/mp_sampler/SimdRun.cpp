@@ -2254,6 +2254,33 @@ void addPlain(Isa isa, const Pcm20* data, int64_t first, int count, float level,
   plain(isa, data, first, count, level, sum);
 }
 
+#if defined(MP_SIMD_X86)
+MP_AVX2 int addTwoAvx2(const float* x, int count, float tilt, float* sum, float* tilted) {
+  const __m256 by = _mm256_set1_ps(tilt);
+  int i = 0;
+  for (; i + 8 <= count; i += 8) {
+    const __m256 v = _mm256_loadu_ps(x + i);
+    _mm256_storeu_ps(sum + i, _mm256_add_ps(_mm256_loadu_ps(sum + i), v));
+    _mm256_storeu_ps(tilted + i, _mm256_add_ps(_mm256_loadu_ps(tilted + i), _mm256_mul_ps(v, by)));
+  }
+  _mm256_zeroupper();
+  return i;
+}
+#endif
+
+void addTwo(Isa isa, const float* x, int count, float tilt, float* sum, float* tilted) {
+  int i = 0;
+#if defined(MP_SIMD_X86)
+  if (isa == Isa::Avx2) i = addTwoAvx2(x, count, tilt, sum, tilted);
+#else
+  (void)isa;
+#endif
+  for (; i < count; ++i) {
+    sum[i] += x[i];
+    tilted[i] += x[i] * tilt;
+  }
+}
+
 void holdFloats(Isa isa, const float* data, int channels, int64_t first, int count, float* l, float* r) {
   hold(isa, data, channels, first, count, l, r);
 }

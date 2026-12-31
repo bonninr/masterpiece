@@ -1170,6 +1170,10 @@ public:
   void setWalkSlots(size_t slots) { walkSlots_ = slots > 0 ? slots : kNoWalk; }
   uint64_t sharedWalks() const { return sharedWalks_; }
   uint64_t framesInRuns() const { return runFrames_.load(std::memory_order_relaxed); }
+  // Whether the tails that read between their frames at the same places are
+  // added up first and read once (RunClock), and the frames of them so played.
+  void setSharedClocks(bool on) { sharedClocks_ = on; }
+  uint64_t framesByClock() const { return clockFrames_.load(std::memory_order_relaxed); }
   // How many buses renderBuses() is given, so each thread has room for a
   // share of every one. Off the audio thread; restarts the threads.
   void setBusCount(int buses);
@@ -1941,6 +1945,12 @@ private:
   // One read between the frames, exactly to `to`; `level` is what a count is worth.
   int playShifted(size_t slot, int at, int to, float level, RunSums& sums);
   bool shiftedRuns_ = featureOn("shifted-runs", true);
+  // The same into the sum of the tails that read with its clock; false near its
+  // sample's end. And that sum read between its frames, into the thread's.
+  bool addToClock(size_t slot, int at, int to, float level, RunSums& sums);
+  void readClock(RunSums& sums);
+  bool sharedClocks_ = featureOn("shared-clocks", true);
+  std::atomic<uint64_t> clockFrames_{0};
   void prefetchRun(const TailRun& r, int lines) const;
   // Back among the others: what is done of it already is waited for.
   void comeBack(uint32_t slot);
