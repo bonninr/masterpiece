@@ -49,6 +49,7 @@
 #include "MidiRecorder.h"
 #include "MidiWatch.h"
 #include "ScorePlayer.h"
+#include "OrganExtension.h"
 #include "SplitKeyboardHost.h"
 #include "SampleLibrary.h"
 #include "HalfBandUpsampler.h"
@@ -1477,6 +1478,9 @@ public:
   // the two calls in the MIDI handling.
   SplitKeyboardHost& splitKeyboard() { return split_; }
   const SplitKeyboardHost& splitKeyboard() const { return split_; }
+  // The part of the program that adds stops of its own to the organ; null in
+  // a build with none.
+  OrganExtension* extension() { return extension_.get(); }
   // Persisted next to the organ definition, per organ: a player's console
   // mapping is theirs, and must never be written into a licensed sample set.
   // --- which organ is this? ----------------------------------------------
@@ -4073,6 +4077,8 @@ private:
   std::unordered_map<Id, std::vector<Id>> stopsBySwitch_;
   // The continuous controls live in the network (network_ below).
   BlockHints blockHints_;  // before the voices, whose render threads name themselves to it
+  // Outlives the voices, which may play its pipes.
+  std::unique_ptr<OrganExtension> extension_;
   VoiceEngine voices_;
   SampleLibrary samples_;
   std::vector<Id> preloadStops_;

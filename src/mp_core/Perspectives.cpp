@@ -246,8 +246,11 @@ std::map<std::string, std::vector<Id>> byLevelControl(const OrganModel& model, s
 
 std::map<std::string, std::vector<Id>> perspectivesOf(const OrganModel& model) {
   // A perspective is a large share of the organ: a tenth of the ranks at the
-  // least, and never fewer than three.
-  const size_t floor = std::max<size_t>(3, model.ranks.size() / 10);
+  // least, and never fewer than three. Of the recorded ranks: one the program
+  // makes (Rank::generated) was heard from nowhere.
+  const size_t recorded = static_cast<size_t>(std::count_if(
+      model.ranks.begin(), model.ranks.end(), [](const auto& r) { return !r.second.generated; }));
+  const size_t floor = std::max<size_t>(3, recorded / 10);
   if (auto byLevel = byLevelControl(model, floor); !byLevel.empty()) return byLevel;
 
   // Names alone can mislead: a drawstop's action noise recorded as it is
@@ -258,6 +261,7 @@ std::map<std::string, std::vector<Id>> perspectivesOf(const OrganModel& model) {
   for (const auto& [stopId, stop] : model.stops) {
     (void)stopId;
     for (const auto& e : stop.ranks) {
+      if (const auto r = model.ranks.find(e.rankId); r != model.ranks.end() && r->second.generated) continue;
       played.insert(e.rankId);
       if (e.alternateRankId != 0) played.insert(e.alternateRankId);
     }
@@ -272,6 +276,7 @@ std::map<std::string, std::vector<Id>> perspectivesOf(const OrganModel& model) {
         played.insert(rankId);
   std::map<std::string, std::vector<Id>> groups;
   for (const auto& [rankId, rank] : model.ranks) {
+    if (rank.generated) continue;
     const std::string p = perspectiveOf(rank.name);
     if (!p.empty()) groups[p].push_back(rankId);
   }

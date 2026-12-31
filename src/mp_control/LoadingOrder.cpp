@@ -141,6 +141,7 @@ std::vector<std::vector<Id>> loadingTiers(const OrganModel& model, LoadFirst fir
   std::vector<const Rank*> ranks;
   std::unordered_map<const Rank*, int> classOf;
   for (const auto& [id, rank] : model.ranks) {
+    if (rank.generated) continue;  // nothing to load
     ranks.push_back(&rank);
     classOf[&rank] = classes.at(id);
   }

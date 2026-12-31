@@ -167,6 +167,8 @@ MasterpieceProcessor::MasterpieceProcessor()
   clockKeeper_.log = [](const std::string& line) { juce::Logger::writeToLog(juce::String(line)); };
   blockHints_.log = clockKeeper_.log;
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
+  extension_ = makeOrganExtension();
+  if (extension_ != nullptr) voices_.setPipeSource(&extension_->pipes());
   // The divisionals share the generals' levels: one level for the console.
   player_.setEmptyCancels([this] { return emptyCombinationsClear_.load(); });
   player_.setLevelSource([this] { return stepperLevels_ || simpleMode() ? levelSize_ : 0; });
@@ -7660,7 +7662,8 @@ void MasterpieceProcessor::resolveSamplePitches() {
   };
 
   for (auto& [id, ref] : model_.samples) resolveOne(ref);
-  for (auto& [rankId, rank] : model_.ranks)
+  for (auto& [rankId, rank] : model_.ranks) {
+    if (rank.generated) continue;  // no recording: its pitch is known
     for (auto& pipe : rank.pipes) {
       // A pipe that plays a neighbour's samples is judged by the pipe they
       // were recorded for: the shared sample is resolved as if it were
@@ -7682,6 +7685,7 @@ void MasterpieceProcessor::resolveSamplePitches() {
         for (auto& rel : layer.releases) resolveOne(rel.sample, pipeHz);
       }
     }
+  }
 
   // Said out loud, because a set resolving entirely by file name or not at
   // all is a set whose pitch nobody has checked -- and it sounds plausible
@@ -7712,7 +7716,7 @@ bool MasterpieceProcessor::findOwnPitch(const std::function<double(const SampleR
   const double widest = grandOrgueSet_ ? 250.0 : 150.0;
   for (const auto& [rankId, rank] : model_.ranks) {
     (void)rankId;
-    if (rank.isNoise || rank.noiseEffect) continue;
+    if (rank.isNoise || rank.noiseEffect || rank.generated) continue;
     for (const auto& pipe : rank.pipes) {
       if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
       const int harm = pipe.basePitch64ftHarmonicNum > 0 ? pipe.basePitch64ftHarmonicNum : 8;
@@ -7748,7 +7752,7 @@ void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDi
   std::unordered_set<Id> seen;
   for (const auto& [rankId, rank] : model_.ranks) {
     (void)rankId;
-    if (rank.isNoise || rank.noiseEffect) continue;
+    if (rank.isNoise || rank.noiseEffect || rank.generated) continue;
     for (const auto& pipe : rank.pipes) {
       if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
       for (const auto& layer : pipe.layers)
@@ -7946,7 +7950,7 @@ void MasterpieceProcessor::armBake() {
   // same owners and the same stamp on every load.
   std::vector<Id> rankIds;
   for (const auto& [id, rank] : model_.ranks)
-    if (!rank.isNoise) rankIds.push_back(id);
+    if (!rank.isNoise && !rank.generated) rankIds.push_back(id);
   std::sort(rankIds.begin(), rankIds.end());
   const double base = model_.basePitchHz > 0.0 ? model_.basePitchHz : 440.0;
   uint64_t hash = 1469598103934665603ull;
@@ -14795,6 +14799,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // The organ being left: what was played on it, while its name is known.
   savePlayedPipes(true);
   pipeStarts_.clear();
+  // The stops the program adds of its own, before anything is made from the
+  // model.
+  if (extension_ != nullptr)
+    extension_->organOpening(loaded, organFile(effectiveOdf, kExtensionFolder, kExtensionEnding));
   model_ = std::move(loaded);
   // The pipes by id, for the sparse loading. Rebuilt here because the pipes
   // are new: the old ones belong to the organ being left.
@@ -15441,6 +15449,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   std::unordered_map<std::string, Id> knobByName;
   for (const auto& [id, sw] : model_.switches) {
     if (sw.dispInstanceId == 0 || !sw.clickable || sw.name.empty()) continue;
+    // A knob the program adds stands for its own stop, whatever the organ's are
+    // called.
+    if (sw.programProvided) continue;
     // First wins: the console page is listed before the shadow copies, and
     // either lights the same stop anyway.
     knobByName.emplace(tidy(sw.name), id);

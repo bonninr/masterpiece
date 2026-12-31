@@ -6,7 +6,9 @@
 // Leaving out every perspective keeps them all, and when the single ranks left
 // out cover every rank the rest leaves, the single ranks give way. Stops left
 // out stay out even when they take the last ranks: the load then reads no
-// rank (readsNothing).
+// rank (readsNothing). A rank the program makes (Rank::generated) has nothing
+// to read: it counts neither way, so an organ reads the same samples, from the
+// same cache, with such stops and without.
 //
 // JUCE-free, so the fast tests can check it.
 #pragma once
@@ -14,6 +16,7 @@
 #include "OrganModel.h"
 #include "Perspectives.h"
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <unordered_set>
@@ -56,20 +59,30 @@ inline LoadPlan planLoad(const OrganModel& model, const std::set<std::string>& p
       for (Id rankId : ranksOut)
         if (model.ranks.count(rankId) != 0) p.ranksLeftOut.insert(rankId);
       bool every = true;
-      for (const auto& [rankId, rank] : model.ranks) {
-        (void)rank;
-        if (out.count(rankId) == 0 && p.ranksLeftOut.count(rankId) == 0) every = false;
-      }
+      for (const auto& [rankId, rank] : model.ranks)
+        if (!rank.generated && out.count(rankId) == 0 && p.ranksLeftOut.count(rankId) == 0) every = false;
       if (every) p.ranksLeftOut.clear();
       out.insert(p.ranksLeftOut.begin(), p.ranksLeftOut.end());
     }
-    const bool stops = withStops && !stopsOut.empty();
+    const auto generated = [&model](const Stop& stop) {
+      return !stop.ranks.empty() && std::all_of(stop.ranks.begin(), stop.ranks.end(), [&model](const auto& e) {
+        const auto r = model.ranks.find(e.rankId);
+        return r != model.ranks.end() && r->second.generated;
+      });
+    };
+    bool stops = false;
+    for (Id stopId : stopsOut) {
+      const auto it = model.stops.find(stopId);
+      if (it != model.stops.end() && generated(it->second)) {
+        if (withStops) p.unloadedStops.insert(stopId);
+      } else {
+        stops = withStops;
+      }
+    }
     if (!stops) {
       if (!out.empty())
-        for (const auto& [rankId, rank] : model.ranks) {
-          (void)rank;
-          if (out.count(rankId) == 0) p.onlyRanks.insert(rankId);
-        }
+        for (const auto& [rankId, rank] : model.ranks)
+          if (!rank.generated && out.count(rankId) == 0) p.onlyRanks.insert(rankId);
     } else {
       // A stop's rank and the alternate its tremulant swaps in go together:
       // the tremulant's recordings are as much that stop's as the rank
@@ -90,16 +103,14 @@ inline LoadPlan planLoad(const OrganModel& model, const std::set<std::string>& p
           for (const Id rankId : {e.rankId, e.alternateRankId})
             if (rankId != 0 && wanted.count(rankId) == 0) leftOut.insert(rankId);
       }
-      for (const auto& [rankId, rank] : model.ranks) {
-        (void)rank;
-        if (leftOut.count(rankId) == 0 && out.count(rankId) == 0) p.onlyRanks.insert(rankId);
-      }
+      for (const auto& [rankId, rank] : model.ranks)
+        if (!rank.generated && leftOut.count(rankId) == 0 && out.count(rankId) == 0) p.onlyRanks.insert(rankId);
     }
     // A stop none of whose ranks came is as good as left out: the console
     // dims it.
     if (!out.empty() || (stops && p.onlyRanks.empty()))
       for (const auto& [stopId, stop] : model.stops) {
-        bool any = false;
+        bool any = generated(stop);
         for (const auto& e : stop.ranks)
           if (p.onlyRanks.count(e.rankId) != 0) any = true;
         if (!stop.ranks.empty() && !any) p.unloadedStops.insert(stopId);

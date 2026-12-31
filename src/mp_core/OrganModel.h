@@ -221,6 +221,10 @@ struct PipeLayer {
   // None, #1126). Its key-up fades the attack out, so a recording with no
   // loop stops with its key.
   bool releasesLeftOut = false;
+  // No recording: a source outside the engine makes the sound (PipeSource).
+  // The layer still has one attack, with no sample, for the pitch it is made
+  // at and for whatever counts attacks.
+  bool generated = false;
 };
 
 struct Pipe {
@@ -290,6 +294,8 @@ struct Rank {
   // no tuning at all, is one; a GrandOrgue rank that does not accept
   // retuning is one.
   bool noiseEffect = false;
+  // Every pipe of it is generated (PipeLayer::generated): nothing to load.
+  bool generated = false;
 };
 
 struct StopRankEntry {
@@ -599,7 +605,8 @@ struct Switch {
   // second page is marked N: the organ's MIDI belongs to the stop it mirrors.
   bool accessibleForInput = true;
   // A switch the program provides rather than the organ: a program coupler
-  // between two manuals, which the organ's own definition does not name.
+  // between two manuals or the knob of an added stop, which the organ's own
+  // definition does not name.
   // The editor and the stop counts tell them apart from the organ's own.
   bool programProvided = false;
   // A program coupler that carries only the lowest or the highest key held:

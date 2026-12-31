@@ -16,6 +16,7 @@
 #pragma once
 #include "../mp_core/Features.h"
 #include "../mp_core/OrganModel.h"
+#include "PipeSource.h"
 #include "StreamingEngine.h" // NoteStrike / NoteRelease + the selection matrices
 #include "SimdRun.h"
 #include "DecodedWindow.h"
@@ -522,6 +523,8 @@ struct Voice {
   bool rests = false;
   bool ahead = false;
   bool fromRest = false;
+  // The pipe has no recording: the engine's source makes its sound.
+  bool generated = false;
   // The wind's tilt on this pipe's upper harmonics last block, and its
   // low-pass state per channel (#1322).
   float windTiltWas = 0.0f;
@@ -715,6 +718,10 @@ public:
                int maxBlockFrames = 2048);
   void setSampleProvider(SampleProvider provider) { provider_ = std::move(provider); }
   void setControlReader(ControlReader reader) { controlReader_ = std::move(reader); }
+  // Where the pipes with no recording come from; null for none, and then such
+  // a pipe is silent. Set while nothing sounds; it outlives the engine's use
+  // of it, until the next set.
+  void setPipeSource(PipeSource* source);
   void reset();
   // Forgets the blocks asked to be decoded ahead, before samples are freed.
   // Any thread but the audio's.
@@ -746,7 +753,7 @@ public:
   bool chordsTogether() const;
   // Any thread, while no voice starts: the sample this layer starts with, or
   // null when startVoice() has to see to it -- a sample not in memory, a pipe
-  // that speaks already.
+  // that speaks already, one with no recording.
   const SampleBuffer* chordSample(Id pipeId, const PipeLayer& layer, int attackIndex) const;
   // Audio thread: the slot of the next of them, or that startVoice() goes on
   // once those that have one are written. kReadsVoices: the pool is full, and
@@ -923,6 +930,12 @@ private:
   // the voice's own, which any render thread may write.
   void listStart(size_t slot, Id pipeId, const PipeLayer* speaking, uint64_t noteId);
   void writeStart(size_t slot, const VoiceStart& start, const SampleBuffer& buf, uint64_t noteId, bool now);
+  // The pipes with no recording, at their source (PipeSource).
+  bool startGenerated(size_t slot, const VoiceStart& start, uint64_t noteId);
+  void dropGenerated(size_t slot);
+  void letGoGenerated(const Voice& v, size_t slot);
+  // The longest a voice may ring once its key is up, 0 for as long as it does.
+  int tailLimitMs(const Voice& v) const;
   NoteRelease releaseAsLetGo(const Voice& v, const NoteRelease& release, bool independent) const;
   void writeRelease(Voice& v, size_t slot, const NoteRelease& rel);
   // The rest of a start: the voice's own setup, from its start and the note.
@@ -1076,6 +1089,7 @@ private:
   std::vector<Glance> glances_;
   static bool freeToGoAhead(const Voice& v) {
     return v.phase == VoicePhase::Release && v.pending == 0 && v.rests && !v.alignPending && v.delayFrames <= 0 &&
+           !v.generated &&
            v.attackLeft <= 0 && v.buffer != nullptr && !v.buffer->streams() &&
            (v.xfadeBuf == nullptr || !v.xfadeBuf->streams());
   }
@@ -1612,11 +1626,13 @@ public:
   static constexpr int kEveryWorker = 1 << 20;
   void runTasks(int count, void (*fn)(void*, int), void* ctx, int maxHelpers = kEveryWorker);
   // The voices of one bus at the last renderBuses(), and one more for its
-  // stretch of tails when that sounded. Where the call rendered bus by bus and
-  // made no lists, every bus counts as playing.
+  // stretch of tails when that sounded, and for a room of the pipe source that
+  // rings on it. Where the call rendered bus by bus and made no lists, every
+  // bus counts as playing.
   size_t voicesListed(int bus) const {
     if (!listsMade_ || bus < 0 || bus >= static_cast<int>(busLists_.size())) return 1;
-    return busLists_[static_cast<size_t>(bus)].size() + tailsPlayed_[static_cast<size_t>(bus)];
+    const auto b = static_cast<size_t>(bus);
+    return busLists_[b].size() + tailsPlayed_[b] + roomOnBus_[b];
   }
   // Whether the voices counted at the last render are enough for a second
   // thread, as render() itself decides.
@@ -1724,7 +1740,8 @@ private:
   void renderVoiceFrom(Voice& v, size_t voiceIndex, float* const* out,
                        int numChannels, int numFrames, DecodeScratch* scratch, int at);
   // The voice as it reaches the output, once its start in the block is
-  // placed: through its layer's shelf when it has one.
+  // placed: through its layer's shelf when it has one. A generated one goes to
+  // the output by way of its source.
   void renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
                       int thread, DecodeScratch* scratch, bool meter, float tilt, int tiltGroup,
                       int frameOffset, float* const* tiltInto = nullptr);
@@ -1732,6 +1749,17 @@ private:
   // sagging chest darkens them, above 0 a rising one brightens them. 0 off
   // the wind model and while the chest holds its pressure.
   float windTiltFor(const Voice& v) const;
+  // The pipe source's rooms, after the voices: `planes` gives the output of a
+  // pair's bus, null for one that this render call does not make.
+  template <typename Planes>
+  void playRooms(Planes planes, int numChannels, int numFrames) {
+    for (int r = 0, n = source_ != nullptr ? source_->rooms() : 0; r < n; ++r) {
+      const int bus = source_->roomBus(r);
+      if (bus < 0) continue;
+      if (float* const* out = planes(bus / PipeSource::kBusesPerPair, bus % PipeSource::kBusesPerPair); out != nullptr)
+        source_->playRoom(r, out, numChannels, numFrames);
+    }
+  }
   void renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
                       DecodeScratch* scratch, int at);
   // A release to or from a coded sample, started in phase (Voice::alignPending).
@@ -1991,6 +2019,10 @@ private:
   int stealStage_ = 0;
   uint64_t stealBlock_ = 0;
   SampleProvider provider_;
+  PipeSource* source_ = nullptr;
+  // What a generated voice stands on where a sampled one has its recording:
+  // one silent frame at the engine's rate, never read.
+  SampleBuffer noRecording_;
   SampleArriving arriving_;
   std::atomic<bool> filling_{false};
   // The held keys whose pipe's sample is on its way in. The audio thread's
@@ -2457,6 +2489,7 @@ private:
   // chunk by chunk in order. A large sum on up to `helpers` threads more.
   void addChunks(float* const* const* busOut, int numChannels, int numFrames, size_t helpers);
   std::vector<std::vector<uint32_t>> busLists_;
+  std::vector<uint8_t> roomOnBus_;  // beside them: a room of the pipe source plays there
   int busCount_ = 1;
   int lastThreads_ = 1;
   // The audio thread lets go of a job of shares and waits for the workers.

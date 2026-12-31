@@ -16,6 +16,7 @@
 #include "Mobile.h"
 #include "CombinationsWindow.h"
 #include "CouplersWindow.h"
+#include "ExtensionWindow.h"
 #include "LearnInTurnWindow.h"
 #include "ConsoleProfileWindow.h"
 #include "SplitKeyboardWindow.h"
@@ -861,6 +862,9 @@ private:
   // The couplers in a window of their own (#722).
   void toggleCouplers();
   std::unique_ptr<CouplersWindow> couplersWindow_;
+  // The stops the program adds of its own (OrganExtension).
+  void toggleExtension();
+  std::unique_ptr<ExtensionWindow> extensionWindow_;
   // The console's tabs learned one after another (#866).
   void showLearnInTurn();
   std::unique_ptr<LearnInTurnWindow> learnInTurn_;

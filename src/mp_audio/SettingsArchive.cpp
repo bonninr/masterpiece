@@ -1,5 +1,6 @@
 #include "SettingsArchive.h"
 #include "DataFolder.h"
+#include "OrganExtension.h"
 
 namespace mp::settings {
 
@@ -34,6 +35,7 @@ juce::String keyOf(const juce::String& folder, const juce::String& name) {
   if (folder == "organs" && (rest == ".mporgan" || rest == ".mppanels")) return k;
   if (folder == "midi" && rest == ".mpmidi" && k != "console") return k;
   if (folder == "split" && rest == ".mpsplit") return k;
+  if (folder == kExtensionFolder && rest == kExtensionEnding) return k;
   if (folder == "combinations" && rest.endsWith(".mpcomb")) {
     // <key>.mpcomb or <key>.<set>.mpcomb
     const juce::String set = rest.dropLastCharacters(7);
@@ -243,6 +245,9 @@ juce::StringArray organFiles(const juce::File& root, const juce::String& key) {
   sets.sort(false);
   out.addArray(sets);
   if (fileAt(root, "split/" + key + ".mpsplit").existsAsFile()) out.add("split/" + key + ".mpsplit");
+  if (const juce::String own = juce::String(kExtensionFolder) + "/" + key + kExtensionEnding;
+      fileAt(root, own).existsAsFile())
+    out.add(own);
   return out;
 }
 
@@ -255,7 +260,7 @@ juce::StringArray globalFiles(const juce::File& root) {
 
 juce::StringArray organKeys(const juce::File& root) {
   juce::StringArray keys;
-  for (const char* folder : {"organs", "midi", "combinations", "split"})
+  for (const char* folder : {"organs", "midi", "combinations", "split", kExtensionFolder})
     for (const auto& f : root.getChildFile(folder).findChildFiles(juce::File::findFiles, false))
       if (const juce::String k = keyOf(folder, f.getFileName()); k.isNotEmpty()) keys.addIfNotAlreadyThere(k);
   keys.sort(true);

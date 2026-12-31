@@ -503,6 +503,12 @@ endif()
 if(TARGET juce::juce_gui_basics)
   add_subdirectory(src/mp_ui)
 endif()
+# The synthetic stops, all in one folder: without it, or with this off, the
+# program is built without them.
+option(MP_ENABLE_SYNTH "Compile the synthetic stops" ON)
+if(MP_ENABLE_SYNTH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/mp_synth/CMakeLists.txt")
+  add_subdirectory(src/mp_synth)
+endif()
 
 if(MP_BUILD_STANDALONE)
   add_subdirectory(apps/MasterpieceApp)
