@@ -1,0 +1,45 @@
+name: android-update
+on:
+  push:
+    branches: [ci/android-update]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [v0.11.0, 0.12.0-dev]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: "52905190910"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          mkdir old new shots
+          gh release download ${{ matrix.tag }} -p '*android*.apk' -D old
+          gh run download "$RUN" -n masterpiece-android -D new
+          ls -la old new
+      - name: Hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash .github/scripts/android-update.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-update-${{ matrix.tag }}
+          path: shots
