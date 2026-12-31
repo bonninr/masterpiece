@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace mp::editor {
@@ -40,6 +41,8 @@ struct Live {
   std::function<Id(Id)> knobOf;
   // The ranks a stop reaches through the wires to the pallets.
   std::function<std::vector<StopRankEntry>(Id stop)> ranksOf;
+  // The lowest key of a division, and how many it has.
+  std::function<std::pair<int, int>(Id division)> keysOf;
 };
 
 // A stop to be added.
@@ -75,6 +78,9 @@ public:
   void settle() { merge_.clear(); }
   // All that `f` changes is one step.
   void together(const std::function<void()>& f);
+  // Runs at the end of every change, in the same step, with the organ already
+  // as the change makes it look. Says whether it changed something more.
+  std::function<bool(OrganEdits&)> follow;
   bool canUndo() const { return !undo_.empty(); }
   bool canRedo() const { return !redo_.empty(); }
   std::string undoes() const { return undo_.empty() ? std::string() : undo_.back().what; }
@@ -102,14 +108,40 @@ public:
   Id switchOf(Id instance) const;
   Id controlOf(Id instance) const;
   Id stopOf(Id instance) const;
+  // The frames of a knob, on and off, from 1; 0 when the organ says none.
+  std::pair<int, int> framesOf(Id instance) const;
   // The knobs of a stop, the main one first.
   std::vector<Id> knobsOf(Id stop) const;
+  // It has pipes. A coupler or a noise may be a stop in the organ as well.
+  bool plays(Id stop) const;
   // The texts that go with a picture: those placed from it, one that stands
   // on a knob, and one close by with the name of what the knob works.
   std::vector<Id> textsOf(Id instance) const;
   // How a stop's ranks are written, for a copy of it or to change them; what
   // is played through pallets gets ranks of its own, made in `into`.
   std::vector<OrganEdits::StopRank> ranksOf(Id stop, OrganEdits& into) const;
+  // The name of the stop, the switch or the shoe a picture works.
+  std::string nameOf(Id instance) const;
+
+  // A picture of the organ's own.
+  struct Picture {
+    Id image = 0;
+    int on = 0, off = 0;  // its frames, for a switch
+    int used = 0;
+    Id like = 0;  // one that has it
+  };
+  // Those that things like this one have, the most used first; for 0, the
+  // ones that work nothing.
+  std::vector<Picture> pictures(Id instance) const;
+
+  // A rank under a stop.
+  struct Part {
+    std::string name;
+    std::string organ;  // the one it is from, when it is not this one
+    OrganEdits::Rank made;
+    int firstKey = 36, keys = 61, shift = 0;
+  };
+  std::vector<Part> parts(Id stop) const;
 
   // ---- edits ----
   // `layout`: the console's layout on show; a thing without a place of its
@@ -136,8 +168,28 @@ public:
   bool stop(Id stop, const std::string& what, const std::function<void(OrganEdits::Stop&)>& f, const std::string& merge = {});
   bool toDivision(Id stop, Id division);
 
+  // How a thing is to look.
+  struct Dress {
+    EditRef image;
+    int on = 0, off = 0;
+    Box whole, touch;       // its picture, and the part of it that is touched
+    Id like = 0;            // its name is written as on this one
+    bool lettered = false;  // the picture has the name in it
+    std::optional<bool> tiled;
+  };
+  // Each in the middle of where it is.
+  bool dress(const std::vector<Id>& instances, const std::function<std::optional<Dress>(OrganEdits&, Id)>& as, int layout, const std::string& merge = {});
+
+  // The ranks under a stop, by their places in parts().
+  bool keys(Id stop, size_t part, const std::string& what, const std::function<void(OrganEdits::StopRank&)>& f, const std::string& merge = {});
+  // For this stop alone: a rank that others play too is copied first.
+  bool sound(Id stop, size_t part, const std::string& what, const std::function<void(OrganEdits::Rank&)>& f, const std::string& merge = {});
+  bool addPart(Id stop, const NewStop::Part& part);
+  bool dropPart(Id stop, size_t part);
+
   // Pages.
-  Id addPage(const std::string& name, int width, int height);
+  // `backdrops`: the pictures of another page it is to have too.
+  Id addPage(const std::string& name, int width, int height, const std::vector<Id>& backdrops = {});
   bool renamePage(Id page, const std::string& name, const std::string& merge = {});
   bool movePage(Id page, int by);
   bool removePage(Id page);
@@ -146,7 +198,12 @@ public:
   // Something new on a page.
   Thing addText(Id page, const std::string& text, int x, int y, Id beside = 0);
   Thing addPicture(Id page, EditRef image, int x, int y, int width, int height, bool tiled);
-  EditRef addImage(const std::vector<std::string>& files, const std::map<std::string, std::string>& library = {});
+  // Where a new thing goes: over the page's photographs, for a knob over all.
+  int layerOn(Id page, bool knob) const;
+  // The picture in the file, once however many things have it.
+  static EditRef imageIn(OrganEdits& e, const OrganEdits::Image& image);
+  // What only things that are gone had goes with them.
+  static void sweep(OrganEdits& e);
   // The stop with a knob; `like` is a knob of the organ whose picture and
   // text it takes.
   Id addStop(const NewStop& stop, Id page, EditRef image, int x, int y, int frameOn, int frameOff, Id like = 0);
@@ -174,6 +231,9 @@ private:
   int copyText(OrganEdits& e, const TextInstance& t, EditRef page, EditRef element, int dx, int dy) const;
   void moveIn(OrganEdits& e, const Way& way, int layout) const;
   void dropStop(OrganEdits& e, Id stop) const;
+  OrganEdits::Element copyOf(const ImageSetInstance& in, EditRef page, int dx, int dy) const;
+  OrganEdits::Stop& ranksIn(OrganEdits& e, Id stop) const;
+  static OrganEdits::StopRank made(OrganEdits& e, const NewStop::Part& part);
   bool writesName(const TextInstance& t, const std::string& name) const;
 
   std::shared_ptr<const OrganModel> base_, look_;

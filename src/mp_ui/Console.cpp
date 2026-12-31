@@ -12,6 +12,7 @@
 
 #include "../mp_core/KeyboardLayout.h"
 #include "../mp_core/GrandOrgueStockImages.h"
+#include "../mp_core/OrganEdits.h"
 
 #include <algorithm>
 #include <cmath>
@@ -334,12 +335,20 @@ void ConsoleView::build() {
 
     // The organ may name a smaller live area inside the picture.
     item.hitBounds = item.bounds;
-    if (setIt->second.hasClickArea() && !item.tiled && !item.scaled) {
+    if (setIt->second.hasClickArea() && !item.tiled && (!item.scaled || isEditId(setIt->first))) {
       const auto& set = setIt->second;
       item.hitBounds = juce::Rectangle<int>(
           left + set.clickLeftPx, top + set.clickTopPx,
           set.clickRightPx - set.clickLeftPx,
           set.clickBottomPx - set.clickTopPx);
+      // Of a picture of the organ file drawn at another size, the same part.
+      if (item.scaled) {
+        item.hitBounds = item.bounds;
+        if (w > 0 && h > 0)
+          item.hitBounds = juce::Rectangle<int>::leftTopRightBottom(
+              left + set.clickLeftPx * item.bounds.getWidth() / w, top + set.clickTopPx * item.bounds.getHeight() / h,
+              left + set.clickRightPx * item.bounds.getWidth() / w, top + set.clickBottomPx * item.bounds.getHeight() / h);
+      }
     }
 
     extent_ = extent_.getUnion(item.bounds);
@@ -999,7 +1008,9 @@ std::vector<ConsoleView::Drawn> ConsoleView::drawn() const {
     d.switchId = item.switchId;
     d.controlId = item.controlId;
     d.layer = item.layer;
-    d.bounds = item.bounds;
+    d.bounds = d.touch = item.bounds;
+    // A part too small to be the thing itself is one a set gives up on.
+    if (item.hitBounds.getWidth() * 4 > item.bounds.getWidth() && item.hitBounds.getHeight() * 4 > item.bounds.getHeight()) d.touch = item.hitBounds;
     const bool wide = item.bounds.getWidth() * 3 > extent_.getWidth(), high = item.bounds.getHeight() * 3 > extent_.getHeight();
     d.background = item.switchId == 0 && item.controlId == 0 && (item.tiled || (wide && high));
     out.push_back(d);
@@ -1008,7 +1019,7 @@ std::vector<ConsoleView::Drawn> ConsoleView::drawn() const {
     Drawn d;
     d.kind = Drawn::Kind::Text;
     d.id = t.textId;
-    d.bounds = t.bounds;
+    d.bounds = d.touch = t.bounds;
     out.push_back(d);
   }
   std::map<Id, juce::Rectangle<int>> manuals;
@@ -1017,7 +1028,7 @@ std::vector<ConsoleView::Drawn> ConsoleView::drawn() const {
     Drawn d;
     d.kind = Drawn::Kind::Keyboard;
     d.id = keyboard;
-    d.bounds = bounds;
+    d.bounds = d.touch = bounds;
     out.push_back(d);
   }
   return out;

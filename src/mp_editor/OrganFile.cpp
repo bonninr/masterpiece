@@ -24,6 +24,10 @@ std::unique_ptr<EditSession> openSession(MasterpieceProcessor& p, std::function<
     const auto it = m.stops.find(stop);
     return it != m.stops.end() ? OrganWiring(m).ranksOfStop(it->second) : std::vector<StopRankEntry>();
   };
+  live.keysOf = [&p](Id division) {
+    const auto ground = OrganWiring(p.organModel()).groundOf(division);
+    return ground.plays() ? std::pair<int, int>(ground.lowest, ground.highest - ground.lowest + 1) : std::pair<int, int>(36, 61);
+  };
   if (model.edited != nullptr) {
     const std::shared_ptr<const OrganModel> base(model.edited, &model.edited->base);
     const juce::File file(str(model.edited->file.empty() ? model.edited->baseFile : model.edited->file));

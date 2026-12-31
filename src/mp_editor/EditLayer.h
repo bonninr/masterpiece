@@ -38,7 +38,16 @@ public:
   void mark(std::vector<Thing> things);
   bool isMarked(Thing thing) const;
   void markAll();
+  // The part of it that is touched: of a knob its face, with its stem and its
+  // shadow left out.
   juce::Rectangle<int> boundsOf(Thing thing) const;
+  // The place of the whole picture when that part is to be `touch`.
+  juce::Rectangle<int> wholeFor(Thing thing, juce::Rectangle<int> touch) const;
+  // The pictures that lie behind the others.
+  std::vector<Id> backdrops() const;
+  // The knobs work: the mouse goes through to the console.
+  void setPlaying(bool playing);
+  bool isPlaying() const { return playing_; }
   // The foremost thing there; a backdrop only when `backdrops`.
   std::optional<Thing> at(juce::Point<int> onPage, bool backdrops) const;
   // By the arrow keys, in pixels of the page.
@@ -60,7 +69,7 @@ private:
   using Drawn = mp::ui::ConsoleView::Drawn;
   struct Placed {
     Thing thing;
-    juce::Rectangle<int> bounds;
+    juce::Rectangle<int> bounds, whole;
     bool background = false;
     Id with = 0;                // the picture a text goes with
     std::vector<Drawn> drawn;   // what the console draws of it
@@ -92,6 +101,7 @@ private:
   std::vector<Thing> before_;
   std::vector<juce::Line<int>> guides_;
   int handle_ = -1;
+  bool playing_ = false;
 };
 
 }  // namespace mp::editor

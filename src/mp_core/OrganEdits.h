@@ -106,6 +106,8 @@ struct OrganEdits {
     // How the program's library made it, for the editor to make it again with
     // another text: "LibraryStyle", "LibraryText", ….
     std::map<std::string, std::string> library;
+    // The part of it a click counts on; all of it when not said.
+    Spot touch;
     bool operator==(const Image&) const = default;
   };
 
@@ -277,6 +279,8 @@ struct OpenedOrgan {
   std::string root;  // the folder its files start from
   // Packages of it that are elsewhere.
   std::unordered_map<Id, std::string> folders;
+  // Its controls as it opens, 0 to 127. One that is not here is wide open.
+  std::unordered_map<Id, int> atRest;
 };
 // `whyNot` gets the reason, for a person to read.
 using OrganOpener = std::function<OpenedOrgan(const OrganEdits::Source&, std::string& whyNot)>;

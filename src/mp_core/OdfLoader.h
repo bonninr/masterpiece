@@ -97,6 +97,9 @@ public:
     std::function<std::string(const std::string& name, Id organId)> findOrgan;
     // Opens an organ that stops are taken from; the loader's own when null.
     OrganOpener openOrgan;
+    // What the controls of an organ are at once it has started, for the
+    // levels of the stops taken from it.
+    std::function<std::unordered_map<Id, int>(const OrganModel&)> controlsAtRest;
     // How many organs deep: one may take stops from another that does.
     int depth = 0;
   };

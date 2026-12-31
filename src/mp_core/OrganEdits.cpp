@@ -12,6 +12,7 @@
 #include <set>
 #include <sstream>
 #include <type_traits>
+#include <utility>
 
 namespace mp {
 namespace {
@@ -342,6 +343,10 @@ void fields(IO& io, T& t) {
     io.files("Bitmap", t.files);
     io.text("Mask", t.mask);
     io.begun("Library", t.library);
+    io.whole("MouseRectLeft", t.touch.x, 0, kFar);
+    io.whole("MouseRectTop", t.touch.y, 0, kFar);
+    io.whole("MouseRectWidth", t.touch.width, 1, kFar);
+    io.whole("MouseRectHeight", t.touch.height, 1, kFar);
   } else if constexpr (std::is_same_v<K, E::Element>) {
     io.id("Base", t.base);
     io.ref("Page", t.page);
@@ -774,6 +779,12 @@ private:
         one.bitmapFile = i.files[f];
         set.elements.push_back(std::move(one));
       }
+      if (i.touch.width && i.touch.height) {
+        set.clickLeftPx = i.touch.x.value_or(0);
+        set.clickTopPx = i.touch.y.value_or(0);
+        set.clickRightPx = set.clickLeftPx + *i.touch.width;
+        set.clickBottomPx = set.clickTopPx + *i.touch.height;
+      }
       m_.imageSets[set.imageSetId] = std::move(set);
     }
   }
@@ -853,24 +864,63 @@ private:
         at->second = to->pageId;
       }
     }
+    auto& shows = shownBy(el.base);
     if (el.stop || el.switchId != 0 || el.controlId != 0) {
       // It works another thing now.
-      for (auto& [id, sw] : m_.switches) {
+      for (const Id id : shows.switches) {
+        auto& sw = m_.switches.at(id);
         if (sw.dispInstanceId == el.base) sw.dispInstanceId = 0;
         std::erase_if(sw.otherDrawings, [&](const Switch::Drawing& d) { return d.instanceId == el.base; });
       }
-      for (auto& [id, c] : m_.continuousControls) {
+      for (const Id id : shows.controls) {
+        auto& c = m_.continuousControls.at(id);
         if (c.imageSetInstanceId == el.base) c.imageSetInstanceId = 0;
         std::erase(c.otherInstanceIds, el.base);
       }
+      shows = {};
       works(el, el.base, imageOf(el.base));
-    } else if (el.frameOn || el.frameOff) {
-      for (auto& [id, sw] : m_.switches)
-        if (sw.dispInstanceId == el.base) {
-          sw.dispIndexEngaged = el.frameOn.value_or(sw.dispIndexEngaged);
-          sw.dispIndexDisengaged = el.frameOff.value_or(sw.dispIndexDisengaged);
-        }
+      return;
     }
+    for (const Id id : shows.switches) {
+      auto& sw = m_.switches.at(id);
+      if (sw.dispInstanceId == el.base) {
+        sw.dispIndexEngaged = el.frameOn.value_or(sw.dispIndexEngaged);
+        sw.dispIndexDisengaged = el.frameOff.value_or(sw.dispIndexDisengaged);
+      }
+      for (auto& d : sw.otherDrawings) {
+        if (d.instanceId != el.base) continue;
+        d.indexEngaged = el.frameOn.value_or(d.indexEngaged);
+        d.indexDisengaged = el.frameOff.value_or(d.indexDisengaged);
+      }
+    }
+    if (el.image && !shows.controls.empty()) stagesOf(imageOf(el.base));
+  }
+
+  // What a picture is the knob of.
+  struct Shows {
+    std::vector<Id> switches, controls;
+  };
+  Shows& shownBy(Id instance) {
+    if (!std::exchange(known_, true)) {
+      for (const auto& [id, sw] : m_.switches) {
+        if (sw.dispInstanceId != 0) shows_[sw.dispInstanceId].switches.push_back(id);
+        for (const auto& d : sw.otherDrawings) shows_[d.instanceId].switches.push_back(id);
+      }
+      for (const auto& [id, c] : m_.continuousControls) {
+        if (c.imageSetInstanceId != 0) shows_[c.imageSetInstanceId].controls.push_back(id);
+        for (const Id other : c.otherInstanceIds) shows_[other].controls.push_back(id);
+      }
+    }
+    return shows_[instance];
+  }
+
+  // The frames of a control's picture that tells no more, one after the other.
+  void stagesOf(Id image) {
+    auto& stages = m_.continuousControlStages[image];
+    const auto set = m_.imageSets.find(image);
+    if (!stages.empty() || set == m_.imageSets.end()) return;
+    const int frames = static_cast<int>(set->second.elements.size());
+    for (int f = 0; f < frames; ++f) stages.push_back({(f + 1) * 128 / frames - 1, f + 1});
   }
 
   Id imageOf(Id instance) {
@@ -927,13 +977,7 @@ private:
       } else {
         it->second.otherInstanceIds.push_back(instance);
       }
-      // The frames of a picture that tells no more, one after the other.
-      auto& stages = m_.continuousControlStages[image];
-      const auto set = m_.imageSets.find(image);
-      if (stages.empty() && set != m_.imageSets.end()) {
-        const int frames = static_cast<int>(set->second.elements.size());
-        for (int f = 0; f < frames; ++f) stages.push_back({(f + 1) * 128 / frames - 1, f + 1});
-      }
+      stagesOf(image);
     }
   }
 
@@ -1039,6 +1083,8 @@ private:
   std::vector<std::string>& notes_;
   std::map<int, Id> stopIds_;
   std::unordered_map<Id, Id> pageOf_, pageOfText_;
+  std::unordered_map<Id, Shows> shows_;
+  bool known_ = false;
 };
 
 // The pipes of the stops.
@@ -1297,7 +1343,23 @@ private:
         PipeLayer layer = pipe.layers[i];
         layer.gainDb += gain;
         if (!own) {
-          // Controls of the other organ, which this one does not have.
+          // Controls of the other organ, which this one does not have: the
+          // pipe stays as they stand when that organ opens. A take that is
+          // shut then, as those with the tremulant are, is left out.
+          const auto& rest = organ(r.source).atRest;
+          const auto at = [&rest](Id control) {
+            const auto it = rest.find(control);
+            return control != 0 && it != rest.end() ? it->second : 127;
+          };
+          const int open = at(layer.ampScalingControlId);
+          if (open <= 0) continue;
+          layer.gainDb += 20.0 * std::log10(open / 127.0);
+          const int attack = at(layer.attackSelectControlId), release = at(layer.releaseSelectControlId);
+          std::erase_if(layer.attacks, [&](const AttackSample& a) { return a.ctsHigh < attack; });
+          std::erase_if(layer.releases, [&](const ReleaseSample& e) { return e.ctsHigh < release || e.attackCtsHigh < attack; });
+          if (layer.attacks.empty()) continue;
+          for (auto& a : layer.attacks) a.ctsHigh = 127;
+          for (auto& e : layer.releases) e.ctsHigh = e.attackCtsHigh = 127;
           layer.ampScalingControlId = layer.attackSelectControlId = layer.releaseSelectControlId = 0;
           layer.pitchControlId = layer.harmonicControlId = 0;
           for (auto& a : layer.attacks) bring(r.source, a.sample);

@@ -25,6 +25,10 @@ class RenderedArt : public ConsoleArt {
   // Makes the pictures that are not there yet, on every processor core, and
   // removes the ones no control uses any more.
   bool finish(std::string& error) override;
+  // The first half of it: what was in the folder stays.
+  bool write(std::string& error);
+  // A control's picture by itself, on or off, without a file.
+  juce::Image picture(const Control& c, bool on);
 
   // The page as the player will show it, everything off or on: for the
   // program's Console tab. A second picture of a page little changed is quick.

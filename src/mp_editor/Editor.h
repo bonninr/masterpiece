@@ -5,6 +5,7 @@
 #include "EditLayer.h"
 #include "EditPane.h"
 #include "EditSession.h"
+#include "Library.h"
 
 #include "../mp_ui/EditTool.h"
 
@@ -63,9 +64,28 @@ public:
   std::function<void(const juce::File&)> reopen;
   EditPane& paneForTest() { return pane_; }
 
+  // The knobs work while it is on, and nothing is marked.
+  void setPlaying(bool playing);
+  bool isPlaying() const { return layer_.isPlaying(); }
+
+  // What a thing may look like: the organ's own pictures, and the library's.
+  Library& library() { return library_; }
+  // Those of these things that are of the first one's kind.
+  std::vector<Id> alike(const std::vector<Thing>& things) const;
+  EditSession::Picture pictureOf(Id instance) const;
+  std::optional<Art> artOf(Id instance) const;
+  static Library::For purposeOf(Kind kind);
+  // Of the library's, in this style, as it would be on this thing.
+  Art artFor(const Library::Style& style, Id instance) const;
+  void dress(const std::vector<Id>& things, const EditSession::Picture& picture);
+  void dress(const std::vector<Id>& things, const std::function<Art(Id)>& art, const std::string& merge = {});
+
   // The things that can be added.
   void addText();
   void addPage();
+  void addPicture();
+  void addMenu(juce::PopupMenu& m) const;
+  bool added(int item);
   void duplicate(bool sameStop = false);
   void remove();
   // In line, or at even distances, by the outer edges of what is marked.
@@ -76,6 +96,9 @@ private:
   void start();
   void stop();
   void show();
+  // The library's pictures say the name of what they work, at their size.
+  bool follow(OrganEdits& e);
+  void makePictures();
   juce::Result write(const juce::File& to);
   // `reload`: open the saved organ when it has to be loaded again.
   void saveTo(const juce::File& to, bool reload, std::function<void(bool)> then);
@@ -86,6 +109,10 @@ private:
   MasterpieceProcessor& proc_;
   EditLayer layer_;
   EditPane pane_;
+  Library library_;
+  std::set<std::string> made_, named_;  // its files that are there; all that some step named
+  std::string madeIn_;
+  Id shownPage_ = 0;
   std::unique_ptr<EditSession> session_;
   std::set<Id> couplers_, tremulants_, pistons_;  // their switches
   juce::File draft_;                              // new pictures, until the first save

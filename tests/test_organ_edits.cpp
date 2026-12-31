@@ -207,7 +207,7 @@ OrganEdits everything() {
   const OrganEdits::Spots at{{{10, -20, 30, 40, {}}, {std::nullopt, 5, std::nullopt, std::nullopt, {}}, {}, {1, 2, 3, 4, {}}}};
   e.pages[1] = {0, "Echo", 2, 1024, 768, false};
   e.pages[2] = {7, std::nullopt, std::nullopt, std::nullopt, std::nullopt, true};
-  e.images[3] = {{"Pictures/a.png", "Pictures/b.png"}, "Pictures/m.png", {{"LibraryStyle", "round"}, {"LibraryText", "Fl\xc3\xb6te 8'"}}};
+  e.images[3] = {{"Pictures/a.png", "Pictures/b.png"}, "Pictures/m.png", {{"LibraryStyle", "round"}, {"LibraryText", "Fl\xc3\xb6te 8'"}}, {12, 9, 60, 62, {}}};
   e.elements[4] = {31, {}, EditRef::own(3), at, 5, true, false, {}, 0, 0, 4, 3};
   e.elements[5] = {0, EditRef::own(1), EditRef::of(11), at, 5, {}, {}, EditRef::own(9), 0, 0, {}, {}};
   e.elements[5].at[3].image = EditRef::own(3);

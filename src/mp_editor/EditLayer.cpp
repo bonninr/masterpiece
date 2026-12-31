@@ -40,9 +40,10 @@ void EditLayer::refresh() {
   // A manual drawn key by key is one thing.
   const auto manual = [&](Id keyboard, const Drawn& d) {
     const auto [it, fresh] = manuals.emplace(keyboard, placed_.size());
-    if (fresh) placed_.push_back({{Thing::Kind::Keyboard, keyboard}, d.bounds, false, 0, {}});
+    if (fresh) placed_.push_back({{Thing::Kind::Keyboard, keyboard}, d.touch, d.bounds, false, 0, {}});
     auto& p = placed_[it->second];
-    p.bounds = p.bounds.getUnion(d.bounds);
+    p.bounds = p.bounds.getUnion(d.touch);
+    p.whole = p.whole.getUnion(d.bounds);
     p.drawn.push_back(d);
   };
   for (const auto& d : all) {
@@ -55,7 +56,7 @@ void EditLayer::refresh() {
         manual(key->second.keyboardId, d);
         continue;
       }
-    placed_.push_back({{d.kind == Drawn::Kind::Text ? Thing::Kind::Text : Thing::Kind::Picture, d.id}, d.bounds, d.background, 0, {d}});
+    placed_.push_back({{d.kind == Drawn::Kind::Text ? Thing::Kind::Text : Thing::Kind::Picture, d.id}, d.touch, d.bounds, d.background, 0, {d}});
   }
   for (const auto& d : all)
     if (d.kind == Drawn::Kind::Picture && !d.background)
@@ -77,6 +78,29 @@ const EditLayer::Placed* EditLayer::find(Thing thing) const {
 juce::Rectangle<int> EditLayer::boundsOf(Thing thing) const {
   const auto* p = find(thing);
   return p != nullptr ? p->bounds : juce::Rectangle<int>();
+}
+
+juce::Rectangle<int> EditLayer::wholeFor(Thing thing, juce::Rectangle<int> touch) const {
+  const auto* p = find(thing);
+  if (p == nullptr || p->bounds == p->whole || p->bounds.isEmpty()) return touch;
+  const double x = static_cast<double>(touch.getWidth()) / p->bounds.getWidth(), y = static_cast<double>(touch.getHeight()) / p->bounds.getHeight();
+  return {touch.getX() - juce::roundToInt((p->bounds.getX() - p->whole.getX()) * x), touch.getY() - juce::roundToInt((p->bounds.getY() - p->whole.getY()) * y),
+          std::max(1, juce::roundToInt(p->whole.getWidth() * x)), std::max(1, juce::roundToInt(p->whole.getHeight() * y))};
+}
+
+std::vector<Id> EditLayer::backdrops() const {
+  std::vector<Id> out;
+  for (const auto& p : placed_)
+    if (p.background) out.push_back(p.thing.id);
+  return out;
+}
+
+void EditLayer::setPlaying(bool playing) {
+  if (std::exchange(playing_, playing) == playing) return;
+  if (playing) mark({});
+  hover_.reset();
+  setInterceptsMouseClicks(!playing, !playing);
+  repaint();
 }
 
 bool EditLayer::isMarked(Thing thing) const { return std::find(marked_.begin(), marked_.end(), thing) != marked_.end(); }
@@ -213,7 +237,7 @@ juce::Point<int> EditLayer::snapped(juce::Point<int> by) {
 
 void EditLayer::paint(juce::Graphics& g) {
   // The mode shows by its frame.
-  g.setColour(kMark.withAlpha(0.8f));
+  g.setColour((playing_ ? juce::Colour(0xff4caf50) : kMark).withAlpha(0.8f));
   g.drawRect(getLocalBounds(), 2);
   const auto shift = doing_ == Doing::Moving ? by_ : juce::Point<int>();
   if (hover_ && !isMarked(*hover_) && doing_ == Doing::Nothing) outline(g, onLayer(boundsOf(*hover_)), juce::Colours::white.withAlpha(0.9f), 1.0f);
@@ -388,11 +412,12 @@ void EditLayer::mouseUp(const juce::MouseEvent& e) {
   if (did == Doing::Sizing) {
     const auto r = sized(by_, false);
     const Thing thing = marked_.empty() ? Thing{} : marked_[0];
-    if (r != hold_)
-      host_.edit([&](EditSession& s) {
-        s.place(thing, r.getX() != hold_.getX() ? std::optional<int>(r.getX()) : std::nullopt, r.getY() != hold_.getY() ? std::optional<int>(r.getY()) : std::nullopt,
-                r.getWidth(), r.getHeight(), layout);
-      });
+    if (r == hold_) return;
+    const auto all = wholeFor(thing, r), had = wholeFor(thing, hold_);
+    host_.edit([&](EditSession& s) {
+      s.place(thing, all.getX() != had.getX() ? std::optional<int>(all.getX()) : std::nullopt, all.getY() != had.getY() ? std::optional<int>(all.getY()) : std::nullopt,
+              all.getWidth(), all.getHeight(), layout);
+    });
     return;
   }
   console_.shift(held_, {});

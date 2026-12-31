@@ -373,7 +373,9 @@ struct RenderedArt::Shop {
       // Letters of the finished control, in its own pixels.
       const float perPixel = static_cast<float>(w) / static_cast<float>(o.w);
       const auto& face = o.painted && o.w - 2 * o.beyondX >= 44 ? painted : plain;
-      const float roomW = mw * (o.round ? 0.93f : 0.90f), roomH = mh * (o.round ? 0.86f : 0.88f);
+      // The round knob's face runs up to its ring.
+      const bool rim = o.master.rfind("round", 0) == 0;
+      const float roomW = mw * (rim ? 0.82f : o.round ? 0.93f : 0.90f), roomH = mh * (rim ? 0.80f : o.round ? 0.86f : 0.88f);
       const float most = mh * (o.footage.isEmpty() && o.name.length() <= 4 ? 0.62f : o.name.length() <= 5 ? 0.42f : o.round ? 0.30f : 0.36f);
       Lettering text = fitted(o.name, o.footage, face, roomW, roomH, o.round, most);
       if (text.height / perPixel < 9.0f)
@@ -434,7 +436,7 @@ struct RenderedArt::Shop {
   // together changes: new art never meets the pictures of the old.
   static juce::int64 artVersion() {
     static const juce::int64 v = [] {
-      juce::String all("3");
+      juce::String all("4");
       for (int i = 0; i < MasterArt::namedResourceListSize; ++i) {
         int size = 0;
         const char* data = MasterArt::getNamedResource(MasterArt::namedResourceList[i], size);
@@ -734,7 +736,7 @@ ArtImage RenderedArt::background(const ConsoleLayout& page) {
   return {shop_->package, page.width, page.height, {name}};
 }
 
-bool RenderedArt::finish(std::string& error) {
+bool RenderedArt::write(std::string& error) {
   Shop& s = *shop_;
   if (!s.writes) return true;
   std::vector<std::pair<const Shop::Order*, std::string>> jobs;
@@ -751,6 +753,22 @@ bool RenderedArt::finish(std::string& error) {
     error = std::to_string(bad) + " of them could not be made in " + s.folder.getFullPathName().toStdString();
     return false;
   }
+  return true;
+}
+
+juce::Image RenderedArt::picture(const Control& c, bool on) {
+  const ArtImage a = control(c);
+  const auto it = shop_->orders.find(a.files.front().substr(0, a.files.front().size() - (c.what == Control::What::Shoe ? 4 : 8)));
+  if (it == shop_->orders.end()) return {};
+  const auto& o = it->second;
+  const Picture p = shop_->make(o, o.states.size() < 2 ? o.states.front() : on ? "on" : "off");
+  return p.px.empty() ? juce::Image() : toImage(p);
+}
+
+bool RenderedArt::finish(std::string& error) {
+  Shop& s = *shop_;
+  if (!write(error)) return false;
+  if (!s.writes) return true;
   // The folder is the compiler's own: what no control uses goes.
   for (const juce::File& f : s.folder.getChildFile("console").findChildFiles(juce::File::findFiles, false, "*.png"))
     if (s.kept.count("console/" + f.getFileName().toStdString()) == 0) f.deleteFile();

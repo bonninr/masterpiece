@@ -488,6 +488,7 @@ bool OdfLoader::loadChanged(const std::string& odfPath, const std::string& organ
     Options other;
     other.organRootDir = deriveOrganRoot(file);
     other.findOrgan = opts.findOrgan;
+    other.controlsAtRest = opts.controlsAtRest;
     other.depth = opts.depth + 1;
     auto model = std::make_shared<OrganModel>();
     OdfDiagnostics diag;
@@ -496,6 +497,7 @@ bool OdfLoader::loadChanged(const std::string& odfPath, const std::string& organ
       whyNot = diag.errors.empty() ? "it cannot be read" : diag.errors.front();
       return out;
     }
+    if (opts.controlsAtRest) out.atRest = opts.controlsAtRest(*model);
     out.root = model->edited != nullptr && !model->edited->baseFile.empty() ? deriveOrganRoot(model->edited->baseFile) : other.organRootDir;
     out.model = std::move(model);
     return out;

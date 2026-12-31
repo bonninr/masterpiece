@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <map>
 #include <set>
+#include <tuple>
 
 namespace mp::editor {
 
@@ -100,6 +102,7 @@ bool EditSession::change(const std::string& what, const std::function<void(Organ
   merge_ = key;
   redo_.clear();
   refresh();
+  if (follow && follow(now_)) refresh();
   return true;
 }
 
@@ -196,6 +199,11 @@ Id EditSession::stopOf(Id instance) const {
   return sw != 0 && it != stopOfSwitch_.end() ? it->second : 0;
 }
 
+std::pair<int, int> EditSession::framesOf(Id instance) const {
+  const auto it = works_.find(instance);
+  return it != works_.end() ? std::pair<int, int>(it->second.on, it->second.off) : std::pair<int, int>(0, 0);
+}
+
 std::vector<Id> EditSession::knobsOf(Id stop) const {
   std::vector<Id> out;
   const auto knob = knobSwitch_.find(stop);
@@ -206,6 +214,12 @@ std::vector<Id> EditSession::knobsOf(Id stop) const {
   for (const auto& d : sw->second.otherDrawings)
     if (pictureAt_.count(d.instanceId) != 0) out.push_back(d.instanceId);
   return out;
+}
+
+bool EditSession::plays(Id stop) const {
+  if (stop == 0) return false;
+  OrganEdits with = now_;
+  return !ranksOf(stop, with).empty();
 }
 
 bool EditSession::writesName(const TextInstance& t, const std::string& name) const {
@@ -237,6 +251,69 @@ std::vector<Id> EditSession::textsOf(Id instance) const {
     const Box near{at->x - at->width / 2, at->y - at->height, at->width * 2, at->height * 3};
     const bool named = std::any_of(names.begin(), names.end(), [&](const std::string& n) { return writesName(t, n); });
     if (at->holds(x, y) || (named && near.holds(x, y))) out.push_back(t.textInstanceId);
+  }
+  return out;
+}
+
+std::string EditSession::nameOf(Id instance) const {
+  if (const auto stop = look_->stops.find(stopOf(instance)); stop != look_->stops.end()) return stop->second.name;
+  if (const auto sw = look_->switches.find(switchOf(instance)); sw != look_->switches.end()) return sw->second.name;
+  if (const auto c = look_->continuousControls.find(controlOf(instance)); c != look_->continuousControls.end()) return c->second.name;
+  return {};
+}
+
+std::vector<EditSession::Picture> EditSession::pictures(Id instance) const {
+  enum class Kind { Switch, Control, Plain, Key };
+  const auto works = [&](Id id) -> const Works& {
+    static const Works none;
+    const auto it = works_.find(id);
+    return it != works_.end() ? it->second : none;
+  };
+  const auto kindOf = [&](Id id) {
+    const Works& w = works(id);
+    if (w.switchId != 0) return look_->keyboardKeys.count(w.switchId) != 0 && stopOf(id) == 0 ? Kind::Key : Kind::Switch;
+    return w.controlId != 0 ? Kind::Control : Kind::Plain;
+  };
+  const Kind kind = instance != 0 ? kindOf(instance) : Kind::Plain;
+  std::map<std::tuple<Id, int, int>, Picture> all;
+  for (const auto& [id, page] : look_->displayPages)
+    for (const auto& in : page.instances) {
+      if (kindOf(in.instanceId) != kind || look_->imageSets.count(in.imageSetId) == 0) continue;
+      // One the library made bears a name, and is made anew for another.
+      if (const auto own = now_.images.find(editNumber(EditKind::Image, in.imageSetId)); own != now_.images.end() && !own->second.library.empty()) continue;
+      const Works& w = works(in.instanceId);
+      auto& p = all[{in.imageSetId, kind == Kind::Switch ? w.on : 0, kind == Kind::Switch ? w.off : 0}];
+      if (p.used++ == 0 || in.instanceId < p.like) p.like = in.instanceId;
+    }
+  std::vector<Picture> out;
+  for (auto& [key, p] : all) {
+    std::tie(p.image, p.on, p.off) = key;
+    out.push_back(p);
+  }
+  std::stable_sort(out.begin(), out.end(), [](const Picture& a, const Picture& b) { return a.used > b.used; });
+  return out;
+}
+
+std::vector<EditSession::Part> EditSession::parts(Id stop) const {
+  std::vector<Part> out;
+  const auto it = look_->stops.find(stop);
+  if (it == look_->stops.end()) return out;
+  OrganEdits with = now_;
+  const auto [lowest, count] = live_.keysOf ? live_.keysOf(it->second.divisionId) : std::pair<int, int>(36, 61);
+  for (const auto& r : ranksOf(stop, with)) {
+    Part p;
+    if (r.rank.added) {
+      p.made = with.ranks[r.rank.n];
+    } else {
+      p.made.rank = r.rank.n;
+      if (const auto rank = base_->ranks.find(r.rank.n); rank != base_->ranks.end()) p.made.rankName = rank->second.name;
+    }
+    p.name = !p.made.name.empty() ? p.made.name : p.made.rankName;
+    if (const auto from = with.sources.find(p.made.source); from != with.sources.end()) p.organ = from->second.name;
+    p.firstKey = r.firstKey.value_or(lowest);
+    p.keys = r.keys.value_or(count);
+    p.shift = r.shift.value_or(0);
+    out.push_back(std::move(p));
   }
   return out;
 }
@@ -495,6 +572,29 @@ int EditSession::copyText(OrganEdits& e, const TextInstance& t, EditRef page, Ed
   return n;
 }
 
+OrganEdits::Element EditSession::copyOf(const ImageSetInstance& in, EditRef page, int dx, int dy) const {
+  E::Element el;
+  el.page = page;
+  el.image = refOf(EditKind::Image, in.imageSetId);
+  el.layer = std::clamp(in.layer, 0, kTopLayer);
+  if (in.tiles()) el.tiled = true;
+  for (int i = 0; i < 4; ++i) {
+    if (i != 0 && !in.hasLayout(i)) continue;
+    auto& at = el.at[static_cast<size_t>(i)];
+    at.x = plus(in.leftFor(i), dx);
+    at.y = plus(in.topFor(i), dy);
+    if (in.tilesFor(i)) {
+      at.width = in.tileRightFor(i) - in.leftFor(i);
+      at.height = in.tileBottomFor(i) - in.topFor(i);
+    } else if (in.widthFor(i) > 0 && in.heightFor(i) > 0) {
+      at.width = in.widthFor(i);
+      at.height = in.heightFor(i);
+    }
+    if (i != 0 && in.imageSetFor(i) != in.imageSetId) at.image = refOf(EditKind::Image, in.imageSetFor(i));
+  }
+  return el;
+}
+
 std::vector<Thing> EditSession::clone(const std::vector<Thing>& things, int dx, int dy, bool sameStop) {
   std::vector<Thing> made;
   std::set<Id> written;
@@ -504,31 +604,13 @@ std::vector<Thing> EditSession::clone(const std::vector<Thing>& things, int dx, 
       const auto* in = thing.kind == Thing::Kind::Picture ? picture(thing.id, &page) : nullptr;
       if (in == nullptr) continue;
       const int n = e.take();
-      E::Element el;
-      el.page = refOf(EditKind::Page, page);
-      el.image = refOf(EditKind::Image, in->imageSetId);
-      el.layer = std::clamp(in->layer, 0, kTopLayer);
-      if (in->tiles()) el.tiled = true;
-      for (int i = 0; i < 4; ++i) {
-        if (i != 0 && !in->hasLayout(i)) continue;
-        auto& at = el.at[static_cast<size_t>(i)];
-        at.x = plus(in->leftFor(i), dx);
-        at.y = plus(in->topFor(i), dy);
-        if (in->tilesFor(i)) {
-          at.width = in->tileRightFor(i) - in->leftFor(i);
-          at.height = in->tileBottomFor(i) - in->topFor(i);
-        } else if (in->widthFor(i) > 0 && in->heightFor(i) > 0) {
-          at.width = in->widthFor(i);
-          at.height = in->heightFor(i);
-        }
-        if (i != 0 && in->imageSetFor(i) != in->imageSetId) at.image = refOf(EditKind::Image, in->imageSetFor(i));
-      }
+      auto el = copyOf(*in, refOf(EditKind::Page, page), dx, dy);
       if (const auto w = works_.find(in->instanceId); w != works_.end()) {
         if (w->second.on > 0) el.frameOn = w->second.on;
         if (w->second.off > 0) el.frameOff = w->second.off;
         el.controlId = w->second.controlId;
         const Id stop = stopOf(in->instanceId);
-        if (stop != 0 && !sameStop) {
+        if (!sameStop && plays(stop)) {
           E::Stop s;
           const Stop& like = look_->stops.at(stop);
           s.name = like.name;
@@ -562,12 +644,129 @@ std::vector<Thing> EditSession::clone(const std::vector<Thing>& things, int dx, 
   return made;
 }
 
-void EditSession::dropStop(OrganEdits& e, Id stop) const {
-  if (const int n = editNumber(EditKind::Stop, stop); n != 0)
-    e.stops.erase(n);
-  else
-    stopIn(e, stop).hidden = true;
-  // What only it had goes with it.
+bool EditSession::dress(const std::vector<Id>& instances, const std::function<std::optional<Dress>(OrganEdits&, Id)>& as, int layout, const std::string& merge) {
+  return change("Picture", [&](OrganEdits& e) {
+    for (const Id id : instances) {
+      Id page = 0;
+      const auto* in = picture(id, &page);
+      const auto d = in != nullptr ? as(e, id) : std::nullopt;
+      if (!d) continue;
+      const auto at = live_.box ? live_.box({Thing::Kind::Picture, id}) : std::nullopt;
+      const int l = in->hasLayout(layout) ? layout : 0;
+      const Box now = at ? *at : Box{in->leftFor(l), in->topFor(l), in->widthFor(l), in->heightFor(l)};
+      const int x = now.x + now.width / 2 - d->touch.x - d->touch.width / 2, y = now.y + now.height / 2 - d->touch.y - d->touch.height / 2;
+      const std::string name = nameOf(id);
+      std::vector<Id> written;
+      for (const Id t : textsOf(id))
+        if (writesName(*text(t), name)) written.push_back(t);
+      auto& el = elementIn(e, id);
+      el.image = d->image;
+      el.frameOn = d->on > 0 ? std::optional<int>(d->on) : std::nullopt;
+      el.frameOff = d->off > 0 ? std::optional<int>(d->off) : std::nullopt;
+      if (d->tiled) el.tiled = d->tiled;
+      auto& spot = el.at[static_cast<size_t>(l)];
+      spot.x = x;
+      spot.y = y;
+      if (d->whole.width > 0 && d->whole.height > 0) {
+        spot.width = d->whole.width;
+        spot.height = d->whole.height;
+      }
+      if (d->lettered) {
+        for (const Id t : written)
+          if (const int n = editNumber(EditKind::Label, t); n != 0) e.labels.erase(n);
+          else labelIn(e, t).hidden = true;
+      } else if (const auto* like = picture(d->like); like != nullptr && written.empty() && !name.empty()) {
+        for (const Id t : textsOf(d->like))
+          if (writesName(*text(t), nameOf(d->like))) {
+            e.labels[copyText(e, *text(t), refOf(EditKind::Page, page), refOf(EditKind::Element, id), x - like->leftFor(l), y - like->topFor(l))].text = name;
+            break;
+          }
+      }
+    }
+    sweep(e);
+  }, merge);
+}
+
+OrganEdits::Stop& EditSession::ranksIn(OrganEdits& e, Id stop) const {
+  auto ranks = ranksOf(stop, e);
+  auto& s = stopIn(e, stop);
+  if (s.ranks.empty()) s.ranks = std::move(ranks);
+  return s;
+}
+
+bool EditSession::keys(Id stop, size_t part, const std::string& what, const std::function<void(OrganEdits::StopRank&)>& f, const std::string& merge) {
+  if (look_->stops.count(stop) == 0) return false;
+  return change(what, [&](OrganEdits& e) {
+    if (auto& s = ranksIn(e, stop); part < s.ranks.size()) f(s.ranks[part]);
+  }, merge);
+}
+
+bool EditSession::sound(Id stop, size_t part, const std::string& what, const std::function<void(OrganEdits::Rank&)>& f, const std::string& merge) {
+  if (look_->stops.count(stop) == 0) return false;
+  return change(what, [&](OrganEdits& e) {
+    auto& s = ranksIn(e, stop);
+    if (part >= s.ranks.size()) return;
+    auto& r = s.ranks[part].rank;
+    int users = 0;
+    if (r.added)
+      for (const auto& [n, other] : e.stops) users += static_cast<int>(std::count_if(other.ranks.begin(), other.ranks.end(), [&](const E::StopRank& o) { return o.rank == r; }));
+    if (users != 1) {
+      E::Rank rank;
+      if (r.added) {
+        rank = e.ranks[r.n];
+      } else {
+        rank.rank = r.n;
+        if (const auto had = base_->ranks.find(r.n); had != base_->ranks.end()) rank.rankName = had->second.name;
+      }
+      const int n = e.take();
+      e.ranks[n] = std::move(rank);
+      r = EditRef::own(n);
+    }
+    f(e.ranks[r.n]);
+  }, merge);
+}
+
+OrganEdits::StopRank EditSession::made(OrganEdits& e, const NewStop::Part& part) {
+  E::StopRank r;
+  if (part.rank != 0) {
+    r.rank = EditRef::of(part.rank);
+  } else {
+    const int number = e.take();
+    e.ranks[number] = part.made;
+    r.rank = EditRef::own(number);
+  }
+  r.firstKey = part.firstKey;
+  r.keys = part.keys;
+  r.shift = part.shift;
+  return r;
+}
+
+bool EditSession::addPart(Id stop, const NewStop::Part& part) {
+  if (look_->stops.count(stop) == 0) return false;
+  return change("Add rank", [&](OrganEdits& e) {
+    if (auto& s = ranksIn(e, stop); s.ranks.size() < E::kMostRanks) s.ranks.push_back(made(e, part));
+  });
+}
+
+bool EditSession::dropPart(Id stop, size_t part) {
+  // Without ranks it would have those of the organ again.
+  if (const auto all = parts(stop); part >= all.size() || all.size() < 2) return false;
+  return change("Delete rank", [&](OrganEdits& e) {
+    auto& s = ranksIn(e, stop);
+    s.ranks.erase(s.ranks.begin() + static_cast<std::ptrdiff_t>(part));
+    sweep(e);
+  });
+}
+
+void EditSession::sweep(OrganEdits& e) {
+  std::set<int> images;
+  for (const auto& [n, el] : e.elements) {
+    if (el.image.added) images.insert(el.image.n);
+    for (const auto& at : el.at)
+      if (at.image.added) images.insert(at.image.n);
+  }
+  // A picture of the player's own stays in the file, to be used again.
+  std::erase_if(e.images, [&](const auto& one) { return !one.second.library.empty() && images.count(one.first) == 0; });
   std::set<int> ranks, sources;
   for (const auto& [n, s] : e.stops)
     for (const auto& r : s.ranks)
@@ -575,6 +774,14 @@ void EditSession::dropStop(OrganEdits& e, Id stop) const {
   std::erase_if(e.ranks, [&](const auto& one) { return ranks.count(one.first) == 0; });
   for (const auto& [n, r] : e.ranks) sources.insert(r.source);
   std::erase_if(e.sources, [&](const auto& one) { return sources.count(one.first) == 0; });
+}
+
+void EditSession::dropStop(OrganEdits& e, Id stop) const {
+  if (const int n = editNumber(EditKind::Stop, stop); n != 0)
+    e.stops.erase(n);
+  else
+    stopIn(e, stop).hidden = true;
+  sweep(e);
 }
 
 bool EditSession::remove(const std::vector<Thing>& things) {
@@ -613,6 +820,7 @@ bool EditSession::remove(const std::vector<Thing>& things) {
         takePicture(e, thing.id);
       }
     }
+    sweep(e);
   });
 }
 
@@ -694,7 +902,7 @@ std::vector<Id> EditSession::pages() const {
   return out;
 }
 
-Id EditSession::addPage(const std::string& name, int width, int height) {
+Id EditSession::addPage(const std::string& name, int width, int height, const std::vector<Id>& backdrops) {
   Id made = 0;
   change("New page", [&](OrganEdits& e) {
     const int n = e.take();
@@ -706,6 +914,8 @@ Id EditSession::addPage(const std::string& name, int width, int height) {
     }
     e.pages[n] = std::move(p);
     made = editId(EditKind::Page, n);
+    for (const Id id : backdrops)
+      if (const auto* in = picture(id); in != nullptr) e.elements[e.take()] = copyOf(*in, EditRef::own(n), 0, 0);
   });
   return made;
 }
@@ -757,6 +967,7 @@ bool EditSession::removePage(Id page) {
       e.pages.erase(n);
     else
       E::changeOf(e.pages, page, e.next).hidden = true;
+    sweep(e);
   });
 }
 
@@ -781,15 +992,21 @@ Thing EditSession::addText(Id page, const std::string& words, int x, int y, Id b
   return made;
 }
 
-EditRef EditSession::addImage(const std::vector<std::string>& files, const std::map<std::string, std::string>& library) {
-  EditRef made;
-  change("Picture", [&](OrganEdits& e) {
-    const int n = e.take();
-    e.images[n].files = files;
-    e.images[n].library = library;
-    made = EditRef::own(n);
-  });
-  return made;
+EditRef EditSession::imageIn(OrganEdits& e, const OrganEdits::Image& image) {
+  for (const auto& [n, had] : e.images)
+    if (had == image) return EditRef::own(n);
+  const int n = e.take();
+  e.images[n] = image;
+  return EditRef::own(n);
+}
+
+int EditSession::layerOn(Id page, bool knob) const {
+  int top = knob ? 2 : 1;
+  const auto it = look_->displayPages.find(page);
+  if (it == look_->displayPages.end()) return top;
+  for (const auto& in : it->second.instances)
+    if (knob || (switchOf(in.instanceId) == 0 && controlOf(in.instanceId) == 0)) top = std::max(top, in.layer);
+  return std::min(top, kTopLayer);
 }
 
 Thing EditSession::addPicture(Id page, EditRef image, int x, int y, int width, int height, bool tiled) {
@@ -806,6 +1023,7 @@ Thing EditSession::addPicture(Id page, EditRef image, int x, int y, int width, i
       el.at[0].height = height;
     }
     if (tiled) el.tiled = true;
+    el.layer = layerOn(page, false);
     made.id = editId(EditKind::Element, n);
   });
   return made;
@@ -820,18 +1038,7 @@ Id EditSession::addStop(const NewStop& stop, Id page, EditRef image, int x, int 
     s.division = stop.division;
     for (const auto& part : stop.ranks) {
       if (s.ranks.size() == E::kMostRanks) break;
-      E::StopRank r;
-      if (part.rank != 0) {
-        r.rank = EditRef::of(part.rank);
-      } else {
-        const int number = e.take();
-        e.ranks[number] = part.made;
-        r.rank = EditRef::own(number);
-      }
-      r.firstKey = part.firstKey;
-      r.keys = part.keys;
-      r.shift = part.shift;
-      s.ranks.push_back(r);
+      s.ranks.push_back(EditSession::made(e, part));
     }
     e.stops[n] = std::move(s);
     made = editId(EditKind::Stop, n);
@@ -842,7 +1049,7 @@ Id EditSession::addStop(const NewStop& stop, Id page, EditRef image, int x, int 
     el.image = image;
     el.at[0].x = x;
     el.at[0].y = y;
-    el.layer = 2;
+    el.layer = layerOn(page, true);
     el.stop = EditRef::own(n);
     if (frameOn > 0) el.frameOn = frameOn;
     if (frameOff > 0) el.frameOff = frameOff;

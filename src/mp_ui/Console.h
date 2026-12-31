@@ -223,6 +223,11 @@ public:
   void showLook(std::shared_ptr<const OrganModel> look);
   // The picture is read again: its file is another one now.
   void forgetPicture(Id imageSet);
+  // One frame of a picture of the organ, not valid when it cannot be read.
+  juce::Image picture(Id imageSet, int frame) {
+    const auto* img = imageFor(imageSet, frame);
+    return img != nullptr ? *img : juce::Image();
+  }
   // A thing drawn on the page on show, for the editor to take hold of.
   struct Drawn {
     enum class Kind { Picture, Text, Keyboard };
@@ -231,6 +236,7 @@ public:
     Id switchId = 0, controlId = 0;
     int layer = 0;
     juce::Rectangle<int> bounds;
+    juce::Rectangle<int> touch;  // the part of it a click counts on
     // A picture that fills the page or a good part of it: wood, a case.
     bool background = false;
   };

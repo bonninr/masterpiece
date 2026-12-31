@@ -236,6 +236,126 @@ public:
 };
 static EditorMouseTest g_mouse;
 
+// What a knob looks like: the organ's own pictures, and the program's.
+class EditorPictureTest final : public mp::test::Test {
+public:
+  EditorPictureTest() : Test("functional.editor.pictures", Category::Functional) {}
+  void run() override {
+    using M = juce::ModifierKeys;
+    Window w("mp-editor-pictures");
+    auto& s = w.session();
+    const auto folderOf = [&] { return juce::File(juce::String(s.folder())); };
+    const auto files = [&] { return folderOf().getChildFile("console").getNumberOfChildFiles(juce::File::findFiles); };
+    w.click(190, 125);
+    const auto before = w.layer().boundsOf(knob(32));
+    w.press("Picture");
+    for (const char* style : {"Ivory", "Ringed", "Round", "Tab", "Tablet", "Piston"}) MP_CHECK(w.form().field(TRANS(style)) != nullptr, std::string("the library has ") + style);
+    MP_CHECK(w.form().field(TRANS("Shoe")) == nullptr && w.form().field(TRANS("Letters")) == nullptr, "and for a knob no shoe");
+
+    w.press("Ivory");
+    auto art = w.editor->artOf(32);
+    MP_CHECK(art && art->style == "ivory" && art->name == "Principal 8" && s.undoes() == "Picture" && !s.soundsOther(), "a knob of the library bears the stop's name");
+    MP_CHECK(files() == 2 && s.edits().images.size() == 1, "its two pictures are beside the organ file: " + std::to_string(files()));
+    const auto now = w.layer().boundsOf(knob(32));
+    const auto whole = w.layer().wholeFor(knob(32), now);
+    MP_CHECK(std::abs(now.getCentreX() - before.getCentreX()) <= 1 && std::abs(now.getCentreY() - before.getCentreY()) <= 1 && now.getWidth() == art->width && whole.getWidth() > now.getWidth(),
+             "it stands where the other one stood, with its stem and shadow round it: " + now.toString().toStdString() + " in " + whole.toString().toStdString());
+    MP_CHECK(s.text(52) == nullptr, "the text beside it is not needed any more");
+    MP_CHECK(w.form().field(TRANS("Letters")) != nullptr && w.shown("Letters") == "Principal 8", "and now has letters and a colour");
+
+    // The name goes onto the picture; its size and its colour too.
+    const auto first = s.edits().images.begin()->second.files[0];
+    w.press("Back");
+    w.type("Name", "Montre 8");
+    MP_CHECK(w.editor->artOf(32)->name == "Montre 8" && s.edits().images.size() == 1 && s.edits().images.begin()->second.files[0] != first && files() == 4, "another name, another picture");
+    w.key('z', M::ctrlModifier);
+    MP_CHECK(w.editor->artOf(32)->name == "Principal 8" && s.edits().images.begin()->second.files[0] == first && s.look()->stops.at(902).name == "Principal 8", "one step takes both back");
+    w.type("Width", "90");
+    w.type("Height", "90");
+    art = w.editor->artOf(32);
+    MP_CHECK(art->width == 90 && art->height == 90 && w.layer().boundsOf(knob(32)).getWidth() == 90 && s.picture(32)->widthPx == 180, "a larger knob is made at that size");
+    w.press("Picture");
+    w.type("Letters", "Pr. 8");
+    MP_CHECK(w.editor->artOf(32)->text == "Pr. 8" && s.look()->stops.at(902).name == "Principal 8", "it may bear other letters than the stop's name");
+    w.type("Letters", "");
+    MP_CHECK(!w.editor->artOf(32)->text, "or the name again");
+    w.press("Tablet");
+    art = w.editor->artOf(32);
+    MP_CHECK(art->style == "tablet" && art->width > art->height && w.layer().boundsOf(knob(32)).getWidth() == art->width, "a tablet has a shape of its own");
+
+    // A copy has the picture until it gets a name.
+    w.press("Back");
+    w.key('d', M::ctrlModifier);
+    const Id copy = w.editor->marked()[0].id;
+    MP_CHECK(w.editor->artOf(copy) && s.edits().images.size() == 1, "a copy shares the picture");
+    w.type("Name", "Second 8");
+    MP_CHECK(w.editor->artOf(copy)->name == "Second 8" && w.editor->artOf(32)->name == "Principal 8" && s.edits().images.size() == 2, "until it has a name of its own");
+    w.key(juce::KeyPress::deleteKey);
+    MP_CHECK(s.edits().images.size() == 1, "gone, its picture is not in the file any more");
+
+    // The organ's own again, with the text beside it.
+    const auto own = s.pictures(32);
+    MP_CHECK(own.size() == 1 && own[0].image == 11 && own[0].on == 2 && own[0].off == 1 && own[0].used == 7, "the organ's own knobs are offered, and none of the library's");
+    w.editor->dress({32}, own[0]);
+    MP_CHECK(!w.editor->artOf(32) && s.edits().images.empty() && w.layer().boundsOf(knob(32)).getWidth() == 60 && s.textsOf(32).size() == 1 && s.text(s.textsOf(32)[0])->text == "Principal 8",
+             "a knob like the others, its name written as on them");
+
+    // A shoe, and wood.
+    w.click(640, 460);
+    w.press("Picture");
+    w.press("Shoe");
+    MP_CHECK(w.editor->artOf(39) && s.edits().images.begin()->second.files.size() == 18, "a shoe has a picture for each stage");
+    const auto frame = [&](int value) {
+      w.p.setControlValue(5, value);
+      juce::AudioBuffer<float> buf(2, 256);
+      juce::MidiBuffer m;
+      for (int i = 0; i < 40; ++i) w.p.processBlock(buf, m);
+      const auto at = w.layer().boundsOf(knob(39));
+      return w.editor->console().createComponentSnapshot(w.editor->console().getLocalBounds(), false).getClippedImage(at).createCopy();
+    };
+    const auto shut = frame(0), open = frame(127);
+    int unlike = 0;
+    for (int y = 0; y < shut.getHeight(); ++y)
+      for (int x = 0; x < shut.getWidth(); ++x) unlike += shut.getPixelAt(x, y) != open.getPixelAt(x, y) ? 1 : 0;
+    MP_CHECK(unlike > shut.getWidth() * shut.getHeight() / 10, "which follows it: " + std::to_string(unlike) + " pixels");
+    w.editor->addPicture();
+    const Id wood = w.editor->marked()[0].id;
+    MP_CHECK(w.editor->artOf(wood) && w.form().field(TRANS("Wood") + " 3") != nullptr && s.picture(wood)->tiles(), "a piece of wood is put on the page");
+    for (const auto& in : s.look()->displayPages.at(1).instances)
+      if (s.switchOf(in.instanceId) == 0 && s.controlOf(in.instanceId) == 0) MP_CHECK(in.layer <= s.picture(wood)->layer, "over the page's own pictures");
+    w.form();
+    dynamic_cast<juce::Button&>(*w.form().field(TRANS("Wood") + " 3")).onClick();
+    MP_CHECK(w.editor->artOf(wood)->style == "wood3" && w.layer().boundsOf(knob(wood)).getWidth() == 200, "of the kind that is chosen");
+
+    // Saved, the pictures go along, and those of steps taken back do not stay.
+    w.click(190, 125);
+    w.press("Picture");
+    w.press("Round");
+    bool saved = false;
+    w.editor->saveAs("Pictures", [&](bool ok) { saved = ok; });
+    MP_CHECK(saved && files() == 18 + 2 + 1, "the saved organ has the pictures it needs: " + std::to_string(files()));
+    MP_CHECK(w.editor->artOf(32) && w.editor->artOf(32)->style == "round" && w.editor->artOf(39), "and they are the library's still");
+    w.press("Tab");
+    w.key('z', M::ctrlModifier);
+    MP_CHECK(files() == 18 + 4 + 1, "one tried out is there for the undo");
+    w.editor->leave({});
+    const auto left = w.p.loadedOrganFile().getSiblingFile("console").getNumberOfChildFiles(juce::File::findFiles);
+    MP_CHECK(left == 18 + 2 + 1, "and goes with the editor: " + std::to_string(left));
+
+    // The console plays while the editor is open.
+    w.window->editForTest();
+    w.editor->setPlaying(true);
+    bool mine = false, others = false;
+    w.layer().getInterceptsMouseClicks(mine, others);
+    MP_CHECK(!mine && w.editor->marked().empty(), "with Play the clicks go to the console");
+    w.editor->leave({});
+    w.window->editForTest();
+    w.layer().getInterceptsMouseClicks(mine, others);
+    MP_CHECK(mine, "and edit mode begins with editing");
+  }
+};
+static EditorPictureTest g_pictures;
+
 }  // namespace
 
 #endif  // MP_TEST_HAS_EDITOR && MP_TEST_HAS_AUDIO

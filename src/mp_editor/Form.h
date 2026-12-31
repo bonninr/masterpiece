@@ -21,6 +21,9 @@ public:
     std::function<std::optional<int>()> get;
     std::function<void(int)> set;
     Text tip;
+    // Written in another way than in digits, a note by its name; both or none.
+    std::function<Text(int)> say;
+    std::function<std::optional<int>(const Text&)> read;
   };
   struct Toggle {
     Text name;
@@ -35,12 +38,21 @@ public:
     Text tip;
   };
   using Choices = std::vector<std::pair<int, Text>>;  // numbers from 1
+  // A small picture to press.
+  struct Thumb {
+    Text name;
+    std::function<juce::Image()> image;  // asked for once it is seen
+    std::function<bool()> chosen;
+    std::function<void()> press;
+  };
 
   void clear();
   // What is marked, in large letters, and what kind of thing it is.
   void title(std::function<Text()> name, const Text& kind);
   void heading(const Text& text);
   void note(const Text& text);
+  // The name of what the fields below are about, and a button at its end.
+  void named(std::function<Text()> name, std::function<void()> press, const Text& button);
   void text(const Text& name, std::function<Text()> get, std::function<void(const Text&)> set, int lines = 1);
   // Up to two in a row.
   void numbers(std::vector<Number> row);
@@ -51,6 +63,10 @@ public:
               std::function<void(double)> set, std::function<void()> done = {}, const Text& tip = {});
   void colour(const Text& name, std::function<juce::Colour()> get, std::function<void(juce::Colour)> set);
   void buttons(std::vector<Button> row);
+  // The picture there is now; a press is to choose another.
+  void picture(const Text& name, std::function<juce::Image()> image, std::function<void()> press, const Text& tip = {});
+  // Side by side, in as many lines as they take.
+  void thumbs(std::vector<Thumb> all);
   // A component of the caller's, over the whole width.
   void add(std::unique_ptr<juce::Component> own, int height);
 
@@ -69,7 +85,7 @@ private:
     std::vector<std::unique_ptr<juce::Component>> parts;
     std::vector<std::unique_ptr<juce::Label>> names;  // of the parts
     int height = 26, above = 6;
-    bool rule = false, wraps = false, buttons = false;
+    bool rule = false, wraps = false, buttons = false, thumbs = false, end = false;
   };
   Row& row(const Text& name);
   juce::Label& label(std::unique_ptr<juce::Label>& at, const Text& text, float size, float alpha);

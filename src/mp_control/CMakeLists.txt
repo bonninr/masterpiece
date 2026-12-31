@@ -4,6 +4,7 @@ add_library(mp_control STATIC Control.h Control.cpp MidiMap.h MidiMap.cpp Device
                               SwitchNetwork.h SwitchNetwork.cpp
                               OrganNetwork.h LegacyNetwork.h LegacyNetwork.cpp
                               EventNetwork.h EventNetwork.cpp
+                              OrganTrial.h OrganTrial.cpp
                               TraceSimulator.h TraceSimulator.cpp
                               Combinations.h Combinations.cpp
                               StageSwitches.h StageSwitches.cpp

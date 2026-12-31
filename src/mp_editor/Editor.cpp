@@ -8,7 +8,9 @@
 #include "../mp_ui/Ui.h"
 
 #include <algorithm>
-#include <limits>
+#include <unordered_map>
+#include <cmath>
+#include <tuple>
 
 namespace mp::editor {
 
@@ -71,6 +73,21 @@ void Editor::start() {
   pistons_.clear();
   for (const auto& a : model.keyActions) couplers_.insert(a.conditionSwitchId);
   for (const auto& [id, t] : model.tremulants) tremulants_.insert(t.controllingSwitchId);
+  // The knob may stand some switches away from what it works.
+  std::unordered_map<Id, std::vector<Id>> into;
+  for (const auto& l : model.switchLinkages)
+    if (l.sourceSwitchId != 0) into[l.destSwitchId].push_back(l.sourceSwitchId);
+  for (auto* all : {&couplers_, &tremulants_}) {
+    all->erase(0);
+    std::vector<Id> from(all->begin(), all->end());
+    while (!from.empty()) {
+      const auto it = into.find(from.back());
+      from.pop_back();
+      if (it == into.end()) continue;
+      for (const Id sw : it->second)
+        if (model.keyboardKeys.count(sw) == 0 && all->insert(sw).second) from.push_back(sw);
+    }
+  }
   for (const auto& [id, c] : model.combinations) pistons_.insert(c.activatingSwitchId);
   session_ = openSession(proc_, [this](Thing t) -> std::optional<Box> {
     const auto r = layer_.boundsOf(t);
@@ -81,10 +98,13 @@ void Editor::start() {
     draft_.deleteRecursively();
     session_->moveTo(pathOf(draft_));
   }
+  session_->follow = [this](OrganEdits& e) { return follow(e); };
   console().onRebuilt = [this] {
     layer_.refresh();
-    pane_.rebuild();
+    if (std::exchange(shownPage_, page()) != page()) pane_.rebuild();
+    else pane_.refresh();
   };
+  shownPage_ = page();
   show();
   pane_.rebuild();
   if (layer_.isShowing()) layer_.grabKeyboardFocus();
@@ -92,8 +112,17 @@ void Editor::start() {
 
 void Editor::stop() {
   if (!isOn()) return;
+  setPlaying(false);
   layer_.mark({});
   console().onRebuilt = nullptr;
+  // The library's pictures that only the undo might have wanted again.
+  if (const auto file = fileOf(proc_); file != juce::File() && pathOf(file.getParentDirectory()) == madeIn_) {
+    for (const auto& [n, image] : proc_.organModel().edited->edits.images)
+      for (const auto& name : image.files) named_.erase(name);
+    for (const auto& name : named_) file.getSiblingFile(str(name)).deleteFile();
+  }
+  made_.clear();
+  named_.clear();
   session_.reset();
   console().showLook(nullptr);
   layer_.refresh();
@@ -101,10 +130,54 @@ void Editor::stop() {
 }
 
 void Editor::show() {
+  makePictures();
   console().showLook(session_->look());
   window_.consoleEdited();
   layer_.refresh();
   pane_.refresh();
+}
+
+bool Editor::follow(OrganEdits& e) {
+  bool more = false;
+  for (auto& [n, el] : e.elements) {
+    const auto had = el.image.added ? e.images.find(el.image.n) : e.images.end();
+    if (had == e.images.end()) continue;
+    const auto was = Art::of(had->second.library);
+    if (!was || Library::style(was->style)->what == Library::For::Plain) continue;
+    const Id id = el.base != 0 ? el.base : editId(EditKind::Element, n);
+    const auto* in = session_->picture(id);
+    if (in == nullptr) continue;
+    auto art = *was;
+    art.name = session_->nameOf(id);
+    if (in->widthPx > 0 && in->heightPx > 0) art = Library::sizedTo(art, in->widthPx, in->heightPx);
+    if (art.keys() == was->keys()) continue;
+    el.image = EditSession::imageIn(e, library_.image(art));
+    const auto size = Library::sizeOf(art);
+    el.at[0].width = size.x;
+    el.at[0].height = size.y;
+    more = true;
+  }
+  if (more) EditSession::sweep(e);
+  return more;
+}
+
+void Editor::makePictures() {
+  if (madeIn_ != session_->folder()) made_.clear();
+  madeIn_ = session_->folder();
+  std::vector<Art> wanted;
+  std::vector<std::string> files;
+  for (const auto& [n, image] : session_->edits().images)
+    if (const auto art = Art::of(image.library); art && !image.files.empty() && made_.count(image.files[0]) == 0) {
+      wanted.push_back(*art);
+      files.push_back(image.files[0]);
+      named_.insert(image.files.begin(), image.files.end());
+    }
+  if (wanted.empty()) return;
+  if (const auto done = library_.write(wanted, juce::File(str(madeIn_))); done.failed()) {
+    tell(TRANS("Could not save"), done.getErrorMessage());
+    return;
+  }
+  made_.insert(files.begin(), files.end());
 }
 
 void Editor::edit(const std::function<void(EditSession&)>& f) {
@@ -241,7 +314,7 @@ void Editor::saveTo(const juce::File& to, bool reload, std::function<void(bool)>
 
 // ------------------------------------------------------------- the console
 
-void Editor::marksChanged() { pane_.rebuild(); }
+void Editor::marksChanged() { pane_.choosePicture(false); }
 
 void Editor::open(Thing) { pane_.focusName(); }
 
@@ -249,13 +322,14 @@ Editor::Kind Editor::kindOf(Thing thing) const {
   if (thing.kind == Thing::Kind::Text) return Kind::Text;
   if (thing.kind == Thing::Kind::Keyboard) return Kind::Manual;
   if (session_ == nullptr) return Kind::Picture;
-  if (session_->stopOf(thing.id) != 0) return Kind::Stop;
+  const Id sw = session_->switchOf(thing.id), stop = session_->stopOf(thing.id);
+  // A set may list its couplers among the stops.
+  if (stop != 0 && ((couplers_.count(sw) == 0 && tremulants_.count(sw) == 0) || session_->plays(stop))) return Kind::Stop;
   if (session_->controlOf(thing.id) != 0) return Kind::Shoe;
-  const Id sw = session_->switchOf(thing.id);
   if (sw == 0) return Kind::Picture;
+  if (pistons_.count(sw) != 0) return Kind::Piston;
   if (tremulants_.count(sw) != 0) return Kind::Tremulant;
   if (couplers_.count(sw) != 0) return Kind::Coupler;
-  if (pistons_.count(sw) != 0) return Kind::Piston;
   return Kind::Switch;
 }
 
@@ -314,9 +388,163 @@ void Editor::addPage() {
   if (!isOn()) return;
   const auto art = console().artworkBounds();
   Id made = 0;
-  edit([&](EditSession& s) { made = s.addPage(TRANS("Page %1").replace("%1", juce::String(console().pageCount() + 1)).toStdString(), art.getWidth(), art.getHeight()); });
+  const auto name = TRANS("Page %1").replace("%1", juce::String(console().pageCount() + 1)).toStdString();
+  edit([&](EditSession& s) { made = s.addPage(name, art.getWidth(), art.getHeight(), layer_.backdrops()); });
   window_.showConsolePageOf(made);
   pane_.focusName();
+}
+
+void Editor::addPicture() {
+  if (!isOn()) return;
+  // A piece of wood, for its own picture to be chosen.
+  const auto at = layer_.middle();
+  Art art;
+  art.style = "wood1";
+  Thing made;
+  edit([&](EditSession& s) {
+    s.together([&] {
+      EditRef image;
+      s.change("New picture", [&](OrganEdits& e) { image = EditSession::imageIn(e, library_.image(art)); });
+      made = s.addPicture(page(), image, at.x - 100, at.y - 75, 200, 150, true);
+    });
+  });
+  layer_.mark({made});
+  pane_.choosePicture();
+}
+
+void Editor::addMenu(juce::PopupMenu& m) const {
+  m.addItem(20, TRANS("Text"));
+  m.addItem(22, TRANS("Picture"));
+  m.addItem(21, TRANS("Page"));
+}
+
+bool Editor::added(int item) {
+  if (item == 20) return addText(), true;
+  if (item == 21) return addPage(), true;
+  if (item == 22) return addPicture(), true;
+  return false;
+}
+
+void Editor::setPlaying(bool playing) {
+  layer_.setPlaying(playing);
+  pane_.refresh();
+}
+
+// ------------------------------------------------------------ the pictures
+
+std::vector<Id> Editor::alike(const std::vector<Thing>& things) const {
+  std::vector<Id> out;
+  std::optional<Library::For> what;
+  for (const auto& t : things) {
+    if (t.kind != Thing::Kind::Picture) continue;
+    const auto one = purposeOf(kindOf(t));
+    if (!what) what = one;
+    if (*what == one) out.push_back(t.id);
+  }
+  return out;
+}
+
+Library::For Editor::purposeOf(Kind kind) {
+  return kind == Kind::Shoe ? Library::For::Control : kind == Kind::Picture || kind == Kind::Text || kind == Kind::Manual ? Library::For::Plain : Library::For::Switch;
+}
+
+EditSession::Picture Editor::pictureOf(Id instance) const {
+  EditSession::Picture p;
+  const auto* in = session_ != nullptr ? session_->picture(instance) : nullptr;
+  if (in == nullptr) return p;
+  p.image = in->imageSetFor(window_.consoleView().drawnLayout());
+  p.like = instance;
+  std::tie(p.on, p.off) = session_->framesOf(instance);
+  return p;
+}
+
+std::optional<Art> Editor::artOf(Id instance) const {
+  const auto* in = session_ != nullptr ? session_->picture(instance) : nullptr;
+  if (in == nullptr) return std::nullopt;
+  const auto& all = session_->edits().images;
+  const auto it = all.find(editNumber(EditKind::Image, in->imageSetId));
+  return it != all.end() ? Art::of(it->second.library) : std::nullopt;
+}
+
+Art Editor::artFor(const Library::Style& style, Id instance) const {
+  Art a;
+  a.style = style.id;
+  a.width = style.width;
+  a.height = style.height;
+  const auto now = artOf(instance);
+  const auto* had = now ? Library::style(now->style) : nullptr;
+  double times = 1.0;
+  if (had != nullptr && had->what == style.what) {
+    // As large among its kind as the one before was among its own.
+    times = static_cast<double>(now->width) / had->width;
+    a.colour = now->colour;
+    a.text = now->text;
+  } else if (const auto box = layer_.boundsOf({Thing::Kind::Picture, instance}); !box.isEmpty()) {
+    times = std::sqrt(static_cast<double>(box.getWidth()) * box.getHeight() / (static_cast<double>(style.width) * style.height));
+  }
+  times = juce::jlimit(0.25, 4.0, times);
+  a.width = std::max(8, juce::roundToInt(a.width * times));
+  a.height = std::max(8, juce::roundToInt(a.height * times));
+  a.name = session_->nameOf(instance);
+  return a;
+}
+
+void Editor::dress(const std::vector<Id>& things, const EditSession::Picture& picture) {
+  const auto* like = session_ != nullptr ? session_->picture(picture.like) : nullptr;
+  if (like == nullptr) return;
+  const auto image = console().picture(picture.image, std::max(1, picture.off));
+  edit([&](EditSession& s) {
+    s.dress(things, [&](OrganEdits&, Id id) -> std::optional<EditSession::Dress> {
+      EditSession::Dress d;
+      d.image = refOf(EditKind::Image, picture.image);
+      d.on = picture.on;
+      d.off = picture.off;
+      d.like = picture.like;
+      d.tiled = like->tiles();
+      const Thing thing{Thing::Kind::Picture, id};
+      if (like->tiles()) {
+        // It fills the place there is.
+        const auto r = layer_.boundsOf(thing);
+        d.whole = d.touch = {0, 0, r.getWidth(), r.getHeight()};
+        return d;
+      }
+      d.whole = {0, 0, like->widthPx > 0 ? like->widthPx : image.getWidth(), like->heightPx > 0 ? like->heightPx : image.getHeight()};
+      d.touch = d.whole;
+      if (const auto set = s.look()->imageSets.find(picture.image); set != s.look()->imageSets.end() && set->second.hasClickArea() && d.whole.width == image.getWidth())
+        d.touch = {set->second.clickLeftPx, set->second.clickTopPx, set->second.clickRightPx - set->second.clickLeftPx, set->second.clickBottomPx - set->second.clickTopPx};
+      return d;
+    }, layout());
+  });
+}
+
+void Editor::dress(const std::vector<Id>& things, const std::function<Art(Id)>& art, const std::string& merge) {
+  edit([&](EditSession& s) {
+    s.dress(things, [&](OrganEdits& e, Id id) -> std::optional<EditSession::Dress> {
+      const Art a = art(id);
+      const auto* style = Library::style(a.style);
+      if (style == nullptr) return std::nullopt;
+      const auto image = library_.image(a);
+      EditSession::Dress d;
+      d.image = EditSession::imageIn(e, image);
+      if (style->what == Library::For::Plain) {
+        const auto r = layer_.boundsOf({Thing::Kind::Picture, id});
+        d.whole = d.touch = {0, 0, r.getWidth(), r.getHeight()};
+        d.tiled = true;
+        return d;
+      }
+      d.tiled = false;
+      const auto size = Library::sizeOf(a);
+      const auto touch = Library::touchOf(image);
+      d.whole = {0, 0, size.x, size.y};
+      d.touch = {touch.getX(), touch.getY(), touch.getWidth(), touch.getHeight()};
+      if (style->what == Library::For::Switch) {
+        d.off = 1;
+        d.on = 2;
+        d.lettered = true;
+      }
+      return d;
+    }, layout(), merge);
+  });
 }
 
 void Editor::duplicate(bool sameStop) {
@@ -380,8 +608,9 @@ void Editor::menu(juce::Point<int> onScreen, juce::Point<int> onPage) {
   juce::PopupMenu m;
   const auto things = marked();
   if (things.empty()) {
-    m.addItem(20, TRANS("Add text"));
-    m.addItem(21, TRANS("Add page"));
+    juce::PopupMenu add;
+    addMenu(add);
+    m.addSubMenu(TRANS("Add"), add);
     m.addSeparator();
     m.addItem(7, TRANS("Select all"));
     // The wood there, which a click goes past.
@@ -419,8 +648,7 @@ void Editor::menu(juce::Point<int> onScreen, juce::Point<int> onPage) {
     if (c == 7) self->layer_.markAll();
     if (c == 8)
       if (const auto wood = self->layer_.at(onPage, true)) self->layer_.mark({*wood});
-    if (c == 20) self->addText();
-    if (c == 21) self->addPage();
+    self->added(c);
     if (c >= 30 && c < 38) self->align(static_cast<Line>(c - 30));
     if (c >= 100) {
       const Id to = self->console().pageId(c - 100);

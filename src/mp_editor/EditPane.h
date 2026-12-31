@@ -22,6 +22,8 @@ public:
   // The same things, with other values.
   void refresh();
   void focusName();
+  // The pictures the marked things can have.
+  void choosePicture(bool choose = true);
   // The fields, up to date.
   Form& form() {
     handleUpdateNowIfNeeded();
@@ -34,21 +36,26 @@ public:
 
 private:
   void handleAsyncUpdate() override;
+  // What the form is made for; another one needs other fields.
+  juce::String shape() const;
   void pageForm(EditSession& s);
   void thingForm(EditSession& s, Thing thing);
   void severalForm(EditSession& s);
+  void pictureForm(EditSession& s, const std::vector<Id>& things);
+  void pictureRow(const std::vector<Id>& things);
+  void rankRows(Id stop);
   void placeRows(Thing thing);
   void commonRows();
   void button(juce::TextButton& b, const juce::String& text, const juce::String& tip, std::function<void()> press);
 
   Editor& editor_;
   juce::Label name_;
-  juce::TextButton undo_, redo_, save_, done_;
-  juce::Label add_;
-  std::vector<std::unique_ptr<juce::TextButton>> adders_;
+  juce::TextButton undo_, redo_, save_, done_, add_, play_;
   Form form_;
   mp::ui::ScrollHost scroll_{form_, 100, [this] { return form_.heightFor(form_.getWidth()); }};
-  bool focusName_ = false;
+  bool focusName_ = false, choosing_ = false, turned_ = false;
+  juce::String shape_;
+  std::vector<Thing> shown_;
 };
 
 }  // namespace mp::editor

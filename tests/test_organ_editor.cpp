@@ -215,6 +215,57 @@ public:
 };
 static EditorSessionTest g_session;
 
+// The ranks under a stop: which keys play them, how loud, how high.
+class EditorRanksTest final : public mp::test::Test {
+public:
+  EditorRanksTest() : Test("functional.editor.ranks", Category::Functional) {}
+  void run() override {
+    EditorFolder folder("mp-editor-ranks");
+    const auto odf = writeConsoleOrgan(folder.dir);
+    mp::MasterpieceProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
+    const Heard principal = hear(p, 902, 702, 60), octave = hear(p, 903, 702, 60), subbass = hear(p, 901, 701, 36);
+    Session s(p);
+    auto all = s->parts(902);
+    MP_CHECK(all.size() == 1 && all[0].name == "Principal 8" && all[0].organ.empty() && all[0].firstKey == 36 && all[0].keys == 61 && all[0].shift == 0, "a stop says its ranks");
+    MP_CHECK(s->plays(902) && !s->plays(0) && !s->plays(12345), "and that it has pipes");
+
+    MP_CHECK(s->keys(902, 0, "Keys", [](OrganEdits::StopRank& r) { r.firstKey = 60, r.keys = 37; }, "keys") && s->soundsOther(), "half the keyboard");
+    MP_CHECK(s->parts(902)[0].firstKey == 60 && s->parts(902)[0].keys == 37 && s->edits().stops.size() == 1 && s->edits().ranks.empty(), "of the organ's own rank");
+    MP_CHECK(s->sound(902, 0, "Level", [](OrganEdits::Rank& r) { r.gain = -6.0206; }, "level") && s->sound(902, 0, "Level", [](OrganEdits::Rank& r) { r.gain = -12.0412; }, "level"),
+             "its level");
+    MP_CHECK(s->edits().ranks.size() == 1 && s->parts(902)[0].made.gain == -12.0412 && s->parts(902)[0].name == "Principal 8" && s->parts(902)[0].firstKey == 60, "on a rank of its own, once");
+    s->undo();
+    MP_CHECK(s->edits().ranks.empty() && s->parts(902)[0].firstKey == 60 && s->redo(), "one step for the way of the fader");
+
+    // Two ranks for the Octave, one of them the Principal's an octave down.
+    NewStop::Part below;
+    below.rank = 202;
+    below.shift = 12;
+    MP_CHECK(s->addPart(903, below) && s->parts(903).size() == 2 && s->parts(903)[1].name == "Principal 8" && s->parts(903)[1].shift == 12, "a rank more");
+    // A copy shares its ranks until one is changed.
+    const Id copy = s->stopOf(s->clone({knob(32)}, 0, 200)[0].id);
+    MP_CHECK(s->edits().ranks.size() == 1 && s->parts(copy)[0].made.gain == -12.0412, "a copy of the stop plays the same rank");
+    s->sound(copy, 0, "Level", [](OrganEdits::Rank& r) { r.gain.reset(); });
+    MP_CHECK(s->edits().ranks.size() == 2 && !s->parts(copy)[0].made.gain && s->parts(902)[0].made.gain == -12.0412, "until one of them gets another level");
+    MP_CHECK(!s->dropPart(901, 0) && s->dropPart(copy, 0) == false, "the last rank stays");
+
+    mp::editor::christen(*s.s, "Ranks");
+    const auto file = mp::editor::freeFileFor(folder.dir.getChildFile("Organs"), "Ranks");
+    MP_CHECK(mp::editor::writeOrgan(*s.s, file).wasOk() && p.loadOrgan(file, 0, false).ok, "saved and opened");
+    const Heard soft = hear(p, 902, 702, 60);
+    MP_CHECK(std::abs(soft.at(261.6256) / principal.at(261.6256) - 0.25) < 0.005, "12 dB less is a quarter: " + std::to_string(soft.at(261.6256) / principal.at(261.6256)));
+    MP_CHECK(hear(p, 902, 702, 59).peak < 1e-5f, "nothing below its lowest key");
+    const Heard both = hear(p, 903, 702, 60);
+    MP_CHECK(std::abs(both.at(2.0 * 261.6256) - octave.at(2.0 * 261.6256) - principal.at(261.6256)) < 0.03 * octave.at(2.0 * 261.6256), "the Octave with a second rank at its pitch");
+    MP_CHECK(hear(p, 901, 701, 36).left == subbass.left, "the others as they were");
+    Session again(p);
+    MP_CHECK(again->dropPart(903, 1) && again->parts(903).size() == 1 && again->parts(903)[0].name == "Octave 4", "and the rank goes again");
+  }
+};
+static EditorRanksTest g_ranks;
+
 class EditorSoundTest final : public mp::test::Test {
 public:
   EditorSoundTest() : Test("functional.editor.saved-and-played", Category::Functional) {}

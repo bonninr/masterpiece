@@ -33,13 +33,15 @@ EditPane::EditPane(Editor& editor) : editor_(editor) {
   button(redo_, TRANS("Redo"), "Ctrl+Y", [this] { editor_.redo(); });
   button(save_, TRANS("Save"), "Ctrl+S", [this] { editor_.save(); });
   button(done_, TRANS("Done"), {}, [this] { editor_.leave({}); });
-  add_.setText(TRANS("Add"), juce::dontSendNotification);
-  addAndMakeVisible(add_);
-  const std::pair<juce::String, std::function<void()>> adders[] = {{TRANS("Text"), [this] { editor_.addText(); }}, {TRANS("Page"), [this] { editor_.addPage(); }}};
-  for (const auto& [text, press] : adders) {
-    adders_.push_back(std::make_unique<juce::TextButton>());
-    button(*adders_.back(), text, {}, press);
-  }
+  button(add_, TRANS("Add"), {}, [this] {
+    juce::PopupMenu m;
+    editor_.addMenu(m);
+    juce::Component::SafePointer<EditPane> self(this);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&add_), [self](int item) {
+      if (self != nullptr && self->editor_.isOn()) self->editor_.added(item);
+    });
+  });
+  button(play_, TRANS("Play"), TRANS("The console plays instead of being edited."), [this] { editor_.setPlaying(!editor_.isPlaying()); });
   addAndMakeVisible(scroll_);
 }
 
@@ -74,9 +76,7 @@ void EditPane::resized() {
   };
   across(r.removeFromTop(28).reduced(12, 0), {&undo_, &redo_, &save_, &done_});
   r.removeFromTop(8);
-  std::vector<juce::Component*> adders{&add_};
-  for (const auto& b : adders_) adders.push_back(b.get());
-  across(r.removeFromTop(26).reduced(12, 0), adders);
+  across(r.removeFromTop(28).reduced(12, 0), {&add_, &play_});
   r.removeFromTop(9);
   scroll_.setBounds(r);
   form_.setSize(scroll_.getMaximumVisibleWidth(), std::max(1, form_.heightFor(scroll_.getMaximumVisibleWidth())));
@@ -100,21 +100,185 @@ void EditPane::refresh() {
   undo_.setEnabled(free && s->canUndo());
   redo_.setEnabled(free && s->canRedo());
   save_.setEnabled(free && s->changed());
-  form_.refresh();
+  add_.setEnabled(free);
+  play_.setToggleState(editor_.isPlaying(), juce::dontSendNotification);
+  if (isUpdatePending()) return;
+  if (shape() != shape_) triggerAsyncUpdate();
+  else form_.refresh();
+}
+
+juce::String EditPane::shape() const {
+  auto* s = editor_.session();
+  if (s == nullptr) return {};
+  juce::String out;
+  const auto& marked = editor_.marked();
+  out << editor_.page() << "/" << editor_.layout() << "/" << editor_.console().pageCount() << (choosing_ ? "p" : "");
+  for (const auto& t : marked) {
+    out << " " << static_cast<int>(t.kind) << ":" << t.id;
+    if (t.kind != Thing::Kind::Picture) continue;
+    out << (editor_.artOf(t.id) ? "a" : "");
+    if (const Id stop = marked.size() == 1 ? s->stopOf(t.id) : 0; stop != 0) out << "r" << static_cast<int>(s->parts(stop).size());
+  }
+  return out;
 }
 
 void EditPane::handleAsyncUpdate() {
   auto* s = editor_.session();
+  const auto had = scroll_.getViewPosition();
   form_.clear();
+  shape_ = {};
   if (s == nullptr) return;
   const auto& marked = editor_.marked();
-  if (marked.empty()) pageForm(*s);
+  const auto things = editor_.alike(marked);
+  const bool wasChoosing = choosing_;
+  if (things.empty()) choosing_ = false;
+  if (choosing_) pictureForm(*s, things);
+  else if (marked.empty()) pageForm(*s);
   else if (marked.size() == 1) thingForm(*s, marked[0]);
   else severalForm(*s);
+  shape_ = shape();
   refresh();
   resized();
-  scroll_.setViewPosition(0, 0);
+  // The same things, with a field more or less: the page stays where it is.
+  const bool same = shown_ == marked && wasChoosing == choosing_ && !std::exchange(turned_, false);
+  shown_ = marked;
+  scroll_.setViewPosition(same ? had : juce::Point<int>());
   if (std::exchange(focusName_, false)) form_.focusFirst();
+}
+
+void EditPane::choosePicture(bool choose) {
+  choosing_ = choose;
+  turned_ = true;
+  triggerAsyncUpdate();
+}
+
+void EditPane::pictureRow(const std::vector<Id>& things) {
+  if (things.empty()) return;
+  const Id first = things.front();
+  form_.picture(TRANS("Picture"),
+                [this, first] {
+                  const auto p = editor_.pictureOf(first);
+                  return p.image != 0 ? editor_.console().picture(p.image, std::max(1, p.off)) : juce::Image();
+                },
+                [this] { choosePicture(); });
+}
+
+void EditPane::pictureForm(EditSession& s, const std::vector<Id>& things) {
+  const Id first = things.front();
+  const int count = static_cast<int>(things.size());
+  form_.title([this, first, count] { return count > 1 ? TRANS("%1 selected").replace("%1", juce::String(count)) : editor_.nameOf({Thing::Kind::Picture, first}); }, TRANS("Picture"));
+  form_.buttons({{TRANS("Back"), [this] { choosePicture(false); }, {}, {}}});
+  if (const auto art = editor_.artOf(first); art) {
+    const auto* style = Library::style(art->style);
+    const auto change = [this, things](const std::function<void(Art&)>& f, const char* merge) {
+      editor_.dress(things, [this, f](Id id) {
+        auto a = editor_.artOf(id);
+        Art to = a ? *a : editor_.artFor(Library::styles(Library::For::Switch).front(), id);
+        f(to);
+        return to;
+      }, merge);
+    };
+    if (style->coloured)
+      form_.colour(TRANS("Colour"), [this, first] { const auto a = editor_.artOf(first); return juce::Colour(0xff000000u | static_cast<juce::uint32>(a ? a->colour.value_or(Art::kWood) : Art::kWood)); },
+                   [change](juce::Colour c) { change([&](Art& a) { a.colour = static_cast<int>(c.getARGB() & 0xffffffu); }, "ring"); });
+    if (style->what == Library::For::Switch)
+      form_.text(TRANS("Letters"), [this, first] { const auto a = editor_.artOf(first); return a ? str(a->text.value_or(a->name)) : juce::String(); },
+                 [change](const juce::String& t) {
+                   change([&](Art& a) {
+                     if (t.isEmpty() || t.toStdString() == a.name) a.text.reset();
+                     else a.text = t.toStdString();
+                   }, "");
+                 });
+  }
+  const auto now = [this, first] { return editor_.pictureOf(first); };
+  std::vector<Form::Thumb> own;
+  for (const auto& p : s.pictures(first))
+    own.push_back({{}, [this, p] { return editor_.console().picture(p.image, std::max(1, p.off)); },
+                   [now, p] { const auto n = now(); return n.image == p.image && n.on == p.on && n.off == p.off; },
+                   [this, things, p] { editor_.dress(things, p); }});
+  if (!own.empty()) {
+    form_.heading(TRANS("This organ"));
+    form_.thumbs(std::move(own));
+  }
+  form_.heading(TRANS("Library"));
+  std::vector<Form::Thumb> made;
+  for (const auto& style : Library::styles(Editor::purposeOf(editor_.kindOf({Thing::Kind::Picture, first}))))
+    made.push_back({style.name,
+                    [this, style, first] {
+                      // As it is at its own size, whatever that of the thing.
+                      auto a = editor_.artFor(style, first);
+                      a.width = style.width;
+                      a.height = style.height;
+                      return editor_.library().preview(a, false);
+                    },
+                    [this, style, first] { const auto a = editor_.artOf(first); return a && a->style == style.id; },
+                    [this, style, things] { editor_.dress(things, [this, style](Id id) { return editor_.artFor(style, id); }); }});
+  form_.thumbs(std::move(made));
+}
+
+namespace {
+
+// "C2", "f#3", "Bb4" or a MIDI number.
+std::optional<int> noteOf(const juce::String& text) {
+  const auto t = text.trim().toLowerCase();
+  if (t.isEmpty()) return std::nullopt;
+  if (t.containsOnly("0123456789")) return t.getIntValue();
+  static const int steps[] = {9, 11, 0, 2, 4, 5, 7};
+  if (t[0] < 'a' || t[0] > 'g') return std::nullopt;
+  int note = steps[t[0] - 'a'], at = 1;
+  if (t[1] == '#' || t[1] == 0x266f) ++note, ++at;
+  else if (t[1] == 'b' || t[1] == 0x266d) --note, ++at;
+  const auto octave = t.substring(at).trim();
+  if (octave.isEmpty() || !octave.containsOnly("-0123456789")) return std::nullopt;
+  return note + 12 * (octave.getIntValue() + 1);
+}
+
+juce::String noteName(int note) { return juce::MidiMessage::getMidiNoteName(std::clamp(note, 0, 127), true, true, 4); }
+
+}  // namespace
+
+void EditPane::rankRows(Id stop) {
+  const auto parts = editor_.session()->parts(stop);
+  if (parts.empty()) return;
+  form_.heading(TRANS("Ranks"));
+  const auto part = [this, stop](size_t i) {
+    const auto all = editor_.session()->parts(stop);
+    return i < all.size() ? all[i] : EditSession::Part();
+  };
+  for (size_t i = 0; i < parts.size(); ++i) {
+    const std::string merge = std::to_string(i);
+    form_.named([part, i] { const auto p = part(i); return str(p.name) + (p.organ.empty() ? juce::String() : " (" + str(p.organ) + ")"); },
+                parts.size() > 1 ? std::function<void()>([this, stop, i] { editor_.edit([&](EditSession& e) { e.dropPart(stop, i); }); }) : nullptr, TRANS("Delete"));
+    form_.slider(TRANS("Level"), -30.0, 12.0, 0.5, 0.0, " dB", [part, i] { return part(i).made.gain.value_or(0.0); },
+                 [this, stop, i, merge](double v) {
+                   editor_.edit([&](EditSession& e) { e.sound(stop, i, "Level", [&](OrganEdits::Rank& r) { r.gain = v != 0.0 ? std::optional<double>(v) : std::nullopt; }, "level" + merge); });
+                 },
+                 [this] { if (auto* s = editor_.session()) s->settle(); });
+    const auto change = [this, stop, i](const char* what, const std::function<void(OrganEdits::StopRank&)>& f, const std::string& m) {
+      editor_.edit([&](EditSession& e) { e.keys(stop, i, what, f, m); });
+    };
+    form_.numbers({{TRANS("From"), 0, 127, [part, i] { return std::optional<int>(part(i).firstKey); },
+                    [part, i, change, merge](int v) {
+                      const auto p = part(i);
+                      const int last = std::max(v, p.firstKey + p.keys - 1);
+                      change("Keys", [&](OrganEdits::StopRank& r) { r.firstKey = v, r.keys = last - v + 1; }, "keys" + merge);
+                    },
+                    TRANS("The lowest key that plays it."), noteName, noteOf},
+                   {TRANS("To"), 0, 127, [part, i] { const auto p = part(i); return std::optional<int>(p.firstKey + p.keys - 1); },
+                    [part, i, change, merge](int v) {
+                      const int first = std::min(v, part(i).firstKey);
+                      change("Keys", [&](OrganEdits::StopRank& r) { r.firstKey = first, r.keys = v - first + 1; }, "keys" + merge);
+                    },
+                    TRANS("The highest key that plays it."), noteName, noteOf}});
+    form_.numbers({{TRANS("Shift"), -60, 60, [part, i] { return std::optional<int>(part(i).shift); },
+                    [change, merge](int v) { change("Shift", [&](OrganEdits::StopRank& r) { r.shift = v != 0 ? std::optional<int>(v) : std::nullopt; }, "shift" + merge); },
+                    TRANS("Semitones above the key. 12 sounds an octave higher."), {}, {}},
+                   {TRANS("Tuning"), -1200, 1200, [part, i] { return std::optional<int>(juce::roundToInt(part(i).made.tuning.value_or(0.0))); },
+                    [this, stop, i, merge](int v) {
+                      editor_.edit([&](EditSession& e) { e.sound(stop, i, "Tuning", [&](OrganEdits::Rank& r) { r.tuning = v != 0 ? std::optional<double>(v) : std::nullopt; }, "tuning" + merge); });
+                    },
+                    TRANS("Cents, hundredths of a semitone."), {}, {}}});
+  }
 }
 
 void EditPane::pageForm(EditSession& s) {
@@ -151,6 +315,20 @@ void EditPane::placeRows(Thing thing) {
   using N = Form::Number;
   const auto bounds = [this, thing] { return editor_.marks().boundsOf(thing); };
   const auto put = [this, thing](std::optional<int> x, std::optional<int> y, std::optional<int> w, std::optional<int> h) {
+    if (thing.kind == Thing::Kind::Picture) {
+      // The fields say the part that is touched, the file the whole picture.
+      const auto had = editor_.marks().boundsOf(thing);
+      const juce::Rectangle<int> to(x.value_or(had.getX()), y.value_or(had.getY()), w.value_or(had.getWidth()), h.value_or(had.getHeight()));
+      const auto all = editor_.marks().wholeFor(thing, to), before = editor_.marks().wholeFor(thing, had);
+      const auto other = [](int now, int was) { return now != was ? std::optional<int>(now) : std::nullopt; };
+      x = other(all.getX(), before.getX());
+      y = other(all.getY(), before.getY());
+      w = w ? std::optional<int>(all.getWidth()) : std::nullopt;
+      h = h ? std::optional<int>(all.getHeight()) : std::nullopt;
+      // One side alone would leave the other as the picture has it.
+      if (w && !h) h = all.getHeight();
+      if (h && !w) w = all.getWidth();
+    }
     editor_.edit([&](EditSession& e) { e.place(thing, x, y, w, h, editor_.layout(), "place"); });
   };
   // Without a box a text stands at a point, which is not its corner.
@@ -278,6 +456,7 @@ void EditPane::thingForm(EditSession& s, Thing thing) {
                    return it == l->stops.end() ? 0 : static_cast<int>(std::find(ids.begin(), ids.end(), it->second.divisionId) - ids.begin()) + 1;
                  },
                  [this, ids, stop](int i) { editor_.edit([&](EditSession& e) { e.toDivision(stop, ids[static_cast<size_t>(i - 1)]); }); });
+    rankRows(stop);
   } else if (const Id sw = s.switchOf(thing.id); thing.kind == Thing::Kind::Picture && sw != 0) {
     form_.text(TRANS("Name"),
                [look, sw] {
@@ -295,6 +474,8 @@ void EditPane::thingForm(EditSession& s, Thing thing) {
                },
                [this, control](const juce::String& t) { editor_.edit([&](EditSession& e) { e.renameControl(control, t.toStdString()); }); });
   }
+  if (thing.kind == Thing::Kind::Picture) form_.heading(TRANS("Look"));
+  if (thing.kind == Thing::Kind::Picture) pictureRow({thing.id});
   placeRows(thing);
   commonRows();
 }
@@ -336,6 +517,7 @@ void EditPane::severalForm(EditSession& s) {
                    });
                  });
   }
+  pictureRow(editor_.alike(things));
   using L = Editor::Line;
   const auto line = [this](L l) { return [this, l] { editor_.align(l); }; };
   form_.heading(TRANS("Align"));

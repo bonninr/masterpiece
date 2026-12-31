@@ -128,6 +128,49 @@ private:
   bool onBar_ = false;
 };
 
+class Thumbnail final : public juce::Button {
+public:
+  explicit Thumbnail(Form::Thumb t) : juce::Button(t.name), thumb_(std::move(t)) {
+    setTitle(thumb_.name);
+    setTooltip(thumb_.name);
+    onClick = thumb_.press;
+  }
+  // The picture is another one now.
+  void forget() {
+    image_ = small_ = juce::Image();
+    asked_ = false;
+    repaint();
+  }
+  void paintButton(juce::Graphics& g, bool over, bool) override {
+    if (!std::exchange(asked_, true) && thumb_.image) image_ = thumb_.image();
+    const auto r = getLocalBounds().toFloat().reduced(1.0f);
+    const auto text = findColour(juce::Label::textColourId);
+    const bool chosen = thumb_.chosen && thumb_.chosen();
+    g.setColour(text.withAlpha(over ? 0.16f : 0.07f));
+    g.fillRoundedRectangle(r, 4.0f);
+    if (image_.isValid()) {
+      const auto room = r.reduced(4.0f);
+      const float times = std::min({1.0f, room.getWidth() / static_cast<float>(image_.getWidth()), room.getHeight() / static_cast<float>(image_.getHeight())});
+      const int w = std::max(1, juce::roundToInt(static_cast<float>(image_.getWidth()) * times)), h = std::max(1, juce::roundToInt(static_cast<float>(image_.getHeight()) * times));
+      if (times < 1.0f && (small_.getWidth() != w || small_.getHeight() != h)) small_ = image_.rescaled(w, h, juce::Graphics::highResamplingQuality);
+      const auto& shown = times < 1.0f ? small_ : image_;
+      g.setOpacity(1.0f);
+      g.drawImageAt(shown, juce::roundToInt(r.getCentreX()) - w / 2, juce::roundToInt(r.getCentreY()) - h / 2);
+    } else {
+      g.setColour(text.withAlpha(0.5f));
+      g.setFont(juce::FontOptions(12.0f));
+      g.drawFittedText(thumb_.name, r.reduced(4.0f).toNearestInt(), juce::Justification::centred, 3);
+    }
+    g.setColour(chosen ? juce::Colour(0xff39a7ff) : text.withAlpha(over ? 0.7f : 0.25f));
+    g.drawRoundedRectangle(r, 4.0f, chosen ? 2.0f : 1.0f);
+  }
+
+private:
+  Form::Thumb thumb_;
+  juce::Image image_, small_;
+  bool asked_ = false;
+};
+
 class Swatch final : public juce::Button {
 public:
   Swatch(std::function<juce::Colour()> get, std::function<void(juce::Colour)> set) : juce::Button({}), get_(std::move(get)), set_(std::move(set)) {
@@ -208,6 +251,21 @@ void Form::heading(const Text& text) {
   r.rule = true;
 }
 
+void Form::named(std::function<Text()> name, std::function<void()> press, const Text& button) {
+  auto& r = row({});
+  r.above = 10;
+  std::unique_ptr<juce::Label> l;
+  auto& shown = label(l, {}, 15.0f, 1.0f);
+  r.parts.push_back(std::move(l));
+  readers_.push_back([&shown, name = std::move(name)] { shown.setText(name(), juce::dontSendNotification); });
+  if (!press) return;
+  auto b = std::make_unique<juce::TextButton>(button);
+  b->onClick = std::move(press);
+  addAndMakeVisible(*b);
+  r.parts.push_back(std::move(b));
+  r.end = true;
+}
+
 void Form::note(const Text& text) {
   auto& r = row({});
   std::unique_ptr<juce::Label> l;
@@ -246,22 +304,23 @@ void Form::numbers(std::vector<Number> fields) {
     field->setTitle(n.name);
     field->setTooltip(n.tip);
     field->setFont(juce::FontOptions(15.0f));
-    field->setInputRestrictions(7, "-0123456789");
-    field->setJustification(juce::Justification::centredRight);
+    if (!n.say) field->setInputRestrictions(7, "-0123456789");
+    field->setJustification(juce::Justification::topRight);
     const auto put = [this, set = std::move(n.set), low = n.low, high = n.high](int v) {
       if (!reading_) set(std::clamp(v, low, high));
     };
-    field->set = [this, put](const juce::String& t) {
-      if (t.containsAnyOf("0123456789")) put(t.getIntValue());
+    field->set = [this, put, read = std::move(n.read)](const juce::String& t) {
+      const auto v = read ? read(t) : t.containsAnyOf("0123456789") ? std::optional<int>(t.getIntValue()) : std::nullopt;
+      if (v) put(*v);
       refresh();
     };
     field->step = [this, put, get = n.get](int by) {
       if (const auto now = get()) put(*now + by);
       refresh();
     };
-    readers_.push_back([field, get = std::move(n.get)] {
+    readers_.push_back([field, get = std::move(n.get), say = std::move(n.say)] {
       const auto v = get();
-      field->show(v ? juce::String(*v) : juce::String());
+      field->show(!v ? juce::String() : say ? say(*v) : juce::String(*v));
     });
     addAndMakeVisible(*field);
     r.parts.push_back(std::move(f));
@@ -354,6 +413,28 @@ void Form::buttons(std::vector<Button> all) {
   }
 }
 
+void Form::picture(const Text& name, std::function<juce::Image()> image, std::function<void()> press, const Text& tip) {
+  auto& r = row(name);
+  r.height = 72;
+  auto t = std::make_unique<Thumbnail>(Thumb{name, std::move(image), {}, std::move(press)});
+  t->setTooltip(tip);
+  readers_.push_back([thumb = t.get()] { thumb->forget(); });
+  addAndMakeVisible(*t);
+  r.parts.push_back(std::move(t));
+}
+
+void Form::thumbs(std::vector<Thumb> all) {
+  auto& r = row({});
+  r.height = 68;
+  r.thumbs = true;
+  for (auto& one : all) {
+    auto t = std::make_unique<Thumbnail>(std::move(one));
+    readers_.push_back([thumb = t.get()] { thumb->repaint(); });
+    addAndMakeVisible(*t);
+    r.parts.push_back(std::move(t));
+  }
+}
+
 void Form::add(std::unique_ptr<juce::Component> own, int height) {
   auto& r = row({});
   r.height = height;
@@ -378,34 +459,56 @@ int Form::lay(int width, bool place) {
     int height = r.height;
     if (r.wraps) height = mp::ui::linesHeight(static_cast<juce::Label&>(*r.parts[0]), wide);
     juce::Rectangle<int> area(left, y, wide, height);
-    if (r.buttons) {
-      // As many in a line as show their text whole.
-      int x = 0, line = 0;
-      const int gap = 6;
-      std::vector<int> widths;
-      for (const auto& p : r.parts) widths.push_back(std::min(wide, mp::ui::roomFor(static_cast<juce::TextButton&>(*p), 60, height) + 8));
-      for (size_t i = 0; i < r.parts.size();) {
-        size_t n = i;
-        x = 0;
-        while (n < r.parts.size() && (n == i || x + gap + widths[n] <= wide)) x += (n == i ? 0 : gap) + widths[n], ++n;
-        // The line filled, each by the same share.
-        const int spare = r.parts.size() == 1 ? 0 : (wide - x) / static_cast<int>(n - i);
-        int at = left;
-        for (; i < n; ++i) {
-          const int w = widths[i] + std::min(spare, 60);
-          if (place) r.parts[i]->setBounds(at, y + line * (height + gap), w, height);
-          at += w + gap;
-        }
-        ++line;
+    if (r.buttons || r.thumbs) {
+      const int gap = 6, count = static_cast<int>(r.parts.size());
+      if (count == 0) continue;
+      int across = count;
+      if (r.thumbs) {
+        across = std::max(1, (wide + gap) / (height + gap));
+      } else {
+        // As many in a line as show their text whole, and in every line as
+        // many as in the others.
+        std::vector<int> widths;
+        for (const auto& p : r.parts) widths.push_back(mp::ui::roomFor(static_cast<juce::TextButton&>(*p), 60, height) + 8);
+        const auto fits = [&](int n) {
+          for (int i = 0; i < count; i += n) {
+            int used = -gap;
+            for (int k = i; k < std::min(count, i + n); ++k) used += gap + widths[static_cast<size_t>(k)];
+            if (used > wide) return false;
+          }
+          return true;
+        };
+        for (int lines = 1; across > 1 && !fits(across); ++lines) across = (count + lines) / (lines + 1);
       }
-      y += line * height + (line - 1) * gap;
+      for (int i = 0; place && i < count; ++i) {
+        const int line = i / across, column = i % across;
+        if (r.thumbs) {
+          r.parts[static_cast<size_t>(i)]->setBounds(left + column * (height + gap), y + line * (height + gap), height, height);
+          continue;
+        }
+        // Wide enough for its text, and the rest shared out.
+        const int first = line * across, in = std::min(across, count - first);
+        int used = -gap, x = left;
+        std::vector<int> widths;
+        for (int k = first; k < first + in; ++k) {
+          widths.push_back(mp::ui::roomFor(static_cast<juce::TextButton&>(*r.parts[static_cast<size_t>(k)]), 60, height) + 8);
+          used += gap + widths.back();
+        }
+        const int spare = count == 1 ? 0 : std::max(0, wide - used) / in;
+        for (int k = 0; k < column; ++k) x += widths[static_cast<size_t>(k)] + spare + gap;
+        r.parts[static_cast<size_t>(i)]->setBounds(x, y + line * (height + gap), std::min(wide, widths[static_cast<size_t>(column)] + spare), height);
+      }
+      const int lines = (count + across - 1) / across;
+      y += lines * height + (lines - 1) * gap;
       continue;
     }
     if (place) {
       if (r.name != nullptr) r.name->setBounds(area.removeFromLeft(column).withHeight(std::min(26, height)));
       if (r.name != nullptr) area.removeFromLeft(8);
       const int count = static_cast<int>(r.parts.size());
-      for (int i = 0; i < count; ++i) {
+      if (r.end) r.parts.back()->setBounds(area.removeFromRight(mp::ui::roomFor(static_cast<juce::TextButton&>(*r.parts.back()), 40, height) + 4).reduced(0, 1));
+      if (r.end) r.parts.front()->setBounds(area.withTrimmedRight(6));
+      for (int i = 0; !r.end && i < count; ++i) {
         const auto k = static_cast<size_t>(i);
         auto cell = juce::Rectangle<int>(area.getX() + i * (area.getWidth() + 10) / count, area.getY(), (area.getWidth() + 10) / count - 10, height);
         if (k < r.names.size()) {
