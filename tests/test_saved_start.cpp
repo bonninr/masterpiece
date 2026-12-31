@@ -126,6 +126,8 @@ public:
     add(1313, "Bombarde 16", true);
     add(1368, "Anches GO", true);
     add(1390, "Show the pedals", true);
+    add(1307, "Werckventil", true);
+    m.switches[1307].defaultEngaged = true;
     add(1391, "Blower", true);
     add(19068, "inverter", false);
     add(16013, "DrawInter GO: Bombarde 16", false);
@@ -134,6 +136,7 @@ public:
     wire(19068, 16013, 0, true);
     wire(1313, 19013, 16013, true);
     wire(1391, 19068, 0, true);
+    wire(1307, 19068, 0, true);
     mp::Stop reed;
     reed.stopId = 13;
     reed.divisionId = 2;
@@ -152,7 +155,7 @@ public:
     mp::Combination own;
     own.combinationId = 1;
     own.name = "Registration";
-    for (const mp::Id sw : {1313, 1368, 1390, 1391}) {
+    for (const mp::Id sw : {1313, 1368, 1390, 1391, 1307}) {
       mp::CombinationElement e;
       e.capturedSwitchId = e.controlledSwitchId = sw;
       own.elements.push_back(e);
@@ -161,6 +164,13 @@ public:
     MP_CHECK(division(1368) == 2, "the knob the organ stores is registration, in the division of its reed");
     MP_CHECK(division(1390) == -1, "a stored knob that reaches no stop is not");
     MP_CHECK(division(1391) == -1, "and neither is the blower");
+    MP_CHECK(division(1307) == -1, "a wind valve open at the start is left to the console");
+    PC player;
+    player.reset(PC::collect(m, knobOf), {{2, "Great"}});
+    std::vector<PC::Change> moved;
+    player.generalCancel(moved);
+    for (const auto& c : moved) MP_CHECK(c.id != 1307, "a general cancel leaves the wind on");
+    MP_CHECK(!moved.empty(), "and still pushes in the rest");
     MP_CHECK(division(1313) == -1, "the stop's own knob is held as the stop, once");
   }
 };

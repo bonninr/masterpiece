@@ -451,7 +451,9 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   // registration at any distance (#1847). Caen's "Anches GO" holds the reeds of
   // the Grand Orgue through two switches nobody sees, and no key action waits
   // on it as on its three sisters: no general stored it, and the reeds a
-  // general drew stayed silent.
+  // general drew stayed silent. A knob the organ starts with drawn, such as a
+  // wind valve of Stralsund, is left to the console: a general cancel, or a
+  // general saved before the knob was known, would shut the wind.
   {
     std::set<Id> stored;
     for (const auto& [id, combo] : model.combinations) {
@@ -473,7 +475,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
       const auto it = model.switches.find(sw);
       if (it == model.switches.end() || taken.count(sw) != 0 || notRegistration.count(sw) != 0) continue;
       const Switch& knob = it->second;
-      if (!knob.latching || knob.dispInstanceId == 0 || !(knob.clickable || knob.accessibleForInput)) continue;
+      if (!knob.latching || knob.defaultEngaged || knob.dispInstanceId == 0 || !(knob.clickable || knob.accessibleForInput)) continue;
       if (mentions(knob.name, "blower") || mentions(knob.name, "motor") || mentions(knob.name, "noise")) continue;
       Vote vote;
       std::unordered_set<Id> seen{sw};
