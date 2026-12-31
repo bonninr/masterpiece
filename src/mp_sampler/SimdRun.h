@@ -38,6 +38,12 @@ enum class Isa {
 // environment, which forces the per-frame path for comparison.
 Isa detect();
 const char* isaName(Isa isa);
+// Whether the 256-bit float instructions can be used: AVX, with AVX2 or without
+// it, where detect() does not ask for less.
+bool avxPresent();
+// to[k] = base * max(0, 1 + depth * (phase + (first + k) * step)) * scale: the
+// level of `n` frames of a voice from the block's frame `first` on.
+void fillLevels(Isa isa, float base, float depth, float phase, float step, int first, int n, float scale, float* to);
 // Every unit this machine can run, whatever detect() would choose: what the
 // equivalence test compares against the per-frame path.
 std::vector<Isa> available();

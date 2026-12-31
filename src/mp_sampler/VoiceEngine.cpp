@@ -2735,12 +2735,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     return e < 0.0f ? 0.0f : e;
   };
   // The level of n frames from the block's frame `first`, `base` at rest.
-  const auto fillLevels = [&](float base, int first, int n, float* to) {
-    const float depth = ampDepth, phase = tremPhase, step = ampStep;
-    for (int k = 0; k < n; ++k) {
-      const float e = 1.0f + depth * (phase + static_cast<float>(first + k) * step);
-      to[k] = base * (e < 0.0f ? 0.0f : e);
-    }
+  const auto fillLevels = [&](float base, int first, int n, float scale, float* to) {
+    simd::fillLevels(isa_, base, ampDepth, tremPhase, ampStep, first, n, scale, to);
   };
   // How many frames of a sweep, up to `want`, read short of `limit`. The
   // positions only rise: when the last is short of it, all are.
@@ -3150,7 +3146,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           float attackLevels[kXfadeChunk];
           float ins[kXfadeChunk];
           float gones[kXfadeChunk];
-          fillLevels(v.gain * wind.ampMul, i, n, levels);
+          fillLevels(v.gain * wind.ampMul, i, n, 1.0f, levels);
           releaseXfadeRamp(v.relXfadeCurve, left, length, n, ins, gones);
           for (int k = 0; k < n; ++k) {
             tailLevels[k] = (levels[k] * ins[k]) * storeScale;
@@ -3228,8 +3224,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.relXfadeLeft = 0;
             }
             float envs[kTremChunk];
-            fillLevels(v.gain * wind.ampMul, i, n, envs);
-            for (int k = 0; k < n; ++k) envs[k] *= storeScale;
+            fillLevels(v.gain * wind.ampMul, i, n, storeScale, envs);
             v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
                                             envs, out, numChannels, i, n, fbase, taps);
             simdFramesHere += static_cast<uint64_t>(n);
@@ -3283,7 +3278,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         const double step = stepAt(i);
         const int n = framesShort(v.cursor, step, sweepGrow, std::min(numFrames - i, kTremChunk), limit);
         for (int m = 0; m < n; ++m) left[m] = end - simd::sweepAt(v.cursor, step, sweepGrow, m);
-        if (tremMoving) fillLevels(base, i, n, levels);
+        if (tremMoving) fillLevels(base, i, n, 1.0f, levels);
         else for (int m = 0; m < n; ++m) levels[m] = base;
         for (int m = 0; m < n; ++m) {
           const float own = loopFadeOwn(static_cast<float>(left[m] / fade));
@@ -3356,7 +3351,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
               float envs[kTremChunk];
-              fillLevels(v.gain * wind.ampMul, i, n, envs);
+              fillLevels(v.gain * wind.ampMul, i, n, 1.0f, envs);
               v.cursor = base + simd::renderRunSweep(isa_, ring, st.channels, v.cursor - base, stepAt(i),
                                                      sweepGrow, envs, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);

@@ -1684,6 +1684,13 @@ double runSteady(Isa isa, const T* data, int channels, double cursor, double rat
   return p;
 }
 
+#if defined(MP_SIMD_X86)
+// The upper halves of the registers are given back: a compiler can leave them in
+// use on the way out of a run, and some processors then take hundreds of cycles
+// for the first SSE instruction after it.
+MP_AVX2 void clearUpper() { _mm256_zeroupper(); }
+#endif
+
 template <typename T>
 double run(Isa isa, const T* data, int channels, double cursor, double ratio, float env,
            float* const* out, int numChannels, int start, int frames, PerFrame pf,
@@ -1697,9 +1704,12 @@ double run(Isa isa, const T* data, int channels, double cursor, double ratio, fl
   if (between && pf.taps == Taps::Eight && channels <= 2 && longestStep(ratio, frames, pf) <= kPassTop)
     return runEight(isa, data, channels, cursor, ratio, env, out, numChannels, start, frames, pf, base);
 #if defined(MP_SIMD_X86)
-  if (isa == Isa::Avx2)
-    return runAvx2(data, channels, cursor, ratio, env, out, numChannels, start, frames, pf,
-                   base);
+  if (isa == Isa::Avx2) {
+    const double end = runAvx2(data, channels, cursor, ratio, env, out, numChannels, start, frames, pf,
+                               base);
+    clearUpper();
+    return end;
+  }
   if (isa == Isa::Sse2)
     return runSse2(data, channels, cursor, ratio, env, out, numChannels, start, frames, pf,
                    base);
@@ -2152,6 +2162,53 @@ Isa detect() {
   return Isa::Neon;
 #else
   return Isa::None;
+#endif
+}
+
+#if defined(MP_SIMD_X86)
+MP_AVX2 int fillLevelsAvx2(float base, float depth, float phase, float step, int first, int n, float scale, float* to) {
+  const __m256 one = _mm256_set1_ps(1.0f), none = _mm256_setzero_ps(), b = _mm256_set1_ps(base), d = _mm256_set1_ps(depth);
+  const __m256 p = _mm256_set1_ps(phase), s = _mm256_set1_ps(step), c = _mm256_set1_ps(scale);
+  __m256i at = _mm256_add_epi32(_mm256_set1_epi32(first), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+  int k = 0;
+  for (; k + 8 <= n; k += 8, at = _mm256_add_epi32(at, _mm256_set1_epi32(8))) {
+    const __m256 e = _mm256_add_ps(one, _mm256_mul_ps(d, _mm256_add_ps(p, _mm256_mul_ps(_mm256_cvtepi32_ps(at), s))));
+    // The larger of nothing and the level, and the level where they are equal.
+    _mm256_storeu_ps(to + k, _mm256_mul_ps(_mm256_mul_ps(b, _mm256_max_ps(none, e)), c));
+  }
+  _mm256_zeroupper();
+  return k;
+}
+#endif
+
+void fillLevels(Isa isa, float base, float depth, float phase, float step, int first, int n, float scale, float* to) {
+  int k = 0;
+#if defined(MP_SIMD_X86)
+  if (isa == Isa::Avx2) k = fillLevelsAvx2(base, depth, phase, step, first, n, scale, to);
+#else
+  (void)isa;
+#endif
+  for (; k < n; ++k) {
+    const float e = 1.0f + depth * (phase + static_cast<float>(first + k) * step);
+    to[k] = base * (e < 0.0f ? 0.0f : e) * scale;
+  }
+}
+
+bool avxPresent() {
+  const Isa isa = detect();
+  if (isa != Isa::Sse2) return isa == Isa::Avx2;
+#if defined(MP_SIMD_X86) && !defined(__APPLE__)
+#if defined(_MSC_VER) && !defined(__clang__)
+  int r[4];
+  __cpuid(r, 1);
+  if ((r[2] & (1 << 27)) == 0 || (r[2] & (1 << 28)) == 0) return false;
+  return (_xgetbv(0) & 6) == 6;  // the system saves the AVX registers
+#else
+  __builtin_cpu_init();
+  return __builtin_cpu_supports("avx");
+#endif
+#else
+  return false;
 #endif
 }
 

@@ -9,6 +9,7 @@
 #include "../src/mp_sampler/SimdRun.h"
 #include "../src/mp_sampler/VoiceEngine.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -229,5 +230,41 @@ public:
   }
 };
 static SimdSweepTest g_simdSweep;
+
+// The levels of a voice under a tremulant: every unit gives the bits of the
+// plain loop, at every length, down to silence and never under it.
+class LevelsTest final : public mp::test::Test {
+public:
+  LevelsTest() : Test("functional.voice.simd-levels", Category::Functional) {}
+
+  void run() override {
+    uint32_t seed = 9;
+    const auto random = [&seed] {
+      seed = seed * 1664525u + 1013904223u;
+      return static_cast<float>(seed >> 8) / 16777216.0f;
+    };
+    for (int round = 0; round < 4000; ++round) {
+      const int n = round % 100, first = static_cast<int>(random() * 900.0f);
+      const float base = random(), depth = round % 5 == 0 ? 0.0f : 3.0f * random(), scale = round % 3 == 0 ? 1.0f : random();
+      const float phase = 2.0f * random() - 1.0f, step = 0.004f * random() - 0.002f;
+      std::vector<float> plain(static_cast<size_t>(n) + 8, 7.0f);
+      mp::simd::fillLevels(mp::simd::Isa::None, base, depth, phase, step, first, n, scale, plain.data());
+      for (int k = 0; k < n; ++k) {
+        const double e = 1.0 + static_cast<double>(depth) * (static_cast<double>(phase) + (first + k) * static_cast<double>(step));
+        const double want = static_cast<double>(base) * std::max(0.0, e) * static_cast<double>(scale);
+        MP_CHECK(std::fabs(static_cast<double>(plain[static_cast<size_t>(k)]) - want) < 2.0e-6 && plain[static_cast<size_t>(k)] >= 0.0f,
+                 "frame " + std::to_string(k) + ": the level is " + std::to_string(plain[static_cast<size_t>(k)]) + ", not " +
+                     std::to_string(want));
+      }
+      for (const auto isa : mp::simd::available()) {
+        std::vector<float> got(plain.size(), 7.0f);
+        mp::simd::fillLevels(isa, base, depth, phase, step, first, n, scale, got.data());
+        MP_CHECK(std::memcmp(got.data(), plain.data(), got.size() * sizeof(float)) == 0,
+                 std::string(mp::simd::isaName(isa)) + ", " + std::to_string(n) + " frames: the plain loop's bits");
+      }
+    }
+  }
+};
+static LevelsTest g_levels;
 
 }  // namespace
