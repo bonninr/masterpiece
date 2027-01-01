@@ -4826,17 +4826,22 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   // The same samples in another compression, or in none: read from here and
   // compressed anew, to the bit what their files would give. The cache is
   // often on a faster disk than they are (#1861). Not from a lossy one.
+  // 32-bit floats are never compressed: their cache serves as it is.
   bool recode = false;
   if (!same([](const std::string& s) { return s; })) {
     const std::string was = compression(got);
-    recode = recoded != nullptr && codeSamples_ && codeLossy_ == LossyLevel::None && was != "|z6" && was != "|z7" &&
-             same([&](std::string s) {
-               const auto mark = compression(s);
-               if (!mark.empty()) s.erase(s.find(mark), mark.size());
-               return s;
-             });
-    if (!recode) return passedOver(path + " " + cacheDifference(got, serves ? bothRates : fingerprint));
-    juce::Logger::writeToLog("cache: the same samples in another compression; compressed anew from the cache");
+    const bool otherwise = same([&](std::string s) {
+      const auto mark = compression(s);
+      if (!mark.empty()) s.erase(s.find(mark), mark.size());
+      return s;
+    });
+    const bool floats = storage_ == SampleStorage::Float32;
+    recode = otherwise && !floats && recoded != nullptr && codeSamples_ && codeLossy_ == LossyLevel::None &&
+             was != "|z6" && was != "|z7";
+    if (!recode && !(otherwise && floats))
+      return passedOver(path + " " + cacheDifference(got, serves ? bothRates : fingerprint));
+    if (recode)
+      juce::Logger::writeToLog("cache: the same samples in another compression; compressed anew from the cache");
   }
 
   // This cache is this load's, and it is the organ's resident audio written
