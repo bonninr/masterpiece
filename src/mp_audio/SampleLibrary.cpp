@@ -5844,9 +5844,13 @@ void SampleLibrary::finishFill(bool abandon) {
   Fill* const fill = fill_.load(std::memory_order_acquire);
   if (fill == nullptr) return;
   if (abandon) fill->stop.store(true);
-  // With the memory full, what is in is all that comes without a key.
-  while (!abandon && fill->keepMost && fill->left.load() > 0 && !fill->stop.load()) {
+  // With the memory full, what is in is all that comes without a key. The
+  // thread that serves the keys then goes on, every sample in or not, and is
+  // never waited for. `left` is read before `full`: none left and not full
+  // yet, it never will be.
+  while (!abandon && fill->keepMost && !fill->stop.load()) {
     if (fill->settled.load()) return;
+    if (fill->left.load() == 0 && !fill->full.load()) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   const std::lock_guard<std::mutex> lock(fill->joining);
