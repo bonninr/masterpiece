@@ -13,6 +13,7 @@
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_audio/SystemMemory.h"
 
+#include "LaunchJob.h"
 #include "LoadingDialog.h"
 #include "OpenWindow.h"
 #include "InstallWindow.h"
@@ -2131,7 +2132,7 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
     showLoadingDialog(odf);
     juce::Component::SafePointer<MasterpieceEditor> self(this);
     auto* processor = &proc_;
-    juce::Thread::launch([self, processor, odf, graphicsOnly, settingsFirst] {
+    launchJob([self, processor, odf, graphicsOnly, settingsFirst] {
       juce::String error;
       const auto definitions = processor->openPackagedOrgan(odf, error);
       juce::MessageManager::callAsync([self, odf, graphicsOnly, settingsFirst, definitions, error] {
@@ -2242,7 +2243,7 @@ void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
 
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   auto& proc = proc_;
-  juce::Thread::launch([self, &proc, odf, graphicsOnly] {
+  launchJob([self, &proc, odf, graphicsOnly] {
     // A load that throws ends as a failed one. JUCE catches what leaves this
     // thread, and the loading dialog then stayed open for good.
     MasterpieceProcessor::LoadResult result;
@@ -2473,7 +2474,7 @@ void MasterpieceEditor::chooseDefinition(const juce::Array<juce::File>& definiti
   juce::PopupMenu menu;
   menu.addSectionHeader(TRANS("Which organ?"));
   for (int i = 0; i < order.size(); ++i)
-    menu.addItem(i + 1, order[i].getFileNameWithoutExtension() +
+    menu.addItem(i + 1, MasterpieceProcessor::organTitle(order[i]) +
                             (order[i] == last ? "  " + TRANS("(last opened)") : juce::String()));
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&top_),
@@ -3054,7 +3055,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                 "leave out perspectives or stops in the Organ menu, Loading, or in Settings > "
                 "Sample loading load 16-bit samples, hold samples compressed or stream the "
                 "release tails.")
-                  .replace("%1", odf.getFileNameWithoutExtension()) +
+                  .replace("%1", MasterpieceProcessor::organTitle(odf)) +
               memoryStopFigures(result));
     else if (result.outOfMemory)
       juce::AlertWindow::showMessageBoxAsync(
@@ -3065,7 +3066,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                 "stream the release tails, load in mono or preload less of each sample -- or "
                 "raise the memory limit in Settings > Performance, if this computer has the "
                 "memory to spare.")
-              .replace("%1", odf.getFileNameWithoutExtension())
+              .replace("%1", MasterpieceProcessor::organTitle(odf))
               .replace("%2", juce::String(proc_.memoryLimitBytes() / (1024.0 * 1024.0 * 1024.0), 1)) +
               memoryStopFigures(result));
     // The organ's console, without its audio, so the way out is on screen
@@ -3285,7 +3286,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
 
   if (onOrganLoaded)
     onOrganLoaded(m.organName.empty()
-                      ? odf.getFileNameWithoutExtension()
+                      ? MasterpieceProcessor::organTitle(odf)
                       : juce::String(m.organName));
   if (!graphicsOnly) MasterpieceProcessor::rememberDefinition(odf);
   if (!graphicsOnly && perfCheckAfterLoad_) {
@@ -4055,7 +4056,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::fileMenu() {
   if (versions.size() > 1) {
     juce::PopupMenu other;
     for (int i = 0; i < versions.size(); ++i)
-      other.addItem(100 + i, versions[i].getFileNameWithoutExtension(), versions[i] != loaded,
+      other.addItem(100 + i, MasterpieceProcessor::organTitle(versions[i]), versions[i] != loaded,
                     versions[i] == loaded);
     menu.addSubMenu(TRANS("Other versions of this organ"), other);
   }

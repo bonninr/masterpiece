@@ -899,6 +899,12 @@ bool OdfLoader::loadFromDocument(const pugi::xml_document& doc, const std::strin
     const auto it = outModel.ranks.find(rankId);
     if (it != outModel.ranks.end()) it->second.noiseEffect = true;
   }
+  std::unordered_set<Id> noisePipes;
+  for (const auto& [rankId, rank] : outModel.ranks) {
+    (void)rankId;
+    if (rank.noiseEffect)
+      for (const auto& pipe : rank.pipes) noisePipes.insert(pipe.pipeId);
+  }
 
   // ---- M1.2: Layer table (linked into pipes; reserve like pipes above) ----
   {
@@ -985,6 +991,10 @@ bool OdfLoader::loadFromDocument(const pugi::xml_document& doc, const std::strin
         fieldDouble(row, "HarmonicShaping_TremulantModDepthAdjustDecibelsAtThirdHarmonic", nullptr, 0.0);
     layer.harmonicWindDepthDb =
         fieldDouble(row, "HarmonicShaping_WindModelModDepthAdjustDecibelsAtThirdHarmonic", nullptr, 0.0);
+    // A compact row writes it only as Y; a full row without it sustains. A
+    // noise goes by its file: a tremulant's motor, whose file has a loop,
+    // runs for as long as the tremulant does, whatever its row says.
+    layer.sustains = fieldBool(row, "Main_Sustaining", "d", !isCompact(row)) || noisePipes.count(pipeId) != 0;
     // Masterpiece's own, written by the GrandOrgue import.
     layer.percussive = fieldBool(row, "MasterpiecePercussive", nullptr, false);
     layer.independentRelease =

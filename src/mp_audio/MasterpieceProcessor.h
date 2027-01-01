@@ -1049,6 +1049,8 @@ public:
   const std::vector<Id>& playableKeyboards() const {
     return couplers_.inputKeyboards();
   }
+  // The manual a drawn keyboard's MIDI belongs to: see CouplerMatrix.
+  Id midiKeyboardFor(Id keyboardId) const { return couplers_.midiKeyboardFor(keyboardId); }
   std::string keyboardName(Id keyboardId) const {
     return couplers_.keyboardName(keyboardId);
   }
@@ -3615,6 +3617,9 @@ public:
   // The organs installed here and in every known library, as definition
   // files: what the Open window lists under Installed.
   juce::Array<juce::File> installedOrgans() const;
+  // What to call an organ by its definition's file, where it gives no name of
+  // its own. Never a key: those keep the file's name as it always was.
+  static juce::String organTitle(const juce::File& odf);
   void setOrganRootOverride(const juce::File& dir) { organRootOverride_ = dir; }
   // The next loads list the definition's fields nothing read, in
   // LoadResult::diagnostics.unreadFields. For mp-render --check.

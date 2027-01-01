@@ -319,9 +319,11 @@ public:
       if (!now.ok) ++wrong_[about + ": the organ does not open"];
       if (now.held != wanted) ++wrong_[(now.read ? "read: " : "made: ") + about + ": " + now.why];
       if (now.read) ++read_;
-      // A loading setting may make no difference to an organ this small.
-      if (!now.read && now.saved && inCache[which] == now.held && !(now.why.contains("other settings") && loading(changed)))
-        ++again_[about + ": " + now.why];
+      // A loading setting may make no difference to an organ this small, and
+      // the compression makes none to its 24-bit files held at 20 bits.
+      const bool noMatter = (now.why.contains("other settings") && loading(changed)) ||
+                            (now.why.contains("another compression") && p.sampleStorage() == mp::SampleStorage::Int20);
+      if (!now.read && now.saved && inCache[which] == now.held && !noMatter) ++again_[about + ": " + now.why];
       if (now.saved || now.read) inCache[which] = now.held;
       since[which].clear();
     };

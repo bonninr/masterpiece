@@ -50,6 +50,10 @@ std::vector<Test*>& registry();
 // several processes share the suite. Each needs a temporary folder of its own.
 int runAll(std::optional<Category> filter, const std::string& prefix = {}, int part = 0, int parts = 1);
 
+// Called before every test. The order of the tests changes from build to
+// build, so what one leaves behind must not reach the next.
+void setBeforeEach(std::function<void()> fn);
+
 // Measures fn() once; wall via steady_clock, CPU via rusage/GetProcessTimes.
 Timing measure(const std::function<void()>& fn);
 

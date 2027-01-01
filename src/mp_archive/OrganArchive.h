@@ -42,6 +42,19 @@ void setArchiveOpenHook(ArchiveOpenHook hook);
 // GrandOrgue .orgue (any case).
 bool isOrganArchive(const std::string& path);
 
+// An organ definition of Hauptwerk's format, by its name. Version 3 of the
+// format named its files with dots where later ones use underscores:
+// "Wildervank.Organ.Hauptwerk.xml". The contents are the same.
+bool isHauptwerkDefinition(const std::string& path);
+
+// The organ's name as its definition file gives it: the file's own, without
+// the format's ending in either spelling.
+std::string definitionTitle(const std::string& path);
+
+// A sample, by its name: a format Masterpiece reads, or the locked one (.hbw)
+// of the program the set was made for.
+bool isSampleFile(const std::string& path);
+
 // What an archive is, from its first headers alone: enough to say why it
 // cannot be read before trying, and to write down what was found.
 struct ArchiveKind {

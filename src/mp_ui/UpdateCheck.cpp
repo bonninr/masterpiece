@@ -1,6 +1,7 @@
 #include "UpdateCheck.h"
 
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "LaunchJob.h"
 #include "Styles.h"
 
 namespace mp::ui {
@@ -74,7 +75,7 @@ void checkForUpdate(MasterpieceProcessor& proc, const juce::String& currentVersi
   if (!proc.updateCheckDue()) return;
   proc.markUpdateChecked();
   const auto alive = proc.aliveToken();
-  juce::Thread::launch([alive, currentVersion, onNewer = std::move(onNewer)] {
+  launchJob([alive, currentVersion, onNewer = std::move(onNewer)] {
     const juce::String latest = fetchLatest();
     if (latest.isEmpty() || !isNewerVersion(latest, currentVersion)) {
       juce::Logger::writeToLog("update check: " +
@@ -91,7 +92,7 @@ void checkForUpdate(MasterpieceProcessor& proc, const juce::String& currentVersi
 void checkForUpdateNow(MasterpieceProcessor& proc, std::function<void(const juce::String& latest)> onAnswer) {
   proc.markUpdateChecked();
   const auto alive = proc.aliveToken();
-  juce::Thread::launch([alive, onAnswer = std::move(onAnswer)] {
+  launchJob([alive, onAnswer = std::move(onAnswer)] {
     const juce::String latest = fetchLatest();
     juce::Logger::writeToLog("update check, asked: " + (latest.isEmpty() ? juce::String("no answer") : latest));
     juce::MessageManager::callAsync([alive, latest, onAnswer] {

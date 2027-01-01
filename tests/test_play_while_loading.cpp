@@ -735,6 +735,54 @@ public:
 };
 static MemoryFullPlayedTest g_memoryFullPlayed;
 
+// The memory was full, and the keys brought in every sample that had stayed
+// out: whoever waits for the load is let go. It waited for the thread that
+// serves the keys, which goes on for as long as the organ is open.
+class MemoryFullAllInTest final : public mp::test::Test {
+public:
+  MemoryFullAllInTest() : Test("functional.load.memory-full-all-in", Category::Functional) {}
+  void run() override {
+    using L = mp::SampleLibrary;
+    Room room;
+    mp::OrganModel model;
+    constexpr int kFiles = MemoryFullTest::kFiles;
+    for (int i = 1; i <= kFiles; ++i) {
+      const auto name = "s" + std::to_string(i) + ".wav";
+      writeLoop(room.dir.getChildFile(name), 100.0 + 7.0 * i, 6000 + 500 * i, 24);
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = name;
+      model.samples[i] = ref;
+    }
+    const auto root = room.dir.getFullPathName().toStdString();
+    L whole;
+    MemoryFullTest::setUp(whole, room, false, false);
+    MP_CHECK(whole.loadAll(model, root, 0, mp::LoopSelection::Longest).loaded == kFiles, "the files load");
+    // Room for all of them, a quarter of it kept for the keys: a few stay out.
+    mp::LoadProgress progress;
+    progress.resetBudget(whole.residentBytes() * 6 / 5);
+    L l;
+    MemoryFullTest::setUp(l, room, true, false);
+    l.loadAll(model, root, 0, mp::LoopSelection::Longest, &progress);
+    for (int waited = 0; waited < 2000 && l.leftOnDisk().samples == 0; ++waited) juce::Thread::sleep(5);
+    MP_CHECK(l.leftOnDisk().samples > 0, "the memory is full");
+    for (int i = 1; i <= kFiles; ++i)
+      MP_CHECK(MemoryFullTest::ask(l, i) != nullptr, "a key brings in sample " + std::to_string(i));
+    MP_CHECK(l.leftOnDisk().samples == 0, "all of them are in");
+    std::atomic<bool> done{false};
+    std::thread finish([&] {
+      l.finishFill(false);
+      done.store(true);
+    });
+    for (int waited = 0; waited < 1000 && !done.load(); ++waited) juce::Thread::sleep(10);
+    const bool ended = done.load();
+    if (!ended) l.finishFill(true);  // lets the waiting thread go
+    finish.join();
+    MP_CHECK(ended, "nothing is waited for");
+  }
+};
+static MemoryFullAllInTest g_memoryFullAllIn;
+
 class KeyBeforeItsPipeTest final : public mp::test::Test {
 public:
   KeyBeforeItsPipeTest() : Test("functional.load.key-before-its-pipe", Category::Functional) {}

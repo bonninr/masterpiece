@@ -683,6 +683,7 @@ private:
 
 void ManualDialog::show(MasterpieceProcessor& p, Id keyboardId, Tab tab) {
   if (settingsHeld(p)) return;
+  keyboardId = p.midiKeyboardFor(keyboardId);  // the manual its picture stands for
   auto content = std::make_unique<ManualWindowContent>(p, keyboardId, tab);
   content->setSize(600, 600);
   juce::DialogWindow::LaunchOptions o;

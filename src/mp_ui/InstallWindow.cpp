@@ -1,6 +1,7 @@
 #include "InstallWindow.h"
 
 #include "../mp_audio/DataFolder.h"
+#include "LaunchJob.h"
 #include "Mobile.h"
 #include "Styles.h"
 
@@ -187,6 +188,17 @@ InstallPanel::~InstallPanel() {
 
 // ---------------------------------------------------------------- reading
 
+juce::String InstallPanel::lockedText(const LockedFiles& f) {
+  juce::StringArray lines;
+  if (f.lockedDefinitions > 0 && f.lockedDefinitions == f.definitions)
+    lines.add(TRANS("Its organ definition is encrypted for another program. Masterpiece cannot open this organ."));
+  if (f.lockedSamples > 0)
+    lines.add(TRANS("%1 of its %2 samples are encrypted for another program. Masterpiece cannot play them.")
+                  .replace("%1", juce::String(f.lockedSamples))
+                  .replace("%2", juce::String(f.samples)));
+  return lines.joinIntoString("\n\n");
+}
+
 void InstallPanel::analyse() {
   setBusy(true, TRANS("Reading the package..."));
   auto alive = alive_;
@@ -201,7 +213,7 @@ void InstallPanel::analyse() {
   for (const auto& lib : proc_.sampleLibraries())
     if (lib != root()) others.push_back(lib.getFullPathName().toStdString());
   juce::Component::SafePointer<InstallPanel> safe(this);
-  juce::Thread::launch([=] {
+  launchJob([=] {
     auto archive = std::make_shared<OrganArchive>();
     std::string error;
     juce::File small;
@@ -235,7 +247,11 @@ void InstallPanel::analyse() {
       }
     }
     auto components = std::make_shared<std::vector<InstallComponent>>();
-    if (ok) *components = packageComponents(*archive, small.getFullPathName().toStdString());
+    LockedFiles locked;
+    if (ok) {
+      *components = packageComponents(*archive, small.getFullPathName().toStdString());
+      locked = lockedFiles(*archive, small.getFullPathName().toStdString());
+    }
     auto installed = std::make_shared<std::vector<InstallComponent>>(installedComponents(organsRoot));
     auto elsewhere = std::make_shared<std::vector<std::pair<std::string, InstallComponent>>>();
     for (const auto& lib : others)
@@ -282,6 +298,14 @@ void InstallPanel::analyse() {
       safe->showRows();
       safe->status_.setText(safe->rows_.empty() ? TRANS("This package holds no organ to install.") : juce::String(),
                             juce::dontSendNotification);
+      // Locked for the program the set was made for: said before anything is
+      // written. Installed, the organ would not open or make no sound.
+      if (const juce::String text = lockedText(locked); text.isNotEmpty()) {
+        safe->status_.setColour(juce::Label::textColourId, kWarn);
+        safe->status_.setText(text.upToFirstOccurrenceOf("\n", false, false), juce::dontSendNotification);
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, TRANS("Encrypted package"), text,
+                                               {}, safe.getComponent());
+      }
     });
   });
 }
@@ -504,7 +528,7 @@ void InstallPanel::start() {
     // What the install writes: each component's folder, or its file.
     std::vector<juce::File> written;
     for (const auto& c : chosen) written.push_back(root().getChildFile(utf8(c.id)));
-    juce::Thread::launch([=] {
+    launchJob([=] {
       std::string error;
       const bool ok = installComponents(*archive, chosen, organsRoot, error, [=](double f) {
         fraction->store(f);
@@ -540,7 +564,7 @@ void InstallPanel::start() {
       juce::ModalCallbackFunction::create([=](int answer) {
         if (answer != 1 || safe == nullptr) return;
         safe->setBusy(true, TRANS("Removing..."));
-        juce::Thread::launch([=] {
+        launchJob([=] {
           std::string error;
           const bool ok = uninstallComponents(organsRoot, chosen, error);
           juce::MessageManager::callAsync([=] {
@@ -622,7 +646,7 @@ void InstallPanel::finishInstall(bool ok, const juce::String& error, std::shared
                                           .replace("%1", parts.joinIntoString(", ")),
                   juce::dontSendNotification);
   if (!justInstalled_.isEmpty()) {
-    openButton_.setButtonText(TRANS("Open %1").replace("%1", justInstalled_[0].getFileNameWithoutExtension()));
+    openButton_.setButtonText(TRANS("Open %1").replace("%1", MasterpieceProcessor::organTitle(justInstalled_[0])));
     openButton_.setVisible(true);
   }
   another_.setVisible(mode_ == Mode::Install && !kMobile);

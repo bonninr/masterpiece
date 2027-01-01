@@ -91,13 +91,6 @@ bool endsWith(const std::string& s, const std::string& tail) {
   return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
-bool isAudio(const std::string& path) {
-  const std::string p = lower(path);
-  for (const char* ext : {".wav", ".wv", ".flac", ".aif", ".aiff", ".ogg"})
-    if (endsWith(p, ext)) return true;
-  return false;
-}
-
 // The image editors' own files a set ships beside its pictures: the organ
 // never reads them. Ashton keeps its stops' Photoshop sources in
 // psd_zaloha folders, and three of them that did not unpack were reported
@@ -109,14 +102,7 @@ bool isEditorSource(const std::string& path) {
   return false;
 }
 
-bool isDefinition(const std::string& path) {
-  const std::string p = lower(path);
-  // Version 3 of the format named its files with dots where later ones use
-  // underscores: "Wildervank.Organ.Hauptwerk.xml". The contents are the same.
-  return endsWith(p, ".organ_hauptwerk_xml") || endsWith(p, ".customorgan_hauptwerk_xml") ||
-         endsWith(p, ".organ.hauptwerk.xml") || endsWith(p, ".customorgan.hauptwerk.xml") ||
-         endsWith(p, ".organ");
-}
+bool isDefinition(const std::string& path) { return isHauptwerkDefinition(path) || endsWith(lower(path), ".organ"); }
 
 // Which organ a package file belongs to, from its name. Distributors number
 // their packages in front ("01_", "02_"), split them into parts at the end
@@ -1020,6 +1006,26 @@ namespace {
 
 }  // namespace
 
+bool isHauptwerkDefinition(const std::string& path) {
+  const std::string p = lower(path);
+  return endsWith(p, ".organ_hauptwerk_xml") || endsWith(p, ".customorgan_hauptwerk_xml") ||
+         endsWith(p, ".organ.hauptwerk.xml") || endsWith(p, ".customorgan.hauptwerk.xml");
+}
+
+std::string definitionTitle(const std::string& path) {
+  const std::string name = path.substr(path.find_last_of("/\\") + 1), p = lower(name);
+  for (const std::string ending : {".customorgan.hauptwerk.xml", ".organ.hauptwerk.xml"})
+    if (endsWith(p, ending)) return name.substr(0, name.size() - ending.size());
+  return name.substr(0, name.rfind('.'));
+}
+
+bool isSampleFile(const std::string& path) {
+  const std::string p = lower(path);
+  for (const char* ext : {".wav", ".wv", ".flac", ".aif", ".aiff", ".ogg", ".hbw"})
+    if (endsWith(p, ext)) return true;
+  return false;
+}
+
 bool isOrganArchive(const std::string& path) {
   const std::string p = lower(path);
   // Hauptwerk's newer packages end in "_Hauptwerk_rar", with no dot before
@@ -1275,7 +1281,7 @@ static std::set<std::string> requiredPackages(const std::vector<std::string>& vo
   bool encrypted = false;
   for (int n = 0; n < 200 && pass->next(name, size, encrypted); ++n) {
     const std::string k = lower(name);
-    if (encrypted || size <= 0 || size > (int64_t{256} << 20) || !endsWith(k, ".organ_hauptwerk_xml")) {
+    if (encrypted || size <= 0 || size > (int64_t{256} << 20) || !isHauptwerkDefinition(k)) {
       pass->skip();
       continue;
     }
@@ -1294,6 +1300,52 @@ static std::set<std::string> requiredPackages(const std::vector<std::string>& vo
     }
   }
   return out;
+}
+
+// The volumes of the chosen one's set where only a number in the name tells
+// them apart, wherever it stands: "1.rar" and "2.rar", "Hall.1.rar",
+// "Dome1.CompPkg.Hauptwerk.rar". Each says in its header that it is a volume,
+// and only the lowest number that it is the first: "Hall1.rar" and "Hall2.rar",
+// each the start of a set of its own, are two first volumes. Listed by number;
+// empty when the chosen one stands alone.
+static std::map<int, std::string> numberedVolumes(const fs::path& dir, const std::string& chosen) {
+  std::vector<std::pair<std::string, std::string>> files;  // name in small letters, path
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(dir, ec)) {
+    if (!e.is_regular_file(ec)) continue;
+    const std::string name = mp::utf8Of(e.path().filename()), original = originalOf(name);
+    // A second download stays out, or it would take its original's place.
+    if (!isOrganArchive(name) || (!original.empty() && fs::exists(dir / mp::pathOf(original), ec))) continue;
+    files.emplace_back(lower(name), mp::utf8Of(e.path()));
+  }
+  const auto digit = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; };
+  const std::string name = lower(chosen);
+  std::map<int, std::string> best;
+  for (size_t at = 0; at < name.size(); ++at) {
+    if (!digit(name[at])) continue;
+    size_t end = at;
+    while (end < name.size() && digit(name[end])) ++end;
+    const std::string before = name.substr(0, at), after = name.substr(end);
+    at = end;
+    std::map<int, std::string> alike;
+    for (const auto& [other, path] : files) {
+      if (other.size() <= before.size() + after.size() || other.compare(0, before.size(), before) != 0 ||
+          !endsWith(other, after))
+        continue;
+      const std::string number = other.substr(before.size(), other.size() - before.size() - after.size());
+      if (number.size() <= 6 && std::all_of(number.begin(), number.end(), digit)) alike.emplace(std::stoi(number), path);
+    }
+    std::map<int, std::string> set;
+    int starts = 0;
+    for (const auto& [number, path] : alike) {
+      const ArchiveKind kind = inspectArchive(path);
+      if (!kind.multiVolume) continue;
+      if (kind.firstVolume) starts += set.empty() ? 1 : 2;
+      set.emplace(number, path);
+    }
+    if (starts < 2 && set.size() > 1 && set.size() >= best.size()) best = std::move(set);
+  }
+  return best;
 }
 
 // How many letters two organ words share at the start: "burtonberlindemo"
@@ -1473,6 +1525,21 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
       ++it;
     }
   }
+  // And under names that differ in a number alone. They count from 1, unless
+  // the first volume itself has another number.
+  std::map<std::string, int> firstNumber;
+  if (const auto own = std::find_if(singles.begin(), singles.end(),
+                                    [&](const std::string& s) { return mp::pathOf(s).filename() == chosen.filename(); });
+      own != singles.end() && inspectArchive(*own).multiVolume) {
+    const auto set = numberedVolumes(dir.empty() ? fs::path(".") : dir, mp::utf8Of(chosen.filename()));
+    if (!set.empty()) {
+      const std::string setName = lower(mp::utf8Of(mp::pathOf(set.begin()->second).filename()));
+      if (inspectArchive(set.begin()->second).firstVolume) firstNumber[setName] = set.begin()->first;
+      volumeSets[setName] = set;
+      byHeader.insert(setName);
+      singles.erase(own);
+    }
+  }
   std::sort(singles.begin(), singles.end());
   for (const auto& s : singles) archives_.push_back({s});
   for (const auto& [name, vols] : volumeSets) {
@@ -1482,7 +1549,8 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
     // the plain .rar (0).
     const bool partScheme = byHeader.count(name) != 0 ||
         lower(mp::utf8Of(mp::pathOf(vols.rbegin()->second).filename())).find(".part") != std::string::npos;
-    const int first = partScheme && vols.begin()->first > 0 ? 1 : 0;
+    const auto known = firstNumber.find(name);
+    const int first = known != firstNumber.end() ? known->second : partScheme && vols.begin()->first > 0 ? 1 : 0;
     std::vector<int> missing;
     for (int n = first; n <= vols.rbegin()->first; ++n)
       if (vols.count(n) == 0) missing.push_back(n);
@@ -1751,9 +1819,9 @@ bool OrganArchive::inspect(std::string& error) {
 }
 
 // A file unpacked with the definitions: everything that is neither a sample,
-// an image editor's source nor locked.
+// an image editor's source nor behind a password.
 static bool isSmallFile(const std::string& rel, bool encrypted) {
-  return !isAudio(rel) && !isEditorSource(rel) && !encrypted;
+  return !isSampleFile(rel) && !isEditorSource(rel) && !encrypted;
 }
 
 // Where a small file goes. A Hauptwerk definition belongs in

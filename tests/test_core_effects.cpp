@@ -1274,14 +1274,15 @@ public:
                "never reads past the end of the file");
     }
 
-    // Preload head: capping frames is how streaming mode stays bounded.
+    // Nor is a sample with no loop cut to the head: nothing repeats in a bell,
+    // a drum or a noise, so what is not read is not heard.
     mp::SampleLibrary head;
     head.loadAll(model, root.getFullPathName().toStdString(), 500);
-    const mp::SampleBuffer* capped = head.provider()(1);
-    MP_CHECK(capped != nullptr && capped->numFrames == 500,
-             "maxFramesPerSample caps the resident head");
+    const mp::SampleBuffer* unlooped = head.provider()(1);
+    MP_CHECK(unlooped != nullptr && unlooped->numFrames == 2400,
+             "a sample with no loop is read whole, whatever the preload head");
 
-    // ...but never a release that lives in a file of its own and is not
+    // ...and neither is a release that lives in a file of its own and is not
     // streamed. It has no loop to extend the read to and no marker inside an
     // attack, so the head used to cut it off, and the release stopped dead
     // after the preloaded length: Nancy's R1/R2/RT0 files with "Loop + 1 s"
