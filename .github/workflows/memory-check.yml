@@ -1,0 +1,77 @@
+name: memory-check-3
+# The tests under the address and undefined-behaviour checker and under the
+# thread checker. Starts on a push to this branch alone and publishes nothing.
+on:
+  push:
+    branches: [ci/memory-check-3]
+permissions:
+  contents: read
+concurrency:
+  group: memory-check-3
+  cancel-in-progress: true
+jobs:
+  suite:
+    name: suite (${{ matrix.kind }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [address, thread]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build pkg-config libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libglu1-mesa-dev mesa-common-dev libxi-dev libjack-jackd2-dev fonts-dejavu-core xvfb > /dev/null
+      - name: Build
+        run: bash .github/scripts/memory-check.sh build ${{ matrix.kind }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program-${{ matrix.kind }}
+          path: program.tar.gz
+          retention-days: 2
+          compression-level: 0
+      - name: Tests of loading
+        run: bash .github/scripts/memory-check.sh loading ${{ matrix.kind }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: suite-${{ matrix.kind }}
+          path: out
+          retention-days: 3
+  random:
+    name: random (${{ matrix.kind }}, ${{ matrix.seed }})
+    needs: suite
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: address, seed: 2701 }
+          - { kind: address, seed: 2703 }
+          - { kind: address, seed: 2711 }
+          - { kind: address, seed: 2712 }
+          - { kind: thread, seed: 2702 }
+          - { kind: thread, seed: 2703 }
+          - { kind: thread, seed: 2711 }
+          - { kind: thread, seed: 2712 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libglu1-mesa-dev mesa-common-dev libxi-dev libjack-jackd2-dev fonts-dejavu-core xvfb > /dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: program-${{ matrix.kind }}
+      - name: Random tests
+        run: bash .github/scripts/memory-check.sh random ${{ matrix.kind }} ${{ matrix.seed }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: random-${{ matrix.kind }}-${{ matrix.seed }}
+          path: out
+          retention-days: 3
