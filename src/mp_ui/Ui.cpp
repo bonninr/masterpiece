@@ -1931,7 +1931,6 @@ void MasterpieceEditor::WheelFocus::mouseWheelMove(const juce::MouseEvent& e, co
 }
 
 MasterpieceEditor::~MasterpieceEditor() {
-  compositeTool_ = nullptr;  // it plays through the processor and loads through this window
   editTool_ = nullptr;       // its layer lies on the console
   proc_.setAskOnLearnConflict(false);
   proc_.resolveLearnConflict(MasterpieceProcessor::LearnChoice::Cancel);
@@ -2824,12 +2823,6 @@ void MasterpieceEditor::toggleMidiMonitor() {
   showFloating(*midiMonitorWindow_, !midiMonitorWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
 
-void MasterpieceEditor::toggleComposite() {
-  if (compositeMaker() == nullptr) return;
-  if (compositeTool_ == nullptr) compositeTool_ = compositeMaker()(*this, proc_);
-  compositeTool_->show(!compositeTool_->isShown());
-}
-
 EditTool* MasterpieceEditor::editTool() {
   if (editTool_ == nullptr && editMaker() != nullptr) {
     editTool_ = editMaker()(*this, proc_);
@@ -3354,9 +3347,8 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
     onOrganLoaded(m.organName.empty()
                       ? odf.getFileNameWithoutExtension()
                       : juce::String(m.organName));
-  if (compositeTool_ != nullptr) compositeTool_->organLoaded();
   if (editTool_ != nullptr) editTool_->loadEnded(true);
-  if (!graphicsOnly && !proc_.isPassingOrgan(odf)) MasterpieceProcessor::rememberDefinition(odf);
+  if (!graphicsOnly) MasterpieceProcessor::rememberDefinition(odf);
   if (!graphicsOnly && perfCheckAfterLoad_) {
     perfCheckAfterLoad_ = false;
     runFirstPerfCheck();
@@ -4454,8 +4446,6 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
   menu.addItem(26, TRANS("Virtual displays"), true,
                virtualDisplaysWindow_ != nullptr && virtualDisplaysWindow_->isVisible());
   menu.addItem(27, TRANS("Controllers"), true, controllersWindow_ != nullptr && controllersWindow_->isVisible());
-  if (compositeMaker() != nullptr)
-    menu.addItem(29, TRANS("Composite organ"), true, compositeTool_ != nullptr && compositeTool_->isShown());
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
                        if (safe == nullptr || c == 0) return;
@@ -4467,7 +4457,6 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
                        if (c == 22) safe->toggleTuner();
                        if (c == 24) safe->toggleStatistics();
                        if (c == 28) safe->toggleMidiMonitor();
-                       if (c == 29) safe->toggleComposite();
                        if (c == 14) safe->toggleSplitKeyboard();
                        if (c == 25) safe->togglePerfCheck();
                        if (c == 26) safe->toggleVirtualDisplays();

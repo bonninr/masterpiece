@@ -497,17 +497,6 @@ public:
     const auto it = editTrims_.find(rankId);
     return it != editTrims_.end() ? juce::Decibels::gainToDecibels(static_cast<double>(it->second.gain), -100.0) : 0.0;
   }
-  // Takes from another reading of the same definition what its pipes state of
-  // their sound (level apart): heard from the next note. Message thread.
-  void takePipeSounds(const OrganModel& from);
-  // An organ the program made to be listened to, one stop of a composite: it
-  // joins neither the recent organs nor the last one, and its pipes' shelves
-  // stay out of the samples, so that takePipeSounds can move them. An empty
-  // File for none. Message thread, before the load.
-  void setPassingOrgan(const juce::File& definition) { passingOrgan_ = definition; }
-  bool isPassingOrgan(const juce::File& definition) const {
-    return passingOrgan_ != juce::File() && definition == passingOrgan_;
-  }
   // What a display send writes for its object: the stop or control's name.
   std::string displayNameOf(MidiTargetKind kind, Id id) const;
   const SampleLibrary& sampleLibrary() const { return samples_; }
@@ -3976,7 +3965,6 @@ private:
   };
   std::vector<PipeStart> pipeStarts_;
   void clearPipeStarts();
-  juce::File passingOrgan_;
   PipeStart findPipeStart(const Pipe& pipe) const;
   void buildPipeStarts();
   // The pipes by id, resolved at load like the wind chests: a pipe that plays

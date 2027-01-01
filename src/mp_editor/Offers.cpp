@@ -1,7 +1,7 @@
 #include "Offers.h"
 
 #include "../mp_audio/OrganExtension.h"
-#include "../mp_composite/blend/Choose.h"
+#include "console/Naming.h"
 
 #include <algorithm>
 #include <set>
@@ -13,7 +13,7 @@ namespace {
 
 std::vector<std::string> wordsOf(const std::string& text) {
   std::vector<std::string> out;
-  std::istringstream in(composite::plainLetters(text));
+  std::istringstream in(console::plainLetters(text));
   for (std::string w; in >> w;) out.push_back(w);
   return out;
 }
@@ -22,15 +22,15 @@ std::vector<std::string> wordsOf(const std::string& text) {
 
 OfferedStop offered(std::string name, std::string division, std::vector<NewStop::Part> ranks, const std::vector<std::string>& rankNames) {
   OfferedStop s;
-  s.family = composite::familyOf(name);
-  s.footage = composite::footageIn(name);
+  s.family = console::familyOf(name);
+  s.footage = console::footageIn(name);
   s.letters = name + " " + division;
   for (const auto& r : rankNames) {
-    if (s.family == "other") s.family = composite::familyOf(r);
-    if (s.footage.empty() && s.family != "mixture") s.footage = composite::footageIn(r);
+    if (s.family == "other") s.family = console::familyOf(r);
+    if (s.footage.empty() && s.family != "mixture") s.footage = console::footageIn(r);
     s.letters += " " + r;
   }
-  s.letters = composite::plainLetters(s.letters);
+  s.letters = console::plainLetters(s.letters);
   s.name = std::move(name);
   s.division = std::move(division);
   s.ranks = std::move(ranks);
@@ -42,14 +42,14 @@ std::vector<Pick> matching(const std::vector<Shelf>& shelves, const Wanted& want
   std::vector<Pick> first, then;
   for (size_t i = 0; i < shelves.size(); ++i) {
     if (wanted.shelf >= 0 && static_cast<size_t>(wanted.shelf) != i) continue;
-    const std::string organ = composite::plainLetters(shelves[i].name);
+    const std::string organ = console::plainLetters(shelves[i].name);
     for (size_t k = 0; k < shelves[i].stops.size(); ++k) {
       const OfferedStop& s = shelves[i].stops[k];
       if (!wanted.family.empty() && s.family != wanted.family) continue;
       if (!wanted.footage.empty() && s.footage != wanted.footage) continue;
       const auto all = [&](const std::string& in) { return std::all_of(words.begin(), words.end(), [&](const std::string& w) { return in.find(w) != std::string::npos; }); };
       const Pick at{static_cast<int>(i), static_cast<int>(k)};
-      if (all(composite::plainLetters(s.name))) first.push_back(at);
+      if (all(console::plainLetters(s.name))) first.push_back(at);
       else if (all(s.letters + " " + organ)) then.push_back(at);
     }
   }
@@ -61,9 +61,9 @@ std::vector<std::string> footagesIn(const std::vector<Shelf>& shelves) {
   std::set<std::string> all;
   for (const auto& shelf : shelves)
     for (const auto& s : shelf.stops)
-      if (composite::feet(s.footage) > 0.0) all.insert(s.footage);
+      if (console::feet(s.footage) > 0.0) all.insert(s.footage);
   std::vector<std::string> out(all.begin(), all.end());
-  std::sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) { return composite::feet(a) > composite::feet(b); });
+  std::sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) { return console::feet(a) > console::feet(b); });
   return out;
 }
 

@@ -2193,8 +2193,6 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
         }
       }
     }
-    if (v.layer->releaseLevelDb != 0.0)
-      v.releaseLevel *= static_cast<float>(std::pow(10.0, std::clamp(v.layer->releaseLevelDb, -60.0, 24.0) / 20.0));
     if (v.layer->releaseDecayDbPerSec > 0.0)
       v.releaseFall = static_cast<uint16_t>(std::lround(100.0 * std::min(v.layer->releaseDecayDbPerSec, 600.0)));
     // The live release tail (#1747): the release falls to silence over the

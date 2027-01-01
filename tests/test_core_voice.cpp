@@ -2530,11 +2530,10 @@ public:
     // per-frame path and on every vector unit, after giving the streamer time
     // to fill the ring: the same samples, and the vector code does the tail.
     {
-      // `lower`: its level turned down, and falling faster than recorded.
+      // `lower`: falling faster than recorded.
       auto releaseVoice = [&](mp::simd::Isa isa, uint64_t* simdFrames, const mp::SampleBuffer& release, bool lower) {
         voicetest::Fixture fx;
         fx.release = release;
-        fx.pipe.layers[0].releaseLevelDb = lower ? -6.0 : 0.0;
         fx.pipe.layers[0].releaseDecayDbPerSec = lower ? 60.0 : 0.0;
         mp::VoiceEngine eng;
         eng.prepare(48000.0, 4, 2, 256);

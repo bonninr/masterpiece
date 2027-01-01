@@ -9,10 +9,9 @@
 #include <cmath>
 #include <map>
 #include <mutex>
-#include <set>
 #include <thread>
 
-namespace composite {
+namespace mp::editor::console {
 
 namespace {
 
@@ -257,8 +256,6 @@ juce::Colour colourOf(const std::string& hex) {
 
 struct RenderedArt::Shop {
   juce::File folder;
-  int package = 0;
-  bool writes = false;
 
   struct Order {
     std::string master;      // with its variant, without the state
@@ -273,7 +270,6 @@ struct RenderedArt::Shop {
     std::vector<std::string> states;
   };
   std::map<std::string, Order> orders;  // by file
-  std::set<std::string> kept;           // files a control uses
 
   std::mutex lock;
   std::map<std::string, std::shared_ptr<const Master>> masters;
@@ -306,7 +302,7 @@ struct RenderedArt::Shop {
     };
     auto m = std::make_shared<Master>();
     if (name.rfind("round", 0) == 0) {
-      *m = roundKnob(name.find("-trem-") != std::string::npos ? "03" : "01", name.size() > 3 && name.compare(name.size() - 3, 3, "-on") == 0);
+      *m = roundKnob(name.size() > 3 && name.compare(name.size() - 3, 3, "-on") == 0);
     } else {
       m->light = load("l", false);
       m->dark = load("d", false);
@@ -324,7 +320,7 @@ struct RenderedArt::Shop {
 
   // Masterpiece's own knob, its silver ring taking the division's colour,
   // enlarged so that the letters are cut finer than its pixels.
-  static Master roundKnob(const char* face, bool on) {
+  static Master roundKnob(bool on) {
     const auto part = [on](const char* number) {
       int size = 0;
       const juce::String resource = juce::String("GOStockdrawstop") + number + (on ? "_on_png" : "_off_png");
@@ -332,7 +328,7 @@ struct RenderedArt::Shop {
       return data != nullptr ? fromImage(juce::ImageFileFormat::loadFrom(data, static_cast<size_t>(size)), false) : Picture{};
     };
     Master m;
-    Picture knob = part(face);
+    Picture knob = part("01");
     const Picture silver = part("06");
     if (knob.px.empty() || silver.w != knob.w || silver.h != knob.h) return m;
     const float middle = static_cast<float>(knob.w - 1) / 2.0f, faceTo = 27.0f / 65.0f * static_cast<float>(knob.w);
@@ -426,9 +422,8 @@ struct RenderedArt::Shop {
     const juce::String what = juce::String(artVersion()) + "|" + juce::String(o.master) + "|" + juce::String(o.w) + "x" + juce::String(o.h) + "|" +
                               o.ring.toString() + "|" + o.ink.toString() + "|" + o.name + "|" + o.footage;
     o.file = "console/" + o.master + "-" + juce::String::toHexString(what.hashCode64()).toStdString();
-    ArtImage a{package, o.w, o.h, {}, o.beyondX, o.beyondY};
+    ArtImage a{o.w, o.h, {}, o.beyondX, o.beyondY};
     for (const std::string& s : o.states) a.files.push_back(fileOf(o, s));
-    kept.insert(a.files.begin(), a.files.end());
     orders.emplace(o.file, std::move(o));
     return a;
   }
@@ -470,8 +465,7 @@ struct RenderedArt::Shop {
     return data != nullptr ? juce::ImageFileFormat::loadFrom(data, static_cast<size_t>(size)) : juce::Image();
   }
 
-  juce::Image backgroundImage(const ConsoleLayout& page) const;
-  // Its pieces, on whatever is there.
+  // The pieces of a page, on whatever is there.
   void tiled(juce::Graphics& g, const juce::Image& tile, juce::Rectangle<int> r, float scale, juce::Colour over) const;
   void page(juce::Graphics& g, juce::Rectangle<int> r) const;
   void panel(juce::Graphics& g, juce::Rectangle<int> r) const;
@@ -479,31 +473,6 @@ struct RenderedArt::Shop {
   void desk(juce::Graphics& g, juce::Rectangle<int> r) const;
   void keybed(juce::Graphics& g, juce::Rectangle<int> keys, bool pedal) const;
   juce::Image partImage(const std::string& name, int width, int height) const;
-
-  // What pageImage() made last, for the next one.
-  std::map<std::string, juce::Image> made;
-  juce::Image behind;
-  juce::int64 behindKey = 0;
-
-  // All the background shows, as one number.
-  static juce::int64 pageKey(const ConsoleLayout& page) {
-    juce::String text;
-    text << page.width << "x" << page.height;
-    const auto box = [&text](const Box& b) { text << "," << b.x << "," << b.y << "," << b.w << "," << b.h; };
-    for (const Block& b : page.blocks) {
-      text << "|" << juce::String::fromUTF8(b.title.c_str()) << b.colour << b.titleHeight;
-      box(b.box);
-    }
-    text << "|" << juce::String::fromUTF8(page.deskTitle.c_str());
-    box(page.desk);
-    for (const ConsoleKey& k : page.keys) box(k.box);
-    for (const Control& c : page.controls)
-      if (c.what == Control::What::Shoe) {
-        text << "|" << juce::String::fromUTF8(c.label.c_str());
-        box(c.box);
-      }
-    return text.hashCode64();
-  }
 
   template <typename Work>
   static void onEveryCore(size_t count, Work work) {
@@ -521,12 +490,9 @@ struct RenderedArt::Shop {
 RenderedArt::RenderedArt() : shop_(std::make_unique<Shop>()) {}
 RenderedArt::~RenderedArt() = default;
 
-void RenderedArt::begin(const std::string& folder, int package) {
-  shop_->writes = !folder.empty();
-  shop_->folder = folder.empty() ? juce::File() : juce::File(juce::String::fromUTF8(folder.c_str()));
-  shop_->package = package;
+void RenderedArt::begin(const std::string& folder) {
+  shop_->folder = juce::File(juce::String::fromUTF8(folder.c_str()));
   shop_->orders.clear();
-  shop_->kept.clear();
 }
 
 ArtImage RenderedArt::control(const Control& c) {
@@ -535,7 +501,7 @@ ArtImage RenderedArt::control(const Control& c) {
   o.w = c.box.w;
   o.h = c.box.h;
   if (c.what == What::Shoe) {
-    ArtImage all{shop_->package, o.w, o.h, {}};
+    ArtImage all{o.w, o.h, {}};
     for (int i = 0; i < 18; ++i) {
       char name[16];
       std::snprintf(name, sizeof name, "shoe-%02d", i);
@@ -556,12 +522,10 @@ ArtImage RenderedArt::control(const Control& c) {
     o.round = true;
     o.painted = false;
   } else if (c.style == "round") {
-    o.master = c.what == What::Tremulant ? "round-trem" : "round-stop";
+    o.master = "round-stop";
     o.round = true;
   } else if (c.style == "ivory" || c.style == "ringed") {
-    // Seen from before the middle of the page: a picture for each part of it.
-    o.master = c.style + "-" + std::to_string(c.viewX) + std::to_string(c.viewY);
-    if (!Shop::drawn(o.master, "-off")) o.master = c.style + "-21";
+    o.master = c.style + "-21";
     // The picture is half as large again as the control, for its shadow.
     o.beyondX = c.box.w / 4;
     o.beyondY = c.box.h / 4;
@@ -570,21 +534,10 @@ ArtImage RenderedArt::control(const Control& c) {
     o.round = true;
   } else {
     const std::string piece = c.style == "tablet" ? c.style : "tab";
-    // Neighbours are numbered one after the other: no two alike in a row.
-    o.master = Shop::variant(piece, (c.ref + (c.what == What::Coupler ? c.ref / 10 : 0)) % 4);
+    o.master = Shop::variant(piece, 0);
     o.painted = piece != "tablet";
   }
   return shop_->take(std::move(o));
-}
-
-juce::Image RenderedArt::keyImage(const ConsoleKey& k, bool on) {
-  Shop::Order o;
-  o.w = k.box.w;
-  o.h = k.box.h;
-  const bool sharp = k.shape == "Sharp";
-  o.master = Shop::variant(std::string(k.pedal ? "pedal" : "") + (sharp ? "sharp" : "natural"), k.note % (sharp ? 2 : 3));
-  const Picture p = shop_->make(o, on ? "on" : "off");
-  return p.px.empty() ? juce::Image() : toImage(p);
 }
 
 ArtImage RenderedArt::key(const ConsoleKey& k) {
@@ -700,68 +653,6 @@ juce::Image RenderedArt::Shop::partImage(const std::string& name, int width, int
   return image;
 }
 
-juce::Image RenderedArt::Shop::backgroundImage(const ConsoleLayout& page) const {
-  juce::Image image(juce::Image::RGB, page.width, page.height, true, juce::SoftwareImageType());
-  juce::Graphics g(image);
-  const auto rect = [](const Box& b) { return juce::Rectangle<int>(b.x, b.y, b.w, b.h); };
-  this->page(g, image.getBounds());
-  for (const Block& b : page.blocks) {
-    const juce::Rectangle<int> r = rect(b.box);
-    panel(g, r);
-    g.setColour(juce::Colour(0x24ffe2b8));
-    g.fillRect(r.getX(), r.getBottom(), r.getWidth(), 1);
-    g.fillRect(r.getRight(), r.getY(), 1, r.getHeight());
-    if (b.title.empty()) continue;
-    // Its name, a line of the division's colour under it.
-    const juce::Font font = fontAt(painted, 16.0f);
-    const juce::String title = juce::String::fromUTF8(b.title.c_str());
-    const int w = std::min(r.getWidth() - 12, juce::roundToInt(juce::GlyphArrangement::getStringWidth(font, title)) + 24);
-    const juce::Rectangle<float> at = juce::Rectangle<int>(r.getCentreX() - w / 2, r.getY() + 5, w, std::max(14, b.titleHeight - 4)).toFloat();
-    plate(g, at);
-    g.setColour(colourOf(b.colour));
-    g.fillRect(at.reduced(5.0f, 0.0f).removeFromBottom(3.0f).withHeight(1.6f));
-    g.setFont(font);
-    g.setColour(juce::Colour(0xff17120e));
-    g.drawText(title, at, juce::Justification::centred, true);
-  }
-
-  if (page.desk.h > 0) {
-    desk(g, rect(page.desk));
-    const juce::Rectangle<int> board = rect(page.desk).withTrimmedBottom(12).reduced(14, 0);
-    if (!page.deskTitle.empty() && board.getHeight() >= 60) {
-      const juce::Font font = fontAt(painted, juce::jlimit(18.0f, 34.0f, static_cast<float>(board.getHeight()) * 0.14f));
-      const juce::Rectangle<int> at = board.reduced(24, 16);
-      g.setFont(font);
-      g.setColour(juce::Colour(0x60ffe8c0));
-      g.drawFittedText(juce::String::fromUTF8(page.deskTitle.c_str()), at.translated(0, 1), juce::Justification::centred, 2, 0.6f);
-      g.setColour(juce::Colour(0xe0201008));
-      g.drawFittedText(juce::String::fromUTF8(page.deskTitle.c_str()), at, juce::Justification::centred, 2, 0.6f);
-    }
-  }
-
-  std::map<int, juce::Rectangle<int>> beds;
-  std::set<int> pedals;
-  for (const ConsoleKey& k : page.keys) {
-    const juce::Rectangle<int> r = rect(k.box);
-    if (k.pedal) pedals.insert(k.division);
-    const auto it = beds.find(k.division);
-    if (it == beds.end()) beds[k.division] = r;
-    else it->second = it->second.getUnion(r);
-  }
-  for (const auto& [division, bed] : beds) keybed(g, bed, pedals.count(division) != 0);
-
-  for (const Control& c : page.controls) {
-    if (c.what != Control::What::Shoe) continue;
-    g.setFont(fontAt(plain, 12.0f));
-    g.setColour(juce::Colour(0xb0000000));
-    const juce::Rectangle<int> under(c.box.x - 8, c.box.bottom() + 1, c.box.w + 16, 13);
-    g.drawText(juce::String::fromUTF8(c.label.c_str()), under.translated(1, 1), juce::Justification::centred, true);
-    g.setColour(juce::Colour(0xfff0e2c4));
-    g.drawText(juce::String::fromUTF8(c.label.c_str()), under, juce::Justification::centred, true);
-  }
-  return image;
-}
-
 bool RenderedArt::isPart(const std::string& name) {
   return name == "oak" || name == "panel" || name == "desk" || name == "plate" || name == "keybed" || name == "boards";
 }
@@ -777,25 +668,8 @@ ArtImage RenderedArt::part(const std::string& name, int width, int height) {
   return shop_->take(std::move(o));
 }
 
-ArtImage RenderedArt::background(const ConsoleLayout& page) {
-  const juce::Image image = shop_->backgroundImage(page);
-  // Named by its pixels, for the same reason as the controls.
-  juce::int64 sum = 2;
-  const juce::Image::BitmapData d(image, juce::Image::BitmapData::readOnly);
-  for (int y = 0; y < d.height; ++y)
-    for (const juce::uint8* p = d.getLinePointer(y); p < d.getLinePointer(y) + d.width * d.pixelStride; ++p) sum = sum * 1099511628211LL + *p;
-  const std::string name = "console/page-" + juce::String::toHexString(sum).toStdString() + ".png";
-  shop_->kept.insert(name);
-  if (shop_->writes) {
-    const juce::File to = shop_->folder.getChildFile(juce::String(name));
-    if (!to.existsAsFile()) Shop::writeImage(image, to);
-  }
-  return {shop_->package, page.width, page.height, {name}};
-}
-
 bool RenderedArt::write(std::string& error) {
   Shop& s = *shop_;
-  if (!s.writes) return true;
   std::vector<std::pair<const Shop::Order*, std::string>> jobs;
   for (const auto& [file, o] : s.orders)
     for (const std::string& state : o.states)
@@ -827,67 +701,4 @@ juce::Image RenderedArt::picture(const Control& c, bool on) {
   return p.px.empty() ? juce::Image() : toImage(p);
 }
 
-bool RenderedArt::finish(std::string& error) {
-  Shop& s = *shop_;
-  if (!write(error)) return false;
-  if (!s.writes) return true;
-  // The folder is the compiler's own: what no control uses goes.
-  for (const juce::File& f : s.folder.getChildFile("console").findChildFiles(juce::File::findFiles, false, "*.png"))
-    if (s.kept.count("console/" + f.getFileName().toStdString()) == 0) f.deleteFile();
-  return true;
-}
-
-juce::Image RenderedArt::pageImage(const ConsoleLayout& page, bool on) {
-  begin({}, 0);
-  Shop& s = *shop_;
-  std::vector<std::pair<std::string, juce::Point<int>>> placed;
-  const auto place = [&](const ArtImage& a, const Box& b, size_t which) {
-    placed.emplace_back(a.files[std::min(which, a.files.size() - 1)], juce::Point<int>(b.x - a.beyondX, b.y - a.beyondY));
-  };
-  for (const int layer : {0, 1})
-    for (const ConsoleKey& k : page.keys)
-      if ((k.shape == "Sharp" ? 1 : 0) == layer) place(key(k), k.box, 0);
-  for (const Control& c : page.controls)
-    place(control(c), c.box, c.what == Control::What::Shoe ? (on ? 17u : 6u) : on ? 1u : 0u);
-
-  // Only what no earlier page of this art had is made.
-  std::map<std::string, std::pair<const Shop::Order*, std::string>> wanted;
-  for (const auto& [file, o] : s.orders)
-    for (const std::string& state : o.states) wanted[Shop::fileOf(o, state)] = {&o, state};
-  std::vector<std::string> jobs;
-  std::map<std::string, juce::Image> kept;
-  for (const auto& [file, at] : placed) {
-    if (kept.count(file) != 0) continue;
-    const auto it = s.made.find(file);
-    kept[file] = it != s.made.end() ? it->second : juce::Image();
-    if (it == s.made.end()) jobs.push_back(file);
-  }
-  std::vector<juce::Image> done(jobs.size());
-  Shop::onEveryCore(jobs.size(), [&](size_t n) {
-    const auto& [order, state] = wanted.at(jobs[n]);
-    done[n] = toImage(s.make(*order, state));
-  });
-  for (size_t n = 0; n < jobs.size(); ++n) kept[jobs[n]] = done[n];
-  s.made = std::move(kept);
-
-  const juce::int64 behind = Shop::pageKey(page);
-  if (s.behindKey != behind || s.behind.isNull()) {
-    s.behind = s.backgroundImage(page).convertedToFormat(juce::Image::ARGB);
-    s.behindKey = behind;
-  }
-  juce::Image image = s.behind.createCopy();
-  juce::Graphics g(image);
-  for (const auto& [file, at] : placed) g.drawImageAt(s.made.at(file), at.x, at.y);
-  return image;
-}
-
-bool RenderedArt::drawPage(const ConsoleLayout& page, bool on, const std::string& pngFile) {
-  return Shop::writeImage(pageImage(page, on), juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(pngFile.c_str())));
-}
-
-std::unique_ptr<ConsoleArt> artFor(const std::string& style) {
-  if (style == "stock") return std::make_unique<StockArt>();
-  return std::make_unique<RenderedArt>();
-}
-
-}  // namespace composite
+}  // namespace mp::editor::console

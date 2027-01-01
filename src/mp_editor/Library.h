@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace composite {
+namespace mp::editor::console {
 class RenderedArt;
 struct ConsoleKey;
 }
@@ -65,12 +65,12 @@ public:
   // The files of these pictures, but for those already in the folder.
   juce::Result write(const std::vector<Art>& all, const juce::File& folder);
   // The same for the keys of keyboards: the pictures of each, up and down.
-  juce::Result write(const std::vector<composite::ConsoleKey>& keys, const juce::File& folder, std::vector<std::vector<std::string>>& files);
+  juce::Result write(const std::vector<console::ConsoleKey>& keys, const juce::File& folder, std::vector<std::vector<std::string>>& files);
   // A picture to choose from.
   juce::Image preview(const Art& art, bool on);
 
 private:
-  std::unique_ptr<composite::RenderedArt> art_;
+  std::unique_ptr<console::RenderedArt> art_;
 };
 
 }  // namespace mp::editor

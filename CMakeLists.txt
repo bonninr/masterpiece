@@ -510,12 +510,6 @@ if(MP_ENABLE_SYNTH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/mp_synth/CMakeLis
   add_subdirectory(src/mp_synth)
 endif()
 
-# The composite organ window, in the desktop program.
-option(MP_ENABLE_COMPOSITE "Compile the composite organ window" ON)
-if(MP_ENABLE_COMPOSITE AND NOT MP_MOBILE AND TARGET mp_audio AND TARGET juce::juce_gui_basics)
-  add_subdirectory(src/mp_composite)
-endif()
-
 # The organ editor, in the desktop program.
 option(MP_ENABLE_EDITOR "Compile the organ editor" ON)
 if(MP_ENABLE_EDITOR AND NOT MP_MOBILE AND TARGET mp_audio AND TARGET juce::juce_gui_basics)

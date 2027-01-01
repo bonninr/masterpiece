@@ -2,7 +2,8 @@
 
 #include "OrganFile.h"
 
-#include "../mp_composite/console/Layout.h"
+#include "console/Layout.h"
+#include "console/Naming.h"
 #include "../mp_core/OdfLoader.h"
 
 #include <algorithm>
@@ -19,7 +20,7 @@ std::string plain(const juce::String& s) { return s.toStdString(); }
 std::string pathOf(const juce::File& f) { return plain(f.getFullPathName().replaceCharacter('\\', '/')); }
 std::string three(int n) { return plain(juce::String(n).paddedLeft('0', 3)); }
 
-using What = composite::Control::What;
+using What = console::Control::What;
 
 // The knobs of a division that has no ready stops.
 constexpr int kPedalKnobs = 6, kManualKnobs = 8;
@@ -31,16 +32,16 @@ constexpr const char* kReverb = "35";
 // The organ as the console's layout sees it: division 1 is the pedal, 2 the
 // first manual, as GrandOrgue's manuals 0 and 1 are numbered in the program.
 struct Plan {
-  composite::Composite organ;
+  console::Organ organ;
   std::map<int, const ReadyPanel*> panels;     // by the division
   std::map<int, const ReadyStop*> stops;       // by the stop; null for one still to be chosen
-  composite::ConsoleLayout console;
+  console::Layout page;
 };
 
 Plan planOf(const NewOrgan& what, const std::vector<ReadyPanel>& panels) {
   Plan p;
   const int manuals = std::clamp(what.manuals, 1, NewOrgan::kMostManuals);
-  auto& c = p.organ = composite::Composite::make(plain(what.name), manuals);
+  auto& c = p.organ = console::Organ::make(plain(what.name), manuals);
   int next = 2;
   for (const auto& panel : panels) {
     if (what.kind.empty() || panel.organ != what.kind || !panel.division) continue;
@@ -52,33 +53,24 @@ Plan planOf(const NewOrgan& what, const std::vector<ReadyPanel>& panels) {
   for (auto& d : c.divisions) {
     const auto it = p.panels.find(d.id);
     const ReadyPanel* panel = it != p.panels.end() ? it->second : nullptr;
-    d.name = panel != nullptr ? panel->name : plain(d.pedal ? TRANS("Pedal") : TRANS("Manual %1").replace("%1", composite::roman(d.id - 1)));
+    d.name = panel != nullptr ? panel->name : plain(d.pedal ? TRANS("Pedal") : TRANS("Manual %1").replace("%1", console::roman(d.id - 1)));
     d.firstNote = 36;
     d.keys = d.pedal ? what.pedalKeys : what.keys;
     d.enclosed = !d.pedal && manuals > 1 && d.id == manuals + 1;
     d.tremulant = !d.pedal;
     const int count = panel != nullptr ? static_cast<int>(panel->stops.size()) : d.pedal ? kPedalKnobs : kManualKnobs;
     for (int i = 0; i < count; ++i) {
-      composite::Stop s;
+      console::Stop s;
       s.id = stop++;
       s.division = d.id;
       p.stops[s.id] = panel != nullptr ? &panel->stops[static_cast<size_t>(i)] : nullptr;
       s.name = panel != nullptr ? panel->stops[static_cast<size_t>(i)].name : plain(TRANS("Stop %1").replace("%1", juce::String(i + 1)));
-      s.family = composite::familyOf(s.name);
-      s.footage = composite::footageIn(s.name);
+      s.family = console::familyOf(s.name);
+      s.footage = console::footageIn(s.name);
       c.stops.push_back(std::move(s));
     }
   }
-  // Each manual to those under it, and all to the pedal.
-  for (const auto& k : c.couplers()) c.tick(k, k.kind == composite::Coupler::Kind::Plain && k.shift == 0 && (k.from == 1 || k.from < k.to));
-  c.generalTremulant = false;
-  c.pistons.drawn = true;
-  c.pistons.generals = 10;
-  c.pistons.divisionals = 0;
-  c.pistons.sequencer = c.pistons.reversibles = false;
-  c.console.style = c.console.couplers = "ivory";
-  c.console.style = c.console.couplers = composite::fittingStyle(c);
-  p.console = composite::layOut(c);
+  p.page = console::layOut(c, console::fittingStyle(c));
   return p;
 }
 
@@ -91,9 +83,9 @@ OrganText skeleton(const NewOrgan& what, const Plan& plan, const std::vector<std
     else t.set(section, key, std::to_string(value));
   };
   const auto& organ = plan.organ;
-  const auto& l = plan.console;
+  const auto& l = plan.page;
   const bool pedal = what.pedalKeys > 0;
-  std::vector<const composite::Control*> couplers, tremulants, pistons;
+  std::vector<const console::Control*> couplers, tremulants, pistons;
   for (const auto& c : l.controls) {
     if (c.what == What::Coupler) couplers.push_back(&c);
     if (c.what == What::Tremulant) tremulants.push_back(&c);
@@ -236,7 +228,7 @@ void furnish(EditSession& s, Library& library, const Plan& plan) {
   const auto& base = s.base();
   if (base.displayPages.empty()) return;
   const Id page = std::min_element(base.displayPages.begin(), base.displayPages.end(), [](const auto& a, const auto& b) { return a.first < b.first; })->first;
-  const auto& l = plan.console;
+  const auto& l = plan.page;
   const auto switchNamed = [&](const std::string& name) {
     Id found = 0;
     for (const auto& [id, sw] : base.switches)
@@ -273,7 +265,7 @@ void furnish(EditSession& s, Library& library, const Plan& plan) {
       el.frameOff = 1;
     });
   };
-  const auto artOf = [&](const composite::Control& c) {
+  const auto artOf = [&](const console::Control& c) {
     Art a;
     a.style = c.style;
     a.width = c.box.w;
@@ -322,7 +314,7 @@ void furnish(EditSession& s, Library& library, const Plan& plan) {
       if (d.enclosed)
         for (const auto& [id, box] : base.enclosures) of.enclosure = std::min(of.enclosure.value_or(id), id);
       for (const auto& [id, t] : base.tremulants)
-        if (const auto sw = base.switches.find(t.controllingSwitchId); sw != base.switches.end() && d.tremulant && sw->second.name == plain(juce::String("Tremulant ") + composite::roman(d.id - 1)))
+        if (const auto sw = base.switches.find(t.controllingSwitchId); sw != base.switches.end() && d.tremulant && sw->second.name == plain(juce::String("Tremulant ") + console::roman(d.id - 1)))
           of.tremulant = id;
     });
   }
@@ -424,7 +416,7 @@ juce::Result makeOrgan(const NewOrgan& what, const std::vector<ReadyPanel>& pane
   if (const auto made = folder.createDirectory(); made.failed()) return made;
   const Plan plan = planOf(what, panels);
   std::vector<std::vector<std::string>> keys;
-  if (const auto done = library.write(plan.console.keys, folder, keys); done.failed()) return done;
+  if (const auto done = library.write(plan.page.keys, folder, keys); done.failed()) return done;
   // The file as GrandOrgue would write it, read as any other.
   const auto text = "\xef\xbb\xbf" + skeleton(what, plan, keys).text();
   if (!to.replaceWithData(text.data(), text.size())) return juce::Result::fail(to.getFullPathName());

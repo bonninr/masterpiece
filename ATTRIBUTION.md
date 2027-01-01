@@ -194,5 +194,12 @@ The score panel engraves with [Verovio](https://www.verovio.org/) (LGPL-3.0) in
 the [Bravura](https://github.com/steinbergmedia/bravura) music font (SIL Open
 Font License 1.1).
 
+The organ editor letters its knobs with
+[Crimson Text](https://github.com/googlefonts/Crimson) and
+[Barlow Semi Condensed](https://github.com/jpt/barlow) (SIL Open Font License
+1.1). Its knobs and woods are rendered with textures from
+[ambientCG](https://ambientcg.com/) and [Poly Haven](https://polyhaven.com/)
+(CC0), listed in [SOURCES.md](src/mp_editor/console/art/SOURCES.md).
+
 Masterpiece is not affiliated with, nor endorsed by, any sample library
 producer or any other organ software.

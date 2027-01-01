@@ -4,7 +4,7 @@
 #include "Editor.h"
 
 #include "../mp_audio/OrganExtension.h"
-#include "../mp_composite/blend/Choose.h"
+#include "console/Naming.h"
 #include "../mp_ui/TextRoom.h"
 
 #include <algorithm>
@@ -174,7 +174,7 @@ void Chooser::fillRows() {
   if (what_ == What::Panel) {
     if (search_.isEmpty()) rows_.push_back({TRANS("Empty panel"), TRANS("A page for new stops"), {0, -1}});
     const auto& panels = editor_.readyPanels();
-    const auto words = juce::StringArray::fromTokens(str(composite::plainLetters(wanted().words)), false);
+    const auto words = juce::StringArray::fromTokens(str(console::plainLetters(wanted().words)), false);
     std::string last;
     int kind = -1;
     for (size_t i = 0; i < panels.size(); ++i) {
@@ -183,7 +183,7 @@ void Chooser::fillRows() {
       if (wanted().shelf >= 0 && kind != wanted().shelf) continue;
       std::string letters = p.organ + " " + p.name;
       for (const auto& s : p.stops) letters += " " + s.name;
-      const auto in = str(composite::plainLetters(letters));
+      const auto in = str(console::plainLetters(letters));
       if (std::any_of(words.begin(), words.end(), [&](const juce::String& w) { return !in.contains(w); })) continue;
       rows_.push_back({str(p.name), joined(str(p.organ), TRANS("%1 stops").replace("%1", juce::String(static_cast<int>(p.stops.size())))), {0, static_cast<int>(i)}});
     }

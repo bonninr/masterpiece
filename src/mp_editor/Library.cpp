@@ -1,6 +1,7 @@
 #include "Library.h"
 
-#include "../mp_composite/console/RenderedArt.h"
+#include "console/Naming.h"
+#include "console/RenderedArt.h"
 
 #include "MpAssets.h"
 
@@ -11,12 +12,12 @@ namespace mp::editor {
 
 namespace {
 
-using Control = composite::Control;
+using Control = console::Control;
 
 juce::String str(const std::string& s) { return juce::String::fromUTF8(s.c_str(), static_cast<int>(s.size())); }
 
 bool isWood(const std::string& style) { return style.rfind("wood", 0) == 0; }
-bool isPart(const std::string& style) { return composite::RenderedArt::isPart(style); }
+bool isPart(const std::string& style) { return console::RenderedArt::isPart(style); }
 
 Control controlOf(const Art& a) {
   Control c;
@@ -25,8 +26,8 @@ Control controlOf(const Art& a) {
   c.style = a.style;
   c.box = {0, 0, std::clamp(a.width, 8, 2000), std::clamp(a.height, 8, 2000)};
   const std::string all = a.text.value_or(a.name);
-  c.footage = composite::footageIn(all);
-  c.label = c.footage.empty() ? all : composite::nameWithoutFootage(all);
+  c.footage = console::footageIn(all);
+  c.label = c.footage.empty() ? all : console::nameWithoutFootage(all);
   if (c.label == all) c.footage.clear();
   // So does any number at the end: "Stop 2" and "Stop 3" look alike.
   if (const auto at = all.rfind(' '); c.footage.empty() && at != std::string::npos && at > 0 && all.size() - at <= 3 && at + 1 < all.size() &&
@@ -34,7 +35,7 @@ Control controlOf(const Art& a) {
     c.footage = all.substr(at + 1);
     c.label = all.substr(0, at);
   }
-  c.reed = composite::familyOf(all) == "reed";
+  c.reed = console::familyOf(all) == "reed";
   char hex[8];
   std::snprintf(hex, sizeof hex, "#%06x", static_cast<unsigned>(a.colour.value_or(Art::kWood)) & 0xffffffu);
   c.colour = hex;
@@ -116,7 +117,7 @@ const Library::Style* Library::style(const std::string& id) {
   return it != all.end() ? &*it : nullptr;
 }
 
-Library::Library() : art_(std::make_unique<composite::RenderedArt>()) {}
+Library::Library() : art_(std::make_unique<console::RenderedArt>()) {}
 Library::~Library() = default;
 
 OrganEdits::Image Library::image(const Art& art) {
@@ -150,7 +151,7 @@ Art Library::sizedTo(Art art, int width, int height) {
 }
 
 juce::Result Library::write(const std::vector<Art>& all, const juce::File& folder) {
-  art_->begin(folder.getFullPathName().toStdString(), 0);
+  art_->begin(folder.getFullPathName().toStdString());
   for (const Art& a : all) {
     if (isPart(a.style)) {
       art_->part(a.style, a.width, a.height);
@@ -169,8 +170,8 @@ juce::Result Library::write(const std::vector<Art>& all, const juce::File& folde
   return art_->write(error) ? juce::Result::ok() : juce::Result::fail(str(error));
 }
 
-juce::Result Library::write(const std::vector<composite::ConsoleKey>& keys, const juce::File& folder, std::vector<std::vector<std::string>>& files) {
-  art_->begin(folder.getFullPathName().toStdString(), 0);
+juce::Result Library::write(const std::vector<console::ConsoleKey>& keys, const juce::File& folder, std::vector<std::vector<std::string>>& files) {
+  art_->begin(folder.getFullPathName().toStdString());
   files.clear();
   for (const auto& k : keys) files.push_back(art_->key(k).files);
   std::string error;

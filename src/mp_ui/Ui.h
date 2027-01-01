@@ -22,7 +22,6 @@
 #include "SplitKeyboardWindow.h"
 #include "TunerWindow.h"
 #include "StatisticsWindow.h"
-#include "CompositeTool.h"
 #include "EditTool.h"
 #include "MidiMonitorWindow.h"
 #include "VirtualDisplaysWindow.h"
@@ -862,8 +861,6 @@ private:
   std::unique_ptr<juce::DocumentWindow> virtualDisplaysWindow_;
   void toggleStatistics();
   void toggleMidiMonitor();
-  void toggleComposite();
-  std::unique_ptr<CompositeTool> compositeTool_;
   // The organ editor, made when it is first asked for. It draws in the
   // console and in its pane beside it.
   EditTool* editTool();

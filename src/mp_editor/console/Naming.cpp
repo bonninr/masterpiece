@@ -1,14 +1,15 @@
 // What a stop's name says: its family and its pitch. The word lists cover
 // the languages of the sample sets at hand: English, German, French, Dutch,
 // Italian, Spanish, Polish, Czech, Hungarian.
-#include "Composite.h"
+#include "Naming.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdlib>
+#include <vector>
 
-namespace composite {
+namespace mp::editor::console {
 
 namespace {
 
@@ -180,130 +181,18 @@ std::string nameWithoutFootage(const std::string& stopName) {
   return clean.empty() || clean.back() == '+' ? stopName : clean;
 }
 
-bool isPlaceName(const std::string& stopName, std::string* rest) {
-  if (rest != nullptr) rest->clear();
-  std::string s = stopName;
-  while (!s.empty() && s.back() == ' ') s.pop_back();
-  const size_t open = s.find('(');
-  std::string more;
-  if (open != std::string::npos && open > 0 && s.back() == ')') {
-    more = s.substr(open + 1, s.size() - open - 2);
-    s = s.substr(0, open);
-    while (!s.empty() && s.back() == ' ') s.pop_back();
-  }
-  size_t at = 0;
-  while (at < s.size() && (s[at] == 'I' || s[at] == 'V' || s[at] == 'X')) ++at;
-  if (at == 0 && !s.empty() && s[0] == 'P') at = 1;
-  if (at > 4) return false;
-  if (at > 0) {
-    if (at >= s.size() || s[at] != '-') return false;
-    ++at;
-  }
-  if (at >= s.size()) return false;
-  for (size_t i = at; i < s.size(); ++i)
-    if (!digit(s[i])) return false;
-  if (rest != nullptr) *rest = more;
-  return true;
-}
-
-std::string speakingRankName(const std::string& rankName) {
-  static const std::array<const char*, 45> kDivisions = {
-      "P",   "p",   "Ped", "HW",  "SW",  "OW",  "UW",  "BW",  "RP",  "RW",  "SL",  "KW",  "GO",  "PO",  "R",
-      "B",   "HO",  "ChO", "Pos", "Rec", "Grt", "Gt",  "Swl", "Sw",  "Chr", "Ch",  "Res", "I",   "II",  "III",
-      "IV",  "V",   "VI",  "GW",  "NW",  "EW",  "FW",  "Man", "Great", "Swell", "Choir", "Solo", "Pedal", "Echo", "Bom"};
-  std::string s = rankName;
-  if (const size_t colon = s.rfind(": "); colon != std::string::npos && colon + 2 < s.size()) s = s.substr(colon + 2);
-  const auto trim = [&] {
-    while (!s.empty() && s.back() == ' ') s.pop_back();
-    while (!s.empty() && s.front() == ' ') s.erase(0, 1);
-  };
-  for (bool cut = true; cut;) {  // "(front)", "(R component)", "UNUSED"
-    cut = false;
-    trim();
-    if (s.size() > 7 && s.compare(s.size() - 7, 7, " UNUSED") == 0) s.resize(s.size() - 7), cut = true;
-    else if (!s.empty() && s.back() == ')')
-      if (const size_t open = s.rfind('('); open != std::string::npos && open > 0) s.resize(open), cut = true;
-  }
-  if (const size_t open = s.find('('); open != std::string::npos && open > 0 && s.find(')', open) == std::string::npos) s.resize(open);
-  trim();
-  for (;;) {  // "051. ", "HO GO  ", "3. "
-    const size_t space = s.find(' ');
-    if (space == std::string::npos) break;
-    std::string word = s.substr(0, space), after = s.substr(space + 1);
-    const bool letters = std::any_of(after.begin(), after.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; });
-    if (!letters) break;
-    if (!word.empty() && word.back() == '.') word.pop_back();
-    const bool number = !word.empty() && std::all_of(word.begin(), word.end(), digit);
-    const bool division = std::find(kDivisions.begin(), kDivisions.end(), word) != kDivisions.end();
-    if (!number && !division) break;
-    s = std::move(after);
-    trim();
-  }
-  if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
-  return s.empty() ? rankName : s;
-}
-
-std::string stopLabel(const std::string& stopName) {
-  // Abbreviations alone: "Echo Trompete" and "Solo Flute" are stops' own names.
-  static const std::array<const char*, 37> kDivisions = {
-      "P",  "PED", "Ped", "PT", "HW", "SW", "OW", "UW", "BW", "RP",  "RW",  "KW",  "GO",  "POS", "Pos", "REC", "Rec", "Grt", "GRT",
-      "Gt", "GT",  "Swl", "SWL", "Chr", "CHR", "Ch", "GW", "NW", "EW", "FW", "ChO", "HO", "PO", "SL", "Bom", "BOM", "Res"};
-  std::string s = stopName;
-  size_t n = 0;
-  while (n < s.size() && digit(s[n])) ++n;
-  if (n > 0 && n < s.size() && s[n] == '_') s.erase(0, n + 1);  // "2107_Fagot 32'"
-  const auto trim = [&s] {
-    while (!s.empty() && s.front() == ' ') s.erase(0, 1);
-  };
-  trim();
-  if (const size_t space = s.find(' '); space != std::string::npos) {
-    std::string word = s.substr(0, space);
-    if (word.size() > 1 && word.back() == '.') word.pop_back();
-    const std::string after = s.substr(space + 1);
-    // "R  Viole de gambe 8", "G. Octave 4": one capital set apart is a code.
-    const bool code = std::isupper(static_cast<unsigned char>(word[0])) != 0 &&
-                      ((word.size() == 1 && (after[0] == ' ' || s[1] == '.')) || (word.size() == 2 && s[2] == '.'));
-    if ((code || std::find(kDivisions.begin(), kDivisions.end(), word) != kDivisions.end()) &&
-        std::any_of(after.begin(), after.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; })) {
-      s = after;
-      trim();
-    }
-  }
-  return s.empty() ? stopName : s;
-}
-
-std::string evenName(const std::string& name) {
-  // Letters are ASCII or the two bytes of an accented one, C3 80 to C3 BE,
-  // whose small letter is 20 higher.
-  const auto capital = [&](size_t i) {
-    const unsigned char c = static_cast<unsigned char>(name[i]);
-    if (c >= 'A' && c <= 'Z') return true;
-    return i > 0 && static_cast<unsigned char>(name[i - 1]) == 0xC3 && c >= 0x80 && c <= 0x9E && c != 0x97;
-  };
-  int capitals = 0;
-  for (size_t i = 0; i < name.size(); ++i) {
-    const unsigned char c = static_cast<unsigned char>(name[i]);
-    if (c >= 'a' && c <= 'z') return name;
-    if (i > 0 && static_cast<unsigned char>(name[i - 1]) == 0xC3 && c >= 0xA0) return name;
-    capitals += capital(i) ? 1 : 0;
-  }
-  if (capitals < 4) return name;
+std::string plainLetters(const std::string& text) {
+  // C3 80 to C3 BF, two letters where one is not enough.
+  static const char* const kLatin[64] = {"a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i",
+                                         "d", "n", "o", "o", "o", "o", "o", "x", "o", "u", "u", "u", "u", "y", "th", "ss",
+                                         "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i",
+                                         "d", "n", "o", "o", "o", "o", "o", "/", "o", "u", "u", "u", "u", "y", "th", "y"};
   std::string out;
-  bool first = true;
-  for (size_t at = 0; at < name.size();) {
-    const size_t end = std::min(name.find(' ', at), name.size());
-    const std::string word = name.substr(at, end - at);
-    // A mixture's ranks stay as they are.
-    const bool count = word.find_first_not_of("IVX-/.") == std::string::npos;
-    bool letterSeen = false;
-    for (size_t i = at; i < end; ++i) {
-      const bool up = capital(i);
-      out += up && !count && (letterSeen || !first) ? static_cast<char>(name[i] + 0x20) : name[i];
-      letterSeen = letterSeen || up;
-    }
-    if (letterSeen && !count) first = false;
-    if (end < name.size()) out += ' ';
-    at = end + 1;
+  for (size_t i = 0; i < text.size(); ++i) {
+    const auto c = static_cast<unsigned char>(text[i]);
+    const auto next = static_cast<unsigned char>(i + 1 < text.size() ? text[i + 1] : 0);
+    if (c == 0xC3 && next >= 0x80 && next <= 0xBF) out += kLatin[next - 0x80], ++i;
+    else out += c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : text[i];
   }
   return out;
 }
@@ -334,15 +223,9 @@ double feet(const std::string& footage) {
   return total;
 }
 
-int privatePackageId(const std::string& name) {
-  uint32_t h = 2166136261u;
-  for (const char c : name) h = (h ^ static_cast<unsigned char>(c)) * 16777619u;
-  return 800000 + static_cast<int>(h % 100000u);
-}
-
 const char* roman(int n) {
   static const char* const kRoman[] = {"0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII"};
   return n >= 0 && n <= 8 ? kRoman[n] : "?";
 }
 
-}  // namespace composite
+}  // namespace mp::editor::console

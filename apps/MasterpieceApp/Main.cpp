@@ -32,9 +32,6 @@
 #include "../../src/mp_ui/Mobile.h"
 #include "../../src/mp_ui/Styles.h"
 #include "../../src/mp_control/Registration.h"
-#ifdef MP_HAS_COMPOSITE
-#include "../../src/mp_composite/window/InstallComposite.h"
-#endif
 #ifdef MP_HAS_EDITOR
 #include "../../src/mp_editor/InstallEditor.h"
 #endif
@@ -398,9 +395,6 @@ public:
     mp::ui::applyStyle(mp::ui::StyleParts::fromString(proc_->styleSetting()), proc_->textFontSetting());
     mp::ui::keepFileDialogsWithProgram();
     mp::ui::restoreLinkedDocuments();
-#ifdef MP_HAS_COMPOSITE
-    composite::install();
-#endif
 #ifdef MP_HAS_EDITOR
     mp::editor::install();
 #endif
