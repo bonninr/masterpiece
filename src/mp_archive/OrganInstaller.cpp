@@ -68,10 +68,6 @@ std::string join(const std::vector<std::string>& parts, size_t from = 0) {
   return out;
 }
 
-bool isOrganDefinitionName(const std::string& name) {
-  return endsWith(lower(name), ".organ_hauptwerk_xml");
-}
-
 std::string readText(const fs::path& file) {
   std::ifstream in(file, std::ios::binary);
   if (!in) return {};
@@ -125,8 +121,7 @@ std::vector<std::string> neededPackages(const std::string& text) {
 }
 
 void describeOrgan(InstallComponent& c, const fs::path& definition) {
-  const std::string name = mp::utf8Of(definition.filename());
-  c.name = name.substr(0, name.size() - std::string(".Organ_Hauptwerk_xml").size());
+  c.name = definitionTitle(mp::utf8Of(definition.filename()));
   const std::string text = readText(definition);
   c.version = unescape(tagValue(text, "Control_OrganVersion"));
   c.needs = neededPackages(text);
@@ -138,7 +133,9 @@ void describePackage(InstallComponent& c, const fs::path& folder) {
   std::error_code ec;
   for (fs::directory_iterator it(folder, ec), stop; !ec && it != stop; it.increment(ec)) {
     if (!it->is_regular_file(ec)) continue;
-    if (!endsWith(lower(mp::utf8Of(it->path().filename())), ".installationpackagedefinition_hauptwerk_xml"))
+    const std::string file = lower(mp::utf8Of(it->path().filename()));
+    if (!endsWith(file, ".installationpackagedefinition_hauptwerk_xml") &&
+        !endsWith(file, ".installationpackagedefinition.hauptwerk.xml"))
       continue;
     const std::string text = readText(it->path());
     c.name = unescape(tagValue(text, "Name"));
@@ -167,7 +164,7 @@ Placement placeHauptwerk(const std::string& stored) {
   if (top == lower(kDefinitions)) parts[0] = kDefinitions;
   if (top == lower(kPackages)) parts[0] = kPackages;
   p.target = join(parts);
-  if (parts[0] == kDefinitions && parts.size() == 2 && isOrganDefinitionName(parts[1])) {
+  if (parts[0] == kDefinitions && parts.size() == 2 && isHauptwerkDefinition(parts[1])) {
     p.kind = InstallComponent::Kind::Organ;
     p.component = p.target;
   } else if (parts[0] == kPackages && parts.size() >= 3) {
@@ -345,7 +342,7 @@ std::vector<InstallComponent> installedComponents(const std::string& rootUtf8) {
   std::error_code ec;
   for (fs::directory_iterator it(root / kDefinitions, ec), stop; !ec && it != stop; it.increment(ec)) {
     const std::string name = mp::utf8Of(it->path().filename());
-    if (!it->is_regular_file(ec) || !isOrganDefinitionName(name)) continue;
+    if (!it->is_regular_file(ec) || !isHauptwerkDefinition(name)) continue;
     InstallComponent c;
     c.kind = InstallComponent::Kind::Organ;
     c.id = std::string(kDefinitions) + "/" + name;
@@ -695,7 +692,7 @@ std::vector<std::string> installedOrganFiles(const std::string& rootUtf8) {
   const fs::path root = mp::pathOf(rootUtf8);
   std::error_code ec;
   for (fs::directory_iterator it(root / kDefinitions, ec), stop; !ec && it != stop; it.increment(ec))
-    if (it->is_regular_file(ec) && isOrganDefinitionName(mp::utf8Of(it->path().filename())))
+    if (it->is_regular_file(ec) && isHauptwerkDefinition(mp::utf8Of(it->path().filename())))
       out.push_back(mp::utf8Of(it->path()));
   ec.clear();
   for (fs::directory_iterator it(root / kGrandOrgue, ec), stop; !ec && it != stop; it.increment(ec)) {

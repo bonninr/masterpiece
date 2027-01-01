@@ -6187,7 +6187,7 @@ int MasterpieceProcessor::addCurrentOrganToFavourites(int slot) {
   // The organ's own name, not the file's: a player calls it "Raszczyce", and
   // the file is called Raszczyce.Organ_Hauptwerk_xml.
   fav.name = model_.organName.empty()
-                 ? loadedOdf_.getFileNameWithoutExtension().toStdString()
+                 ? organTitle(loadedOdf_).toStdString()
                  : model_.organName;
   fav.target = target;
   favourites_.organs.set(use, std::move(fav));
@@ -6726,6 +6726,10 @@ void MasterpieceProcessor::setOrgansFolder(const juce::File& dir) {
 
 bool MasterpieceProcessor::isUnpackedPackage(const juce::File& dir) {
   return !readArchiveMarker(dir.getFullPathName().toStdString()).empty();
+}
+
+juce::String MasterpieceProcessor::organTitle(const juce::File& odf) {
+  return juce::String::fromUTF8(mp::definitionTitle(odf.getFileName().toStdString()).c_str());
 }
 
 juce::Array<juce::File> MasterpieceProcessor::installedOrgans() const {
@@ -14583,7 +14587,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   {
     // The displays show which organ is loading (#1656).
     const std::lock_guard<std::mutex> lk(loadingNameLock_);
-    loadingName_ = odfFile.getFileNameWithoutExtension().toStdString();
+    loadingName_ = organTitle(odfFile).toStdString();
   }
   LoadResult result;
   LoadPhases phases;

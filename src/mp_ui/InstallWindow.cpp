@@ -622,7 +622,7 @@ void InstallPanel::finishInstall(bool ok, const juce::String& error, std::shared
                                           .replace("%1", parts.joinIntoString(", ")),
                   juce::dontSendNotification);
   if (!justInstalled_.isEmpty()) {
-    openButton_.setButtonText(TRANS("Open %1").replace("%1", justInstalled_[0].getFileNameWithoutExtension()));
+    openButton_.setButtonText(TRANS("Open %1").replace("%1", MasterpieceProcessor::organTitle(justInstalled_[0])));
     openButton_.setVisible(true);
   }
   another_.setVisible(mode_ == Mode::Install && !kMobile);

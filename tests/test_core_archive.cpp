@@ -1500,6 +1500,54 @@ public:
       MP_CHECK(why(name(1).c_str()).find("part 7") != std::string::npos,
                "the missing one is named: " + why(name(1).c_str()));
     }
+    // --- volumes that differ in a number alone, each form in a folder ---
+    {
+      const auto folder = [&](const std::string& name) {
+        fs::create_directories(dir / name);
+        return dir / name;
+      };
+      const auto add = [](const fs::path& file, const std::string& bytes) { std::ofstream(file, std::ios::binary) << bytes; };
+      const auto found = [](const fs::path& file, std::string& error) {
+        mp::OrganArchive a;
+        std::vector<std::string> names;
+        error.clear();
+        if (a.discover(file.string(), error) && a.inspect(error) && a.archives().size() == 1)
+          for (const auto& v : a.archives().front()) names.push_back(fs::path(v).filename().string());
+        return names;
+      };
+      std::string error;
+      const std::pair<const char*, const char*> alike[] = {{"", ".rar"},
+                                                           {"Hall.", ".rar"},
+                                                           {"Dome", ".CompPkg.Hauptwerk.rar"},
+                                                           {"Nave 2015 v1.36 vol", " HW8.rar"}};
+      for (size_t form = 0; form < std::size(alike); ++form)
+        for (const bool five : {false, true}) {
+          const fs::path in = folder("numbers" + std::to_string(form) + (five ? "r5" : "r4"));
+          const auto name = [&](int n) { return alike[form].first + std::to_string(n) + alike[form].second; };
+          std::vector<std::string> all;
+          for (int n = 1; n <= 12; ++n) {
+            add(in / name(n), five ? rar5(1, n == 1 ? 0x1 : 0x3) : rar4(n == 1 ? 0x0101 : 0x0001, 0));
+            all.push_back(name(n));
+          }
+          add(in / "Another organ.rar", rar4(0, 0));
+          for (const int chosen : {1, 3, 12})
+            MP_CHECK(found(in / name(chosen), error) == all, name(chosen) + ": the 12 volumes in order. " + error);
+          fs::remove(in / name(2), ec);
+          MP_CHECK(found(in / name(1), error).empty() && error.find("part 2 is") != std::string::npos,
+                   name(1) + ": the missing one is named: " + error);
+        }
+      // Whole packages numbered so are each their own, and two sets side by
+      // side, each with a first volume, do not run into one another.
+      const fs::path whole = folder("whole");
+      add(whole / "1.rar", rar4(0, 0));
+      add(whole / "2.rar", rar4(0, 0));
+      MP_CHECK(found(whole / "1.rar", error) == std::vector<std::string>{"1.rar"}, "a whole package stands alone: " + error);
+      const fs::path two = folder("two");
+      add(two / "Hall1.rar", rar4(0x0101, 0));
+      add(two / "Hall2.rar", rar4(0x0101, 0));
+      MP_CHECK(found(two / "Hall1.rar", error).empty() && error.find("other volumes are not beside it") != std::string::npos,
+               "two first volumes are two sets: " + error);
+    }
     put("01_Whole.rar", rar4(0, 0));
     put("02_Whole.rar", rar4(0, 0));
     {

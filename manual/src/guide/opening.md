@@ -160,7 +160,7 @@ Open any one file of a set. Masterpiece finds the others in the same folder.
 | One archive | `Name.CompPkg.Hauptwerk.rar` | Read alone. |
 | Numbered parts | `01_Name...rar`, `02_Name...rar`, `03_Name...rar` | Each part is an archive of its own. Parts that start with the same organ word (three letters or more) and carry distinct numbers are joined as one set. |
 | Parts by suffix | `Name_part01.rar`, `Name_part02.rar` | Archives of the same organ in the same folder are joined. |
-| Multi-volume RAR | `Name.part1.rar`, `Name.part2.rar`; `Name_Data.part01.CompPkg_Hauptwerk_rar` with `Name_Organ.CompPkg_Hauptwerk_rar`; or `Name.rar`, `Name.r00`, `Name.r01` | The volumes form one archive. Every volume from the first to the last must be in the folder. A missing volume is named in the error message. |
+| Multi-volume RAR | `Name.part1.rar`, `Name.part2.rar`; `Name_Data.part01.CompPkg_Hauptwerk_rar` with `Name_Organ.CompPkg_Hauptwerk_rar`; `Name.rar`, `Name.r00`, `Name.r01`; or any names that differ in a number alone, such as `1.rar`, `2.rar`, `3.rar` | The volumes form one archive. Every volume from the first to the last must be in the folder. The error message names a missing volume. |
 | Definition in a package of its own | A definitions-only archive beside the archives that hold its samples | Archives beside it whose names share five letters with the organ's and carry a package the definition needs are joined. |
 | GrandOrgue package | `.orgue` | Its `organindex.ini` lists dependencies by package id; a package whose file name contains that id must be in the same folder. |
 
