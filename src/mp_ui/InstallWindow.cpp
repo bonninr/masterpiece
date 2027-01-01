@@ -1,6 +1,7 @@
 #include "InstallWindow.h"
 
 #include "../mp_audio/DataFolder.h"
+#include "LaunchJob.h"
 #include "Mobile.h"
 #include "Styles.h"
 
@@ -212,7 +213,7 @@ void InstallPanel::analyse() {
   for (const auto& lib : proc_.sampleLibraries())
     if (lib != root()) others.push_back(lib.getFullPathName().toStdString());
   juce::Component::SafePointer<InstallPanel> safe(this);
-  juce::Thread::launch([=] {
+  launchJob([=] {
     auto archive = std::make_shared<OrganArchive>();
     std::string error;
     juce::File small;
@@ -527,7 +528,7 @@ void InstallPanel::start() {
     // What the install writes: each component's folder, or its file.
     std::vector<juce::File> written;
     for (const auto& c : chosen) written.push_back(root().getChildFile(utf8(c.id)));
-    juce::Thread::launch([=] {
+    launchJob([=] {
       std::string error;
       const bool ok = installComponents(*archive, chosen, organsRoot, error, [=](double f) {
         fraction->store(f);
@@ -563,7 +564,7 @@ void InstallPanel::start() {
       juce::ModalCallbackFunction::create([=](int answer) {
         if (answer != 1 || safe == nullptr) return;
         safe->setBusy(true, TRANS("Removing..."));
-        juce::Thread::launch([=] {
+        launchJob([=] {
           std::string error;
           const bool ok = uninstallComponents(organsRoot, chosen, error);
           juce::MessageManager::callAsync([=] {

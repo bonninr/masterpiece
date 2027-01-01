@@ -13,6 +13,7 @@
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_audio/SystemMemory.h"
 
+#include "LaunchJob.h"
 #include "LoadingDialog.h"
 #include "OpenWindow.h"
 #include "InstallWindow.h"
@@ -2131,7 +2132,7 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
     showLoadingDialog(odf);
     juce::Component::SafePointer<MasterpieceEditor> self(this);
     auto* processor = &proc_;
-    juce::Thread::launch([self, processor, odf, graphicsOnly, settingsFirst] {
+    launchJob([self, processor, odf, graphicsOnly, settingsFirst] {
       juce::String error;
       const auto definitions = processor->openPackagedOrgan(odf, error);
       juce::MessageManager::callAsync([self, odf, graphicsOnly, settingsFirst, definitions, error] {
@@ -2242,7 +2243,7 @@ void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
 
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   auto& proc = proc_;
-  juce::Thread::launch([self, &proc, odf, graphicsOnly] {
+  launchJob([self, &proc, odf, graphicsOnly] {
     // A load that throws ends as a failed one. JUCE catches what leaves this
     // thread, and the loading dialog then stayed open for good.
     MasterpieceProcessor::LoadResult result;

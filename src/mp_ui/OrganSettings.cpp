@@ -1,6 +1,7 @@
 #include "Mobile.h"
 #include "Styles.h"
 #include "OrganSettings.h"
+#include "LaunchJob.h"
 #include "MidiEventDialog.h"
 #include "MixerStrip.h"
 #include "TextRoom.h"
@@ -528,7 +529,7 @@ void StopsLoadPanel::startEstimate() {
   auto jobs = std::make_shared<std::vector<SampleLibrary::ShapeJob>>(proc_.sampleShapeJobs());
   auto alive = alive_;
   juce::Component::SafePointer<StopsLoadPanel> safe(this);
-  juce::Thread::launch([jobs, alive, safe] {
+  launchJob([jobs, alive, safe] {
     auto shapes = std::make_shared<std::unordered_map<Id, SampleLibrary::SampleShape>>();
     shapes->reserve(jobs->size());
     for (const auto& job : *jobs) {

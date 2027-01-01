@@ -1,5 +1,6 @@
 #include "Settings.h"
 #include "FineCents.h"
+#include "LaunchJob.h"
 #include "Styles.h"
 #include "PerformanceCheckWindow.h"
 #include "CalloutGrip.h"
@@ -5463,7 +5464,7 @@ private:
       speakerSearch_.setEnabled(false);
       juce::Component::SafePointer<OutputEqPanel> self(this);
       const auto folder = speakerFolder();
-      juce::Thread::launch([self, folder] {
+      launchJob([self, folder] {
         auto fresh = std::make_shared<SpeakerCorrections>(folder);
         juce::String why;
         const bool ok = fresh->fetchList(&why);
@@ -5510,7 +5511,7 @@ private:
     speakerSearch_.setEnabled(false);
     juce::Component::SafePointer<OutputEqPanel> self(this);
     auto list = speakers_;
-    juce::Thread::launch([self, list, speaker] {
+    launchJob([self, list, speaker] {
       juce::String why;
       const auto text = list->file(speaker, true, &why);
       juce::MessageManager::callAsync([self, speaker, text, why] {
