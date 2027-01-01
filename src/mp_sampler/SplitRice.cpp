@@ -2603,44 +2603,52 @@ bool splitRiceLevelFromName(const char* name, SplitRiceLevel& level) {
 }
 
 namespace {
-void encodeAdaptive(const int32_t* samples, uint64_t frames, int channels, int bitDepth, SplitRiceStream& out) {
+void encodeAdaptive(const int32_t* samples, uint64_t frames, int channels, int bitDepth, SplitRiceStream& out,
+                    SampleBytes* room) {
   out = SplitRiceStream{};
   out.numFrames = frames;
   out.channels = channels;
   out.bitDepth = bitDepth;
-  out.data.reserve(static_cast<size_t>(frames) * static_cast<size_t>(channels) * 3 / 2 + 512 + kTail);
+  SampleBytes& data = room != nullptr ? *room : out.data;
+  data.clear();
+  data.reserve(static_cast<size_t>(frames) * static_cast<size_t>(channels) * 3 / 2 + 512 + kTail);
   const size_t ch = static_cast<size_t>(channels);
   int32_t v[2 * (kAdaptiveOrder + kGroup)];
   for (uint64_t f0 = 0; f0 < frames; f0 += kBlock) {
-    const size_t begin = out.data.size();
+    const size_t begin = data.size();
     out.blockOffsets.push_back(static_cast<uint32_t>(begin));
     const int groups = static_cast<int>((std::min<uint64_t>(kBlock, frames - f0) + kGroup - 1) / kGroup);
-    out.data.push_back(static_cast<uint8_t>(kAdaptiveMode));
-    out.data.resize(begin + 1 + 2 * static_cast<size_t>(groups));
+    data.push_back(static_cast<uint8_t>(kAdaptiveMode));
+    data.resize(begin + 1 + 2 * static_cast<size_t>(groups));
     for (int g = 0; g < groups; ++g) {
-      const size_t at = out.data.size() - begin;
-      out.data[begin + 1 + 2 * static_cast<size_t>(g)] = static_cast<uint8_t>(at);
-      out.data[begin + 2 + 2 * static_cast<size_t>(g)] = static_cast<uint8_t>(at >> 8);
+      const size_t at = data.size() - begin;
+      data[begin + 1 + 2 * static_cast<size_t>(g)] = static_cast<uint8_t>(at);
+      data[begin + 2 + 2 * static_cast<size_t>(g)] = static_cast<uint8_t>(at >> 8);
+      const uint64_t from = f0 + static_cast<uint64_t>(g) * kGroup;
+      if (from >= kAdaptiveOrder && from + kGroup <= frames) {
+        adaptivePack(samples + from * ch, channels, data);
+        continue;
+      }
       // The group's frames and the few before; zeros outside the sample.
       std::fill(std::begin(v), std::end(v), 0);
-      const uint64_t from = f0 + static_cast<uint64_t>(g) * kGroup;
       const uint64_t before = std::min<uint64_t>(from, kAdaptiveOrder);
       const uint64_t to = std::min<uint64_t>(frames, from + kGroup);
       std::copy(samples + (from - before) * ch, samples + to * ch, v + (kAdaptiveOrder - before) * ch);
       // Past the sample's end its last value goes on, which costs nothing.
       for (uint64_t f = to; f < from + kGroup; ++f)
         for (size_t c = 0; c < ch; ++c) v[(kAdaptiveOrder + f - from) * ch + c] = samples[(to - 1) * ch + c];
-      adaptivePack(v + kAdaptiveOrder * channels, channels, out.data);
+      adaptivePack(v + kAdaptiveOrder * channels, channels, data);
     }
   }
-  out.data.resize(out.data.size() + kTail, 0);
-  out.data.shrink_to_fit();
+  data.resize(data.size() + kTail, 0);
+  if (room != nullptr) out.data.assign(data.begin(), data.end());
+  else out.data.shrink_to_fit();
   splitRiceMark(out);
 }
 }  // namespace
 
 bool encodeSplitRice(const int32_t* samples, uint64_t frames, int channels, int bitDepth,
-                     SplitRiceStream& out, CodecError* error, SplitRiceLevel level) {
+                     SplitRiceStream& out, CodecError* error, SplitRiceLevel level, SampleBytes* room) {
   auto fail = [&](CodecError why) {
     if (error) *error = why;
     return false;
@@ -2648,14 +2656,16 @@ bool encodeSplitRice(const int32_t* samples, uint64_t frames, int channels, int 
   if (samples == nullptr || frames == 0) return fail(CodecError::BadHeader);
   if (channels < 1 || channels > kSplitRiceMaxChannels) return fail(CodecError::NotSupported);
   if (bitDepth < kSplitRiceMinBitDepth || bitDepth > kSplitRiceMaxBitDepth) return fail(CodecError::BadWidth);
-  const int64_t low = codecSampleMin(bitDepth);
-  const int64_t high = codecSampleMax(bitDepth);
+  // Counted up from the lowest value, a sample within the width has no bit
+  // above it; all of them or'ed together show whether any has.
+  const auto low = static_cast<uint32_t>(codecSampleMin(bitDepth));
   const size_t total = static_cast<size_t>(frames) * static_cast<size_t>(channels);
-  for (size_t i = 0; i < total; ++i)
-    if (samples[i] < low || samples[i] > high) return fail(CodecError::BadWidth);
+  uint32_t used = 0;
+  for (size_t i = 0; i < total; ++i) used |= static_cast<uint32_t>(samples[i]) - low;
+  if ((used >> bitDepth) != 0) return fail(CodecError::BadWidth);
 
   if (level == SplitRiceLevel::Adaptive) {
-    encodeAdaptive(samples, frames, channels, bitDepth, out);
+    encodeAdaptive(samples, frames, channels, bitDepth, out, room);
     return true;
   }
   // High and Max pack 16-bit samples. Above 16 bits, the recording's noise

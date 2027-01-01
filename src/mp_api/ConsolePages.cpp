@@ -167,7 +167,6 @@ ConsolePages::View* ConsolePages::view(int page, int layout, Error& error) {
   auto& c = *v->console;
   c.setTouchInput(false, false);
   c.setLayout(layout);
-  c.rebuild();
   c.setPage(page);
   v->art = c.artworkBounds();
   c.setBounds(0, 0, v->art.getRight(), v->art.getBottom());

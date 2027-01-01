@@ -2,6 +2,7 @@
 
 #include "mp_core/JpegCheck.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -98,11 +99,7 @@ bool decodeRle(const uint8_t* src, size_t len, int width, int height, int bpp,
   return true;
 }
 
-} // namespace
-
-juce::Image loadBmpImage(const juce::File& file) {
-  juce::MemoryBlock data;
-  if (!file.loadFileAsData(data)) return {};
+juce::Image decodeBmp(const juce::MemoryBlock& data) {
   Reader r{static_cast<const uint8_t*>(data.getData()), data.getSize(), true};
   if (r.size < 54) return {};
   if (r.p[0] != 'B' || r.p[1] != 'M') return {};
@@ -172,6 +169,33 @@ juce::Image loadBmpImage(const juce::File& file) {
   const uint8_t* bits = r.p + pixelOffset;
   const size_t bitsLen = r.size - pixelOffset;
 
+  const size_t rowBytes = ((static_cast<size_t>(width) * static_cast<size_t>(bpp) + 31) / 32) * 4;
+  // What nearly every set ships, 24 bits and palettes, goes straight into the
+  // picture, a row at a time; a row the file lacks is black.
+  if (compression == 0 && (bpp == 24 || bpp == 8 || bpp == 4 || bpp == 1)) {
+    if (bitsLen < rowBytes) return {};
+    std::vector<juce::PixelARGB> colours;
+    for (const auto& c : palette) colours.push_back(c.getPixelARGB());
+    colours.resize(256, juce::Colours::black.getPixelARGB());
+    juce::Image img(juce::Image::ARGB, width, height, false);
+    juce::Image::BitmapData out(img, juce::Image::BitmapData::writeOnly);
+    for (int y = 0; y < height; ++y) {
+      auto* to = reinterpret_cast<juce::PixelARGB*>(out.getLinePointer(topDown ? y : height - 1 - y));
+      const uint8_t* row = bits + static_cast<size_t>(y) * rowBytes;
+      if (static_cast<size_t>(y) >= bitsLen / rowBytes) {
+        std::fill(to, to + width, juce::Colours::black.getPixelARGB());
+      } else if (bpp == 24) {
+        for (int x = 0; x < width; ++x, row += 3) to[x].setARGB(255, row[2], row[1], row[0]);
+      } else {
+        for (int x = 0; x < width; ++x) {
+          const int bit = x * bpp;
+          to[x] = colours[static_cast<size_t>((row[bit / 8] >> (8 - bpp - bit % 8)) & ((1 << bpp) - 1))];
+        }
+      }
+    }
+    return img;
+  }
+
   // Decoded into a buffer first: whether the file's alpha channel was ever
   // written can only be known once every pixel has been read, and an image
   // being written to must not be read back from.
@@ -216,7 +240,6 @@ juce::Image loadBmpImage(const juce::File& file) {
   }
 
   // Uncompressed: rows are padded to four bytes.
-  const size_t rowBytes = ((static_cast<size_t>(width) * static_cast<size_t>(bpp) + 31) / 32) * 4;
   if (rowBytes == 0 || bitsLen < rowBytes) return {};
   const int rows = juce::jmin<int>(height, static_cast<int>(bitsLen / rowBytes));
 
@@ -263,12 +286,49 @@ juce::Image loadBmpImage(const juce::File& file) {
   return finish();
 }
 
+} // namespace
+
+juce::Image loadBmpImage(const juce::File& file) {
+  juce::MemoryBlock data;
+  return file.loadFileAsData(data) ? decodeBmp(data) : juce::Image();
+}
+
 juce::Image loadConsoleImage(const juce::File& file) {
   juce::MemoryBlock data;
   if (!file.loadFileAsData(data)) return {};
   juce::Image img = decodeImage(data.getData(), data.getSize());
-  if (img.isValid()) return img;
-  return loadBmpImage(file);
+  return img.isValid() ? img : decodeBmp(data);
+}
+
+juce::Image maskedImage(juce::Image picture, const juce::Image& mask) {
+  using Data = juce::Image::BitmapData;
+  if (!picture.isValid() || !mask.isValid()) return picture;
+  if (picture.getFormat() != juce::Image::ARGB) {
+    juce::Image clear(juce::Image::ARGB, picture.getWidth(), picture.getHeight(), false);
+    Data(clear, Data::writeOnly).convertFrom(Data(picture, Data::readOnly));
+    picture = clear;
+  }
+  // The brightness, not one channel: masks are authored greyscale but not
+  // always stored that way, and a colour cast must not shift the edge. What
+  // each brightness leaves of an opaque pixel:
+  uint8_t left[256];
+  for (int i = 0; i < 256; ++i) left[i] = juce::Colours::white.withMultipliedAlpha(1.0f - static_cast<float>(i) / 255.0f).getAlpha();
+  const Data out(picture, Data::readWrite), by(mask, Data::readOnly);
+  const int w = std::min(out.width, by.width), h = std::min(out.height, by.height);
+  for (int y = 0; y < h; ++y) {
+    auto* to = reinterpret_cast<juce::PixelARGB*>(out.getLinePointer(y));
+    for (int x = 0; x < w; ++x) {
+      const auto m = by.getPixelColour(x, y);
+      const int bright = std::max({m.getRed(), m.getGreen(), m.getBlue()});
+      if (to[x].getAlpha() == 255) {
+        to[x].setAlpha(left[bright]);
+        to[x].premultiply();
+      } else {
+        out.setPixelColour(x, y, out.getPixelColour(x, y).withMultipliedAlpha(1.0f - static_cast<float>(bright) / 255.0f));
+      }
+    }
+  }
+  return picture;
 }
 
 juce::Image decodeImage(const void* data, size_t size) {

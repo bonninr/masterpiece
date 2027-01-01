@@ -30,8 +30,8 @@ namespace {
 constexpr const char* kDefinitions = "OrganDefinitions";
 constexpr const char* kPackages = "OrganInstallationPackages";
 constexpr const char* kGrandOrgue = "GrandOrgue";
-// More threads than this wait for the disk.
-constexpr size_t kInstallThreads = 4;
+// A thread unpacks about 125 MB/s: a fast disk takes what sixteen of them give.
+constexpr size_t kInstallThreads = 16;
 // Where an install is assembled before it is moved into place, and where
 // the files of the components that are neither organs nor packages are
 // listed, so they can be removed again.
@@ -509,15 +509,8 @@ bool installComponents(const OrganArchive& archive, const std::vector<InstallCom
 
   if (progress && !progress(0.0)) return fail("cancelled");
 
-  // Runs of files, each read by one thread.
-  struct Share {
-    size_t archive = 0;
-    std::unordered_set<std::string> wanted;
-  };
   const size_t threads = std::clamp<size_t>(std::thread::hardware_concurrency(), 1, kInstallThreads);
-  std::vector<Share> shares;
-  for (size_t i = 0; i < wanted.size(); ++i)
-    for (auto& run : archive.runs(i, wanted[i], threads)) shares.push_back({i, std::move(run)});
+  const auto shares = archive.shares(wanted, threads);
 
   std::mutex lock;  // guards `why`, and wakes the caller
   std::condition_variable moved;
@@ -533,7 +526,7 @@ bool installComponents(const OrganArchive& archive, const std::vector<InstallCom
     if (why.empty()) why = std::move(text);
     stop = true;
   };
-  const auto unpack = [&](const Share& share) {
+  const auto unpack = [&](const OrganArchive::Share& share) {
     const size_t i = share.archive;
     std::string readError;
     const bool read = archive.read(

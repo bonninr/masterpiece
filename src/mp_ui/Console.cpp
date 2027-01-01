@@ -1,6 +1,7 @@
 #include "Mobile.h"
 #include "Console.h"
 #include "LockUi.h"
+#include "../mp_core/InParallel.h"
 #include "../mp_core/Utf8Path.h"
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
@@ -17,6 +18,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -114,6 +117,17 @@ constexpr int64_t cacheKey(Id setId, int index) {
   return (static_cast<int64_t>(setId) << 20) ^ static_cast<int64_t>(index);
 }
 
+// "Hauptwerk Standard Components", which ship with Hauptwerk.
+constexpr bool isStandardPackage(Id packageId) { return packageId > 0 && packageId <= 10; }
+
+// The element of a frame. Some sets declare a single one with no index, which
+// serves rather than none.
+const ImageSetElement* elementFor(const ImageSet& set, int index) {
+  for (const auto& el : set.elements)
+    if (el.index == index) return &el;
+  return !set.elements.empty() && index <= 1 ? &set.elements.front() : nullptr;
+}
+
 } // namespace
 
 void ConsoleControl::accessibleToggle() {
@@ -145,9 +159,31 @@ void ConsoleView::freeze() {
   frozen_ = getWidth() > 0 && getHeight() > 0
                 ? createComponentSnapshot(getLocalBounds(), false)
                 : juce::Image(juce::Image::RGB, 1, 1, true);
+  forgetPictures();
 }
 
 void ConsoleView::rebuild() {
+  forgetPictures();
+  layOutPage();
+}
+
+void ConsoleView::forgetPictures() {
+  cache_.clear();
+  generatedWood_.clear();
+}
+
+void ConsoleView::keepPictures() {
+  size_t bytes = 0;
+  for (const auto& [key, image] : cache_)
+    bytes += 4 * static_cast<size_t>(image.getWidth()) * static_cast<size_t>(image.getHeight());
+  // 128 MB, or 1/64 of a small computer's memory; a phone keeps none.
+  const size_t most = kMobile ? 0
+                              : std::min<size_t>(size_t{128} << 20,
+                                                 static_cast<size_t>(juce::SystemStats::getMemorySizeInMegabytes()) << 14);
+  if (bytes > most || picturesOf_ != proc_.loadedOrganFile()) forgetPictures();
+}
+
+void ConsoleView::layOutPage() {
   frozen_ = juce::Image();
   items_.clear();
   texts_.clear();
@@ -156,7 +192,8 @@ void ConsoleView::rebuild() {
   heldKey_ = -1;
   routingTick_ = kRoutingEvery;  // the new keys are routed on the next look
   pageIds_.clear();
-  cache_.clear();
+  picturesOf_ = proc_.loadedOrganFile();
+  picturesRead_ = false;
   glows_.clear();
   hasArtwork_ = false;
   extent_ = {};
@@ -212,6 +249,15 @@ void ConsoleView::rebuild() {
       if (t.hasLayout(layout_)) declared = true;
     if (!declared) drawLayout_ = 0;
   }
+
+  // Where a set declares no sizes, its pictures say them: read together.
+  std::vector<std::pair<Id, int>> unsized;
+  for (const auto& inst : pageIt->second.instances)
+    if (const auto set = model.imageSets.find(inst.imageSetFor(drawLayout_));
+        set != model.imageSets.end() && (set->second.widthPx <= 0 || set->second.heightPx <= 0) &&
+        !inst.tilesFor(drawLayout_))
+      unsized.emplace_back(set->first, inst.defaultImageIndex > 0 ? inst.defaultImageIndex : 1);
+  readPictures(unsized);
 
   for (const auto& inst : pageIt->second.instances) {
     const auto setIt = model.imageSets.find(inst.imageSetFor(drawLayout_));
@@ -546,6 +592,18 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
   for (const auto& inst : pageIt->second.instances)
     byId[inst.instanceId] = &inst;
 
+#if JUCE_LINUX
+  // What stands in for a face this machine does not have, found once. JUCE
+  // searches the whole list of fonts for it at each label and each draw: with
+  // 2,900 fonts a page of 250 labels in Arial took a second to draw.
+  std::map<std::pair<juce::String, int>, std::optional<juce::Font>> standIns;
+  const auto present = [&standIns](const juce::Font& font, const juce::String& text) {
+    const auto [it, fresh] = standIns.try_emplace({font.getTypefaceName(), font.getStyleFlags()});
+    if (fresh && font.getTypefacePtr() == nullptr) it->second = font.findSuitableFontForText("A");
+    return it->second ? it->second->withHeight(font.getHeight()).findSuitableFontForText(text) : font;
+  };
+#endif
+
   for (const auto& t : pageIt->second.texts) {
     const std::string& text = t.textFor(drawLayout_);
     if (text.empty()) continue;
@@ -577,6 +635,9 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
     if (style.italic) flags |= juce::Font::italic;
     if (style.underline) flags |= juce::Font::underlined;
     item.font = juce::Font(juce::FontOptions(face, height, flags));
+#if JUCE_LINUX
+    item.font = present(item.font, item.text);
+#endif
     item.colour = juce::Colour(static_cast<juce::uint8>(style.red),
                                static_cast<juce::uint8>(style.green),
                                static_cast<juce::uint8>(style.blue));
@@ -962,7 +1023,8 @@ void ConsoleView::setLayout(int layout) {
   if (layout < 0 || layout == layout_) return;
   layout_ = layout;
   if (frozen_.isValid()) return;  // drawn so by the rebuild that ends the load
-  rebuild();
+  keepPictures();
+  layOutPage();
   repaint();
 }
 
@@ -989,7 +1051,8 @@ void ConsoleView::setPage(int index) {
   if (index < 0 || index >= static_cast<int>(pageIds_.size())) return;
   pageIndex_ = index;
   if (frozen_.isValid()) return;
-  rebuild();
+  keepPictures();
+  layOutPage();
   repaint();
 }
 
@@ -1116,69 +1179,25 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
   }
 
   const ImageSet& set = setIt->second;
-  const ImageSetElement* element = nullptr;
-  for (const auto& el : set.elements)
-    if (el.index == index) { element = &el; break; }
-  // Some sets declare a single frame with no index; use it rather than fail.
-  if (element == nullptr && !set.elements.empty() && index <= 1)
-    element = &set.elements.front();
-
+  const ImageSetElement* element = elementFor(set, index);
   if (element == nullptr || element->bitmapFile.empty()) {
     cache_[key] = juce::Image();
     return nullptr;
   }
 
-  // The organ's root first, then the places its other packages were found in.
-  const auto locate = [&](const std::string& fileName) {
-    const auto own = resolveIgnoringCase(resolveBitmap(organRoot_, fileName, set.packageId));
-    std::error_code ec;
-    if (proc_.artworkRoots().empty() || std::filesystem::exists(own, ec)) return own;
-    for (const auto& root : proc_.artworkRoots()) {
-      const auto there = resolveIgnoringCase(resolveBitmap(root, fileName, set.packageId));
-      if (std::filesystem::exists(there, ec)) return there;
-    }
-    return own;
-  };
-  const auto path = standardComponent(locate(element->bitmapFile), element->bitmapFile, set.packageId);
-  juce::Image img = loadConsoleImage(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str())));
-
-  // Hauptwerk predates transparent bitmaps: a set that ships BMPs carries a
-  // separate mask image instead, black where the artwork shows and white where
-  // the console behind it must show through. Without this a round drawstop is
-  // drawn as the square it is stored as.
-  if (img.isValid() && !set.transparencyMaskFile.empty()) {
-    const auto maskPath = locate(set.transparencyMaskFile);
-    juce::Image mask = loadConsoleImage(juce::File(juce::String::fromUTF8(mp::utf8Of(maskPath).c_str())));
-    if (mask.isValid()) {
-      img = img.convertedToFormat(juce::Image::ARGB);
-      const int w = std::min(img.getWidth(), mask.getWidth());
-      const int h = std::min(img.getHeight(), mask.getHeight());
-      juce::Image::BitmapData dst(img, juce::Image::BitmapData::readWrite);
-      const juce::Image::BitmapData src(mask, juce::Image::BitmapData::readOnly);
-      for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-          // Brightness, not one channel: masks are authored greyscale but not
-          // always stored that way, and a colour cast must not shift the edge.
-          const auto m = src.getPixelColour(x, y);
-          const auto p = dst.getPixelColour(x, y);
-          const float keep = 1.0f - m.getBrightness();
-          dst.setPixelColour(x, y, p.withMultipliedAlpha(keep));
-        }
-      }
-    }
-  }
+  juce::Image img = readPicture(set, element->bitmapFile);
 
   // Anything else from those components -- dials, needles, expression shoes,
   // list items -- has a stand-in of the same name, drawn by
   // tools/gen-standard.py, so the controls the set wired to them can be seen
   // moving and the labels written for them have something to sit on.
-  if (!img.isValid() && set.packageId > 0 && set.packageId <= 10)
+  if (!img.isValid() && isStandardPackage(set.packageId))
     img = standardStandIn(element->bitmapFile);
 
   // Wood the set expected from Hauptwerk's own components and could not find:
   // one of ours instead, drawn as a repeating fill, so the page keeps its
   // panels rather than showing black.
-  if (!img.isValid() && set.packageId > 0 && set.packageId <= 10) {
+  if (!img.isValid() && isStandardPackage(set.packageId)) {
     const std::string& name =
         element->bitmapFile.find_first_of("0123456789") != std::string::npos
             ? element->bitmapFile
@@ -1196,11 +1215,59 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
   return img.isValid() ? &cache_[key] : nullptr;
 }
 
+void ConsoleView::readPictures(const std::vector<std::pair<Id, int>>& frames) {
+  struct Picture {
+    int64_t key = 0;
+    const ImageSet* set = nullptr;
+    const ImageSetElement* element = nullptr;
+    juce::Image image;
+  };
+  std::vector<Picture> wanted;
+  std::set<int64_t> seen;
+  const auto& sets = proc_.organModel().imageSets;
+  for (const auto& [setId, index] : frames) {
+    const int64_t key = cacheKey(setId, index);
+    const auto set = sets.find(setId);
+    if (set == sets.end() || cache_.count(key) != 0 || !seen.insert(key).second) continue;
+    // The standard components have stand-ins, which imageFor draws.
+    const ImageSetElement* element = elementFor(set->second, index);
+    if (element != nullptr && !element->bitmapFile.empty() && !isStandardPackage(set->second.packageId))
+      wanted.push_back({key, &set->second, element, {}});
+  }
+  // No more than eight: the organ may be playing.
+  inParallel(wanted.size(), std::min(8, loadingThreads()),
+             [&](size_t i) { wanted[i].image = readPicture(*wanted[i].set, wanted[i].element->bitmapFile); });
+  for (auto& picture : wanted) cache_[picture.key] = std::move(picture.image);
+}
+
+juce::Image ConsoleView::readPicture(const ImageSet& set, const std::string& bitmapFile) const {
+  const auto read = [](const std::filesystem::path& path) {
+    return loadConsoleImage(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str())));
+  };
+  juce::Image picture = read(standardComponent(locate(bitmapFile, set.packageId), bitmapFile, set.packageId));
+  // Without its mask a round drawstop is drawn as the square it is stored as.
+  if (picture.isValid() && !set.transparencyMaskFile.empty())
+    picture = maskedImage(picture, read(locate(set.transparencyMaskFile, set.packageId)));
+  return picture;
+}
+
+// The organ's root first, then the places its other packages were found in.
+std::filesystem::path ConsoleView::locate(const std::string& fileName, Id packageId) const {
+  const auto own = resolveIgnoringCase(resolveBitmap(organRoot_, fileName, packageId));
+  std::error_code ec;
+  if (proc_.artworkRoots().empty() || std::filesystem::exists(own, ec)) return own;
+  for (const auto& root : proc_.artworkRoots()) {
+    const auto there = resolveIgnoringCase(resolveBitmap(root, fileName, packageId));
+    if (std::filesystem::exists(there, ec)) return there;
+  }
+  return own;
+}
+
 std::filesystem::path ConsoleView::standardComponent(const std::filesystem::path& found,
                                                      const std::string& fileName,
                                                      Id packageId) const {
   std::error_code ec;
-  if (packageId <= 0 || packageId > 10 || std::filesystem::exists(found, ec))
+  if (!isStandardPackage(packageId) || std::filesystem::exists(found, ec))
     return found;
   // A Hauptwerk installation keeps these packages beside its sample sets, and
   // the libraries the player has loaded from are remembered.
@@ -1224,6 +1291,17 @@ void ConsoleView::paint(juce::Graphics& g) {
     g.drawText(TRANS("This organ ships no console artwork on this page."),
                getLocalBounds(), juce::Justification::centred);
     return;
+  }
+
+  // The page's pictures together, before the first of them is drawn: one
+  // after another they kept a page of a hundred waiting.
+  if (!picturesRead_) {
+    picturesRead_ = true;
+    std::vector<std::pair<Id, int>> frames;
+    for (const auto& item : items_) frames.emplace_back(item.imageSetId, frameIndexFor(item));
+    for (const auto& k : keys_)
+      if (!k.synthetic) frames.emplace_back(k.imageSetId, k.shownDown ? k.engagedIndex : k.disengagedIndex);
+    readPictures(frames);
   }
 
   int drawn = 0, missing = 0;

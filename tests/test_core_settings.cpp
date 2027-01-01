@@ -1622,6 +1622,7 @@ public:
     MP_CHECK(wind.lastSettleSweeps() > 0 && wind.lastSettleSteps() == 0,
              "solved, not integrated: " + std::to_string(wind.lastSettleSteps()) + " steps, " +
                  std::to_string(ms) + " ms");
+    MP_CHECK(wind.lastSettleSweeps() <= 100, "in a few sweeps: " + std::to_string(wind.lastSettleSweeps()));
     // The four chambers sit together where the supply balances the leak:
     // 3e-4 sqrt((4.3 - p)/3.7) = 8.5e-4 sqrt(p/3.7).
     const double ratio = (8.5 / 3.0) * (8.5 / 3.0);
@@ -2820,6 +2821,7 @@ public:
       MP_CHECK(l.name.isNotEmpty() && l.name != l.code, code + ": the file names its language");
 
       juce::LocalisedStrings file(text, false);
+      MP_CHECK(file.getLanguageName() == l.name, code + ": the list shows the name the file gives");
       MP_CHECK(file.getCountryCodes().size() > 0, code + ": the file lists its countries");
 
       for (const auto& line : juce::StringArray::fromLines(text)) {

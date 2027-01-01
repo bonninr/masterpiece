@@ -1,3 +1,5 @@
+// Who an organ is, read without the rest of it.
+//
 // Who a GrandOrgue organ is, read without its console. The settings files are
 // named by the organ's name and id, and finding them loaded the definition a
 // second time in full, measuring every bitmap on disk: a loose .organ beside
@@ -13,6 +15,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -68,5 +72,62 @@ public:
   }
 };
 static GrandOrgueHeaderOnlyTest g_grandOrgueHeaderOnly;
+
+// A full definition takes up to 86 MB, and one table of a few lines says whose
+// organ it is. It stands first or last, and each load asks for it twice before
+// it reads the organ: each time the whole file was read and parsed.
+class OdfHeaderOnlyTest final : public mp::test::Test {
+public:
+  OdfHeaderOnlyTest() : Test("functional.odf.header-only", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-odf-header-only";
+    fs::create_directories(dir);
+    const std::string path = (dir / "Header.Organ_Hauptwerk_xml").string();
+
+    const auto read = [&](const std::string& text, bool headerOnly) {
+      std::ofstream(path, std::ios::binary) << text;
+      mp::OdfLoader loader;
+      mp::OdfLoader::Options o;
+      o.headerOnly = headerOnly;
+      mp::OrganModel m;
+      mp::OdfDiagnostics d;
+      if (!loader.load(path, o, m, d)) return std::string("not loaded");
+      return m.organName + " " + std::to_string(m.uniqueOrganId);
+    };
+    const std::string wanted = "Nancy & S\xc3\xa3o 4711";
+    const std::string open =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Hauptwerk FileFormat=\"Organ\" FileFormatVersion=\"4.0\">\n";
+    const std::string general =
+        "<ObjectList ObjectType=\"_General\"><_General><Identification_UniqueOrganID>4711</Identification_UniqueOrganID>"
+        "<Identification_Name>Nancy &amp; S\xc3\xa3o</Identification_Name></_General></ObjectList>\n";
+    std::string samples = "<ObjectList ObjectType=\"Sample\">";
+    for (int i = 1; i <= 4000; ++i)
+      samples += "<Sample><SampleID>" + std::to_string(i) + "</SampleID><SampleFilename>Pipes/036-C.wav</SampleFilename></Sample>";
+    samples += "</ObjectList>\n";
+    const std::string close = "</Hauptwerk>\n";
+
+    for (const auto& [where, text] : std::vector<std::pair<std::string, std::string>>{
+             {"first", open + general + samples + close},
+             {"last", open + samples + general + close},
+             {"between the others", open + samples + general + samples + close},
+             {"first after a byte order mark", "\xef\xbb\xbf" + open + general + samples + close},
+             {"first after a comment that names a table", open + "<!-- <ObjectList> -->" + general + samples + close},
+             {"alone", open + general + close}}) {
+      MP_CHECK(read(text, false) == wanted, "the whole file, the table " + where + ": " + read(text, false));
+      MP_CHECK(read(text, true) == wanted, "the header alone, the table " + where + ": " + read(text, true));
+    }
+    // What stands beside the table is not read: here it is no XML at all.
+    const std::string rest(300000, '<');
+    MP_CHECK(read(open + general + rest, false) == "not loaded", "a file broken past the table does not load");
+    MP_CHECK(read(open + general + rest, true) == wanted, "the table first: the rest stays unread");
+    MP_CHECK(read(open + "<ObjectList>" + rest + general + close, true) == wanted, "the table last: the rest stays unread");
+    MP_CHECK(read(open + samples + close, true) == "not loaded", "a definition without the table says so");
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+  }
+};
+static OdfHeaderOnlyTest g_odfHeaderOnly;
 
 }  // namespace

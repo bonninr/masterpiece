@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <set>
 #include <string>
@@ -248,6 +249,68 @@ public:
   }
 };
 static GrandOrgueOwnPitchTest g_grandOrgueOwnPitch;
+
+// A later load takes the notes from the organ's cache: a large organ's A pipes
+// are a thousand files, seconds to open at every load. With the files away the
+// cache is all there is, and the organ keeps its pitch and plays from it.
+class OwnPitchCachedTest final : public mp::test::Test {
+public:
+  OwnPitchCachedTest() : Test("functional.tuning.own-pitch-cached", Category::Functional) {}
+  void run() override {
+    const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+    const auto root = temp.getChildFile("mp-own-pitch-cached"), caches = temp.getChildFile("mp-own-pitch-caches");
+    const auto suiteCache = mp::MasterpieceProcessor::defaultCacheDirectory();
+    caches.deleteRecursively();
+    caches.createDirectory();
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(caches);
+    const auto odf = GrandOrgueOwnPitchTest::write(root, 411.6);
+    juce::File settings;
+    const auto opens = [&](double pitch, bool cached, const std::string& when) {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, when + ": the organ loads");
+      MP_CHECK(std::abs(proc.nativePitchHz() - pitch) < 0.1, when + ": its own pitch is " + std::to_string(proc.nativePitchHz()));
+      MP_CHECK((proc.sampleLibrary().cacheBytesRead() > 0) == cached, when + (cached ? ": its cache is taken" : ": its files are read"));
+      const double own = GrandOrgueOwnPitchTest::sounds(proc);
+      MP_CHECK(std::abs(own - pitch) < 0.3, when + ": it sounds at " + std::to_string(own));
+      for (int i = 0; i < 400 && proc.cacheWriting(); ++i) juce::Thread::sleep(10);
+      proc.saveSettings();
+      settings = proc.settingsFileFor(odf);
+    };
+    const auto wavs = [&root] { return root.findChildFiles(juce::File::findFiles, false, "*.wav"); };
+    const auto cacheFile = [&caches] { return caches.findChildFiles(juce::File::findFiles, false, "*.mpcache"); };
+    opens(411.6, false, "first load");
+    opens(411.6, true, "later load");
+    {
+      // A cache whose list of samples is damaged says nothing of their notes: the files do.
+      MP_CHECK(cacheFile().size() == 1, "one cache");
+      juce::MemoryBlock whole;
+      cacheFile()[0].loadFileAsData(whole);
+      static_cast<char*>(whole.getData())[whole.getSize() - 40] ^= 1;
+      cacheFile()[0].replaceWithData(whole.getData(), whole.getSize());
+      opens(411.6, false, "cache damaged");
+    }
+    // The same names, sizes and times over nothing but zeros: only a load that opens no file still knows the pitch.
+    for (const auto& f : wavs()) {
+      const std::filesystem::path path(f.getFullPathName().toStdString());
+      const auto written = std::filesystem::last_write_time(path);
+      const juce::MemoryBlock zeros(static_cast<size_t>(f.getSize()), true);
+      MP_CHECK(f.replaceWithData(zeros.getData(), zeros.getSize()), "zeros over the file");
+      std::filesystem::last_write_time(path, written);
+    }
+    opens(411.6, true, "files not opened");
+    for (const auto& f : wavs()) f.deleteFile();
+    opens(411.6, true, "files away");
+    GrandOrgueOwnPitchTest::write(root, 392.0);
+    opens(392.0, false, "other files");
+    opens(392.0, true, "other files, later load");
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(suiteCache);
+    settings.deleteFile();
+    caches.deleteRecursively();
+    root.deleteRecursively();
+  }
+};
+static OwnPitchCachedTest g_ownPitchCached;
 
 // A real set: its own A, and how near its A pipes sound to it.
 //   MP_PROBE_ODF=... mp_tests --only probe.own-pitch

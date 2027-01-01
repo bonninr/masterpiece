@@ -37,7 +37,7 @@ The settings are in **Settings > Sample loading...**, and each takes effect at t
 | **16-bit storage** | **Bits per sample**: **16-bit - two thirds of that, inaudible** | Samples are requantised to 16 bits against each file's own peak, so a quiet stop still uses every bit. |
 | **Lossless compression** | **Compression in memory** | 16-bit and 24-bit samples are held split Rice coded and decoded as they play, bit for bit what the file holds. See [Compression](#compression). Greyed out for 20-bit and 32-bit float storage. |
 | **Mono folding** | **All mono** | A stereo sample set is folded to mono as it loads. |
-| **Sample cache** | **Sample cache** | The decoded, converted samples are written to one file, so the next load of the same organ with the same settings is one sequential read in place of 12,148 decodes. |
+| **Sample cache** | **Sample cache** | The decoded, converted samples are written to one file, so the next load of the same organ with the same settings reads one file in place of 12,148 decodes. |
 | **Load-time rate conversion** | **Sample rate** | Samples are converted to the chosen rate as they load (**As recorded**, **48 kHz** or **44.1 kHz**), so playback needs no per-voice rate conversion. |
 
 Two lists and two switches at the top of the page set these for most organs:

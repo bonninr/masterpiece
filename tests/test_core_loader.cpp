@@ -1851,6 +1851,25 @@ public:
                "uppercase HBX must be detected");
       MP_CHECK(m.hasEncryptedSamples, "uppercase extension must set flag");
     }
+    // Named by another table, and below a row's own fields.
+    {
+      mp::OrganModel m;
+      mp::OdfDiagnostics d;
+      MP_CHECK(l.loadFromXmlString(
+                   "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+                   "<ObjectList ObjectType=\"_General\"><_General>"
+                   "<Identification_UniqueOrganID>1</Identification_UniqueOrganID>"
+                   "<OrganInfo_InfoFilename>About.hbx</OrganInfo_InfoFilename>"
+                   "</_General></ObjectList>"
+                   "<ObjectList ObjectType=\"ImageSetElement\"><ImageSetElement>"
+                   "<ImageSetID>1</ImageSetID><BitmapFilename>Knob.hbw</BitmapFilename>"
+                   "<Extra><MaskFilename> Mask.hbw </MaskFilename></Extra>"
+                   "</ImageSetElement></ObjectList></Hauptwerk>",
+                   "a.Organ_Hauptwerk_xml", o, m, d),
+               "a definition with encrypted pictures loads");
+      MP_CHECK(d.encryptedSamples == std::vector<std::string>({"About.hbx", "Knob.hbw", "Mask.hbw"}),
+               "each encrypted file is listed once: " + std::to_string(d.encryptedSamples.size()));
+    }
     // An encrypted definition, as a free evaluation set ships it: refused
     // with a plain reason, not a parse error.
     {

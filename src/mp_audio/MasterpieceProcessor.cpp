@@ -3543,9 +3543,8 @@ std::string MasterpieceProcessor::organKey() const {
 }
 
 std::string MasterpieceProcessor::organKeyFor(const juce::File& odf, std::string* name) {
-  // Only the header is needed, and _General is the first table in the file —
-  // so this does not pay for parsing a 60 000-row Sample table just to find
-  // out where the settings live.
+  // Only the header is needed: this does not pay for parsing a 60 000-row
+  // Sample table just to find out where the settings live.
   OdfLoader loader;
   OdfLoader::Options opts;
   opts.headerOnly = true;
@@ -15952,21 +15951,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // Still suspended, with no voice sounding: nothing else needs keeping.
   samples_.retireOldGenerations();
   // Rings for streamed releases as long as the disk this organ is on needs.
+  // prepareEngine below builds the voice pool with them, and with windows to
+  // read samples held compressed when there are any now.
   loadProgress_.beginStep(LoadProgress::Step::Voices, voicePool());
-  const double ringBefore = voices_.streamSeconds();
   sizeStreamRings();
-  const bool ringChanged = voices_.streamSeconds() != ringBefore && samples_.streamedCount() > 0;
-  // Samples held compressed are read through windows the voice pool makes
-  // when it is built. A pool built for the other kind is built again, here,
-  // while nothing sounds; and one whose rings are the wrong length.
-  if (const size_t coded = samples_.codedCount();
-      ((coded > 0) != voices_.codedWindows() || ringChanged) && sampleRate_ > 0.0) {
-    buildVoicePool(maxBlock_);
-    juce::Logger::writeToLog("load: the voice pool made again " +
-                             juce::String(coded > 0 ? "with" : "without") +
-                             " windows for compressed samples, rings of " +
-                             juce::String(voices_.streamSeconds(), 2) + " s");
-  }
   if (const size_t coded = samples_.codedCount(); coded > 0)
     juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(coded)) +
                              " samples held compressed, " +

@@ -145,12 +145,16 @@ public:
   bool read(size_t archive, const std::unordered_set<std::string>& wanted,
             const Deliver& deliver, std::string& error, const Stopped& stopped = {}) const;
 
-  // `wanted` of one archive, in up to `parts` runs of about the same size, for
-  // as many threads to read() side by side. The files of a RAR that is not
-  // solid are compressed on their own. A solid archive is one run: each file
-  // in it needs the ones before.
-  std::vector<std::unordered_set<std::string>> runs(size_t archive, const std::unordered_set<std::string>& wanted,
-                                                    size_t parts) const;
+  // `wanted`, a set for each archive, cut in shares for as many as `threads`
+  // threads to read() side by side, the largest first. The files of a RAR that
+  // is not solid are compressed on their own: each thread can have a part. A
+  // solid archive is one share: each file in it needs the ones before.
+  struct Share {
+    size_t archive = 0;
+    std::unordered_set<std::string> wanted;
+    int64_t bytes = 0;
+  };
+  std::vector<Share> shares(const std::vector<std::unordered_set<std::string>>& wanted, size_t threads) const;
 
   // The key find() and read() use for a path.
   static std::string key(const std::string& path);
