@@ -60,6 +60,14 @@ function Pair($kind, $round, $more, $before) {  # a first load of each, the orde
   $order = if ($round % 2) { 'old', 'new' } else { 'new', 'old' }
   foreach ($v in $order) { Fresh; & $before; Load $v $kind $round $more }
 }
+function Look($which) {  # the program with the organ open and stops drawn, as a picture, then closed by its own button
+  $log = "$out\look-$which.log"
+  $p = Start-Process -FilePath $exe[$which] -ArgumentList @('--odf', $organ, '--registration', 'plenum', '--draw-only', '--log', $log) -PassThru
+  $null = $p.Handle
+  foreach ($i in 1..300) { Start-Sleep -Milliseconds 500; if ((Test-Path $log) -and (Select-String -Quiet -Path $log -Pattern 'console ready')) { break } }
+  Start-Sleep 3; Shot "look-$which"; $asked = $p.CloseMainWindow(); $ended = $p.WaitForExit(20000); if (-not $ended) { $p.Kill() }
+  Write-Output "look ${which}: close button $asked, ended by itself $ended, exit $($p.ExitCode)"
+}
 $warm = { $null = [Files]::Read('D:\organ\LoadBench', 0) }
 Get-CimInstance Win32_Processor | ForEach-Object { "$($_.Name), $($_.NumberOfLogicalProcessors) logical processors" }
 $s = Get-MpComputerStatus -ErrorAction SilentlyContinue; $pref = Get-MpPreference -ErrorAction SilentlyContinue
@@ -74,6 +82,7 @@ foreach ($r in 1..$Rounds) {
 }
 # A cache of the published program, opened by the new one.
 Fresh; & $warm; Load 'old' 'update-before' 1 @(); Load 'new' 'update-after' 1 @()
+Look 'new'
 # From the disk alone.
 "forgotten: $([Files]::Forget()); 300 files then $([int][Files]::Read('D:\organ\LoadBench', 300)) MB/s"
 foreach ($r in 1..[Math]::Min(2, $Rounds)) { Pair 'disk-first' $r @() { $null = [Files]::Forget() } }
