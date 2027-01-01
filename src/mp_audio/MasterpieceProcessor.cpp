@@ -14977,10 +14977,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // The organ being left: what was played on it, while its name is known.
   savePlayedPipes(true);
   pipeStarts_.clear();
-  // The stops the program adds of its own, before anything is made from the
-  // model.
-  if (extension_ != nullptr)
-    extension_->organOpening(loaded, organFile(effectiveOdf, kExtensionFolder, kExtensionEnding));
+  // The stops the program sounds itself.
+  if (extension_ != nullptr) extension_->organOpening(loaded);
   model_ = std::move(loaded);
   editTrims_.clear();
   loadedRecipes_.clear();

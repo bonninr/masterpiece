@@ -73,8 +73,6 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TopBarItems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CouplersWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CouplersWindow.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ExtensionWindow.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ExtensionWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LearnInTurnWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LearnInTurnWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ConsoleProfiles.h

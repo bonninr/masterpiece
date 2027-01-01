@@ -2,15 +2,22 @@
 // their own.
 #pragma once
 
+#include "../Recipes.h"
+
 #include "../../mp_audio/DataFolder.h"
+#include "../../mp_core/DivisionGround.h"
+#include "../../mp_core/OrganEdits.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
 
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <memory>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace mp::synth::test {
 
@@ -234,6 +241,96 @@ inline juce::File writeWiredOrgan(const juce::File& root) {
           "</Hauptwerk>",
       false, false, "\n");
   return odf;
+}
+
+// Synthetic stops over an organ, in a file of their own as the organ editor
+// writes it: each on a knob of one page.
+class AddedStops {
+public:
+  explicit AddedStops(const juce::File& odf) : base_(odf) {
+    edits.name = "With synthetic stops";
+    edits.organId = 77001;
+    edits.baseFile = odf.getFullPathName().toStdString();
+    page_ = edits.take();
+    edits.pages[page_].name = "Synthetic";
+    picture_ = edits.take();
+    edits.images[picture_].files = {"knob-off.png", "knob-on.png"};
+  }
+
+  // The stop's number.
+  int add(Id division, const std::string& name, const std::vector<RecipeRank>& ranks, double gainDb = 0.0, int from = 0) {
+    const int stop = edits.take();
+    auto& s = edits.stops[stop];
+    s.name = name;
+    s.division = division;
+    for (const auto& r : ranks) {
+      const int n = edits.take();
+      edits.ranks[n].name = name;
+      edits.ranks[n].recipe = recipeOf(r);
+      if (gainDb != 0.0) edits.ranks[n].gain = gainDb;
+      OrganEdits::StopRank e;
+      e.rank = EditRef::own(n);
+      if (from > 0) e.firstKey = from;
+      s.ranks.push_back(e);
+    }
+    const int knob = edits.take();
+    auto& k = edits.elements[knob];
+    k.page = EditRef::own(page_);
+    k.image = EditRef::own(picture_);
+    k.at[0].x = 40 + 120 * knob;
+    k.at[0].y = 40;
+    k.stop = EditRef::own(stop);
+    return stop;
+  }
+  int add(Id division, const std::string& name, const std::string& type = "Principal", const std::string& feet = "8") {
+    return add(division, name, {{{type, feet, "", {}}, "", 0.0f}});
+  }
+  // A panel the program comes with.
+  std::vector<int> add(Id division, const PresetPanel& panel, const std::string& style, float reverb = 0.0f) {
+    std::vector<int> out;
+    for (const auto& s : panel.stops) {
+      std::vector<RecipeRank> ranks;
+      for (const auto& r : s.ranks) ranks.push_back({r, style, reverb});
+      out.push_back(add(division, s.name, ranks, 0.0, s.from));
+    }
+    return out;
+  }
+
+  juce::File write() const { return writeIn(base_.getParentDirectory()); }
+  juce::File writeIn(const juce::File& folder) const {
+    OrganText text;
+    edits.write(text);
+    const auto file = folder.getChildFile("with-synthetic-stops.organ");
+    file.replaceWithText(juce::String::fromUTF8(text.text().c_str()), false, false, "\n");
+    return file;
+  }
+
+  static Id stopId(int stop) { return editId(EditKind::Stop, stop); }
+  static Id switchId(int stop) { return editId(EditKind::StopSwitch, stop); }
+  Id rankId(int stop, size_t rank = 0) const { return editId(EditKind::Rank, edits.stops.at(stop).ranks.at(rank).rank.n); }
+
+  OrganEdits edits;
+
+private:
+  juce::File base_;
+  int page_ = 0, picture_ = 0;
+};
+
+// The divisions of an organ that have keys of their own, without those of its
+// noises where there are others.
+struct KeyedDivision {
+  Id id = 0;
+  std::string name;
+  int lowest = 36, highest = 96;
+};
+inline std::vector<KeyedDivision> keyedDivisions(const OrganModel& model) {
+  OrganWiring wiring(model);
+  std::vector<KeyedDivision> out, noises;
+  for (const auto& [id, d] : model.divisions)
+    if (const DivisionGround g = wiring.groundOf(id); g.plays()) (g.noises ? noises : out).push_back({id, d.name, g.lowest, g.highest});
+  if (out.empty()) out = std::move(noises);
+  std::sort(out.begin(), out.end(), [](const KeyedDivision& a, const KeyedDivision& b) { return a.id < b.id; });
+  return out;
 }
 
 }  // namespace mp::synth::test

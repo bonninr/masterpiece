@@ -7,13 +7,13 @@
 #include "SynthTestOrgan.h"
 
 #include "mp_audio/MasterpieceProcessor.h"
+#include "mp_control/PedalCoupling.h"
 #include "mp_control/Registration.h"
 #include "mp_sampler/VoiceEngine.h"
 #include "mp_synth/OrganEar.h"
 #include "mp_synth/StopTypes.h"
 #include "mp_synth/SynthExtension.h"
 #include "mp_synth/SynthSource.h"
-#include "mp_synth/SynthView.h"
 
 #include <algorithm>
 #include <array>
@@ -650,49 +650,60 @@ const Case matched{"functional.synth.matches-the-organ", Category::Functional, [
   // A division with no stops of its own to go by is heard as the organ is.
   MP_CHECK(listenTo(p.organModel(), p.sampleLibrary(), 9999).pipes > 0, "or in the rest of the organ");
 
-  // A panel added in the window takes both.
-  bool again = false;
-  SynthView view(*own, p, [&] { again = true; });
+  // What the editor gives a new stop.
+  const auto ground = own->groundIn(p, 801);
   const auto& small = presets().front();
   const PresetPanel* manual = nullptr;
   for (const auto& panel : small.panels)
     if (panel.name == "Principal chorus") manual = &panel;
   MP_CHECK(manual != nullptr && manual->stops.front().ranks.front().type == "Montre", "there is a panel with a Principal 8 first");
   if (manual == nullptr) return;
-  view.addPanel(manual, small.style);
-  const PanelSpec& added = view.panels().panels.front();
-  MP_CHECK(added.organDb == heard.organDb && added.reverb == heard.reverb &&
-               std::fabs(view.panels().reverbSeconds - heard.reverbSeconds) < 0.01f && view.panels().width == heard.width && added.levelDb == 0.0f,
-           "a new panel starts at " + std::to_string(added.organDb) + " dB, reverb " + std::to_string(added.reverb) + ", " +
-               std::to_string(view.panels().reverbSeconds) + " s");
+  MP_CHECK(std::fabs(ground.gainDb - heard.organDb) <= 0.25 && ground.keys.at("Reverb") == std::to_string(juce::roundToInt(100.0f * heard.reverb)) &&
+               std::fabs(ground.reverbSeconds.value_or(0.0) - heard.reverbSeconds) <= 0.051 && std::fabs(ground.width.value_or(0.0) - heard.width) <= 0.0051,
+           "a new stop starts at " + std::to_string(ground.gainDb) + " dB, reverb " + ground.keys.at("Reverb") + ", " +
+               std::to_string(ground.reverbSeconds.value_or(0.0)) + " s");
 
   // And its Principal stands beside the organ's own.
-  PanelSet set = view.panels();
-  MP_CHECK(own->save(own->opening(), set), "it is saved");
-  MP_CHECK(p.loadOrgan(odf, 0, false).error.empty(), "the organ opens again");
+  mp::synth::test::AddedStops added(odf);
+  const int montre = added.add(801, manual->stops.front().name, {{manual->stops.front().ranks.front(), small.style, heard.reverb}}, ground.gainDb);
+  added.edits.reverbSeconds = ground.reverbSeconds;
+  added.edits.reverbWidth = ground.width;
+  MP_CHECK(p.loadOrgan(added.write(), 0, false).error.empty(), "the organ opens with it");
   p.finishLoadingSamples();
-  // A chord, so that no one harmonic decides.
+  // Key by key over three octaves: low pipes are the louder ones, and the church
+  // answers each note in its own way.
+  const std::vector<int> keys = {48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84};
   const auto chord = [&p](bool on) {
     for (const int key : {48, 53, 57, 60, 64, 69}) p.pressKeyDirect(701, key, on);
   };
-  p.setStopEngaged(901, true);
-  run(p, 100);
-  chord(true);
-  run(p, 400);
-  const Heard organ = run(p, 400);
-  chord(false);
-  // The lowest key plays the recording at half its speed, and so its release.
-  run(p, 2100);
+  const auto levels = [&](Id stop) {
+    std::vector<double> out;
+    p.setStopEngaged(stop, true);
+    run(p, 100);
+    for (const int key : keys) {
+      p.pressKeyDirect(701, key, true);
+      run(p, 600);
+      out.push_back(db(run(p, 400).power));
+      p.pressKeyDirect(701, key, false);
+      // The lowest key plays the recording at half its speed, and so its
+      // release.
+      run(p, 2200);
+    }
+    return out;
+  };
+  const auto organ = levels(901);
   p.setStopEngaged(901, false);
   const float after = run(p, 4).peak;
-  MP_CHECK(organ.power > 0.0 && after < 1e-5f, "the organ's own stop plays at " + std::to_string(db(organ.power)) + " dB and ends: " + std::to_string(after));
-  p.setStopEngaged(stopIdOf(set.panels.front().stops.front()), true);
-  run(p, 100);
+  MP_CHECK(organ.front() > -60.0 && after < 1e-5f, "the organ's own stop plays at " + std::to_string(organ.front()) + " dB and ends: " + std::to_string(after));
+  const auto synthetic = levels(added.stopId(montre));
+  double apart = 0.0;
+  for (size_t i = 0; i < keys.size(); ++i) {
+    std::printf("    key %d: recorded %.1f dB, synthetic %.1f dB\n", keys[i], organ[i], synthetic[i]);
+    apart += (synthetic[i] - organ[i]) / static_cast<double>(keys.size());
+  }
+  MP_CHECK(std::fabs(apart) < 2.0, "the synthetic Principal is " + std::to_string(apart) + " dB from the organ's");
   chord(true);
-  run(p, 600);
-  const Heard synthetic = run(p, 400);
-  const double apart = db(synthetic.power) - db(organ.power);
-  MP_CHECK(std::fabs(apart) < 3.0, "the synthetic Principal is " + std::to_string(apart) + " dB from the organ's");
+  run(p, 1000);
   chord(false);
   run(p, 150);
   const Heard early = run(p, 60);
@@ -706,7 +717,7 @@ const Case matched{"functional.synth.matches-the-organ", Category::Functional, [
 }};
 
 // MP_SYNTH_ODFS=<definitions, separated by ;>: a Principal 8 for every keyboard
-// of real organs, set as the window sets a new panel, beside the organ's own:
+// of real organs, set as the editor sets a new stop, beside the organ's own:
 // how loud, how bright, and how long the church rings after the keys.
 struct Sound {
   double level = -140.0, brightHz = 0.0, share = 0.0, seconds = 0.0;
@@ -791,15 +802,15 @@ const Case census{"probe.synth.census", Category::Functional, [] {
     if (opened.incomplete) std::printf("INCOMPLETE;%d;%d\n", static_cast<int>(opened.samples.loaded), static_cast<int>(opened.samples.wanted));
     p.finishLoadingSamples();
     const auto& m = p.organModel();
-    const auto keyboards = panelKeyboards(m);
+    const auto keyboards = mp::synth::test::keyedDivisions(m);
     for (const auto& [id, stop] : m.stops) {
-      const auto at = std::find_if(keyboards.begin(), keyboards.end(), [&stop](const auto& k) { return k.division == stop.divisionId; });
+      const auto at = std::find_if(keyboards.begin(), keyboards.end(), [&stop](const auto& k) { return k.id == stop.divisionId; });
       if (at == keyboards.end()) continue;
       const std::string type = typeNamed(stop.name);
       for (const HeardPipe& h : hearPipes(m, p.sampleLibrary(), stop, {36, 43, 48, 55, 60, 67, 72, 79, 84}, true)) {
         double share = 0.0, seconds = 0.0;
         if (h.tells && !roomOf(h.fallDb, 0.02, 0.0, share, seconds)) share = seconds = 0.0;
-        std::printf("CENSUS;%s;%d;%s;%s;%s;%.3f;%d;%.1f;%.2f;%.2f", odf.getFileNameWithoutExtension().toRawUTF8(), at->pedal ? 1 : 0,
+        std::printf("CENSUS;%s;%d;%s;%s;%s;%.3f;%d;%.1f;%.2f;%.2f", odf.getFileNameWithoutExtension().toRawUTF8(), pedal_coupling::namedPedal(at->name) ? 1 : 0,
                     at->name.c_str(), stop.name.c_str(), type.c_str(), h.feet, h.key, h.levelDb, share, seconds);
         for (const double b : h.bandsDb) std::printf(";%.1f", b - h.levelDb);
         PipeParams made;
@@ -837,47 +848,47 @@ const Case beside{"probe.synth.beside", Category::Functional, [] {
     if (opened.incomplete) std::printf("INCOMPLETE;%d;%d\n", static_cast<int>(opened.samples.loaded), static_cast<int>(opened.samples.wanted));
     p.finishLoadingSamples();
     std::printf("%s\n", odf.getFileName().toRawUTF8());
-    PanelSet set;
-    std::map<int, std::vector<Id>> real;  // by panel, in the order of its stops
-    for (const auto& k : panelKeyboards(p.organModel())) {
+    mp::synth::test::AddedStops added(odf);
+    struct Pair {
+      Id theirs;
+      int ours;
+      std::string type;
+    };
+    struct Side {
+      mp::synth::test::KeyedDivision division;
+      std::vector<Pair> stops;
+    };
+    std::vector<Side> sides;
+    for (const auto& k : mp::synth::test::keyedDivisions(p.organModel())) {
       const auto started = std::chrono::steady_clock::now();
-      const OrganSound heard = listenTo(p.organModel(), p.sampleLibrary(), k.division);
+      const OrganSound heard = listenTo(p.organModel(), p.sampleLibrary(), k.id);
       const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
       std::printf("  heard %-26s %3d pipes, %+5.1f dB, church %4.0f %% for %.1f s (%d tell), width %3.0f %% (%d in stereo), in %.0f ms\n", k.name.c_str(),
                   heard.pipes, heard.organDb, 100.0 * heard.reverb, heard.reverbSeconds, heard.rooms, 100.0 * heard.width, heard.stereo, ms);
-      auto& panel = set.add(nullptr, "", k.division, k.name);
-      panel.organDb = heard.pipes < 3 ? 0.0f : std::clamp(heard.organDb, -40.0f, 40.0f);
-      panel.reverb = heard.reverb;
-      if (set.panels.size() == 1 && heard.reverb > 0.0f) set.reverbSeconds = std::clamp(heard.reverbSeconds, 0.5f, 12.0f);
-      if (set.panels.size() == 1 && heard.stereo > 0) set.width = heard.width;
+      const double gainDb = heard.pipes < 3 ? 0.0 : std::clamp(static_cast<double>(heard.organDb), -40.0, 40.0);
+      if (sides.empty() && heard.reverb > 0.0f) added.edits.reverbSeconds = std::clamp(static_cast<double>(heard.reverbSeconds), 0.5, 12.0);
+      if (sides.empty() && heard.stereo > 0) added.edits.reverbWidth = heard.width;
+      sides.push_back({k, {}});
       std::set<std::string> done;
       for (const auto& [id, stop] : p.organModel().stops) {
         const std::string type = typeNamed(stop.name), cls = StopTypes::get().classOf(type);
-        if (stop.divisionId != k.division || stop.controllingSwitchId == 0 || type.empty() || classifyStop(stop.name) == StopFamily::Mixture ||
+        if (stop.divisionId != k.id || stop.controllingSwitchId == 0 || type.empty() || classifyStop(stop.name) == StopFamily::Mixture ||
             done.count(cls) != 0)
           continue;
         const auto pipes = hearPipes(p.organModel(), p.sampleLibrary(), stop, {60});
         if (pipes.empty() || pipes.front().feet != 8.0) continue;
         done.insert(cls);
-        StopSpec made;
-        made.name = type + " 8";
-        made.ranks.push_back({});
-        made.ranks[0].type = type;
-        set.addStop(panel, made);
-        real[panel.id].push_back(id);
+        sides.back().stops.push_back({id, added.add(k.id, type + " 8", {{{type, "8", "", {}}, "", heard.reverb}}, gainDb), type + " 8"});
       }
     }
-    MP_CHECK(own->save(own->opening(), set) && p.loadOrgan(odf, frames, false).ok, "and opens with its panels");
+    MP_CHECK(p.loadOrgan(added.writeIn(folder.dir), frames, false).ok, "and opens with the stops");
     p.finishLoadingSamples();
     const auto& m = p.organModel();
-    const PanelSet shown = own->panels();
-    const auto placed = own->placed();
-    for (const auto& panel : shown.panels) {
-      const auto at = placed.find(panel.id);
-      if (at == placed.end() || panel.stops.empty()) continue;
-      const std::vector<int> keys = at->second.highest < 72 ? std::vector<int>{36, 43, 48, 52} : std::vector<int>{48, 55, 60, 64, 67, 72};
+    for (const auto& side : sides) {
+      if (side.stops.empty()) continue;
+      const std::vector<int> keys = side.division.highest < 72 ? std::vector<int>{36, 43, 48, 52} : std::vector<int>{48, 55, 60, 64, 67, 72};
       Id keyboard = 0;
-      p.setStopEngaged(stopIdOf(panel.stops.front()), true);
+      p.setStopEngaged(added.stopId(side.stops.front().ours), true);
       for (const auto& [id, kb] : m.keyboards) {
         if (keyboard != 0) break;
         p.pressKeyDirect(id, keys[1], true);
@@ -886,10 +897,10 @@ const Case beside{"probe.synth.beside", Category::Functional, [] {
         p.pressKeyDirect(id, keys[1], false);
         run(p, 1200);
       }
-      p.setStopEngaged(stopIdOf(panel.stops.front()), false);
+      p.setStopEngaged(added.stopId(side.stops.front().ours), false);
       run(p, 100);
       if (keyboard == 0) {
-        std::printf("  %s: no keyboard plays it\n", panel.divisionName.c_str());
+        std::printf("  %s: no keyboard plays it\n", side.division.name.c_str());
         continue;
       }
       const auto play = [&](Id stop) {
@@ -904,12 +915,12 @@ const Case beside{"probe.synth.beside", Category::Functional, [] {
         std::printf("    %-9s %6.1f dB %5.0f Hz church %3.0f %% %4.1f s | octaves %s| falls %s\n", who, x.level, x.brightHz, 100.0 * x.share, x.seconds,
                     x.bands.c_str(), x.fall.c_str());
       };
-      for (size_t i = 0; i < panel.stops.size() && i < real[panel.id].size(); ++i) {
-        const auto stop = m.stops.find(real[panel.id][i]);
+      for (const auto& pair : side.stops) {
+        const auto stop = m.stops.find(pair.theirs);
         if (stop == m.stops.end()) continue;
-        const Sound theirs = play(stop->first), ours = play(stopIdOf(panel.stops[i]));
-        std::printf("  BESIDE %s / %s as %s: %+.1f dB, %.2f times as bright\n", panel.divisionName.c_str(), stop->second.name.c_str(),
-                    panel.stops[i].name.c_str(), ours.level - theirs.level, ours.brightHz / std::max(1.0, theirs.brightHz));
+        const Sound theirs = play(pair.theirs), ours = play(added.stopId(pair.ours));
+        std::printf("  BESIDE %s / %s as %s: %+.1f dB, %.2f times as bright\n", side.division.name.c_str(), stop->second.name.c_str(),
+                    pair.type.c_str(), ours.level - theirs.level, ours.brightHz / std::max(1.0, theirs.brightHz));
         say("recorded", theirs);
         say("synthetic", ours);
       }

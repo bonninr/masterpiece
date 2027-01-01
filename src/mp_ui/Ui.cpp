@@ -2924,17 +2924,6 @@ void MasterpieceEditor::toggleCouplers() {
   showFloating(*couplersWindow_, !couplersWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
 
-void MasterpieceEditor::toggleExtension() {
-  if (proc_.extension() == nullptr) return;
-  if (extensionWindow_ == nullptr) {
-    extensionWindow_ = std::make_unique<ExtensionWindow>(proc_, [this] { reloadOrgan(); });
-    const auto b = getScreenBounds();
-    if (!kMobile) extensionWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 80);
-    keepWindowPlace(*extensionWindow_, "extension");
-  }
-  showFloating(*extensionWindow_, !extensionWindow_->isVisible(), juce::Process::isForegroundProcess());
-}
-
 void MasterpieceEditor::showLearnInTurn() {
   if (learnInTurn_ == nullptr) {
     learnInTurn_ = std::make_unique<LearnInTurnWindow>(proc_);
@@ -4221,8 +4210,6 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
   menu.addItem(2, TRANS("Temperament and tuning..."), loaded);
   menu.addItem(3, TRANS("Combinations"), loaded && combinations_ != nullptr,
                combinations_ != nullptr && combinations_->isVisible());
-  if (auto* own = proc_.extension(); own != nullptr)
-    menu.addItem(13, own->title(), loaded, extensionWindow_ != nullptr && extensionWindow_->isVisible());
   if (editMaker() != nullptr) {
     menu.addSeparator();
     menu.addItem(14, TRANS("New organ..."), !loading_);
@@ -4258,7 +4245,6 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
                                                                              : TRANS("Could not save"));
                        if (c == 2) safe->tuningButton_.triggerClick();
                        if (c == 3) safe->toggleCombinations();
-                       if (c == 13) safe->toggleExtension();
                        if ((c == 14 || c == 15) && settingsHeld(safe->proc_)) return;
                        if (c == 14) safe->editTool()->newOrgan();
                        if (c == 15) safe->editTool()->toggle();

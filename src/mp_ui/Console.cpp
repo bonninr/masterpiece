@@ -1288,8 +1288,6 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
   // moving and the labels written for them have something to sit on.
   if (!img.isValid() && set.packageId > 0 && set.packageId <= 10)
     img = standardStandIn(element->bitmapFile);
-  if (!img.isValid() && set.packageId == 1 && proc_.extension() != nullptr)
-    img = proc_.extension()->picture(element->bitmapFile);
 
   // Wood the set expected from Hauptwerk's own components and could not find:
   // one of ours instead, drawn as a repeating fill, so the page keeps its

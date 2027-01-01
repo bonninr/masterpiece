@@ -1,9 +1,9 @@
-// The synthetic panels: the ones the program comes with, their file, and an
-// organ opened with some.
+// The stops the program comes with, and an organ opened with synthetic ones.
 #include "MpTest.h"
 
 #if defined(MP_SYNTH) && defined(MP_TEST_HAS_AUDIO)
 
+#include "../Recipes.h"
 #include "../SynthExtension.h"
 #include "SynthTestOrgan.h"
 
@@ -27,7 +27,9 @@ using mp::test::Category;
 namespace {
 
 namespace sy = mp::synth;
+using mp::synth::test::AddedStops;
 using mp::synth::test::Folder;
+using mp::synth::test::keyedDivisions;
 using mp::synth::test::writeOrgan;
 using mp::synth::test::writeWiredOrgan;
 
@@ -43,14 +45,12 @@ public:
       for (const auto& panel : organ.panels) {
         const std::string where = organ.name + ", " + panel.name;
         MP_CHECK(!panel.name.empty() && !panel.stops.empty(), where + " has a name and stops");
-        sy::PanelSpec p;
-        p.style = organ.style;
-        const sy::Placed at{1, 36, panel.pedal ? 67 : 96};
+        const int lowest = 36, highest = panel.pedal ? 67 : 96;
         for (const auto& stop : panel.stops) {
           MP_CHECK(!stop.name.empty() && !stop.ranks.empty(), where + ": a stop has a name and ranks");
           for (const auto& rank : stop.ranks)
-            for (int key = std::max(at.lowest, stop.from); key <= at.highest; key += 6) {
-              const auto v = sy::voicedPipe(p, rank, key);
+            for (int key = std::max(lowest, stop.from); key <= highest; key += 6) {
+              const auto v = sy::voicedPipe({rank, organ.style, 0.0f}, key);
               MP_CHECK(v.gain > 0.0f && std::isfinite(v.gain),
                        where + ", " + stop.name + ": " + rank.type + " " + rank.feet + " sounds at key " + std::to_string(key));
               ++pipes;
@@ -61,57 +61,6 @@ public:
   }
 };
 static SynthPresetsTest g_presets;
-
-class SynthPanelFileTest final : public mp::test::Test {
-public:
-  SynthPanelFileTest() : Test("functional.synth.panel-file", Category::Functional) {}
-
-  void run() override {
-    Folder folder("mp-synth-file");
-    const auto file = folder.dir.getChildFile("synth").getChildFile("organ-1.mpsynth");
-    sy::PanelSet set;
-    MP_CHECK(set.read(file) && set.panels.empty(), "an organ with no file has no panels");
-    MP_CHECK(set.write(file) && !file.existsAsFile(), "and none is written for it");
-
-    const auto& organ = sy::presets()[1];
-    set.add(&organ.panels[0], organ.style, 1, "Pedaal");
-    set.add(&organ.panels[1], organ.style, 2, "Hoofdwerk");
-    set.panels[1].levelDb = -3.5f;
-    set.width = 0.25f;
-    auto& rank = set.panels[1].stops[0].ranks[0];
-    rank.voicing.tiltDb = 1.25f;
-    rank.voicing.attack = 0.5f;
-    rank.voicing.harmonics = 12;
-    MP_CHECK(set.write(file) && file.existsAsFile(), "written");
-    MP_CHECK(!file.loadFileAsString().containsChar('\r'), "with plain line ends");
-    sy::PanelSet back;
-    MP_CHECK(back.read(file) && juce::JSON::toString(back.toVar()) == juce::JSON::toString(set.toVar()), "and read back the same");
-    const auto& r = back.panels[1].stops[0].ranks[0];
-    MP_CHECK(r == rank && back.panels[1].levelDb == -3.5f && back.width == 0.25f, "with its voicing");
-
-    // Every id its own; a number that was used does not come back.
-    std::set<int> ids;
-    for (const auto& p : back.panels)
-      for (const auto& s : p.stops) MP_CHECK(ids.insert(s.id).second, "a stop's number is its own");
-    const int last = *ids.rbegin();
-    back.panels.pop_back();
-    back.add(&organ.panels[1], organ.style, 2, "Hoofdwerk");
-    MP_CHECK(back.panels.back().stops.front().id == last + 1, "a new panel's stops take new numbers");
-
-    // Damaged or made by hand: nothing it should not have.
-    MP_CHECK(file.replaceWithText("{ not a panel file"), "a damaged file");
-    MP_CHECK(!back.read(file) && back.panels.empty(), "gives no panels");
-    MP_CHECK(back.fromVar(juce::JSON::parse(
-                 R"({"panels":[{"id":3,"division":1,"stops":[{"id":7,"name":"A","ranks":[{"type":"No such pipe","feet":"x","attack":-4}]},
-                     {"id":7,"name":"B"},{"id":99999,"name":"C"}]},{"id":3},{"id":0}]})")),
-             "one with numbers given twice");
-    MP_CHECK(back.panels.size() == 1 && back.panels[0].stops.size() == 1 && back.nextStop == 8 && back.nextPanel == 4,
-             "keeps the first of each");
-    MP_CHECK(sy::voicedPipe(back.panels[0], back.panels[0].stops[0].ranks[0], 60).gain == 0.0f,
-             "a pipe of no known kind stays silent");
-  }
-};
-static SynthPanelFileTest g_file;
 
 struct Heard {
   float peak = 0.0f, rms = 0.0f;
@@ -161,8 +110,6 @@ public:
     Folder folder("mp-synth-organ");
     const auto odf = writeOrgan(folder.dir);
     using Msg = juce::MidiMessage;
-    // What the organ is without a panel, and its key.
-    std::string key;
     size_t stopsBefore = 0, pagesBefore = 0;
     Heard plain;
     {
@@ -170,44 +117,34 @@ public:
       p.prepareToPlay(48000.0, 256);
       MP_CHECK(p.extension() != nullptr, "the program has synthetic stops");
       MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
-      key = p.organKey();
       stopsBefore = p.stopList().size();
       pagesBefore = p.organModel().displayPages.size();
       auto* own = dynamic_cast<sy::SynthExtension*>(p.extension());
-      MP_CHECK(own != nullptr && own->panels().panels.empty() && own->source().empty(), "with none of them");
-      const auto boards = sy::panelKeyboards(p.organModel());
-      MP_CHECK(boards.size() == 3 && boards[0].name == "Pedal" && boards[0].pedal && boards[0].highest == 67 &&
-                   boards[1].name == "Hauptwerk" && !boards[1].pedal && boards[1].lowest == 36 && boards[1].highest == 96,
-               "its three keyboards can have a panel");
+      MP_CHECK(own != nullptr && own->source().empty(), "with none of them");
       p.setStopEngaged(901, true);
       play(p, 40, {Msg::noteOn(1, 60, 0.8f), Msg::noteOn(2, 60, 0.8f), Msg::noteOn(3, 60, 0.8f)});
       plain = play(p, 40);
       MP_CHECK(plain.peak > 0.01f, "and it plays");
-
-      // Two panels for it: a pedal and a Swell one.
-      auto set = own->panels();
-      const auto& small = sy::presets().front();
-      set.add(&small.panels[0], "", 803, "Pedal");
-      auto& sw = set.add(nullptr, "german-romantic", 802, "Swell");
-      sw.name = "Strings";
-      sy::StopSpec s;
-      s.name = "Salicional 8";
-      s.ranks.push_back({"Salicional", "8", "", {}});
-      set.addStop(sw, s);
-      auto& lost = set.add(nullptr, "", 850, "Echo");
-      lost.name = "Echo";
-      set.addStop(lost, s);
-      MP_CHECK(own->needsOpening(set), "the organ has to open again for them");
-      MP_CHECK(own->save(own->opening(), set) && own->file().getFileName() == juce::String(key) + ".mpsynth", "its file is written under the organ's name");
     }
+
+    AddedStops added(odf);
+    const auto& small = sy::presets().front();
+    const auto pedal = added.add(803, small.panels[0], "");
+    sy::RecipeRank salicional{{"Salicional", "8", "", {}}, "german-romantic", 0.0f};
+    const int string = added.add(802, "Salicional 8", {salicional});
+    const auto file = added.write();
+    const auto named = [&](const std::string& name) {
+      for (const int s : pedal)
+        if (added.edits.stops.at(s).name == name) return s;
+      throw mp::test::Failure("no stop " + name);
+    };
 
     mp::MasterpieceProcessor p;
     p.prepareToPlay(48000.0, 256);
-    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens with its panels");
+    MP_CHECK(p.loadOrgan(file, 0, false).ok, "the organ opens with them");
     auto* own = dynamic_cast<sy::SynthExtension*>(p.extension());
-    MP_CHECK(own->panels().panels.size() == 3 && own->placed().size() == 2, "two have a keyboard, the third is kept for one");
-    MP_CHECK(p.stopList().size() == stopsBefore + 11, "eleven stops more: " + std::to_string(p.stopList().size()));
-    MP_CHECK(p.organModel().displayPages.size() == pagesBefore + 2, "and a page a panel");
+    MP_CHECK(p.stopList().size() == stopsBefore + pedal.size() + 1, "each is a stop more: " + std::to_string(p.stopList().size()));
+    MP_CHECK(p.organModel().displayPages.size() == pagesBefore + 1, "and their page is there");
     for (const auto& st : p.stopList()) MP_CHECK(st.playable, st.name + " can be played");
 
     // Closed knobs change nothing: the organ sounds as before, to the bit.
@@ -218,18 +155,10 @@ public:
     p.setStopEngaged(901, false);
     MP_CHECK(play(p, 4).peak < 1e-5f, "and stop");
 
-    const sy::PanelSet panels = own->panels();
-    const auto stopNamed = [&](const std::string& name) -> const sy::StopSpec& {
-      for (const auto& panel : panels.panels)
-        for (const auto& s : panel.stops)
-          if (s.name == name) return s;
-      throw mp::test::Failure("no stop " + name);
-    };
-
     // A Principal 16 on the pedal, key 48 (c): an octave under the key.
-    const auto& sixteen = stopNamed("Principal 16");
-    p.setStopEngaged(sy::stopIdOf(sixteen), true);
-    MP_CHECK(p.switchEngaged(sy::switchIdOf(sixteen)), "its knob is out");
+    const int sixteen = named("Principal 16");
+    p.setStopEngaged(added.stopId(sixteen), true);
+    MP_CHECK(p.switchEngaged(added.switchId(sixteen)), "its knob is out");
     const auto press = [&](mp::Id keyboard, int note, bool on) { p.pressKeyDirect(keyboard, note, on); };
     press(703, 48, true);
     play(p, 100);
@@ -247,9 +176,8 @@ public:
     press(701, 48, false);
 
     // The Swell's Salicional, from its own keys and through the couplers.
-    const auto& string = stopNamed("Salicional 8");
-    p.setStopEngaged(sy::stopIdOf(sixteen), false);
-    p.setSwitchEngaged(sy::switchIdOf(string), true);
+    p.setStopEngaged(added.stopId(sixteen), false);
+    p.setSwitchEngaged(added.switchId(string), true);
     press(702, 60, true);
     play(p, 100);
     const Heard open = play(p, 200);
@@ -274,21 +202,11 @@ public:
 
     // Voicing, heard while the key is down.
     const Heard before = play(p, 200);
-    auto edited = panels;
-    for (auto& panel : edited.panels)
-      if (panel.name == "Strings") panel.stops[0].ranks[0].voicing.levelDb = -12.0f;
-    MP_CHECK(!own->hear(own->opening() - 1, edited), "an edit for the organ before this one does nothing");
-    MP_CHECK(own->hear(own->opening(), edited) && !own->needsOpening(edited), "a voicing is heard at once");
+    salicional.rank.voicing.levelDb = -12.0f;
+    own->hear({{added.rankId(string), sy::recipeOf(salicional)}});
     play(p, 40);
     const double change = db(before.rms, play(p, 200).rms);
     MP_CHECK(std::abs(change - 12.0) < 1.0, "12 dB less sounds 12 dB softer: " + std::to_string(change));
-    // A panel taken away sounds on until the organ opens again.
-    auto fewer = edited;
-    fewer.panels.pop_back();
-    fewer.panels.pop_back();
-    MP_CHECK(own->hear(own->opening(), fewer) && own->needsOpening(fewer), "a panel can be taken away");
-    MP_CHECK(play(p, 40).peak > 1e-4f, "a panel taken away sounds until the organ opens again");
-    own->hear(own->opening(), edited);
     press(703, 60, false);
     play(p, 600);
 
@@ -303,17 +221,14 @@ public:
     press(702, 69, false);
     play(p, 600);
 
-    // The settings' archive carries the panels, and an organ without the file
-    // is as it was.
-    MP_CHECK(own->file().deleteFile() && p.loadOrgan(odf, 0, false).ok, "the organ opens without the file");
-    MP_CHECK(p.stopList().size() == stopsBefore && p.organModel().displayPages.size() == pagesBefore && own->source().empty(),
-             "with its own stops only");
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok && p.stopList().size() == stopsBefore && own->source().empty(),
+             "the organ they were added to has its own stops only");
   }
 };
 static SynthInAnOrganTest g_inAnOrgan;
 
 // What an organ reads, and how its ranks are grouped by microphone position,
-// is the same with a panel and without.
+// is the same with synthetic stops and without.
 class SynthLoadPlanTest final : public mp::test::Test {
 public:
   SynthLoadPlanTest() : Test("functional.synth.load-plan", Category::Functional) {}
@@ -351,11 +266,17 @@ public:
         m.stops[stop.stopId] = stop;
       }
       mp::OrganModel with = m;
-      sy::PanelSet set;
+      AddedStops added(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("none.xml"));
+      int first = 0;
       for (const auto& organ : sy::presets())
-        for (const auto& p : organ.panels) set.add(&p, organ.style, 1, "Great");
-      MP_CHECK(sy::addPanels(set, with).size() == set.panels.size() && with.ranks.size() > 500, "every panel is in");
-      const mp::Id synthetic = sy::stopIdOf(set.panels.front().stops.front());
+        for (const auto& p : organ.panels) {
+          const auto stops = added.add(1, p, organ.style);
+          if (first == 0) first = stops.front();
+        }
+      std::vector<std::string> notes;
+      mp::applyEdits(added.edits, {}, {}, with, notes);
+      MP_CHECK(with.stops.size() == m.stops.size() + added.edits.stops.size() && with.ranks.size() > 500, "every one is in");
+      const mp::Id synthetic = added.stopId(first);
 
       MP_CHECK(mp::perspectivesOf(m).size() == 2 && mp::perspectivesOf(with) == mp::perspectivesOf(m), "the positions stay as they are");
       for (const std::set<std::string>& positions : {std::set<std::string>{}, std::set<std::string>{"rear"}, std::set<std::string>{"rear", "front"}})
@@ -376,49 +297,6 @@ public:
   }
 };
 static SynthLoadPlanTest g_loadPlan;
-
-class SynthKeyboardsTest final : public mp::test::Test {
-public:
-  SynthKeyboardsTest() : Test("functional.synth.keyboards", Category::Functional) {}
-  void run() override {
-    // A Great, a manual with no stops of its own, and the keys of the noises.
-    mp::OrganModel m;
-    const char* names[] = {"Great", "Coupler manual", "Noises"};
-    for (int i = 1; i <= 3; ++i) {
-      m.divisions[i].divisionId = i;
-      m.divisions[i].name = names[i - 1];
-      auto& kb = m.keyboards[i];
-      kb.keyboardId = i;
-      kb.primaryDivisionHint = i;
-      kb.numKeys = 61;
-      kb.firstMidiNote = 36;
-      if (i == 2) continue;
-      mp::Rank rank;
-      rank.rankId = 10 + i;
-      rank.isNoise = i == 3;
-      mp::Pipe pipe;
-      pipe.pipeId = 100 + i;
-      pipe.midiNote = 60;
-      rank.pipes.push_back(pipe);
-      m.ranks[rank.rankId] = rank;
-      mp::Stop stop;
-      stop.stopId = 20 + i;
-      stop.divisionId = i;
-      mp::StopRankEntry e;
-      e.rankId = rank.rankId;
-      e.firstMappedDivisionNote = 36;
-      e.numMappedNotes = 61;
-      stop.ranks.push_back(e);
-      m.stops[stop.stopId] = stop;
-    }
-    const auto all = sy::panelKeyboards(m);
-    MP_CHECK(all.size() == 2 && all[0].name == "Great" && all[1].name == "Coupler manual", "no panels on the keys of the noises");
-    m.divisions.erase(1);
-    m.divisions.erase(2);
-    MP_CHECK(sy::panelKeyboards(m).size() == 1, "unless there are no others");
-  }
-};
-static SynthKeyboardsTest g_keyboards;
 
 // Which engine carries the keys, for a processor made meanwhile.
 struct Engine {
@@ -447,10 +325,9 @@ public:
       p.prepareToPlay(48000.0, 256);
       MP_CHECK(p.loadOrgan(odf, 0, true).ok, "the organ opens");
       auto* own = dynamic_cast<sy::SynthExtension*>(p.extension());
-      const auto boards = sy::panelKeyboards(p.organModel());
+      const auto boards = keyedDivisions(p.organModel());
       MP_CHECK(boards.size() == 2 && boards[0].lowest == 60 && boards[0].highest == 71 && boards[1].lowest == 60 && boards[1].highest == 71,
-               "both manuals can have a panel, of an octave" + mode);
-      if (boards.size() != 2) return;
+               "both manuals can have a stop more, of an octave" + mode);
       // What the organ's own pallets do, before and after.
       const auto pallets = [&p] {
         std::string s;
@@ -473,23 +350,17 @@ public:
       const std::string before = pallets();
       MP_CHECK(before == "G- -S GS -S ", "the organ's keys open its pallets: " + before + mode);
 
-      sy::PanelSet set;
-      for (const auto& b : boards) {
-        sy::StopSpec s;
-        s.name = "Flute";
-        s.ranks.push_back({});
-        set.addStop(set.add(nullptr, "", b.division, b.name), s);
-      }
-      MP_CHECK(own->save(own->opening(), set) && p.loadOrgan(odf, 0, true).ok, "it opens with two panels");
+      AddedStops added(odf);
+      const int onGreat = added.add(boards[0].id, "Flute"), onSwell = added.add(boards[1].id, "Flute");
+      MP_CHECK(p.loadOrgan(added.write(), 0, true).ok, "it opens with two stops more");
       MP_CHECK(pallets() == before, "the organ's pallets do as they did: " + pallets() + mode);
       const auto& m = p.organModel();
-      const auto now = own->panels();
-      const auto boxOf = [&](const sy::PanelSpec& panel) {
-        const auto& rank = m.ranks.at(m.stops.at(sy::stopIdOf(panel.stops.front())).ranks.front().rankId);
+      const auto boxOf = [&](int stop) {
+        const auto& rank = m.ranks.at(added.rankId(stop));
         const auto box = m.pipeEnclosure.find(rank.pipes.front().pipeId);
         return rank.pipes.size() == 12 ? (box == m.pipeEnclosure.end() ? mp::Id(0) : box->second) : mp::Id(-1);
       };
-      MP_CHECK(boxOf(now.panels[0]) == 0 && boxOf(now.panels[1]) == 7, "the Swell's pipes stand in its box" + mode);
+      MP_CHECK(boxOf(onGreat) == 0 && boxOf(onSwell) == 7, "the Swell's pipes stand in its box" + mode);
 
       const auto sounding = [&](mp::Id keyboard) {
         play(p, 1);
@@ -501,7 +372,7 @@ public:
         for (int i = 0; i < 400 && own->source().sounding() > 0; ++i) play(p, 1);
         return n;
       };
-      const mp::Id great = sy::switchIdOf(now.panels[0].stops.front()), swell = sy::switchIdOf(now.panels[1].stops.front());
+      const mp::Id great = added.switchId(onGreat), swell = added.switchId(onSwell);
       const auto both = [&sounding] {
         const int one = sounding(1);
         return std::to_string(one) + " and " + std::to_string(sounding(2));
@@ -550,20 +421,11 @@ public:
       const auto odf = writeOrgan(folder.dir);
       mp::MasterpieceProcessor p;
       p.prepareToPlay(48000.0, 256);
-      MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
       auto* own = dynamic_cast<sy::SynthExtension*>(p.extension());
-      sy::PanelSet set;
-      const auto add = [&](mp::Id division, const char* name, const char* type) {
-        sy::StopSpec s;
-        s.name = name;
-        s.ranks.push_back({});
-        s.ranks[0].type = type;
-        set.addStop(set.add(nullptr, "", division, division == 802 ? "Swell" : "Hauptwerk"), s);
-      };
-      add(802, "Salicional", "Salicional");
-      MP_CHECK(own->save(own->opening(), set) && p.loadOrgan(odf, 0, false).ok, "it opens with a stop more");
-      const auto stop = own->panels().panels.front().stops.front();
-      const mp::Id knob = sy::switchIdOf(stop), rank = sy::rankIdOf(stop, 0);
+      AddedStops added(odf);
+      const int stop = added.add(802, "Salicional", "Salicional");
+      MP_CHECK(p.loadOrgan(added.write(), 0, false).ok, "the organ opens with a stop more");
+      const mp::Id knob = added.switchId(stop), rank = added.rankId(stop);
       const auto key = [&](bool on) {
         p.pressKeyDirect(702, 69, on);
         play(p, on ? 100 : 200);
@@ -661,21 +523,13 @@ public:
       MP_CHECK(std::abs(levelDb(plain) - levelDb(play(p, 200))) < 0.7, "and brings it back" + mode);
       key(false);
 
-      // The combinations know it when the organ opens again, another panel
-      // before it or not.
+      // The combinations know it when the organ opens again with another stop.
       p.pressGeneralCancel();
       play(p, 2);
       MP_CHECK(p.saveCombinations(), "the combinations are saved" + mode);
-      auto two = own->panels();
-      sy::StopSpec flute;
-      flute.name = "Flute";
-      flute.ranks.push_back({});
-      two.addStop(two.add(nullptr, "", 801, "Hauptwerk"), flute);
-      std::swap(two.panels[0], two.panels[1]);
+      const mp::Id other = added.switchId(added.add(801, "Flute"));
       p.setExcludedStops({901, 902});
-      MP_CHECK(own->save(own->opening(), two) && p.loadOrgan(odf, 0, false).ok, "it opens with two of its own stops left out");
-      const mp::Id other = sy::switchIdOf(own->panels().panels.front().stops.front());
-      MP_CHECK(other != knob, "the new stop has a number of its own");
+      MP_CHECK(p.loadOrgan(added.write(), 0, false).ok, "it opens with two of its own stops left out");
       p.pressGeneral(3);
       play(p, 2);
       MP_CHECK(p.switchEngaged(knob) && !p.switchEngaged(other), "the general draws the stop it was made with" + mode);
@@ -700,16 +554,11 @@ public:
       mp::MasterpieceProcessor p;
       p.setPlayConfigDetails(0, 2, 48000.0, 256);
       p.prepareToPlay(48000.0, 256);
-      MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
       auto* own = dynamic_cast<sy::SynthExtension*>(p.extension());
-      sy::PanelSet set;
-      sy::StopSpec s;
-      s.name = "Principal 8";
-      s.ranks.push_back({});
-      set.addStop(set.add(nullptr, "", 801, "Hauptwerk"), s);
-      MP_CHECK(own->save(own->opening(), set) && p.loadOrgan(odf, 0, false).ok, "it opens with a second Principal 8");
-      const sy::PanelSet now = own->panels();
-      const mp::Id theirs = 901, ours = sy::stopIdOf(now.panels.front().stops.front());
+      AddedStops added(odf);
+      const int second = added.add(801, "Principal 8");
+      MP_CHECK(p.loadOrgan(added.write(), 0, false).ok, "the organ opens with a second Principal 8");
+      const mp::Id theirs = 901, ours = added.stopId(second);
       const auto play = [&] {
         juce::AudioBuffer<float> b(2, 256);
         juce::MidiBuffer m;
@@ -723,7 +572,7 @@ public:
       p.setStopEngaged(theirs, true);
       MP_CHECK(p.stopEngaged(theirs) && !p.stopEngaged(ours) && play() == 0, "the organ's own plays alone");
       p.setStopEngaged(theirs, false);
-      p.setSwitchEngaged(sy::switchIdOf(now.panels.front().stops.front()), true);
+      p.setSwitchEngaged(added.switchId(second), true);
       MP_CHECK(p.stopEngaged(ours) && !p.stopEngaged(theirs) && play() == 1, "and so does the synthetic one");
     }
   }
@@ -743,18 +592,11 @@ public:
     layout.outputBuses.add(juce::AudioChannelSet::discreteChannels(4));
     MP_CHECK(p.setBusesLayout(layout), "four outputs");
     p.prepareToPlay(48000.0, 256);
-    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
-    auto* own = dynamic_cast<sy::SynthExtension*>(p.extension());
-    sy::PanelSet set;
-    sy::StopSpec s;
-    s.name = "Flute";
-    s.ranks.push_back({});
-    auto& panel = set.add(nullptr, "", 801, "Hauptwerk");
-    panel.reverb = 0.3f;
-    set.reverbSeconds = 6.0f;
-    set.addStop(panel, s);
-    MP_CHECK(own->save(own->opening(), set) && p.loadOrgan(odf, 0, false).ok, "it opens with a stop more");
-    const sy::StopSpec stop = own->panels().panels.front().stops.front();
+    AddedStops added(odf);
+    const int stop = added.add(801, "Flute", {{{"Principal", "8", "", {}}, "", 0.3f}});
+    added.edits.reverbSeconds = 6.0;
+    MP_CHECK(p.loadOrgan(added.write(), 0, false).ok, "the organ opens with a stop more");
+    const mp::Id flute = added.rankId(stop);
     auto& mixer = p.mixer();
     mixer.buses.clear();
     for (int i = 0; i < 2; ++i) {
@@ -763,10 +605,10 @@ public:
       b.deviceChannels = {2 * i, 2 * i + 1};
       mixer.buses.push_back(b);
     }
-    for (const mp::Id rank : {mp::Id(201), mp::Id(202), mp::Id(203), sy::rankIdOf(stop, 0)}) {
+    for (const mp::Id rank : {mp::Id(201), mp::Id(202), mp::Id(203), flute}) {
       mp::RankRouting r;
       r.rankId = rank;
-      r.perspectives[0].dest = mp::BusId{rank == sy::rankIdOf(stop, 0) ? 2 : 1};
+      r.perspectives[0].dest = mp::BusId{rank == flute ? 2 : 1};
       mixer.rankRoutings[rank] = r;
     }
     p.refreshMixerBuses();
@@ -786,7 +628,7 @@ public:
       }
       return out;
     };
-    p.setSwitchEngaged(sy::switchIdOf(stop), true);
+    p.setSwitchEngaged(added.switchId(stop), true);
     // A chord: one tone alone comes and goes as a room dies away.
     for (const int key : {48, 55, 60, 64, 67, 72}) p.pressKeyDirect(701, key, true);
     const auto held = listen(3.0).back();
@@ -825,17 +667,15 @@ public:
     const auto odf = writeOrgan(folder.dir);
     mp::MasterpieceProcessor p;
     p.prepareToPlay(48000.0, 256);
-    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
     auto* own = dynamic_cast<sy::SynthExtension*>(p.extension());
-    sy::PanelSet set;
-    sy::StopSpec s;
-    s.name = "Principal";
-    s.ranks.push_back({"Principal", "8", "", {}});
-    set.reverbSeconds = 0.6f;
-    set.addStop(set.add(nullptr, "", 801, "Hauptwerk"), s);
-    MP_CHECK(own->save(own->opening(), set) && p.loadOrgan(odf, 0, false).ok, "it opens with a stop more");
-    set = own->panels();
-    p.setSwitchEngaged(sy::switchIdOf(set.panels.front().stops.front()), true);
+    AddedStops added(odf);
+    const int stop = added.add(801, "Principal");
+    added.edits.reverbSeconds = 0.6;
+    MP_CHECK(p.loadOrgan(added.write(), 0, false).ok, "the organ opens with a stop more");
+    p.setSwitchEngaged(added.switchId(stop), true);
+    const auto inChurch = [&](float reverb) {
+      own->hear({{added.rankId(stop), sy::recipeOf({{"Principal", "8", "", {}}, "", reverb})}});
+    };
 
     double rate = 0.0;
     int block = 0;
@@ -870,23 +710,27 @@ public:
         p.setNativeRate(half);
         p.prepareToPlay(rate, block);
         const std::string where = std::to_string(static_cast<int>(rate)) + " Hz, " + std::to_string(block) + " frames" + (half ? "" : ", no half rate") + ": ";
-        set.panels.front().reverb = 0.0f;
-        MP_CHECK(own->hear(own->opening(), set), where + "the panel is there");
+        inChurch(0.0f);
         p.pressKeyDirect(701, 69, true);
         listen(0.5);
         MP_CHECK(own->source().sounding() == 1, where + "one pipe sounds");
-        const auto held = listen(1.0);
-        const double level[2] = {tone(held, 440.0), tone(held, 880.0)};
+        // The pipe wanders: the mean of four seconds, one at a time.
+        double level[2] = {0.0, 0.0};
+        for (int second = 0; second < 4; ++second) {
+          const auto held = listen(1.0);
+          for (const int i : {0, 1}) level[i] += std::pow(10.0, tone(held, 440.0 * (i + 1)) / 10.0) / 4.0;
+        }
+        for (double& l : level) l = 10.0 * std::log10(l);
+        std::printf("    %s%.2f and %.2f dB\n", where.c_str(), level[0], level[1]);
         if (first[0] == 0.0) std::copy(std::begin(level), std::end(level), std::begin(first));
-        MP_CHECK(level[0] > -50.0 && std::fabs(level[0] - first[0]) < 0.6 && std::fabs(level[1] - first[1]) < 1.0,
+        MP_CHECK(level[0] > -50.0 && std::fabs(level[0] - first[0]) < 0.6 && std::fabs(level[1] - first[1]) < 1.5,
                  where + "the same pitch and level: " + std::to_string(level[0]) + " and " + std::to_string(level[1]) + " dB, " + std::to_string(first[0]) +
                      " and " + std::to_string(first[1]));
         p.pressKeyDirect(701, 69, false);
         listen(0.5);
         MP_CHECK(own->source().sounding() == 0 && p.voiceEngine().activeVoiceCount() == 0, where + "and stops");
         // In the church, and on after the key.
-        set.panels.front().reverb = 0.5f;
-        own->hear(own->opening(), set);
+        inChurch(0.5f);
         for (const int key : {48, 55, 60, 64, 67, 72}) p.pressKeyDirect(701, key, true);
         const auto chord = listen(1.0);
         for (const int key : {48, 55, 60, 64, 67, 72}) p.pressKeyDirect(701, key, false);
@@ -918,18 +762,8 @@ public:
     const auto odf = writeOrgan(folder.dir);
     mp::MasterpieceProcessor p;
     p.prepareToPlay(48000.0, 256);
-    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
-    auto* own = dynamic_cast<sy::SynthExtension*>(p.extension());
-    sy::PanelSet set;
-    const auto one = [&](mp::Id division, const char* name, const char* type) {
-      sy::StopSpec s;
-      s.name = name;
-      s.ranks.push_back({});
-      s.ranks[0].type = type;
-      set.addStop(set.add(nullptr, "", division, name), s);
-    };
-    one(801, "Principal", "Principal");
-    one(802, "Flute", "Rohrflöte");
+    AddedStops added(odf);
+    const int principal = added.add(801, "Principal"), flute = added.add(802, "Flute", "Rohrflöte");
     // The largest ready-made panel there is for a manual.
     const sy::PresetPanel* most = nullptr;
     std::string style;
@@ -939,15 +773,10 @@ public:
           most = &panel;
           style = o.style;
         }
-    for (const mp::Id division : {801, 802}) {
-      auto& panel = set.add(most, style, division, "Large");
-      panel.reverb = 0.3f;
-    }
-    MP_CHECK(own->save(own->opening(), set) && p.loadOrgan(odf, 0, false).ok, "it opens with the panels");
-    const auto panels = own->panels();
     std::vector<mp::Id> large;
-    for (size_t i = 2; i < 4; ++i)
-      for (const auto& s : panels.panels[i].stops) large.push_back(sy::switchIdOf(s));
+    for (const mp::Id division : {801, 802})
+      for (const int s : added.add(division, *most, style, 0.3f)) large.push_back(added.switchId(s));
+    MP_CHECK(p.loadOrgan(added.write(), 0, false).ok, "the organ opens with them");
     struct Case {
       const char* name;
       std::vector<mp::Id> switches;
@@ -955,7 +784,7 @@ public:
     };
     const Case cases[] = {
         {"two sampled stops, every key", {1101, 1102}, 1},
-        {"two synthetic stops, every key", {sy::switchIdOf(panels.panels[0].stops[0]), sy::switchIdOf(panels.panels[1].stops[0])}, 1},
+        {"two synthetic stops, every key", {added.switchId(principal), added.switchId(flute)}, 1},
         {"two large panels, every third key", large, 3},
     };
     for (const auto& c : cases)
@@ -1002,37 +831,27 @@ struct SynthKeysProbe final : mp::test::Test {
         continue;
       }
       auto* own = dynamic_cast<sy::SynthExtension*>(p.extension());
-      sy::PanelSet set;
-      const auto boards = sy::panelKeyboards(p.organModel());
-      for (const auto& b : boards) {
-        sy::StopSpec s;
-        s.name = "Test " + b.name;
-        s.ranks.push_back({});
-        set.addStop(set.add(nullptr, "", b.division, b.name), s);
-      }
-      own->save(own->opening(), set);
+      AddedStops added(odf);
+      const auto boards = keyedDivisions(p.organModel());
+      std::vector<int> stops;
+      for (const auto& b : boards) stops.push_back(added.add(b.id, "Test " + b.name));
+      // Beside the definition no file is written: a real set stays as it is.
+      const auto file = added.writeIn(folder.dir);
       const auto t0 = juce::Time::getMillisecondCounterHiRes();
-      MP_CHECK(p.loadOrgan(odf, 0, true).ok, "opens with the panels");
+      MP_CHECK(p.loadOrgan(file, 0, true).ok, "opens with the stops");
       const double took = juce::Time::getMillisecondCounterHiRes() - t0;
       play(p, 20);
-      std::printf("\n%s: %d keyboards for panels, %d keyboards in all, opens in %.0f ms\n", odf.getFileName().toRawUTF8(),
+      std::printf("\n%s: %d divisions with keys, %d keyboards in all, opens in %.0f ms\n", odf.getFileName().toRawUTF8(),
                   static_cast<int>(boards.size()), static_cast<int>(p.organModel().keyboards.size()), took);
-      const auto placed = own->placed();
-      const sy::PanelSet now = own->panels();
-      for (const auto& panel : now.panels) {
-        const auto& stop = panel.stops.front();
-        const auto at = placed.find(panel.id);
-        if (at == placed.end()) {
-          std::printf("  %-28s no keyboard\n", panel.divisionName.c_str());
-          ++silent;
-          continue;
-        }
-        p.setSwitchEngaged(sy::switchIdOf(stop), true);
+      for (size_t i = 0; i < boards.size(); ++i) {
+        const auto& at = boards[i];
+        const mp::Id knob = added.switchId(stops[i]);
+        p.setSwitchEngaged(knob, true);
         const auto tryKeys = [&](juce::String& keys) {
           int most = 0;
           for (const auto& [id, kb] : p.organModel().keyboards) {
             int n = 0;
-            for (const int key : {at->second.lowest, (at->second.lowest + at->second.highest) / 2, at->second.highest}) {
+            for (const int key : {at.lowest, (at.lowest + at.highest) / 2, at.highest}) {
               p.pressKeyDirect(id, key, true);
               play(p, 3);
               n += own->source().sounding() > 0 ? 1 : 0;
@@ -1053,11 +872,11 @@ struct SynthKeysProbe final : mp::test::Test {
           const auto& m = p.organModel();
           std::set<mp::Id> inputs, gates;
           for (const auto& in : m.divisionInputs)
-            if (in.divisionId == panel.division) inputs.insert(in.switchId);
+            if (in.divisionId == at.id) inputs.insert(in.switchId);
           for (const auto& l : m.switchLinkages)
             if (inputs.count(l.destSwitchId) != 0 && l.conditionSwitchId != 0) gates.insert(l.conditionSwitchId);
           for (const auto& a : m.keyActions)
-            if (a.destDivision == panel.division && a.conditionSwitchId != 0) gates.insert(a.conditionSwitchId);
+            if (a.destDivision == at.id && a.conditionSwitchId != 0) gates.insert(a.conditionSwitchId);
           for (const mp::Id g : gates) p.setSwitchEngaged(g, true);
           sounded = tryKeys(keys);
           for (const mp::Id g : gates) p.setSwitchEngaged(g, false);
@@ -1065,15 +884,15 @@ struct SynthKeysProbe final : mp::test::Test {
           for (const mp::Id g : gates) keys << " " << juce::String(static_cast<juce::int64>(g));
           keys << " is on";
         }
-        p.setSwitchEngaged(sy::switchIdOf(stop), false);
+        p.setSwitchEngaged(knob, false);
         play(p, 2);
-        std::printf("  %-28s keys %d-%d, played by:%s\n", panel.divisionName.c_str(), at->second.lowest, at->second.highest,
+        std::printf("  %-28s keys %d-%d, played by:%s\n", at.name.c_str(), at.lowest, at.highest,
                     sounded == 0 ? " NOTHING" : keys.toRawUTF8());
         silent += sounded == 0 ? 1 : 0;
       }
       std::fflush(stdout);
     }
-    std::printf("\n%d panels with no key\n", silent);
+    std::printf("\n%d stops with no key\n", silent);
   }
 };
 static SynthKeysProbe g_keys;

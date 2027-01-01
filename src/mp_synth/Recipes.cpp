@@ -80,10 +80,14 @@ Recipe recipeOf(const RecipeRank& r) {
 }
 
 VoicedPipe voicedPipe(const RecipeRank& r, int key) {
-  PanelSpec panel;
-  panel.style = r.style;
-  panel.reverb = r.reverb;
-  return voicedPipe(panel, r.rank, key);
+  VoicedPipe out;
+  float typeDb = 0.0f;
+  if (!StopTypes::get().pipe(r.rank.type, r.rank.feetAt(key), key, r.style, r.rank.voicing, out.params, typeDb)) return out;
+  const float rms = PipeVoice::sustainRms(out.params, 48000.0);
+  if (!(rms > 0.0f)) return out;
+  out.gain = static_cast<float>(std::pow(10.0, (kPipeDb + r.rank.voicing.levelDb + typeDb) / 20.0) / rms);
+  out.reverb = r.reverb;
+  return out;
 }
 
 std::vector<RecipeField> recipeFields() {

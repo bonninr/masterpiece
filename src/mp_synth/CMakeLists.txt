@@ -1,11 +1,11 @@
-# The synthetic stops: pipes made by the program, added to any organ as panels
-# of their own. Everything of theirs is in this folder. Nothing outside names
-# it but src/mp_audio/OrganExtension.cpp, under MP_SYNTH, and the line in the
-# top CMakeLists.txt that adds it when it is there: take the folder away and
-# the program builds without them.
+# The synthetic stops: pipes made by the program, which the organ editor adds to
+# any organ. Everything of theirs is in this folder. Nothing outside names it
+# but src/mp_audio/OrganExtension.cpp, under MP_SYNTH, and the line in the top
+# CMakeLists.txt that adds it when it is there: take the folder away and the
+# program builds without them.
 #
-# Compiled into mp_audio, as the editor is: their window is one of the editor's
-# and opens the processor's organ again after a change.
+# Compiled into mp_audio, as the program's own code is: they listen to the
+# samples of the organ the processor has open.
 if(NOT TARGET mp_audio)
   return()
 endif()
@@ -30,16 +30,12 @@ target_sources(mp_audio PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/SynthSource.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/OrganEar.h
   ${CMAKE_CURRENT_SOURCE_DIR}/OrganEar.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/Knob.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/Knob.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/SynthPanels.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/SynthPanels.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/Presets.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/Presets.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/Recipes.h
   ${CMAKE_CURRENT_SOURCE_DIR}/Recipes.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/SynthExtension.h
   ${CMAKE_CURRENT_SOURCE_DIR}/SynthExtension.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/SynthView.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/SynthView.cpp
 )
 target_link_libraries(mp_audio PRIVATE mp_synth_data)
 target_compile_definitions(mp_audio PUBLIC MP_SYNTH=1)

@@ -3,7 +3,8 @@
 // them.
 #pragma once
 
-#include "SynthPanels.h"
+#include "Presets.h"
+#include "SynthSource.h"
 
 #include "../mp_audio/OrganExtension.h"
 
@@ -19,10 +20,11 @@ struct RecipeRank {
 
 RecipeRank rankOf(const Recipe& recipe);
 Recipe recipeOf(const RecipeRank& rank);
+// One pipe of it, voiced for the source.
 VoicedPipe voicedPipe(const RecipeRank& rank, int key);
 
 std::vector<RecipeField> recipeFields();
-// The panels the program comes with, as recipes.
+// The stops the program comes with, as recipes.
 std::vector<ReadyPanel> recipePanels();
 
 }  // namespace mp::synth

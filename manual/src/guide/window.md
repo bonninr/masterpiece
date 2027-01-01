@@ -83,7 +83,6 @@ disabled until an organ is loaded.
 | **Loading...**, **Stops, ranks and perspectives...**, **Outputs...**, **Voicing...**, **Organ EQ...**, **Reverb...**, **MIDI...** | One item per tab of Organ settings, each opening the window on that tab. See [Organ settings](organ-settings.md). |
 | **Temperament and tuning...** | Opens the tuning panel, as the tuning button in the bar does. See [Transposer, temperament and pitch](playing.md#transposer-temperament-and-pitch). |
 | **Combinations** | Shows or hides the Combinations window. Ticked while shown. See [The player's own combinations](playing.md#the-players-own-combinations). |
-| **Synthetic stops** | Shows or hides the Synthetic stops window. Ticked while shown. See [Synthetic stops](synthetic-stops.md). |
 | **New organ...** | Makes an organ from a template and opens it for editing. Standalone program on a computer only. See [New organs](organ-editor.md#new-organs). |
 | **Edit organ** | Turns edit mode on and off. Ticked while on. Standalone program on a computer only. See [Organ editor](organ-editor.md). |
 | **Reload organ** | Loads the organ again from its files, with its current settings. |

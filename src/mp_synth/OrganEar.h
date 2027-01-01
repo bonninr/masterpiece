@@ -1,6 +1,6 @@
 // What the organ's own stops sound like, heard in its samples: how loud they
-// are, and the room they were recorded in. A new panel starts from this, so
-// that its stops stand among the organ's.
+// are, and the room they were recorded in. A new stop starts from this, so
+// that it stands among them.
 #pragma once
 
 #include "../mp_core/OrganModel.h"
