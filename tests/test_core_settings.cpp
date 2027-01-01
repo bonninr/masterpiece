@@ -2820,6 +2820,7 @@ public:
       MP_CHECK(l.name.isNotEmpty() && l.name != l.code, code + ": the file names its language");
 
       juce::LocalisedStrings file(text, false);
+      MP_CHECK(file.getLanguageName() == l.name, code + ": the list shows the name the file gives");
       MP_CHECK(file.getCountryCodes().size() > 0, code + ": the file lists its countries");
 
       for (const auto& line : juce::StringArray::fromLines(text)) {

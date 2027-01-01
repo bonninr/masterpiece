@@ -7,10 +7,25 @@
 namespace mp {
 
 namespace {
-bool hasLanguage(const juce::String& code) {
-  for (const auto& l : availableLanguages())
-    if (l.code == code) return true;
-  return false;
+juce::String textOfFile(int index) {
+  int size = 0;
+  const char* data = MpTranslations::getNamedResource(MpTranslations::namedResourceList[index], size);
+  return juce::String::fromUTF8(data, size);
+}
+
+// The file that names a language, or -1. The list of files says which there
+// are, and a file names its language above its first string: only the one in
+// use is read whole. All of them took a third of a start.
+int mainFileOf(const juce::String& code) {
+  for (int i = 0; i < MpTranslations::namedResourceListSize; ++i)
+    if (isMainLanguageFile(MpTranslations::originalFilenames[i]) &&
+        languageOfFile(MpTranslations::originalFilenames[i]) == code)
+      return i;
+  return -1;
+}
+
+juce::String nameInFile(int index) {
+  return juce::LocalisedStrings(textOfFile(index).upToFirstOccurrenceOf("\"", false, false), false).getLanguageName();
 }
 }  // namespace
 
@@ -51,10 +66,7 @@ juce::String translationText(const juce::String& code) {
   std::vector<std::pair<juce::String, juce::String>> files;
   for (int i = 0; i < MpTranslations::namedResourceListSize; ++i) {
     const juce::String name = MpTranslations::originalFilenames[i];
-    if (languageOfFile(name) != code) continue;
-    int size = 0;
-    const char* data = MpTranslations::getNamedResource(MpTranslations::namedResourceList[i], size);
-    files.emplace_back(name, juce::String::fromUTF8(data, size));
+    if (languageOfFile(name) == code) files.emplace_back(name, textOfFile(i));
   }
   return joinLanguageFiles(code, std::move(files));
 }
@@ -64,8 +76,8 @@ std::vector<Language> availableLanguages() {
   for (int i = 0; i < MpTranslations::namedResourceListSize; ++i) {
     if (!isMainLanguageFile(MpTranslations::originalFilenames[i])) continue;
     const auto code = languageOfFile(MpTranslations::originalFilenames[i]);
-    juce::LocalisedStrings file(translationText(code), false);
-    out.push_back({code, file.getLanguageName().isNotEmpty() ? file.getLanguageName() : code});
+    const auto name = nameInFile(i);
+    out.push_back({code, name.isNotEmpty() ? name : code});
   }
   std::sort(out.begin(), out.end(),
             [](const Language& a, const Language& b) { return a.code < b.code; });
@@ -78,15 +90,21 @@ juce::String systemLanguageCode() {
                           .toLowerCase()
                           .upToFirstOccurrenceOf("-", false, false)
                           .upToFirstOccurrenceOf("_", false, false);
-  return hasLanguage(system) ? system : juce::String("en");
+  return mainFileOf(system) >= 0 ? system : juce::String("en");
 }
 
 juce::String applyLanguage(const juce::String& choice) {
   const auto want = choice.isEmpty() ? systemLanguageCode() : choice.toLowerCase();
-  if (want == "en" || !hasLanguage(want)) {
+  const int file = want == "en" ? -1 : mainFileOf(want);
+  if (file < 0) {
     juce::LocalisedStrings::setCurrentMappings(nullptr);
     return "en";
   }
+  // The program chooses its language before the first window and again with
+  // the rest of the settings.
+  if (const auto* spoken = juce::LocalisedStrings::getCurrentMappings();
+      spoken != nullptr && spoken->getLanguageName() == nameInFile(file))
+    return want;
   juce::LocalisedStrings::setCurrentMappings(new juce::LocalisedStrings(translationText(want), false));
   return want;
 }
