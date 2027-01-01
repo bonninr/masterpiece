@@ -392,6 +392,9 @@ struct Voice {
   // rank ships no release, and applying it to a real tail murders seconds of
   // room in a tenth of a second. A real tail plays to its end instead.
   bool releaseIsSample = false;
+  // How much faster than recorded it dies away (PipeLayer::releaseDecayDbPerSec),
+  // in hundredths of a dB a second.
+  uint16_t releaseFall = 0;
   // Attack->release overlap crossfade, GrandOrgue's way: note-off does not
   // cut the attack but keeps it sounding while fading out over the release's
   // own authored crossfade length, and the tail fades in from the matched
@@ -1769,6 +1772,8 @@ private:
   // A falling release level (the staccato fade) after a block: the voice ends
   // when it reaches silence.
   void fallReleaseLevel(Voice& v, size_t index, int numFrames);
+  // What a voice's releaseFall leaves of its level after some frames.
+  float releaseFallOver(const Voice& v, int numFrames) const;
 
   // Render the voices at these pool indices into `out`. This is the unit of
   // work a thread takes; the shares never overlap, so no voice is touched

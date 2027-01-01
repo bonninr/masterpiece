@@ -2195,6 +2195,8 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
     }
     if (v.layer->releaseLevelDb != 0.0)
       v.releaseLevel *= static_cast<float>(std::pow(10.0, std::clamp(v.layer->releaseLevelDb, -60.0, 24.0) / 20.0));
+    if (v.layer->releaseDecayDbPerSec > 0.0)
+      v.releaseFall = static_cast<uint16_t>(std::lround(100.0 * std::min(v.layer->releaseDecayDbPerSec, 600.0)));
     // The live release tail (#1747): the release falls to silence over the
     // set length, the steeper of this and a staccato fade winning. A rank's
     // own length counts where it is the shorter (#1784).
@@ -2553,11 +2555,14 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
   fallReleaseLevel(v, index, numFrames);
 }
 
+float VoiceEngine::releaseFallOver(const Voice& v, int numFrames) const {
+  return static_cast<float>(std::pow(10.0, -0.01 * v.releaseFall * numFrames / sampleRate_ / 20.0));
+}
+
 void VoiceEngine::fallReleaseLevel(Voice& v, size_t index, int numFrames) {
-  // The rank's own faster decay (PipeLayer::releaseDecayDbPerSec), until it is
-  // 100 dB down.
-  if (v.phase == VoicePhase::Release && v.releaseIsSample && v.layer != nullptr && v.layer->releaseDecayDbPerSec > 0.0) {
-    v.releaseLevel *= static_cast<float>(std::pow(10.0, -v.layer->releaseDecayDbPerSec * numFrames / sampleRate_ / 20.0));
+  if (v.releaseFall > 0 && v.phase == VoicePhase::Release && v.releaseIsSample) {
+    v.releaseLevel *= releaseFallOver(v, numFrames);
+    // 100 dB down nothing is left of it.
     if (v.releaseLevel < 1.0e-5f) {
       v.releaseLevel = 0.0f;
       v.phase = VoicePhase::Idle;
@@ -2850,9 +2855,22 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // Folded in once rather than applied per tap. For Float32 this is 1.0f and
   // the multiply below is the one the gain needed anyway.
   // A release sample sounds at its own level, which is 1 unless a GrandOrgue
-  // release technique lowered it (Voice::releaseLevel).
-  const float storeScale =
-      storageScale(buf) * (v.phase == VoicePhase::Release && v.releaseIsSample ? v.releaseLevel : 1.0f);
+  // release technique lowered it (Voice::releaseLevel). It keeps that level
+  // while it is faded out at the cutoff, and where it is read from the disk.
+  const float releaseLevel = v.phase == VoicePhase::Release ? v.releaseLevel : 1.0f;
+  const float storeScale = storageScale(buf) * releaseLevel;
+  // One that dies away faster than recorded goes in a straight line over the
+  // block to the level fallReleaseLevel leaves after it: a run is given its
+  // levels frame by frame, as under a tremulant.
+  const float fallStep = v.releaseFall > 0 && v.phase == VoicePhase::Release && v.releaseIsSample && numFrames > 0
+                             ? (releaseFallOver(v, numFrames) - 1.0f) / static_cast<float>(numFrames)
+                             : 0.0f;
+  if (fallStep != 0.0f) tremMoving = true;
+  const auto fallen = [fallStep](int m) { return 1.0f + fallStep * static_cast<float>(m); };
+  const auto fall = [&](float* levels, int first, int n) {
+    if (fallStep != 0.0f)
+      for (int k = 0; k < n; ++k) levels[k] *= fallen(first + k);
+  };
 
   // What a coded sample's windows decode (DecodeScratch::groupReads): the
   // frames before the block its loop's reads start in are played once.
@@ -2932,7 +2950,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         } else if (st != nullptr && f - st->base >= 0 && f - st->base < filled) {
           const size_t idx = st->place(f - st->base) +
                              static_cast<size_t>(std::min(c, st->channels - 1));
-          x = idx < st->ring.size() ? st->ring[idx] : 0.0f;
+          x = idx < st->ring.size() ? st->ring[idx] * releaseLevel : 0.0f;
         } else {
           continue;  // not read yet: no judgement from it
         }
@@ -3244,6 +3262,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             tailLevels[k] = (levels[k] * ins[k]) * storeScale;
             attackLevels[k] = levels[k] * oldScale * gones[k];
           }
+          fall(tailLevels, i, n);
           v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
                                           tailLevels, out, numChannels, i, n, fbase, taps);
           v.xfadeOldCursor = renderOld(ob, old, attackLevels, i, n);
@@ -3318,6 +3337,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             float envs[kTremChunk];
             fillLevels(v.gain * wind.ampMul, i, n, envs);
             for (int k = 0; k < n; ++k) envs[k] *= storeScale;
+            fall(envs, i, n);
             v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
                                             envs, out, numChannels, i, n, fbase, taps);
             simdFramesHere += static_cast<uint64_t>(n);
@@ -3431,7 +3451,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.relXfadeLeft = 0;
               // The ring is in real units: the level goes on as it is, with
               // no storage scale, as the per-frame path does for it.
-              const float env = v.gain * wind.ampMul * v.releaseGain;
+              const float env = v.gain * wind.ampMul * releaseLevel;
               v.cursor = base + simd::renderRun(isa_, ring, st.channels, v.cursor - base,
                                                 windRatio, env, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);
@@ -3444,7 +3464,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
               float envs[kTremChunk];
-              fillLevels(v.gain * wind.ampMul, i, n, envs);
+              fillLevels(v.gain * wind.ampMul * releaseLevel, i, n, envs);
+              fall(envs, i, n);
               v.cursor = base + simd::renderRunSweep(isa_, ring, st.channels, v.cursor - base, stepAt(i),
                                                      sweepGrow, envs, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);
@@ -3497,7 +3518,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         const int want = std::min(numFrames - i, kTremChunk);
         const float level = v.gain * wind.ampMul;
         // The ring is in real units; the resident sample in storage counts.
-        const float scale = st != nullptr ? 1.0f : storeScale;
+        const float scale = st != nullptr ? releaseLevel : storeScale;
         double p = v.cursor;
         float gain = fading ? v.releaseGain : 1.0f;
         bool ends = false;
@@ -3519,6 +3540,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             if (framesLeft < static_cast<double>(kReleaseEndFadeFrames))
               e *= static_cast<float>(
                   std::max(0.0, framesLeft / static_cast<double>(kReleaseEndFadeFrames)));
+            e *= fallen(i + n);
           }
           envs[n] = e * scale;
           p += stepAt(i + n);
@@ -3609,6 +3631,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           v.relXfadeLeft = 0;
         }
         envReal *= v.releaseGain;
+        if (fallStep != 0.0f) envReal *= fallen(i);
         // A file cut dead at its end still must not click.
         const double framesLeft = static_cast<double>(total) - v.cursor;
         if (framesLeft < static_cast<double>(kReleaseEndFadeFrames))
@@ -3705,14 +3728,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         // enough to pass a render comparison, loud enough to be a click.
         const auto tap = [&](int64_t f, int srcCh) -> float {
           if (f < resident) return raw(f, srcCh) * storeScale;
-          if (ringSt == nullptr) return streamedSample(voiceIndex, buf, f, srcCh);
+          if (ringSt == nullptr) return streamedSample(voiceIndex, buf, f, srcCh) * releaseLevel;
           if (f < ringLo || f >= ringHi) {
             // Past a run cut short: looked at again once a frame.
             if (!(ringShort && ringAt == i && f >= ringHi)) gatherRing(f, i);
             if (f < ringLo || f >= ringHi) return ringShortfall(f);
           }
           return ringRun[static_cast<size_t>(f - ringLo) * static_cast<size_t>(bufChannels) +
-                         static_cast<size_t>(srcCh)];
+                         static_cast<size_t>(srcCh)] * releaseLevel;
         };
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
@@ -5440,7 +5463,7 @@ void VoiceEngine::prefetchRun(const TailRun& r, int lines) const {
 bool VoiceEngine::runFits(const Voice& v, int& lead) const {
   if (v.phase != VoicePhase::Release || !v.releaseIsSample || v.xfadeBuf != nullptr || v.relXfadeLeft > 0 || !v.rests ||
       v.pending != 0 || v.alignPending || v.delayFrames > 0 || v.attackLeft > 0 || v.quietFrames > 0 || v.shelf ||
-      v.releaseLevelStep > 0.0f || v.voicingGain != v.voicingTarget || (v.harmonicIndex >= 0 && harmonicValues_ != nullptr))
+      v.releaseLevelStep > 0.0f || v.releaseFall > 0 || v.voicingGain != v.voicingTarget || (v.harmonicIndex >= 0 && harmonicValues_ != nullptr))
     return false;
   const SampleBuffer& b = *v.buffer;
   const int64_t total = b.totalFrames();
