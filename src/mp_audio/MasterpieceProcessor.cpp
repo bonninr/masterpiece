@@ -3543,9 +3543,8 @@ std::string MasterpieceProcessor::organKey() const {
 }
 
 std::string MasterpieceProcessor::organKeyFor(const juce::File& odf, std::string* name) {
-  // Only the header is needed, and _General is the first table in the file —
-  // so this does not pay for parsing a 60 000-row Sample table just to find
-  // out where the settings live.
+  // Only the header is needed: this does not pay for parsing a 60 000-row
+  // Sample table just to find out where the settings live.
   OdfLoader loader;
   OdfLoader::Options opts;
   opts.headerOnly = true;

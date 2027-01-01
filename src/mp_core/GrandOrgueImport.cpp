@@ -2,6 +2,7 @@
 #include "OrganModel.h"
 #include "GrandOrgueStockImages.h"
 #include "InParallel.h"
+#include "ReadFile.h"
 #include "Utf8Path.h"
 
 #include <pugixml.hpp>
@@ -2356,16 +2357,14 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
 }
 
 GrandOrgueImportReport convertGrandOrgue(const std::string& path, bool headerOnly) {
-  std::ifstream f(pathOf(path), std::ios::binary);
-  if (!f) {
+  std::string text;
+  if (!readFile(pathOf(path), text)) {
     GrandOrgueImportReport rep;
     rep.error = "cannot open " + path;
     return rep;
   }
-  std::ostringstream ss;
-  ss << f.rdbuf();
   const auto slash = path.find_last_of("/\\");
-  return convertGrandOrgueText(ss.str(), slash == std::string::npos ? "." : path.substr(0, slash),
+  return convertGrandOrgueText(text, slash == std::string::npos ? "." : path.substr(0, slash),
                                headerOnly);
 }
 

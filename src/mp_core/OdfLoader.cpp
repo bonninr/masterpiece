@@ -21,6 +21,7 @@
 
 #include "CodmCompiler.h"
 #include "GrandOrgueImport.h"
+#include "ReadFile.h"
 #include "mp_jorgan/JOrganImport.h"
 #include "Temperament.h"
 
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <functional>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <vector>
 #include <fstream>
@@ -90,10 +92,9 @@ bool hasSuffixInsensitive(const std::string& value, const char* suffix) {
                     });
 }
 
+bool isSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+
 std::string trim(std::string s) {
-  const auto isSpace = [](char c) {
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-  };
   s.erase(s.begin(), std::find_if(s.begin(), s.end(),
                                   [&](char c) { return !isSpace(c); }));
   s.erase(std::find_if(s.rbegin(), s.rend(),
@@ -108,30 +109,48 @@ std::string trim(std::string s) {
 // (Options::reportUnreadFields). Null otherwise, which costs one test a read.
 thread_local std::unordered_set<std::string>* fieldsAskedFor = nullptr;
 
-// Field with full-name-first, compact-code fallback (OdfEdit dict).
-// Reads <Field>value</Field> child text (trimmed for pretty-printed files).
-std::string field(const pugi::xml_node& row, const char* full, const char* code = nullptr) {
+// A compact definition (rows named <o>, fields named by letter) leaves out
+// every field that holds its default, and some of those defaults are not the
+// ones a long-form file would be read with when a field is missing. Each one
+// below was checked against the long form the format's own program writes from
+// the same compact file (Nancy, #53).
+bool isCompact(const pugi::xml_node& row) { return std::strcmp(row.name(), "o") == 0; }
+
+// A field's text as the file has it, "" when the row has no such field: by its
+// full name, or by its letter in a compact definition (OdfEdit dict). A
+// compact row is asked for the letter first: it has no full names, and looking
+// for one goes through every field of the row.
+const char* textOf(const pugi::xml_node& row, const char* full, const char* code) {
   if (fieldsAskedFor != nullptr) {
     const std::string table = row.parent().attribute("ObjectType").value();
     fieldsAskedFor->insert(table + "." + full);
     if (code != nullptr) fieldsAskedFor->insert(table + "." + code);
   }
-  auto e = row.child(full);
-  if (!e && code != nullptr) e = row.child(code);
-  return e ? trim(e.child_value()) : std::string{};
+  const bool letterFirst = code != nullptr && isCompact(row);
+  pugi::xml_node e = row.child(letterFirst ? code : full);
+  if (!e && code != nullptr) e = row.child(letterFirst ? full : code);
+  return e.child_value();
+}
+
+// The same as a string, trimmed for pretty-printed files.
+std::string field(const pugi::xml_node& row, const char* full, const char* code = nullptr) {
+  const char* from = textOf(row, full, code);
+  while (isSpace(*from)) ++from;
+  const char* to = from + std::strlen(from);
+  while (to > from && isSpace(to[-1])) --to;
+  return {from, to};
 }
 
 // A compact definition writes whole numbers in scientific notation: 127 is
 // "1.27e+2" and 30 is "3e+1". Read as an integer that is 1 and 3, which is
 // how Nancy's controls loaded at 1% where they should start full (#53).
 int fieldInt(const pugi::xml_node& row, const char* full, const char* code, int dflt) {
-  const std::string v = field(row, full, code);
-  if (v.empty()) return dflt;
+  const char* v = textOf(row, full, code);
   char* end = nullptr;
-  const long r = std::strtol(v.c_str(), &end, 10);
-  if (end == v.c_str()) return dflt;
+  const long r = std::strtol(v, &end, 10);
+  if (end == v) return dflt;
   if (*end == '.' || *end == 'e' || *end == 'E') {
-    const double d = std::strtod(v.c_str(), nullptr);
+    const double d = std::strtod(v, nullptr);
     if (std::isfinite(d) && std::fabs(d) < 2.0e9)
       return static_cast<int>(std::lround(d));
   }
@@ -150,28 +169,20 @@ int ceilingField(const pugi::xml_node& row, const char* full, const char* code, 
 }
 
 double fieldDouble(const pugi::xml_node& row, const char* full, const char* code, double dflt) {
-  const std::string v = field(row, full, code);
-  if (v.empty()) return dflt;
+  const char* v = textOf(row, full, code);
   char* end = nullptr;
-  const double r = std::strtod(v.c_str(), &end);
-  return (end != v.c_str()) ? r : dflt;
+  const double r = std::strtod(v, &end);
+  return end != v ? r : dflt;
 }
 
 bool fieldBool(const pugi::xml_node& row, const char* full, const char* code, bool dflt) {
-  const std::string v = field(row, full, code);
-  if (v.empty()) return dflt;
-  const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(v[0])));
+  const char* v = textOf(row, full, code);
+  while (isSpace(*v)) ++v;
+  const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(*v)));
   if (c == 'y' || c == '1' || c == 't') return true;
   if (c == 'n' || c == '0' || c == 'f') return false;
   return dflt;
 }
-
-// A compact definition (rows named <o>, fields named by letter) leaves out
-// every field that holds its default, and some of those defaults are not the
-// ones a long-form file would be read with when a field is missing. Each one
-// below was checked against the long form the format's own program writes from
-// the same compact file (Nancy, #53).
-bool isCompact(const pugi::xml_node& row) { return std::string(row.name()) == "o"; }
 
 std::string lower(std::string s) {
   for (auto& c : s)
@@ -208,35 +219,30 @@ std::string packageDirName(Id packageId) {
 // reported when its sample is read.
 class DiskIndex {
 public:
-  explicit DiskIndex(std::string rootDir) : root_(std::move(rootDir)) {}
+  explicit DiskIndex(const std::string& rootDir) : root_(pathOf(rootDir)) {}
 
-  bool missing(const std::string& rel) {
+  bool missing(std::string rel) {
     if (root_.empty() || rel.empty()) return false;
-    std::string p = rel;
-    std::replace(p.begin(), p.end(), '\\', '/');
-    const std::filesystem::path full = pathOf(root_) / pathOf(p);
-    const std::filesystem::path name = full.filename();
+    std::replace(rel.begin(), rel.end(), '\\', '/');
+    const size_t cut = rel.rfind('/') + 1;  // 0 without a folder
+    const std::string name = rel.substr(cut);
     if (!name.empty() && name != "." && name != "..") {
-      const std::filesystem::path dir = full.parent_path();
-      auto known = dirs_.find(dir.native());
-      if (known == dirs_.end()) {
-        known = dirs_.emplace(dir.native(), Folder{}).first;
-        std::error_code ec;
-        for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end;
-             it.increment(ec))
-          known->second.names.insert(it->path().filename().native());
-        // A folder that is not there holds none of its files. A demo names
-        // the whole organ and ships a part of it: most of what Nancy's names
-        // is in folders it does not have, and each of those files was asked
-        // for on its own.
-        std::error_code dirEc;
-        known->second.absent = !std::filesystem::is_directory(dir, dirEc);
+      // Files come a folder at a time: the one just asked about is at hand.
+      if (at_ == nullptr || rel.compare(0, cut, atDir_) != 0) {
+        atDir_ = rel.substr(0, cut);
+        const auto [known, isNew] = dirs_.try_emplace(atDir_);
+        if (isNew) known->second = listed(root_ / pathOf(atDir_));
+        at_ = &known->second;
       }
-      if (known->second.absent) return true;
-      if (known->second.names.count(name.native()) != 0) return false;
+      if (at_->absent) return true;
+#if defined(_WIN32)
+      if (at_->names.count(pathOf(name).native()) != 0) return false;
+#else
+      if (at_->names.count(name) != 0) return false;
+#endif
     }
     std::error_code ec;
-    return !std::filesystem::exists(full, ec);
+    return !std::filesystem::exists(root_ / pathOf(rel), ec);
   }
 
 private:
@@ -244,8 +250,25 @@ private:
     std::unordered_set<std::filesystem::path::string_type> names;
     bool absent = false;
   };
-  std::string root_;
-  std::unordered_map<std::filesystem::path::string_type, Folder> dirs_;
+
+  static Folder listed(const std::filesystem::path& dir) {
+    Folder out;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+      out.names.insert(it->path().filename().native());
+    // A folder that is not there holds none of its files. A demo names the
+    // whole organ and ships a part of it: most of what Nancy's names is in
+    // folders it does not have, and each of those files was asked for on its
+    // own.
+    std::error_code dirEc;
+    out.absent = !std::filesystem::is_directory(dir, dirEc);
+    return out;
+  }
+
+  std::filesystem::path root_;
+  std::unordered_map<std::string, Folder> dirs_;  // by the folder's name in the definition
+  std::string atDir_;
+  const Folder* at_ = nullptr;
 };
 
 // Iterate rows of every <ObjectList ObjectType="table"> block (exact-case
@@ -267,12 +290,47 @@ bool isEncryptedFile(const std::string& file) {
   return hasSuffixInsensitive(file, ".hbw") || hasSuffixInsensitive(file, ".hbx");
 }
 
+// A definition with nothing but its general table, which says whose organ it
+// is, or "" where that takes the whole file. The programs that write the
+// format put that table first or last, beside up to 80 MB of others.
+std::string generalTableOnly(const std::string& path) {
+  constexpr std::streamoff kPiece = 64 * 1024;
+  std::ifstream f(pathOf(path), std::ios::binary | std::ios::ate);
+  const std::streamoff size = f ? static_cast<std::streamoff>(f.tellg()) : 0;
+  if (size < 4 * kPiece) return {};
+  std::string pieces[2];
+  for (int i = 0; i < 2; ++i) {
+    pieces[i].resize(static_cast<size_t>(kPiece));
+    f.seekg(i == 0 ? std::streamoff{0} : size - kPiece);
+    if (!f.read(pieces[i].data(), kPiece)) return {};
+  }
+  const size_t tables = pieces[0].find("<ObjectList");
+  if (tables == std::string::npos || pieces[0].rfind("<Hauptwerk FileFormat=\"Organ\"", tables) == std::string::npos) return {};
+  for (const auto& piece : pieces) {
+    const size_t from = piece.find("<ObjectList ObjectType=\"_General\">");
+    const size_t to = from == std::string::npos ? from : piece.find("</ObjectList>", from);
+    if (to == std::string::npos) continue;
+    std::string alone = pieces[0].substr(0, tables) + piece.substr(from, to - from) + "</ObjectList></Hauptwerk>";
+    if (pugi::xml_document doc; doc.load_string(alone.c_str())) return alone;
+  }
+  return {};
+}
+
 void reportEncrypted(OrganModel& model, OdfDiagnostics& diag, const std::string& file) {
   if (file.empty()) return;
   model.hasEncryptedSamples = true;
   if (std::find(diag.encryptedSamples.begin(), diag.encryptedSamples.end(), file) ==
       diag.encryptedSamples.end())
     diag.encryptedSamples.push_back(file);
+}
+
+// Every encrypted file a field below `node` names.
+void findEncrypted(const pugi::xml_node& node, OrganModel& model, OdfDiagnostics& diag) {
+  for (const pugi::xml_node child : node.children()) {
+    if (std::strstr(child.name(), "Filename") != nullptr)
+      if (const std::string file = trim(child.child_value()); isEncryptedFile(file)) reportEncrypted(model, diag, file);
+    findEncrypted(child, model, diag);
+  }
 }
 
 // A drawstop latches, whatever the definition says (#445).
@@ -399,26 +457,26 @@ bool OdfLoader::load(const std::string& odfPath, const Options& opts,
   (void)progress;
   // A jOrgan disposition likewise, by the jOrgan module (src/mp_jorgan).
   if (isJOrganDisposition(odfPath)) {
-    const JOrganImportReport j = convertJOrgan(odfPath, "", opts.headerOnly);
+    JOrganImportReport j = convertJOrgan(odfPath, "", opts.headerOnly);
     if (!j.ok) {
       outDiag.errors.emplace_back(j.error);
       return false;
     }
     for (const auto& n : j.notes) outDiag.warnings.emplace_back("jOrgan import: " + n);
-    const bool ok = loadFromXmlString(j.xml, odfPath, opts, outModel, outDiag);
+    const bool ok = loadFromXmlString(std::move(j.xml), odfPath, opts, outModel, outDiag);
     outModel.everyKeyboardPlayable = true;
     return ok;
   }
   // A GrandOrgue definition is converted to the equivalent definition in
   // memory and loaded as that; nothing past this point knows the difference.
   if (isGrandOrgueDefinition(odfPath)) {
-    const GrandOrgueImportReport go = convertGrandOrgue(odfPath, opts.headerOnly);
+    GrandOrgueImportReport go = convertGrandOrgue(odfPath, opts.headerOnly);
     if (!go.ok) {
       outDiag.errors.emplace_back(go.error);
       return false;
     }
     for (const auto& n : go.notes) outDiag.warnings.emplace_back("GrandOrgue import: " + n);
-    const bool ok = loadFromXmlString(go.xml, odfPath, opts, outModel, outDiag);
+    const bool ok = loadFromXmlString(std::move(go.xml), odfPath, opts, outModel, outDiag);
     // Its keyboards are all manuals (#638).
     outModel.everyKeyboardPlayable = true;
     // Its swell boxes follow GrandOrgue's level law (#774).
@@ -443,17 +501,16 @@ bool OdfLoader::load(const std::string& odfPath, const Options& opts,
       }
     return ok;
   }
-  std::ifstream f(pathOf(odfPath), std::ios::binary);
-  if (!f) {
+  std::string xml;
+  if (opts.headerOnly) xml = generalTableOnly(odfPath);
+  if (xml.empty() && !readFile(pathOf(odfPath), xml)) {
     outDiag.errors.emplace_back("cannot open ODF file: " + odfPath);
     return false;
   }
-  std::ostringstream ss;
-  ss << f.rdbuf();
-  return loadFromXmlString(ss.str(), odfPath, opts, outModel, outDiag);
+  return loadFromXmlString(std::move(xml), odfPath, opts, outModel, outDiag);
 }
 
-bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fileNameHint,
+bool OdfLoader::loadFromXmlString(std::string xml, const std::string& fileNameHint,
                                   const Options& opts, OrganModel& outModel,
                                   OdfDiagnostics& outDiag) {
   outModel = OrganModel{};
@@ -468,8 +525,12 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     return false;
   }
 
+  // Parsed where it lies, without a second copy: the document points into the
+  // text, and the text is no longer itself.
+  const std::string head = xml.substr(0, 4096);
   pugi::xml_document doc;
-  const auto parseResult = doc.load_string(xml.c_str());
+  const auto parseResult =
+      doc.load_buffer_inplace(xml.data(), std::strlen(xml.c_str()), pugi::parse_default, pugi::encoding_utf8);
   if (!parseResult) {
     outDiag.errors.emplace_back(std::string("XML parse error at offset ") +
                                 std::to_string(parseResult.offset) + ": " +
@@ -494,7 +555,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
   else if (docName == "CustomOrgan_Hauptwerk_xml")
     outModel.odfType = OdfType::Codm;
   else
-    outModel.odfType = detectType(xml.substr(0, 4096), fileNameHint);
+    outModel.odfType = detectType(head, fileNameHint);
 
   if (outModel.odfType == OdfType::Unknown) {
     outDiag.errors.emplace_back("Unknown ODF type: not Full (*.Organ_Hauptwerk_xml) nor CODM (*.CustomOrgan_Hauptwerk_xml)");
@@ -631,10 +692,16 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     if (s.encrypted) reportEncrypted(outModel, outDiag, s.fileName);
   });
 
-  // Encrypted *Filename fields anywhere else (nested spots, ADR-003).
-  for (auto node : doc.select_nodes("//*[contains(name(), 'Filename')]")) {
-    const std::string file = trim(node.node().child_value());
-    if (isEncryptedFile(file)) reportEncrypted(outModel, outDiag, file);
+  // Encrypted *Filename fields anywhere else (nested spots, ADR-003). The
+  // tables left out are read above or name no files, and they are nine tenths
+  // of a definition.
+  {
+    static const std::unordered_set<std::string> leftOut = {
+        "Sample", "Pipe_SoundEngine01", "Pipe_SoundEngine01_Layer", "Pipe_SoundEngine01_AttackSample",
+        "Pipe_SoundEngine01_ReleaseSample", "Switch", "SwitchLinkage", "ImageSetInstance", "CombinationElement",
+        "EnclosurePipe", "TremulantWaveformPipe"};
+    for (const pugi::xml_node list : odfRoot.children())
+      if (leftOut.count(list.attribute("ObjectType").value()) == 0) findEncrypted(list, outModel, outDiag);
   }
   if (outModel.hasEncryptedSamples)
     // Said plainly, and without an internal issue number: a player reading

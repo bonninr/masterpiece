@@ -98,7 +98,7 @@ public:
             ProgressFn progress = {});
 
   // Load from memory (tests + SQLite round-trip).
-  bool loadFromXmlString(const std::string& xml, const std::string& fileNameHint,
+  bool loadFromXmlString(std::string xml, const std::string& fileNameHint,
                          const Options& opts, OrganModel& outModel,
                          OdfDiagnostics& outDiag);
 };
