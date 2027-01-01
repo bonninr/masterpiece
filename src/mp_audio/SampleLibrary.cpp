@@ -2267,6 +2267,63 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
                                   : std::string();
   servesBothRates_.store(!forBoth.empty());
   const auto writtenAs = [&]() -> const std::string& { return servesBothRates_.load() ? forBoth : fingerprint; };
+  // A struck stop plays on past its file's loop. A cache from before that was
+  // known can hold the loop's fade there, written into the frames
+  // (SampleBuffer::loopFadeBaked): a bell swells in it and jumps behind it.
+  // Those samples, a few of any organ, are read from their files again. Says
+  // how many; one that cannot be read stays as the cache has it, and so does
+  // all of an organ played straight from its package.
+  const auto mendStruck = [&](Store& from) -> size_t {
+    if (!loopFadeMs_ || archive_ != nullptr) return 0;
+    std::unordered_map<const SampleBuffer*, std::vector<Id>> faded;  // with the samples that share each
+    for (const auto& [rankId, rank] : model.ranks) {
+      (void)rankId;
+      for (const auto& pipe : rank.pipes)
+        for (const auto& layer : pipe.layers) {
+          if (!layer.struck()) continue;
+          for (const auto& a : layer.attacks) {
+            const auto it = from.find(a.sample.sampleId);
+            if (it != from.end() && it->second->loopFadeBaked > 0 && loopFadeMs_(it->first) <= 0.0)
+              faded[it->second.get()].push_back(it->first);
+          }
+        }
+    }
+    std::vector<std::pair<std::vector<Id>, std::shared_ptr<SampleBuffer>>> again;
+    again.reserve(faded.size());
+    for (auto& [buffer, ids] : faded) again.emplace_back(std::move(ids), nullptr);
+    inParallel(again.size(), decodingThreads(), [&](size_t i) {
+      try {
+        const Id id = again[i].first.front();
+        const SampleRef& ref = model.samples.at(id);
+        const auto path = resolveIgnoringCase(
+            resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
+        LoadRoom room(codeSamples_);
+        const std::unique_ptr<juce::AudioFormatReader> reader(
+            room.formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
+        auto buffer = std::make_shared<SampleBuffer>();
+        Bake bakeOne;
+        if (reader == nullptr ||
+            !readInto(*reader, room, *buffer, 0, loopSelection, storage_, heldMono(id), loadRate_, false, releaseMaxMs_,
+                      grandOrgueLoops_, bakeFor(id, bakeOne), shortSamples_.count(id) != 0, 0.0, false,
+                      struckSamples_.count(id) != 0))
+          return;
+        narrowSampleBuffer(*buffer);
+        if (room.codes) codeSampleBuffer(*buffer, codingLevel(), codeLossy_, &room.code);
+        again[i].second = std::move(buffer);
+      } catch (const std::exception&) {
+      }
+    });
+    size_t mended = 0;
+    for (const auto& [ids, buffer] : again) {
+      if (buffer == nullptr) continue;
+      ++mended;
+      for (const Id id : ids) from[id] = buffer;
+    }
+    if (mended > 0)
+      juce::Logger::writeToLog("cache: " + juce::String(static_cast<int>(mended)) +
+                               " sample(s) of struck stops read from their files, without their loop's fade");
+    return mended;
+  };
   if (cacheMode_ != CacheMode::Off && !cacheDir_.empty() && !standIns_) {
     auto cached = std::make_shared<Store>();
     // A cache that throws as it is read -- damaged, or more than memory
@@ -2302,6 +2359,9 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       juce::Logger::writeToLog("cache: damaged, read from the samples instead");
     }
     if (fromCache && !cached->empty()) {
+      const size_t mended = mendStruck(*cached);
+      // Most of a cache read again is written again, once it is all in.
+      const bool rewrite = recoded || (4 * mended > cached->size() && fill_.load(std::memory_order_acquire) == nullptr);
       // A cache is written only for a whole organ: every sample asked for
       // is in it.
       report.loaded = static_cast<int>(cached->size());
@@ -2312,7 +2372,8 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
         progress->total.store(report.loaded, std::memory_order_release);
         progress->done.store(report.loaded, std::memory_order_release);
       }
-      if (!endBeside(recoded ? written : nullptr, writtenAs()) && recoded)
+      // What is written beside the reading has those as the old cache had.
+      if (!endBeside(recoded && mended == 0 ? written : nullptr, writtenAs()) && rewrite)
         startCacheWrite(std::move(written), writtenAs());
       return report;
     }

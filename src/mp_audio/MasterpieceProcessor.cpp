@@ -8054,10 +8054,14 @@ void MasterpieceProcessor::armBake() {
                             stampAt(SampleLibrary::sharedRate(sampleRate_)));
   }
   // The loop's fade its pipe's layer asks of a voice; none for a pipe that is
-  // struck, which plays through its file's loop.
+  // struck, which plays through its file's loop. The stamp above does not
+  // tell a layer that is struck without being percussive: most sets have
+  // some, their keys' clicks, and every one of them would write its cache
+  // again. Where a cache from before holds such a fade, the library reads
+  // that sample from its file (SampleLibrary::loadAll).
   const auto fadeOf = [this](Id id) {
     const auto it = bakeOwners_.find(id);
-    return it == bakeOwners_.end() || it->second.layer->percussive ? 0.0 : it->second.layer->loopCrossfadeMs;
+    return it == bakeOwners_.end() || it->second.layer->struck() ? 0.0 : it->second.layer->loopCrossfadeMs;
   };
   samples_.setLoopFade(fadeOf);
   if (!retune) {

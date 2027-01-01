@@ -1743,6 +1743,7 @@ private:
   // sagging chest darkens them, above 0 a rising one brightens them. 0 off
   // the wind model and while the chest holds its pressure.
   float windTiltFor(const Voice& v) const;
+  int fitCrossfade(Voice& v) const;
   void renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
                       DecodeScratch* scratch, int at);
   // A release to or from a coded sample, started in phase (Voice::alignPending).

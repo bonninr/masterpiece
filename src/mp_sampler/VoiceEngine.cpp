@@ -1280,9 +1280,9 @@ void VoiceEngine::writeStart(size_t slot, const VoiceStart& start, const SampleB
   // author edited the ODF to fix a bad or missing chunk. A declared loop that
   // does not fit the resident audio is ignored rather than clamped — a clamped
   // loop invents a pitch, which is worse than a note that stops.
-  // A percussive pipe is struck: its file's loop is not used, as GrandOrgue
-  // leaves it unread.
-  const bool once = start.oneShot || start.layer->percussive;
+  // A struck pipe does not hold on its file's loop: a chime's would stop with
+  // its key. GrandOrgue leaves a percussive pipe's loop unread too.
+  const bool once = start.oneShot || start.layer->struck();
   v.loopStart = once ? -1 : buf.loopStart;
   v.loopEnd = once ? -1 : buf.loopEnd;
   if (!once && start.loopStartOverride >= 0 &&
@@ -2463,8 +2463,41 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
   v.windTiltWas = tilt;
 }
 
+// A release that ends before its crossfade has: a bell rings on in its attack
+// under a silent release, and a release length cuts the silence short. The
+// attack went with it, in full sound. What is left of the fade turns to end
+// with the release: as the organ has it until the last second, then down.
+// Returns how many frames off the turn is, 0 when the fade fits or has turned.
+// The turn keeps the fade where it stands, so no curve steps.
+int VoiceEngine::fitCrossfade(Voice& v) const {
+  const double step = v.ratio * v.heldWindPitch;
+  if (v.phase != VoicePhase::Release || !v.releaseIsSample || v.buffer == nullptr || step <= 0.0) return 0;
+  constexpr double kSpare = 16.0;
+  double left = (static_cast<double>(v.buffer->totalFrames() - kReleaseEndFadeFrames) - v.cursor) / step;
+  if (v.releaseLevelStep > 0.0f)
+    left = std::min(left, static_cast<double>(v.releaseLevel) / static_cast<double>(v.releaseLevelStep) - kSpare);
+  if (v.relXfadeLeft <= left + kSpare) return 0;
+  if (left > sampleRate_) return static_cast<int>(std::ceil(left - sampleRate_));
+  const int now = std::max(1, static_cast<int>(left));
+  const double length = static_cast<double>(v.relXfadeLength) * now / v.relXfadeLeft;
+  v.relXfadeLength = std::max(now, static_cast<int>(std::lround(length)));
+  v.relXfadeLeft = now;
+  return 0;
+}
+
 void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels,
                                  int numFrames, DecodeScratch* scratch, int at) {
+  if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) {
+    constexpr int kMaxChannels = 16;
+    if (const int n = fitCrossfade(v); n > 0 && n < numFrames && numChannels <= kMaxChannels) {
+      renderVoiceRaw(v, index, out, numChannels, n, scratch, at);
+      if (!v.active()) return;
+      float* rest[kMaxChannels];
+      for (int c = 0; c < numChannels; ++c) rest[c] = out[c] + n;
+      renderVoiceRaw(v, index, rest, numChannels, numFrames - n, scratch, at + n);
+      return;
+    }
+  }
   // A coded sample is read through the voice's windows, decoded with this
   // thread's scratch. Without them it cannot sound.
   if (v.buffer != nullptr && v.buffer->coded != nullptr) {
@@ -5932,7 +5965,7 @@ void VoiceEngine::renderTail(const TailVisit& visit, TailInto& into, RunSums* su
   if (!v.active()) {
     g.flags = Glance::kEnded;
   } else if (fade > 0 && (g.flags & Glance::kCrossfading) == 0) {
-    fadesUntil_[slot] = blockAt_ + static_cast<uint32_t>(visit.from + fade);
+    fadesUntil_[slot] = blockAt_ + static_cast<uint32_t>(visit.from + std::min(fade, at - int{visit.from}));
     g.flags |= Glance::kFading;
   } else if ((glances_[slot].flags & Glance::kFading) != 0 && pastBlock(fadesUntil_[slot]) > 0) {
     g.flags |= Glance::kFading;

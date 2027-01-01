@@ -221,6 +221,14 @@ struct PipeLayer {
   // None, #1126). Its key-up fades the attack out, so a recording with no
   // loop stops with its key.
   bool releasesLeftOut = false;
+  // Main_Sustaining: whether the attack holds on its loop while the key is
+  // down. A layer that does not sustain comes without a release in all of 303
+  // definitions, and one that sustains never does: a chime, a celesta. Always
+  // set for a noise effect (Rank::noiseEffect), which holds on a loop it has.
+  bool sustains = true;
+  // Struck, by the definition's own word: the attack plays its recording to
+  // the end whatever its key does, any loop in the file unused.
+  bool struck() const { return percussive || (!sustains && releases.empty() && !releasesLeftOut); }
 };
 
 struct Pipe {
