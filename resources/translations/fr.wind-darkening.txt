@@ -1,2 +1,0 @@
-"Wind darkening" = "Assombrir au vent"
-"How much darker the pipes sound while their wind sags, as a share of the organ's own figures. A larger share softens the high stops at full organ. Works with Sound realism at Most realistic. Saved for this organ." = "De combien les tuyaux s'assombrissent quand leur vent baisse, en part des valeurs propres de l'orgue. Une part plus grande adoucit les jeux aigus au grand-chœur. Agit avec Réalisme du son sur Le plus réaliste. Enregistré pour cet orgue."

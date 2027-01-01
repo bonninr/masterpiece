@@ -1,5 +1,0 @@
-"All organs" = "Tutti gli organi"
-"The same on every organ" = "Uguale su ogni organo"
-"Saved for the organ loaded" = "Salvato per l'organo caricato"
-"Save for all organs" = "Salva per tutti gli organi"
-"Saved for the organ loaded; an organ with no mapping of its own here uses it too" = "Salvato per l'organo caricato; lo usa anche un organo senza un'assegnazione propria qui"

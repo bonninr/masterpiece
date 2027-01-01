@@ -1,1 +1,0 @@
-"Output level. The last lamp lights when the sound goes over full scale and is cut, which is heard as a rattle: lower the volume, or turn on the output limiter." = "Poziom wyjścia. Ostatnia lampka świeci, gdy dźwięk przekracza pełną skalę i zostaje obcięty, co słychać jako brzęczenie: zmniejsz głośność lub włącz limiter wyjścia."

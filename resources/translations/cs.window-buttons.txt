@@ -1,4 +1,0 @@
-"Minimise" = "Minimalizovat"
-"Masterpiece goes to the taskbar and keeps playing" = "Masterpiece přejde na hlavní panel a hraje dál"
-"Held for three seconds, it saves everything and quits Masterpiece" = "Podržením po tři sekundy vše uloží a ukončí Masterpiece"
-"Held for three seconds, it saves everything and shuts the computer down" = "Podržením po tři sekundy vše uloží a vypne počítač"

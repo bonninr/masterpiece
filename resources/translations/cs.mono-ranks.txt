@@ -1,6 +1,0 @@
-# Single ranks in mono, in Organ settings
-"Shown ranks mono" = "Zobrazené řady mono"
-"Shown ranks stereo" = "Zobrazené řady stereo"
-"Hold every rank in the list as it is filtered now in mono" = "Všechny řady v právě filtrovaném seznamu načíst v mono"
-"Hold every rank in the list as it is filtered now in stereo, as recorded" = "Všechny řady v právě filtrovaném seznamu načíst ve stereu, jak byly nahrány"
-"Holds this rank in mono: about half the memory, and the sound in the middle. A sample file that a stereo rank also plays stays stereo." = "Načte tuto řadu v mono: asi poloviční paměť a zvuk uprostřed. Soubor, který hraje i stereofonní řada, zůstane stereofonní."

@@ -1,2 +1,0 @@
-"Learn level %1" = "Apprendre niveau %1"
-"Clear level %1" = "Effacer niveau %1"

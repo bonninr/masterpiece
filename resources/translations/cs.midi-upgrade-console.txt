@@ -1,4 +1,0 @@
-"A MIDI device" = "Zařízení MIDI"
-"Keyboard channels" = "Kanály klaviatur"
-"Not now" = "Teď ne"
-"MIDI keyboards" = "Klaviatury MIDI"

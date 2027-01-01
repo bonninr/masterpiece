@@ -1,1 +1,0 @@
-"Output level. The last lamp lights when the sound goes over full scale and is cut, which is heard as a rattle: lower the volume, or turn on the output limiter." = "Ausgangspegel. Die letzte Lampe leuchtet, wenn der Klang die Vollaussteuerung überschreitet und abgeschnitten wird, was als Klirren zu hören ist: Lautstärke senken oder den Ausgangs-Limiter einschalten."

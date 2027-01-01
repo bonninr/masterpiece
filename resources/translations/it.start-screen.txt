@@ -1,8 +1,0 @@
-"Load cancelled" = "Caricamento annullato"
-"Not enough memory" = "Memoria insufficiente"
-"This organ has no sound yet." = "Questo organo non ha ancora suono."
-"Load again" = "Carica di nuovo"
-"Open another organ" = "Apri un altro organo"
-"Show console" = "Mostra consolle"
-"The console of this organ, without sound" = "La consolle di questo organo, senza suono"
-"Recent organs" = "Organi recenti"
