@@ -398,6 +398,7 @@ void fields(IO& io, T& t) {
     io.text("RankName", t.rankName);
     io.real("Gain", t.gain, -120.0, 40.0);
     io.real("PitchTuning", t.tuning, -4800.0, 4800.0);
+    io.real("ReleaseDecay", t.releaseDecay, 0.0, 240.0);
     io.numbers("LayersLeftOut", t.layersLeftOut);
     io.rest("StopType", t.recipe);
   } else if constexpr (std::is_same_v<K, E::Stop>) {
@@ -643,15 +644,20 @@ int editNumber(EditKind kind, Id id) {
   return n > 0 && n <= OrganEdits::kHighest ? n : 0;
 }
 
-// --------------------------------------------------- the changes in the model
-
-namespace {
-
-const std::string* recipeValue(const std::map<std::string, std::string>& recipe, const char* key) {
+const std::string* recipeValue(const std::map<std::string, std::string>& recipe, const std::string& key) {
   for (const auto& [k, v] : recipe)
     if (lower(k) == lower(key)) return &v;
   return nullptr;
 }
+
+std::string recipeName(const std::map<std::string, std::string>& recipe) {
+  const auto *type = recipeValue(recipe, "StopType"), *feet = recipeValue(recipe, "Footage");
+  return (type != nullptr ? *type : std::string()) + (feet != nullptr && !feet->empty() ? " " + *feet + "'" : std::string());
+}
+
+// --------------------------------------------------- the changes in the model
+
+namespace {
 
 // The stops, their names and what is drawn: what an outline has as well.
 class Look {
@@ -1090,7 +1096,8 @@ private:
 // The pipes of the stops.
 class Sound {
 public:
-  Sound(const OrganEdits& e, const OrganOpener& open, OrganModel& m, Look& look) : e_(e), open_(open), m_(m), look_(look), wiring_(m) {}
+  Sound(const OrganEdits& e, const OrganOpener& open, OrganModel& m, Look& look, const std::optional<ScaleCents>& scale)
+      : e_(e), open_(open), m_(m), look_(look), scale_(scale), wiring_(m) {}
 
   // What is read from the organ before any stop of it changes.
   void before() {
@@ -1295,11 +1302,12 @@ private:
     for (const auto& [n, u] : uses_) {
       const OrganEdits::Rank& r = e_.ranks.at(n);
       const DivisionGround& ground = grounds_[u.division];
-      if (!r.recipe.empty()) {
+      const OrganModel& from = r.source == 0 ? m_ : *organ(r.source).model;
+      const auto named = from.ranks.find(r.rank);
+      if (!r.recipe.empty() && (named == from.ranks.end() || !named->second.generated)) {
         generate(n, r, u, ground);
         continue;
       }
-      const OrganModel& from = r.source == 0 ? m_ : *organ(r.source).model;
       const Rank* like = nullptr;
       if (const auto it = from.ranks.find(r.rank); it != from.ranks.end() && (r.rankName.empty() || it->second.name == r.rankName))
         like = &it->second;
@@ -1326,8 +1334,12 @@ private:
     rank.name = r.name.empty() ? like.name : r.name;
     rank.percussive = like.percussive;
     rank.noiseEffect = like.noiseEffect;
+    rank.generated = like.generated;
+    rank.recipe = r.recipe.empty() ? like.recipe : r.recipe;
+    const auto recorded = own ? std::nullopt : organ(r.source).recorded;
     // The two organs' own output levels, which their producers set.
     const double gain = r.gain.value_or(0.0) + (own ? 0.0 : from.audioOutputTrimDb - m_.audioOutputTrimDb);
+    const std::optional<ScaleCents> apart = own ? std::nullopt : scaleAtHome(r.source);
     if (like.pipes.size() > 128) look_.note(rank.name + ": 128 of its " + std::to_string(like.pipes.size()) + " pipes");
     for (const auto& pipe : like.pipes) {
       if (rank.pipes.size() == 128) break;
@@ -1338,23 +1350,28 @@ private:
       p.startIndex = -1;
       p.baseTuningDeviationCents += r.tuning.value_or(0.0);
       p.layers.clear();
+      const auto rest = [&](Id control) {
+        if (own || control == 0) return 127;
+        const auto& at = organ(r.source).atRest;
+        const auto it = at.find(control);
+        return it != at.end() ? it->second : 127;
+      };
+      // One that is shut altogether until a pedal is moved sounds as with the
+      // pedal down.
+      const bool shut = std::all_of(pipe.layers.begin(), pipe.layers.end(), [&](const PipeLayer& l) { return rest(l.ampScalingControlId) <= 0; });
       for (size_t i = 0; i < pipe.layers.size(); ++i) {
         if (std::find(r.layersLeftOut.begin(), r.layersLeftOut.end(), static_cast<int>(i) + 1) != r.layersLeftOut.end()) continue;
         PipeLayer layer = pipe.layers[i];
         layer.gainDb += gain;
-        if (!own) {
+        layer.releaseDecayDbPerSec += r.releaseDecay.value_or(0.0);
+        if (!own && !layer.generated) {
           // Controls of the other organ, which this one does not have: the
           // pipe stays as they stand when that organ opens. A take that is
           // shut then, as those with the tremulant are, is left out.
-          const auto& rest = organ(r.source).atRest;
-          const auto at = [&rest](Id control) {
-            const auto it = rest.find(control);
-            return control != 0 && it != rest.end() ? it->second : 127;
-          };
-          const int open = at(layer.ampScalingControlId);
+          const int open = shut ? 127 : rest(layer.ampScalingControlId);
           if (open <= 0) continue;
           layer.gainDb += 20.0 * std::log10(open / 127.0);
-          const int attack = at(layer.attackSelectControlId), release = at(layer.releaseSelectControlId);
+          const int attack = rest(layer.attackSelectControlId), release = rest(layer.releaseSelectControlId);
           std::erase_if(layer.attacks, [&](const AttackSample& a) { return a.ctsHigh < attack; });
           std::erase_if(layer.releases, [&](const ReleaseSample& e) { return e.ctsHigh < release || e.attackCtsHigh < attack; });
           if (layer.attacks.empty()) continue;
@@ -1362,8 +1379,9 @@ private:
           for (auto& e : layer.releases) e.ctsHigh = e.attackCtsHigh = 127;
           layer.ampScalingControlId = layer.attackSelectControlId = layer.releaseSelectControlId = 0;
           layer.pitchControlId = layer.harmonicControlId = 0;
-          for (auto& a : layer.attacks) bring(r.source, a.sample);
-          for (auto& e : layer.releases) bring(r.source, e.sample);
+          const double off = recorded && !like.noiseEffect && pipe.midiNote >= 0 ? (*recorded)[static_cast<size_t>(pipe.midiNote % 12)] : 0.0;
+          for (auto& a : layer.attacks) bring(r.source, a.sample, off);
+          for (auto& e : layer.releases) bring(r.source, e.sample, off);
         }
         p.layers.push_back(std::move(layer));
       }
@@ -1371,45 +1389,98 @@ private:
         p.originalOrganPitchHz *= std::exp2(r.tuning.value_or(0.0) / 1200.0);
         standBeside(pipe, p, m_);
       } else {
-        p.originalOrganPitchHz = 0.0;
+        inTune(pipe, p, r, like.name, apart);
+        p.baseTuningDeviationCents += fromItsA(p.midiNote);
         onGround(p, u, ground);
       }
       rank.pipes.push_back(std::move(p));
     }
+    if (!own && !rank.pipes.empty()) widen(n, rank, u, ground);
+    if (rank.generated) tuneGenerated(rank);
     windchest(rank.rankId, own ? &like : ground.rank);
     m_.ranks[rank.rankId] = std::move(rank);
   }
 
+  // Another organ's keyboard may be shorter: the keys beyond the ends of its
+  // rank play the last pipe there, up to an octave away.
+  void widen(int n, Rank& rank, const Use& u, const DivisionGround& ground) {
+    const auto [low, high] = std::minmax_element(rank.pipes.begin(), rank.pipes.end(), [](const Pipe& a, const Pipe& b) { return a.midiNote < b.midiNote; });
+    const Pipe first = *low, last = *high;
+    const auto add = [&](const Pipe& like, int note) {
+      if (rank.pipes.size() == 128) return;
+      Pipe p = like;
+      p.pipeId = editPipeId(n, static_cast<int>(rank.pipes.size()));
+      p.midiNote = note;
+      p.borrowedFromPipeId = like.pipeId;
+      p.baseTuningDeviationCents += fromItsA(note) - fromItsA(like.midiNote);
+      onGround(p, u, ground);
+      rank.pipes.push_back(std::move(p));
+    };
+    for (int note = std::max(u.lowest, first.midiNote - 12); note < first.midiNote; ++note) add(first, note);
+    for (int note = last.midiNote + 1; note <= std::min(u.highest, last.midiNote + 12); ++note) add(last, note);
+  }
+
   void generate(int n, const OrganEdits::Rank& r, const Use& u, const DivisionGround& ground) {
-    const auto* feet = recipeValue(r.recipe, "Footage");
-    const auto* breaks = recipeValue(r.recipe, "Breaks");
-    const auto* type = recipeValue(r.recipe, "StopType");
     Rank rank;
     rank.rankId = editId(EditKind::Rank, n);
-    rank.name = !r.name.empty() ? r.name : type != nullptr ? *type + (feet != nullptr ? " " + *feet : std::string()) : std::string();
+    rank.name = r.name.empty() ? recipeName(r.recipe) : r.name;
     rank.generated = true;
     rank.recipe = r.recipe;
     for (int key = u.lowest; key <= u.highest; ++key) {
-      const double length = feetAt(feet != nullptr ? *feet : "8", breaks != nullptr ? *breaks : "", key);
       Pipe p;
       p.pipeId = editPipeId(n, key);
       p.midiNote = key;
-      p.basePitch64ftHarmonicNum = harmonicOf(length);
-      p.baseTuningDeviationCents = r.tuning.value_or(0.0);
+      p.baseTuningDeviationCents = r.tuning.value_or(0.0) + fromItsA(key);
       PipeLayer layer;
       layer.layerId = p.pipeId;
       layer.generated = true;
       layer.gainDb = r.gain.value_or(0.0);
       layer.attacks.emplace_back();
       layer.attacks.back().id = p.pipeId;
-      // The pitch its figures are written at, for the tuning to start from.
-      layer.attacks.back().sample.resolvedPitchHz = 440.0 * std::exp2((key - 69) / 12.0) * 8.0 / length;
       p.layers.push_back(std::move(layer));
-      onGround(p, u, ground);
       rank.pipes.push_back(std::move(p));
     }
+    tuneGenerated(rank);
+    if (const auto& scale = scaleHere())
+      for (auto& p : rank.pipes) p.originalOrganPitchHz = plainPitchHz(p) * std::exp2(((*scale)[static_cast<size_t>(p.midiNote % 12)] + r.tuning.value_or(0.0)) / 1200.0);
+    // The air a pipe takes goes by its length.
+    for (auto& p : rank.pipes) onGround(p, u, ground);
     windchest(rank.rankId, ground.rank);
     m_.ranks[rank.rankId] = std::move(rank);
+  }
+
+  // How far a note of this organ is beside equal temperament from its A, in
+  // cents, where the definition does not say. The A is the processor's to find.
+  double fromItsA(int note) const { return scale_ && note >= 0 ? (*scale_)[static_cast<size_t>(note % 12)] - (*scale_)[9] : 0.0; }
+
+  // The pitches the pipes of an organ had where it stands, for the player who
+  // has them played: this organ's, and another's at home.
+  const std::optional<ScaleCents>& scaleHere() {
+    if (!here_) here_ = scaleOf(m_, [](const Pipe& p) { return p.originalOrganPitchHz; });
+    return *here_;
+  }
+  const std::optional<ScaleCents>& scaleAtHome(int source) {
+    auto& at = home_[source];
+    if (!at) at = scaleOf(*organ(source).model, [](const Pipe& p) { return p.originalOrganPitchHz; });
+    return *at;
+  }
+
+  // A pipe of another organ, among this one's: as far beside them as it was
+  // beside its own.
+  void inTune(const Pipe& was, Pipe& p, const OrganEdits::Rank& r, const std::string& name, const std::optional<ScaleCents>& home) {
+    const auto note = static_cast<size_t>(std::max(0, p.midiNote) % 12);
+    double beside = 0.0;
+    if (home && was.originalOrganPitchHz > 0.0) {
+      beside = 1200.0 * std::log2(was.originalOrganPitchHz / plainPitchHz(was)) - (*home)[note];
+      if (std::abs(beside) > 60.0) beside = 0.0;
+    }
+    const auto& here = scaleHere();
+    p.originalOrganPitchHz = here ? plainPitchHz(p) * std::exp2(((*here)[note] + beside + r.tuning.value_or(0.0)) / 1200.0) : 0.0;
+    // The beat of a celeste may be told by those pitches alone.
+    if (here || !isCeleste(name) || was.baseTuningDeviationCents != 0.0 ||
+        std::any_of(was.layers.begin(), was.layers.end(), [](const PipeLayer& l) { return l.detuneCents != 0.0; }))
+      return;
+    p.baseTuningDeviationCents += beside;
   }
 
   // The chest, the box and the tremulant of the division it is played in.
@@ -1445,8 +1516,11 @@ private:
     }
   }
 
-  // A sample of another organ, with a number and a package of this one.
-  void bring(int source, SampleRef& s) {
+  // A sample of another organ, with a number and a package of this one. `off`:
+  // how far its pitch is from what its definition says, in cents.
+  void bring(int source, SampleRef& s, double off) {
+    // 100 Hz is the mark of a noise.
+    if (s.pitchMethodCode == 4 && std::abs(s.pitchHz - 100.0) > 1e-9) s.pitchHz *= std::exp2(off / 1200.0);
     const OpenedOrgan& from = organ(source);
     const auto made = samples_.emplace(std::make_pair(source, s.sampleId), kSamples + static_cast<int>(samples_.size()));
     const auto package = packages_.emplace(std::make_pair(source, s.installationPackageId), kOwnFolderPackage - 1 - static_cast<int>(packages_.size()));
@@ -1500,6 +1574,7 @@ private:
   const OrganOpener& open_;
   OrganModel& m_;
   Look& look_;
+  const std::optional<ScaleCents> scale_;
   OrganWiring wiring_;
   std::map<Id, DivisionGround> grounds_;
   std::map<Id, std::vector<std::set<Id>>> drawnBy_;  // division -> for each stop of it, the switches that draw it
@@ -1508,10 +1583,27 @@ private:
   std::vector<Id> dropped_;                          // those of them that are not loaded
   std::map<int, Use> uses_;                          // added ranks that a stop has
   std::map<int, OpenedOrgan> opened_;
+  std::optional<std::optional<ScaleCents>> here_;
+  std::map<int, std::optional<std::optional<ScaleCents>>> home_;
   std::map<std::pair<int, Id>, Id> samples_, packages_;
 };
 
 }  // namespace
+
+void tuneGenerated(Rank& rank) {
+  const auto* feet = recipeValue(rank.recipe, "Footage");
+  const auto* breaks = recipeValue(rank.recipe, "Breaks");
+  for (auto& p : rank.pipes) {
+    const double length = feetAt(feet != nullptr ? *feet : "8", breaks != nullptr ? *breaks : "", p.midiNote);
+    const double was = plainPitchHz(p);
+    p.basePitch64ftHarmonicNum = harmonicOf(length);
+    p.originalOrganPitchHz *= plainPitchHz(p) / was;
+    // The pitch its figures are written at, for the tuning to start from.
+    const double hz = 440.0 * std::exp2((p.midiNote - 69) / 12.0) * 8.0 / length;
+    for (auto& layer : p.layers)
+      for (auto& a : layer.attacks) a.sample.resolvedPitchHz = hz;
+  }
+}
 
 OrganModel outlineOf(const OrganModel& m) {
   OrganModel o;
@@ -1570,12 +1662,12 @@ void applyLook(const OrganEdits& edits, OrganModel& outline, std::vector<std::st
 }
 
 std::string applyEdits(const OrganEdits& edits, const std::string& folder, const OrganOpener& open, OrganModel& model,
-                       std::vector<std::string>& notes) {
+                       std::vector<std::string>& notes, const std::optional<ScaleCents>& scale) {
   if (!edits.name.empty()) model.organName = edits.name;
   if (edits.organId != 0) model.uniqueOrganId = edits.organId;
   model.packageFolders[kOwnFolderPackage] = folder;
   Look look(edits, model, notes);
-  Sound sound(edits, open, model, look);
+  Sound sound(edits, open, model, look, scale);
   sound.before();
   look.names();
   look.stops();

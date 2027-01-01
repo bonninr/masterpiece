@@ -1038,7 +1038,7 @@ struct ImageSetInstance {
   // leaves a narrow strip of artwork and bare background everywhere else.
   // -1 means "not tiled": draw the image at its own size.
   int tileRightPx = -1, tileBottomPx = -1;
-  bool tiles() const { return tileRightPx > leftPx && tileBottomPx > topPx; }
+  bool tiles() const { return tileRightPx >= 0 && tileBottomPx >= 0 && tileRightPx > leftPx && tileBottomPx > topPx; }
   // The size the image is drawn at, when the organ editor has changed it; 0
   // for its own.
   int widthPx = 0, heightPx = 0;
@@ -1054,7 +1054,7 @@ struct ImageSetInstance {
     Id imageSetId = 0;
     int leftPx = 0, topPx = 0;
     int tileRightPx = -1, tileBottomPx = -1;
-    bool tiles() const { return tileRightPx > leftPx && tileBottomPx > topPx; }
+    bool tiles() const { return tileRightPx >= 0 && tileBottomPx >= 0 && tileRightPx > leftPx && tileBottomPx > topPx; }
     int widthPx = 0, heightPx = 0;
   };
   Alternate alternates[3];
@@ -1086,7 +1086,7 @@ struct ImageSetInstance {
                                            : tileBottomPx;
   }
   bool tilesFor(int layout) const {
-    return tileRightFor(layout) > leftFor(layout) &&
+    return tileRightFor(layout) >= 0 && tileBottomFor(layout) >= 0 && tileRightFor(layout) > leftFor(layout) &&
            tileBottomFor(layout) > topFor(layout);
   }
   int widthFor(int layout) const {
@@ -1236,6 +1236,9 @@ struct OrganModel {
   // and its fifth manual and those after it were taken for internal keyboards
   // (#638: Barton's second-touch and traps manuals). Set by the loader.
   bool everyKeyboardPlayable = false;
+  // Its definition takes each recording for in tune, as GrandOrgue's do: the
+  // pitch it has is in its file alone. Set by the loader.
+  bool tunedAsRecorded = false;
   std::vector<KeyAction> keyActions; // M1.3: global key-flow list (matrix built in M3)
   // Switch id -> the key it is. Keyed by switch because that is what a console
   // click arrives as.

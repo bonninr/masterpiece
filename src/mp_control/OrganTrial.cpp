@@ -1,7 +1,5 @@
 #include "OrganTrial.h"
 
-#include "../mp_core/DivisionGround.h"
-
 #include <algorithm>
 #include <map>
 #include <unordered_map>
@@ -26,7 +24,8 @@ std::vector<StopRankEntry> OrganTrial::ranksOf(const Stop& stop) {
     if (!r.isActionNoise() && r.rankId != 0) named.push_back(r);
   if (!named.empty() || stop.controllingSwitchId == 0) return named;
 
-  const auto reached = OrganWiring(model_).ranksOfStop(stop);
+  if (!wiring_) wiring_.emplace(model_);
+  const auto reached = wiring_->ranksOfStop(stop);
   // The pallet of each note of each rank.
   std::map<Id, std::unordered_map<int, Id>> pallets;
   for (const auto& e : reached)
@@ -69,6 +68,19 @@ std::vector<StopRankEntry> OrganTrial::ranksOf(const Stop& stop) {
     one.numMappedNotes = last - first + 1;
     out.push_back(one);
   }
+  return out;
+}
+
+std::unordered_map<Id, int> controlsAtRest(const OrganModel& model) {
+  std::unordered_map<Id, int> out;
+  for (const auto& [id, rank] : model.ranks)
+    for (const auto& pipe : rank.pipes)
+      for (const auto& layer : pipe.layers)
+        for (const Id control : {layer.ampScalingControlId, layer.attackSelectControlId, layer.releaseSelectControlId})
+          if (control != 0) out.emplace(control, 127);
+  if (out.empty()) return out;
+  const OrganTrial trial(model);
+  std::erase_if(out, [&](auto& one) { return (one.second = trial.value(one.first)) < 0; });
   return out;
 }
 

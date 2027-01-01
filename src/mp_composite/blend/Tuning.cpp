@@ -1,5 +1,6 @@
 #include "Tuning.h"
 
+#include "OwnScale.h"
 #include "PathCase.h"
 #include "Temperament.h"
 #include "Utf8Path.h"
@@ -193,14 +194,7 @@ bool readTemperament(const std::string& path, Tuning& out, std::string& error) {
   return true;
 }
 
-bool isCeleste(const std::string& name) {
-  std::string s;
-  for (const char c : name) s += static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
-  for (const char* word : {"celeste", "c\xc3\xa9leste", "coelest", "c\xc5\x93leste", "unda maris", "ondamaris", "onda maris", "vox angelica",
-                           "schwebung", "piffaro", "bifara", "biffara", "fiffaro", "voce umana", "bebung"})
-    if (s.find(word) != std::string::npos) return true;
-  return false;
-}
+bool isCeleste(const std::string& name) { return mp::isCeleste(name); }
 
 Tuner::Tuner(const Composite& c, const std::map<int, const SourceOrgan*>& organs) {
   for (const auto& [id, organ] : organs) {

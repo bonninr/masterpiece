@@ -37,7 +37,7 @@ public:
     std::function<bool()> enabled;  // unset: always
     Text tip;
   };
-  using Choices = std::vector<std::pair<int, Text>>;  // numbers from 1
+  using Choices = std::vector<std::pair<int, Text>>;  // numbers from 1; 0 is a heading
   // A small picture to press.
   struct Thumb {
     Text name;

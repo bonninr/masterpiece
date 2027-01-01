@@ -205,11 +205,29 @@ public:
         "[Organ]\nChurchName=Synthetic\nNumberOfManuals=1\nHasPedals=N\nNumberOfRanks=1\nNumberOfWindchestGroups=1\n"
         "[WindchestGroup001]\nName=Main\n"
         "[Rank001]\nName=Prestant 8\nStopType=Principal\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=1\nWindchestGroup=1\n";
-    const auto synthetic = mp::convertGrandOrgueText(head);
-    MP_CHECK(!synthetic.ok && synthetic.error.find("synthetic stops") != std::string::npos,
-             "an organ of synthetic stops is refused, with the reason");
-    MP_CHECK(mp::convertGrandOrgueText(head, "", true).ok, "its name still reads for the list of organs");
-    MP_CHECK(mp::convertGrandOrgueText(head + "Pipe001=P/036.wav\n").ok, "with a pipe of its own it converts");
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "mp-go-synthetic.organ";
+    { std::ofstream(file) << head; }
+    const auto open = [&](bool recipes, bool headerOnly) {
+      mp::OdfLoader loader;
+      mp::OdfLoader::Options options;
+      options.recipes = recipes;
+      options.headerOnly = headerOnly;
+      mp::OrganModel m;
+      mp::OdfDiagnostics d;
+      const bool ok = loader.load(file.string(), options, m, d);
+      return std::make_tuple(ok, m, d.errors.empty() ? std::string() : d.errors.front());
+    };
+    const auto [silent, none, why] = open(false, false);
+    MP_CHECK(!silent && why.find("synthetic stops") != std::string::npos, "a program that cannot sound its stops refuses it, with the reason: " + why);
+    MP_CHECK(std::get<0>(open(false, true)), "its name still reads for the list of organs");
+    const auto [opened, organ, error] = open(true, false);
+    MP_CHECK(opened, "one that can opens it: " + error);
+    const auto& rank = organ.ranks.at(1001);
+    MP_CHECK(rank.generated && rank.recipe.at("StopType") == "Principal" && rank.pipes.size() == 1 && rank.pipes[0].layers.at(0).generated,
+             "its rank says what it is made from");
+    fs::remove(file);
+    MP_CHECK(!mp::convertGrandOrgueText(head + "Pipe001=P/036.wav\n").noSamples, "with a pipe of its own it has samples");
   }
 };
 static GrandOrgueSyntheticOrganTest g_grandOrgueSyntheticOrgan;

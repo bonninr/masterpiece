@@ -6,8 +6,11 @@
 
 #include "EventNetwork.h"
 
+#include "../mp_core/DivisionGround.h"
 #include "../mp_core/OrganModel.h"
 
+#include <optional>
+#include <unordered_map>
 #include <vector>
 
 namespace mp {
@@ -28,6 +31,11 @@ public:
 private:
   const OrganModel& model_;
   EventNetwork net_;
+  std::optional<OrganWiring> wiring_;  // once a stop needs it
 };
+
+// The sliders the layers of an organ's pipes are scaled and chosen by, as they
+// stand when it opens (OdfLoader::Options::controlsAtRest).
+std::unordered_map<Id, int> controlsAtRest(const OrganModel& model);
 
 }  // namespace mp

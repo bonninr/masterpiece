@@ -23,6 +23,13 @@ public:
   juce::Image picture(const std::string& name) override;
   juce::String title() const override;
   std::unique_ptr<juce::Component> makeView(MasterpieceProcessor& processor, std::function<void()> reopen) override;
+  std::vector<ReadyPanel> readyPanels() const override;
+  std::vector<RecipeField> fields() const override;
+  RecipeGround groundIn(const MasterpieceProcessor& processor, Id division) const override;
+  StopsSound soundOf(const MasterpieceProcessor& processor, const std::set<Id>& ranks) const override;
+  StopsSound soundBeside(const MasterpieceProcessor& processor, const std::set<Id>& ranks, Id division) const override;
+  void hear(const std::vector<std::pair<Id, Recipe>>& ranks) override;
+  void hearRoom(std::optional<double> reverbSeconds, std::optional<double> width) override;
 
   // ---- the window ----
   // Counts the organs opened: another number, another organ or the same one
@@ -48,12 +55,24 @@ public:
   const SynthSource& source() const { return source_; }
 
 private:
+  // A rank the organ's own file has a recipe for.
+  struct FileRank {
+    Recipe recipe;
+    struct At {
+      size_t rank, pipe;  // in voiced_
+      int key;
+    };
+    std::vector<At> pipes;
+  };
+  void addFileRanks(const OrganModel& model);
+
   mutable std::mutex mutex_;  // everything below
   std::atomic<uint32_t> opening_{0};
   PanelSet set_;     // as edited
   PanelSet opened_;  // as the open organ has them, with the voicing of now
   std::map<int, Placed> placed_;
-  std::vector<VoicedRank> voiced_;
+  std::vector<VoicedRank> voiced_;  // the panels' ranks, then those of the organ's file
+  std::map<Id, FileRank> fileRanks_;
   juce::File file_;
   SynthSource source_;
 };

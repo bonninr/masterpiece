@@ -488,6 +488,15 @@ public:
   // changes to its organ file that leave the sound as it is. `edits` is what
   // the file says now. Message thread.
   void takeLook(const OrganModel& look, const OrganEdits& edits);
+  // The levels, tunings and recipes of the organ file's ranks as an editor has
+  // them, heard at once on what is loaded, and written nowhere. A rank that
+  // stops of two minds share follows `stopInHand`. Message thread.
+  void hearEdits(const OrganEdits& edits, Id stopInHand = 0);
+  // How much louder that makes a rank, in dB.
+  double editedGainDb(Id rankId) const {
+    const auto it = editTrims_.find(rankId);
+    return it != editTrims_.end() ? juce::Decibels::gainToDecibels(static_cast<double>(it->second.gain), -100.0) : 0.0;
+  }
   // Takes from another reading of the same definition what its pipes state of
   // their sound (level apart): heard from the next note. Message thread.
   void takePipeSounds(const OrganModel& from);
@@ -3635,6 +3644,8 @@ public:
   // The organs installed here and in every known library, as definition
   // files: what the Open window lists under Installed.
   juce::Array<juce::File> installedOrgans() const;
+  // The one of that name and number, wherever it is now.
+  juce::File installedOrgan(const std::string& name, Id id) const;
   void setOrganRootOverride(const juce::File& dir) { organRootOverride_ = dir; }
   // The next loads list the definition's fields nothing read, in
   // LoadResult::diagnostics.unreadFields. For mp-render --check.
@@ -3968,6 +3979,15 @@ private:
   std::atomic<bool> voicingChanged_{false};
   // The voicing's level for a pipe, as a gain; 1 for none.
   float voicingGainOf(Id rankId, Id pipeId) const;
+  // What hearEdits() adds to a rank. Empty but while an organ is edited.
+  struct EditTrim {
+    float gain = 1.0f;
+    double ratio = 1.0;
+    double decay = 0.0;  // of its releases, in dB a second; it is in the pipes of the model
+    bool operator==(const EditTrim&) const = default;
+  };
+  std::unordered_map<Id, EditTrim> editTrims_;
+  std::map<Id, std::map<std::string, std::string>> loadedRecipes_;  // of the ranks heard with another
   // How many notes of a rank are loaded: 1 for every note, 2 for every second
   // note, 3 for every third. Saved with the organ.
   int sparseEvery_ = 1;

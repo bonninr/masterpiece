@@ -8,6 +8,8 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <memory>
@@ -36,6 +38,10 @@ struct ConsoleOrgan {
   // The tone of every stop: this many of the first harmonics of middle C, and
   // one more for each stop.
   int harmonics = 1;
+  double level = 0.1;
+  // How long its releases take to fall 60 dB; 0: they end in a fifth of a
+  // second, with no church behind them.
+  double church = 0.0;
 };
 
 // Pedal 801, Great 802, Swell 803, on keyboards 701 to 703. Stops 901 to 904
@@ -59,13 +65,14 @@ inline juce::File writeConsoleOrgan(const juce::File& root, const ConsoleOrgan& 
         meta.set("Loop0Start", "1000");
         meta.set("Loop0End", "47000");
       }
-      const int frames = release ? 9600 : 48000;
+      const int frames = !release ? 48000 : o.church > 0.0 ? static_cast<int>(48000.0 * std::min(o.church, 4.0)) : 9600;
       std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), 48000.0, 1, 16, meta, 0));
       juce::AudioBuffer<float> tone(1, frames);
       for (int i = 0; i < frames; ++i) {
         double v = 0.0;
-        for (int h = 1; h <= o.harmonics + s; ++h) v += 0.1 / h * std::sin(2.0 * 3.141592653589793 * 261.6256 * h * i / 48000.0);
-        tone.setSample(0, i, static_cast<float>(v * (release ? 1.0 - static_cast<double>(i) / frames : 1.0)));
+        for (int h = 1; h <= o.harmonics + s; ++h) v += o.level / h * std::sin(2.0 * 3.141592653589793 * 261.6256 * h * i / 48000.0);
+        const double end = o.church > 0.0 ? std::pow(10.0, -3.0 * i / (48000.0 * o.church)) : 1.0 - static_cast<double>(i) / frames;
+        tone.setSample(0, i, static_cast<float>(v * (release ? end : 1.0)));
       }
       w->writeFromAudioSampleBuffer(tone, 0, frames);
     }
@@ -221,6 +228,52 @@ inline juce::File writeConsoleOrgan(const juce::File& root, const ConsoleOrgan& 
   x << "</Hauptwerk>";
   const auto odf = defs.getChildFile(juce::String(o.name) + ".Organ_Hauptwerk_xml");
   odf.replaceWithText(x, false, false, "\n");
+  return odf;
+}
+
+// A GrandOrgue organ as it was recorded, whose definition says nothing of its
+// pitch: a Principal 8 and a Bourdon 8 from A2 to A5, and a celeste 20 cents
+// above them. Each pipe is a tone with its note in its file. Its A is at `a`
+// Hz, and `cents` has each note beside equal temperament, C first.
+inline juce::File writeRecordedOrgan(const juce::File& root, double a, const std::array<double, 12>& cents) {
+  root.createDirectory();
+  juce::String stops;
+  for (const bool celeste : {false, true}) {
+    juce::String pipes;
+    for (int key = 45; key <= 81; ++key) {
+      const double note = key + 12.0 * std::log2(a / 440.0) + (cents[static_cast<size_t>(key % 12)] + (celeste ? 20.0 : 0.0)) / 100.0;
+      const double hz = 440.0 * std::exp2((note - 69.0) / 12.0);
+      const juce::String file = (celeste ? "c" : "p") + juce::String(key) + ".wav";
+      juce::WavAudioFormat fmt;
+      std::unique_ptr<juce::FileOutputStream> os(root.getChildFile(file).createOutputStream());
+      juce::StringPairArray meta;
+      const int whole = static_cast<int>(std::floor(note));
+      meta.set("MidiUnityNote", juce::String(whole));
+      meta.set("MidiPitchFraction", juce::String(static_cast<int>(static_cast<juce::uint32>((note - whole) * 4294967295.0))));
+      meta.set("NumSampleLoops", "1");
+      meta.set("Loop0Start", "1000");
+      meta.set("Loop0End", "35000");
+      std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), 48000.0, 1, 24, meta, 0));
+      juce::AudioBuffer<float> tone(1, 36000);
+      for (int i = 0; i < tone.getNumSamples(); ++i) tone.setSample(0, i, static_cast<float>(0.2 * std::sin(2.0 * 3.141592653589793 * hz * i / 48000.0)));
+      w->writeFromAudioSampleBuffer(tone, 0, tone.getNumSamples());
+      pipes << "Pipe" << juce::String(key - 44).paddedLeft('0', 3) << "=" << file << "\n";
+    }
+    const auto stop = [&](int number, const char* name) {
+      stops << "[Stop00" << number << "]\nName=" << name
+            << "\nDisplayed=N\nNumberOfLogicalPipes=37\nNumberOfAccessiblePipes=37\nFirstAccessiblePipeLogicalKeyNumber=1\n"
+               "FirstAccessiblePipeLogicalPipeNumber=1\nWindchestGroup=1\n"
+            << pipes;
+    };
+    stop(celeste ? 2 : 1, celeste ? "Voix celeste 8" : "Principal 8");
+    if (!celeste) stop(3, "Bourdon 8");  // most stops of an organ are in tune
+  }
+  const auto odf = root.getChildFile("recorded.organ");
+  odf.replaceWithText("[Organ]\nChurchName=Recorded\nHasPedals=N\nNumberOfManuals=1\nNumberOfWindchestGroups=1\nNumberOfPanels=0\n"
+                      "AmplitudeLevel=100\n[WindchestGroup001]\nName=Main\n[Manual001]\nName=Great\nNumberOfLogicalKeys=37\n"
+                      "FirstAccessibleKeyMIDINoteNumber=45\nFirstAccessibleKeyLogicalKeyNumber=1\nNumberOfAccessibleKeys=37\n"
+                      "NumberOfStops=3\nStop001=1\nStop002=2\nStop003=3\n" + stops,
+                      false, false, "\n");
   return odf;
 }
 

@@ -2,12 +2,15 @@
 // and the fields of what is marked.
 #pragma once
 
+#include "Chooser.h"
 #include "EditSession.h"
 #include "Form.h"
 
 #include "../mp_ui/ScrollHost.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
+
+#include <memory>
 
 namespace mp::editor {
 
@@ -24,6 +27,14 @@ public:
   void focusName();
   // The pictures the marked things can have.
   void choosePicture(bool choose = true);
+  // Neither the pictures nor the sound: something else is marked.
+  void showFields();
+  // The list of what can be added, in place of the fields; chose() ends it.
+  void choose(Chooser::What what);
+  void chose();
+  Chooser* chooser() { return chooser_.get(); }
+  // The sound of the ranks that have no recordings.
+  void showSound(bool show = true);
   // The fields, up to date.
   Form& form() {
     handleUpdateNowIfNeeded();
@@ -44,6 +55,8 @@ private:
   void pictureForm(EditSession& s, const std::vector<Id>& things);
   void pictureRow(const std::vector<Id>& things);
   void rankRows(Id stop);
+  Form::Button matchButton();
+  void soundForm(EditSession& s, Id stop);
   void placeRows(Thing thing);
   void commonRows();
   void button(juce::TextButton& b, const juce::String& text, const juce::String& tip, std::function<void()> press);
@@ -53,7 +66,10 @@ private:
   juce::TextButton undo_, redo_, save_, done_, add_, play_;
   Form form_;
   mp::ui::ScrollHost scroll_{form_, 100, [this] { return form_.heightFor(form_.getWidth()); }};
-  bool focusName_ = false, choosing_ = false, turned_ = false;
+  std::unique_ptr<Chooser> chooser_;
+  Chooser::Memory memory_;
+  bool focusName_ = false, choosing_ = false, sounding_ = false, turned_ = false;
+  int soundOf_ = -1;  // the rank; -1: all of them
   juce::String shape_;
   std::vector<Thing> shown_;
 };

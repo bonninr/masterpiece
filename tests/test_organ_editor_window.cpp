@@ -6,6 +6,7 @@
 #include "EditorTestOrgan.h"
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_audio/OrganExtension.h"
 #include "../src/mp_editor/Editor.h"
 #include "../src/mp_editor/InstallEditor.h"
 #include "../src/mp_editor/OrganFile.h"
@@ -37,7 +38,7 @@ struct Window {
   std::unique_ptr<mp::ui::MasterpieceEditor> window;
   Editor* editor = nullptr;
 
-  explicit Window(const char* name) : folder(name), odf(writeConsoleOrgan(folder.dir)) {
+  explicit Window(const char* name, const mp::test::ConsoleOrgan& organ = {}) : folder(name), odf(writeConsoleOrgan(folder.dir, organ)) {
     p.setOrgansFolder(folder.dir.getChildFile("Organs"));
     p.prepareToPlay(48000.0, 256);
     MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
@@ -90,6 +91,13 @@ struct Window {
     auto* f = dynamic_cast<juce::TextEditor*>(form().field(TRANS(field)));
     MP_CHECK(f != nullptr, std::string("the pane has the field ") + field);
     return f->getText();
+  }
+  float block() {
+    juce::AudioBuffer<float> buf(2, 256);
+    buf.clear();
+    juce::MidiBuffer m;
+    p.processBlock(buf, m);
+    return buf.getMagnitude(0, 256);
   }
   void press(const char* button) {
     auto* b = dynamic_cast<juce::Button*>(form().field(TRANS(button)));
@@ -273,7 +281,7 @@ public:
     w.type("Width", "90");
     w.type("Height", "90");
     art = w.editor->artOf(32);
-    MP_CHECK(art->width == 90 && art->height == 90 && w.layer().boundsOf(knob(32)).getWidth() == 90 && s.picture(32)->widthPx == 180, "a larger knob is made at that size");
+    MP_CHECK(art->width == 90 && art->height == 90 && w.layer().boundsOf(knob(32)).getWidth() == 90 && s.picture(32)->widthPx == 90 + 2 * 22, "a larger knob is made at that size");
     w.press("Picture");
     w.type("Letters", "Pr. 8");
     MP_CHECK(w.editor->artOf(32)->text == "Pr. 8" && s.look()->stops.at(902).name == "Principal 8", "it may bear other letters than the stop's name");
@@ -355,6 +363,335 @@ public:
   }
 };
 static EditorPictureTest g_pictures;
+
+// Panels, stops and ranks from the list beside the console, and the sound of
+// what the program makes by itself.
+class EditorPanelsTest final : public mp::test::Test {
+public:
+  EditorPanelsTest() : Test("functional.editor.panels", Category::Functional) {}
+  void run() override {
+    Window w("mp-editor-panels");
+    auto& s = w.session();
+    auto& pane = w.editor->paneForTest();
+    const int pages = w.editor->console().pageCount();
+
+    // The organ's own stops are there in every build.
+    w.click(190, 125);
+    MP_CHECK(w.editor->added(23) && pane.chooser() != nullptr, "the list of stops");
+    pane.chooser()->search("flute");
+    MP_CHECK(pane.chooser()->rows() >= 1 && pane.chooser()->rowText(0) == "Flute 8, Swell, This organ", "its own come first: " + pane.chooser()->rowText(0).toStdString());
+    pane.chooser()->pick({0});
+    pane.chooser()->add();
+    MP_CHECK(pane.chooser() == nullptr && w.editor->marked().size() == 1 && s.look()->stops.size() == 5, "a stop more, with its knob marked");
+    const Id flute = s.stopOf(w.editor->marked()[0].id);
+    MP_CHECK(s.look()->stops.at(flute).divisionId == 802 && s.look()->stops.at(flute).name == "Flute 8" && s.parts(flute).size() == 1 && s.edits().ranks.empty(),
+             "in the division of the knob that was marked, on the same pipes");
+    const auto place = w.layer().boundsOf(w.editor->marked()[0]);
+    MP_CHECK(place.getWidth() == 60 && place.getHeight() == 50 && s.textsOf(w.editor->marked()[0].id).size() == 1, "with a knob like it");
+    for (const auto& in : s.look()->displayPages.at(1).instances)
+      if (s.switchOf(in.instanceId) != 0 && in.instanceId != w.editor->marked()[0].id)
+        MP_CHECK(!w.layer().boundsOf(knob(in.instanceId)).intersects(place), "in a free place: " + place.toString().toStdString());
+    w.editor->undo();
+    MP_CHECK(s.look()->stops.size() == 4 && !s.changed(), "one step");
+
+    if (w.p.extension() == nullptr || w.p.extension()->readyPanels().empty()) return;  // a build without them
+    w.layer().mark({});
+    MP_CHECK(w.editor->added(24) && pane.chooser()->rows() == 59, "the ready panels, and an empty one: " + std::to_string(pane.chooser()->rows()));
+    pane.chooser()->search("dutch hoofdwerk");
+    MP_CHECK(pane.chooser()->rows() == 1 && pane.chooser()->rowText(0) == "Hoofdwerk, Dutch Baroque, 11 stops", pane.chooser()->rowText(0).toStdString());
+    pane.chooser()->add();
+    MP_CHECK(pane.chooser() == nullptr && w.editor->console().pageCount() == pages + 1 && w.editor->console().currentPage() == pages && s.look()->stops.size() == 15,
+             "a page with its eleven stops, on show");
+    const auto page = s.look()->displayPages.at(w.editor->page());
+    std::vector<juce::Rectangle<int>> knobs;
+    for (const auto& in : page.instances)
+      if (s.stopOf(in.instanceId) != 0) knobs.push_back(w.layer().boundsOf(knob(in.instanceId)));
+    bool apart = knobs.size() == 11;
+    for (size_t i = 0; i < knobs.size(); ++i) {
+      apart = apart && juce::Rectangle<int>(0, 0, 800, 600).contains(knobs[i]);
+      for (size_t k = 0; k < i; ++k) apart = apart && !knobs[i].intersects(knobs[k]);
+    }
+    MP_CHECK(apart, "every knob in a place of its own on it");
+    MP_CHECK(s.undoes() == "New page" || !s.undoes().empty(), "a step");
+    w.editor->undo();
+    MP_CHECK(s.look()->stops.size() == 4 && w.editor->console().pageCount() == pages && !s.changed(), "one step back takes all of it");
+    w.editor->redo();
+    MP_CHECK(s.look()->stops.size() == 15 && w.editor->console().pageCount() == pages + 1, "and one brings it again");
+
+    // Its sound, on a knob of it.
+    w.window->showConsolePageOf(page.pageId);
+    Id first = 0;
+    for (const auto& in : page.instances)
+      if (first == 0 && s.stopOf(in.instanceId) != 0) first = in.instanceId;
+    w.layer().mark({knob(first)});
+    const Id stop = s.stopOf(first);
+    w.press("Sound");
+    auto* bright = dynamic_cast<juce::Slider*>(w.form().field(TRANS("Brightness")));
+    MP_CHECK(bright != nullptr, "the sound has a slider for the brightness");
+    bright->setValue(1.5, juce::sendNotificationSync);
+    bright->setValue(2.0, juce::sendNotificationSync);
+    MP_CHECK(*mp::recipeValue(s.parts(stop)[0].made.recipe, "TiltDb") == "2.00", "it goes into the recipe");
+    auto* pipes = dynamic_cast<juce::ComboBox*>(w.form().field(TRANS("Footage")));
+    MP_CHECK(pipes != nullptr && pipes->getNumItems() > 10, "and a list for the footage");
+    pipes->setText("4'", juce::sendNotificationSync);
+    MP_CHECK(*mp::recipeValue(s.parts(stop)[0].made.recipe, "Footage") == "4", "which goes there as well");
+    w.press("Back");
+
+    // One rank more, a mixture's three.
+    w.press("Add rank");
+    MP_CHECK(pane.chooser() != nullptr && pane.chooser()->what() == mp::editor::Chooser::What::Rank, "the list again, for a rank");
+    pane.chooser()->search("mixtuur");
+    MP_CHECK(pane.chooser()->rows() > 0, "with mixtures");
+    pane.chooser()->pick({0});
+    pane.chooser()->add();
+    MP_CHECK(pane.chooser() == nullptr && s.parts(stop).size() >= 2 && s.stopOf(w.editor->marked().at(0).id) == stop, "the stop has the ranks of both");
+
+    // Saved, all of it plays.
+    bool ended = false;
+    w.editor->saveAs("Panels", [&](bool ok) { ended = ok; });
+    MP_CHECK(ended && w.p.stopList().size() == 15 && w.editor->isOn() && !s.changed(), "saved and open again");
+    int sounding = 0;
+    for (const auto& [id, one] : w.p.organModel().stops) {
+      if (one.divisionId != 802 || id < 1000) continue;
+      w.p.setStopEngaged(id, true);
+      for (int b = 0; b < 8; ++b) w.block();
+      w.p.pressKeyDirect(702, 72, true);
+      float peak = 0.0f;
+      for (int b = 0; b < 60; ++b) peak = std::max(peak, w.block());
+      w.p.pressKeyDirect(702, 72, false);
+      w.p.setStopEngaged(id, false);
+      for (int b = 0; b < 400; ++b) w.block();
+      sounding += peak > 1e-4f ? 1 : 0;
+    }
+    MP_CHECK(sounding == 11, "every stop of the panel sounds: " + std::to_string(sounding));
+  }
+};
+static EditorPanelsTest g_panels;
+
+// Organ > New: the console, what works on it, and stops given to its knobs.
+class EditorNewOrganTest final : public mp::test::Test {
+public:
+  EditorNewOrganTest() : Test("functional.editor.new-organ", Category::Functional) {}
+
+  static float peakOf(Window& w, int blocks) {
+    float peak = 0.0f;
+    for (int b = 0; b < blocks; ++b) peak = std::max(peak, w.block());
+    return peak;
+  }
+  // The knob on the page with this name.
+  static Id named(Window& w, const std::string& name) {
+    auto& s = w.session();
+    for (const auto& in : s.look()->displayPages.at(w.editor->page()).instances)
+      if (s.nameOf(in.instanceId) == name) return in.instanceId;
+    MP_CHECK(false, "the console has " + name);
+    return 0;
+  }
+
+  void run() override {
+    using Kind = Editor::Kind;
+    Window w("mp-editor-new");
+    w.editor->leave({});
+    mp::editor::NewOrgan what;
+    what.name = "Little organ";
+    w.editor->makeNew(what);
+    MP_CHECK(w.editor->isOn() && w.p.organModel().organName == "Little organ", "the new organ is open in edit mode");
+    {
+      auto& s = w.session();
+      const auto keys = s.keyed();
+      MP_CHECK(keys.size() == 3 && keys[0].pedal && keys[0].count == 32 && keys[1].count == 61 && keys[2].count == 61 && keys[2].lowest == 36, "a pedal and two manuals");
+      const auto& page = s.look()->displayPages.at(w.editor->page());
+      std::map<Kind, int> count;
+      std::vector<juce::Rectangle<int>> places;
+      for (const auto& in : page.instances) {
+        const auto kind = w.editor->kindOf(knob(in.instanceId));
+        ++count[kind];
+        if (kind != Kind::Picture) places.push_back(w.layer().boundsOf(knob(in.instanceId)));
+        if (kind == Kind::Stop) MP_CHECK(!in.tiles() && in.widthPx > 0 && places.back().getWidth() * 3 / 2 - in.widthPx <= 1, "every knob is drawn whole: " + places.back().toString().toStdString());
+        MP_CHECK(w.editor->console().picture(in.imageSetId, 1).isValid(), "every picture is there: " + std::to_string(in.imageSetId));
+      }
+      MP_CHECK(count[Kind::Stop] == 6 + 8 + 8 && count[Kind::Coupler] == 3 && count[Kind::Tremulant] == 2 && count[Kind::Piston] == 12 && count[Kind::Shoe] == 1,
+               "knobs, couplers, tremulants, pistons and a shoe: " + std::to_string(count[Kind::Stop]) + " " + std::to_string(count[Kind::Coupler]) + " " +
+                   std::to_string(count[Kind::Tremulant]) + " " + std::to_string(count[Kind::Piston]) + " " + std::to_string(count[Kind::Shoe]));
+      bool apart = true;
+      for (size_t i = 0; i < places.size(); ++i) {
+        apart = apart && juce::Rectangle<int>(0, 0, page.widthPx, page.heightPx).contains(places[i]);
+        for (size_t k = 0; k < i; ++k) apart = apart && !places[i].intersects(places[k]);
+      }
+      MP_CHECK(apart, "each in a place of its own");
+      MP_CHECK(!s.changed() && s.notes().empty(), "it is saved as it is");
+    }
+
+    // Two of the organ's stops, given to two of the knobs in one go.
+    auto& pane = w.editor->paneForTest();
+    auto& s = w.session();
+    std::vector<Thing> first;
+    for (const auto& in : s.look()->displayPages.at(w.editor->page()).instances)
+      if (const auto stop = s.look()->stops.find(s.stopOf(in.instanceId)); stop != s.look()->stops.end() && stop->second.divisionId == 2 && first.size() < 2) first.push_back(knob(in.instanceId));
+    MP_CHECK(first.size() == 2 && s.parts(s.stopOf(first[0].id)).empty(), "knobs with no pipes yet");
+    w.layer().mark(first);
+    w.press("Choose stop");
+    w.editor->catalogue().waitForTest(20000);
+    MP_CHECK(pane.chooser() != nullptr, "the list");
+    pane.chooser()->refresh();
+    pane.chooser()->search("principal 8");
+    const int found = pane.chooser()->rows();
+    pane.chooser()->search("edit test");  // the name of the other organ
+    MP_CHECK(found > 0 && pane.chooser()->rows() >= 4, "with the stops of the installed organ: " + std::to_string(pane.chooser()->rows()));
+    pane.chooser()->pick({1, 2});
+    pane.chooser()->add();
+    const Id great = s.stopOf(first[0].id), other = s.stopOf(first[1].id);
+    MP_CHECK(s.parts(great).size() == 1 && s.parts(other).size() == 1 && s.nameOf(first[0].id) != s.nameOf(first[1].id) && w.editor->artOf(first[0].id)->name == s.nameOf(first[0].id),
+             "the knobs have their names and their pipes: " + s.nameOf(first[0].id) + ", " + s.nameOf(first[1].id));
+    MP_CHECK(s.undoes() == "Choose stop" && !s.isLoaded(great), "one step, to be heard once it is saved");
+    bool ended = false;
+    w.editor->save([&](bool ok) { ended = ok; });
+    MP_CHECK(ended && w.session().isLoaded(great) && !w.session().changed(), "saved");
+
+    // It plays, by its keys and through its couplers.
+    w.p.setStopEngaged(great, true);
+    w.p.pressKeyDirect(2, 60, true);
+    MP_CHECK(peakOf(w, 60) > 1e-3f, "the stop sounds");
+    w.p.pressKeyDirect(2, 60, false);
+    peakOf(w, 400);
+    w.p.pressKeyDirect(1, 40, true);
+    MP_CHECK(peakOf(w, 40) < 1e-4f, "not from the pedal");
+    w.p.pressKeyDirect(1, 40, false);
+    const Id coupler = w.session().switchOf(named(w, "I/P"));
+    w.p.setSwitchEngaged(coupler, true);
+    peakOf(w, 8);
+    w.p.pressKeyDirect(1, 60, true);
+    MP_CHECK(peakOf(w, 60) > 1e-3f, "but with the coupler");
+    w.p.pressKeyDirect(1, 60, false);
+
+    // Its titles bear the names of the divisions.
+    const std::string before = w.session().look()->divisions.at(2).name;
+    int titles = 0;
+    w.editor->edit([](mp::editor::EditSession& e) { e.renameDivision(2, "Great"); });
+    for (const auto& t : w.session().look()->displayPages.at(w.editor->page()).texts) titles += t.text == "Great" ? 1 : t.text == before ? 100 : 0;
+    MP_CHECK(titles == 1, "a title follows the name of its division");
+    w.editor->undo();
+
+    // An organ of ready stops.
+    if (w.p.extension() == nullptr || w.p.extension()->readyPanels().empty()) return;
+    w.editor->leave({});
+    what.name = "Schnitger";
+    what.kind = "North German Baroque";
+    what.manuals = 3;
+    what.keys = 56;
+    what.pedalKeys = 30;
+    w.editor->makeNew(what);
+    size_t knobs = 0;
+    for (const auto& in : w.session().look()->displayPages.at(w.editor->page()).instances) knobs += w.editor->kindOf(knob(in.instanceId)) == Kind::Stop ? 1 : 0;
+    MP_CHECK(w.editor->isOn() && knobs == 10 + 11 + 9 + 5, "an organ of ready stops: " + std::to_string(knobs));
+    MP_CHECK(w.session().notes().empty() && w.session().keyed().size() == 4 && w.session().keyed()[3].count == 56, "with nothing missing");
+    for (const auto& [id, stop] : w.p.organModel().stops) w.p.setStopEngaged(id, true);
+    peakOf(w, 8);
+    for (const int note : {48, 55, 60, 64, 67, 72}) w.p.pressKeyDirect(2, note, true);
+    const float full = peakOf(w, 200);
+    MP_CHECK(full > 0.02f && full < 1.0f, "the full organ sounds and stays in range: " + std::to_string(full));
+    const auto level = w.p.extension()->soundBeside(w.p, {}, 2);
+    MP_CHECK(level.pipes >= 3 && level.levelDb > -20.0 && level.levelDb < -8.0 && level.seconds >= 1.0, "a recorded stop finds its level there: " + std::to_string(level.levelDb) + " dB, " + std::to_string(level.seconds) + " s");
+  }
+};
+static EditorNewOrganTest g_newOrgan;
+
+// A stop of another organ: as loud as those beside it, and in their church.
+class EditorMatchTest final : public mp::test::Test {
+public:
+  EditorMatchTest() : Test("functional.editor.match", Category::Functional) {}
+
+  // A stop alone, held; and how far it falls from 0.2 to 0.6 seconds after
+  // the key.
+  struct Sound {
+    double heldDb = 0.0, fallDb = 0.0;
+    std::string text() const { return std::to_string(heldDb) + " dB, falls " + std::to_string(fallDb) + " dB"; }
+  };
+  static Sound soundOf(Window& w, Id stop) {
+    const auto play = [&](int blocks) {
+      double sum = 0.0;
+      for (int b = 0; b < blocks; ++b) {
+        juce::AudioBuffer<float> buf(2, 256);
+        buf.clear();
+        juce::MidiBuffer m;
+        w.p.processBlock(buf, m);
+        for (int i = 0; i < 256; ++i) sum += static_cast<double>(buf.getSample(0, i)) * buf.getSample(0, i);
+      }
+      return 10.0 * std::log10(std::max(1.0e-14, sum / (256.0 * blocks)));
+    };
+    Sound s;
+    w.p.setStopEngaged(stop, true);
+    play(8);
+    w.p.pressKeyDirect(702, 60, true);
+    play(60);
+    s.heldDb = play(40);
+    w.p.pressKeyDirect(702, 60, false);
+    play(34);
+    const double first = play(8);
+    play(67);
+    s.fallDb = first - play(8);
+    w.p.setStopEngaged(stop, false);
+    play(1200);
+    return s;
+  }
+
+  void run() override {
+    mp::test::ConsoleOrgan here, loud;
+    here.church = 1.0;
+    Window w("mp-editor-match", here);
+    if (w.p.extension() == nullptr || w.p.extension()->readyPanels().empty()) return;  // a build that cannot listen
+    loud.name = "Louder";
+    loud.id = 9202;
+    loud.package = 921;
+    loud.level = 0.3;
+    loud.church = 2.5;
+    const auto there = mp::editor::Catalogue::read(writeConsoleOrgan(w.folder.dir.getChildFile("Two"), loud), {}, false);
+    MP_CHECK(there.stops.size() == 4, "the stops of the other organ: " + there.why);
+    int loads = 0;
+    const auto load = w.editor->reopen;
+    w.editor->reopen = [&](const juce::File& organ) {
+      ++loads;
+      load(organ);
+    };
+    Id guest = 0;
+    w.editor->edit([&](mp::editor::EditSession& e) { guest = e.addStop({"Principal 8 B", 802, there.stops[1].ranks}, 1, mp::EditRef::of(11), 500, 100, 2, 1, 31); });
+    bool ended = false;
+    w.editor->saveAs("Matched", [&](bool ok) { ended = ok; });
+    MP_CHECK(ended && loads == 1 && !w.session().changed(), "saved, and nothing left to save");
+    const auto rank = [&] { return w.session().edits().ranks.begin()->second; };
+    const auto said = [&] { return std::to_string(rank().gain.value_or(0.0)) + " dB, " + std::to_string(rank().releaseDecay.value_or(0.0)) + " dB a second"; };
+    MP_CHECK(rank().gain && std::abs(*rank().gain + 9.5) < 3.0 && rank().releaseDecay && std::abs(*rank().releaseDecay - 36.0) < 4.0, "its level and its release are found once it is loaded: " + said());
+    MP_CHECK(w.p.loadedOrganFile().loadFileAsString().contains("ReleaseDecay="), "and are in the file");
+    const auto matched = rank();
+    const Sound own = soundOf(w, 902), theirs = soundOf(w, guest);
+    MP_CHECK(std::abs(own.heldDb - theirs.heldDb) < 3.0, "as loud as the organ's own: " + own.text() + " and " + theirs.text());
+    MP_CHECK(own.fallDb > 20.0 && std::abs(own.fallDb - theirs.fallDb) < 2.0, "and it dies away with them: " + own.text() + " and " + theirs.text());
+
+    // A step back, as it was recorded; heard at once, without another load.
+    w.editor->undo();
+    MP_CHECK(!rank().gain && !rank().releaseDecay, "one step takes it back");
+    const Sound recorded = soundOf(w, guest);
+    MP_CHECK(std::abs(recorded.heldDb - own.heldDb - 9.5) < 0.5 && std::abs(recorded.fallDb - 9.6) < 1.5, "as it was recorded: " + recorded.text());
+
+    // By hand, in the pane.
+    w.layer().mark({knob(w.session().knobsOf(guest).at(0))});
+    auto* release = dynamic_cast<juce::Slider*>(w.form().field(TRANS("Release")));
+    MP_CHECK(release != nullptr && std::abs(release->getMaximum() - 2.5) < 0.2 && release->getValue() == release->getMaximum(), "the pane says how long it rings");
+    release->setValue(1.5, juce::sendNotificationSync);
+    const Sound shorter = soundOf(w, guest);
+    MP_CHECK(rank().releaseDecay && std::abs(*rank().releaseDecay - 16.0) < 2.0 && std::abs(shorter.fallDb - 16.0) < 1.5, "a shorter one: " + said() + "; " + shorter.text());
+    w.press("Match");
+    MP_CHECK(rank().gain == matched.gain && rank().releaseDecay == matched.releaseDecay, "the button finds both again: " + said());
+    w.layer().mark({knob(32)});
+    MP_CHECK(w.form().field(TRANS("Release")) != nullptr && w.form().field(TRANS("Match")) == nullptr, "a stop of the organ itself has a release, and nothing to be matched to");
+
+    // The same from the file.
+    w.editor->save([&](bool ok) { ended = ok; });
+    MP_CHECK(ended && loads == 1 && w.p.loadOrgan(w.p.loadedOrganFile(), 0, false).ok, "saved without a load, and opened again");
+    const Sound again = soundOf(w, guest);
+    MP_CHECK(std::abs(again.heldDb - theirs.heldDb) < 0.3 && std::abs(again.fallDb - theirs.fallDb) < 0.5, "it sounds the same: " + again.text() + " and " + theirs.text());
+  }
+};
+static EditorMatchTest g_match;
 
 }  // namespace
 

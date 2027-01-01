@@ -51,12 +51,13 @@ T median(std::vector<T> v) {
 
 // The recorded ranks a stop plays, one for each perspective it was recorded
 // in.
-std::vector<const mp::Rank*> ranksOf(const OrganModel& model, const mp::Stop& stop) {
+std::vector<const mp::Rank*> ranksOf(const OrganModel& model, const mp::Stop& stop, const Ranks& which) {
   std::set<Id> ids(stop.palletRanks.begin(), stop.palletRanks.end());
   for (const auto& e : stop.ranks)
     if (!e.isActionNoise()) ids.insert(e.rankId);
   std::vector<const mp::Rank*> out;
   for (const Id id : ids) {
+    if (!which.takes(id)) continue;
     const auto r = model.ranks.find(id);
     if (r == model.ranks.end()) continue;
     const mp::Rank& rank = r->second;
@@ -189,7 +190,7 @@ private:
 }  // namespace
 
 std::vector<HeardPipe> hearPipes(const OrganModel& model, const SampleLibrary& samples, const mp::Stop& stop, const std::vector<int>& keys,
-                                 bool octaves) {
+                                 bool octaves, const Ranks& which) {
   Ear ear(samples.provider(), octaves);
   std::vector<HeardPipe> out;
   // Some sets number every rank as an 8' one, and only the stop's name tells
@@ -201,7 +202,7 @@ std::vector<HeardPipe> hearPipes(const OrganModel& model, const SampleLibrary& s
                                       [&](const StopRankEntry& e) { return e.rankId == rank.rankId && e.midiIncrement != 0; });
     return named > 0.0 && !borrowed && pipe.basePitch64ftHarmonicNum == 8 ? named : 64.0 / pipe.basePitch64ftHarmonicNum;
   };
-  const auto ranks = ranksOf(model, stop);
+  const auto ranks = ranksOf(model, stop, which);
   for (const int key : keys) {
     HeardPipe p;
     p.stop = stop.stopId;
@@ -214,11 +215,13 @@ std::vector<HeardPipe> hearPipes(const OrganModel& model, const SampleLibrary& s
         if (pipe.midiNote != key || pipe.basePitch64ftHarmonicNum <= 0) continue;
         Heard h;
         if (!ear.hear(pipe, h)) break;
+        const double louder = which.louder ? std::pow(10.0, which.louder(rank->rankId) / 10.0) : 1.0;
+        h.held *= louder;
         power += h.held;
-        left += h.left;
-        right += h.right;
-        both += h.both;
-        for (size_t b = 0; b < bands.size(); ++b) bands[b] += h.bands[b];
+        left += h.left * louder;
+        right += h.right * louder;
+        both += h.both * louder;
+        for (size_t b = 0; b < bands.size(); ++b) bands[b] += h.bands[b] * louder;
         if (h.tells) {
           addFall(fall, h.fall, h.held);
           falling += h.held;
@@ -334,41 +337,50 @@ bool roomOf(const std::vector<float>& levelsDb, double step, double heldDb, doub
   return true;
 }
 
-OrganSound listenTo(const OrganModel& model, const SampleLibrary& samples, Id division) {
+OrganSound listenTo(const OrganModel& model, const SampleLibrary& samples, Id division, const Ranks& which) {
+  const std::vector<int> keys{48, 55, 60, 67};
   struct Known {
     const mp::Stop* stop;
     std::string type;
+    float louderDb;  // than one pipe a key
   };
+  const bool some = !which.only.empty();
   // Stops of one pipe a key, by the kind their name tells. Where too few names
   // tell one, those of an 8' stop between a principal and a flute.
   const auto stopsOf = [&](Id of, bool named) {
     std::vector<Known> out;
     for (const auto& [id, stop] : model.stops) {
       if (of != 0 && stop.divisionId != of) continue;
+      const auto ranks = ranksOf(model, stop, which);
+      if (ranks.empty()) continue;
       const StopFamily family = classifyStop(stop.name);
-      if (family == StopFamily::Effect || family == StopFamily::Mixture) continue;
+      // Of the ranks that are named, whatever there is.
+      const bool mixture = family == StopFamily::Mixture;
+      if (family == StopFamily::Effect || (mixture && !some)) continue;
       std::string type = typeNamed(stop.name);
       if (type.empty() == named) continue;
-      const auto ranks = ranksOf(model, stop);
       const auto sounds = [&](const mp::Rank* r) {
         return std::any_of(r->pipes.begin(), r->pipes.end(), [&](const mp::Pipe& p) {
+          if (some) return p.basePitch64ftHarmonicNum > 0 && std::find(keys.begin(), keys.end(), p.midiNote) != keys.end();
           return p.midiNote == 60 && (named ? p.basePitch64ftHarmonicNum > 0 : p.basePitch64ftHarmonicNum == 8);
         });
       };
-      if (std::any_of(ranks.begin(), ranks.end(), sounds)) out.push_back({&stop, std::move(type)});
+      // A mixture is recorded with its three or four ranks at once.
+      if (std::any_of(ranks.begin(), ranks.end(), sounds)) out.push_back({&stop, std::move(type), mixture ? 6.0f : 0.0f});
     }
     return out;
   };
   std::vector<Known> stops;
   for (const bool named : {true, false})
     for (const Id of : {division, Id{0}})
-      if (stops.size() < 2) stops = stopsOf(of, named);
+      if (stops.size() < (some ? 1u : 2u))
+        if (auto more = stopsOf(of, named); more.size() > stops.size()) stops = std::move(more);
   // A dozen of a big organ's stops, from the first to the last.
   constexpr size_t kMost = 12;
   if (stops.size() > kMost) {
-    std::vector<Known> some;
-    for (size_t i = 0; i < kMost; ++i) some.push_back(std::move(stops[i * stops.size() / kMost]));
-    stops = std::move(some);
+    std::vector<Known> few;
+    for (size_t i = 0; i < kMost; ++i) few.push_back(std::move(stops[i * stops.size() / kMost]));
+    stops = std::move(few);
   }
 
   // The falls add up as they do when all of it sounds, each stop at the same
@@ -380,11 +392,11 @@ OrganSound listenTo(const OrganModel& model, const SampleLibrary& samples, Id di
   for (const Known& k : stops) {
     std::vector<double> fall;
     double power = 0.0;
-    for (const HeardPipe& p : hearPipes(model, samples, *k.stop, {48, 55, 60, 67})) {
+    for (const HeardPipe& p : hearPipes(model, samples, *k.stop, keys, false, which)) {
       PipeParams made;
       float typeDb = -3.0f;
       if (!k.type.empty()) StopTypes::get().pipe(k.type, p.feet, p.key, "", {}, made, typeDb);
-      levels.push_back(static_cast<float>(p.levelDb - kPipeDb - typeDb));
+      levels.push_back(static_cast<float>(p.levelDb - kPipeDb - typeDb - k.louderDb));
       if (p.stereo) likeness.push_back(static_cast<float>(p.likeness));
       if (!p.tells) continue;
       ++told;
@@ -402,6 +414,7 @@ OrganSound listenTo(const OrganModel& model, const SampleLibrary& samples, Id di
   OrganSound out;
   out.pipes = static_cast<int>(levels.size());
   out.organDb = median(levels);
+  out.told = told;
   out.rooms = rooms;
   // Where most pipes stop with no room behind them, there is none.
   double share = 0.0, seconds = 0.0;

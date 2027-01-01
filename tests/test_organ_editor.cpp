@@ -7,7 +7,10 @@
 #include "EditorTestOrgan.h"
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_audio/OrganExtension.h"
+#include "../src/mp_editor/Catalogue.h"
 #include "../src/mp_editor/EditSession.h"
+#include "../src/mp_editor/Layouts.h"
 #include "../src/mp_editor/OrganFile.h"
 #include "../src/mp_ui/Console.h"
 
@@ -200,7 +203,7 @@ public:
     fresh.division = 803;
     fresh.ranks.push_back({});
     fresh.ranks[0].made.recipe = {{"StopType", "Gedackt"}, {"Footage", "8"}};
-    fresh.ranks.push_back({204, {}, 60, 12, -12});
+    fresh.ranks.push_back({204, {}, {}, 60, 12, -12});
     const Id gedackt = s->addStop(fresh, 1, EditRef::of(11), 400, 220, 2, 1, 31);
     const auto knobs = s->knobsOf(gedackt);
     MP_CHECK(gedackt != 0 && knobs.size() == 1 && s->textsOf(knobs[0]).size() == 1 && s.text(s->textsOf(knobs[0])[0]).text == "Gedackt 8" && s->edits().ranks.size() == 1,
@@ -228,7 +231,7 @@ public:
     const Heard principal = hear(p, 902, 702, 60), octave = hear(p, 903, 702, 60), subbass = hear(p, 901, 701, 36);
     Session s(p);
     auto all = s->parts(902);
-    MP_CHECK(all.size() == 1 && all[0].name == "Principal 8" && all[0].organ.empty() && all[0].firstKey == 36 && all[0].keys == 61 && all[0].shift == 0, "a stop says its ranks");
+    MP_CHECK(all.size() == 1 && all[0].name == "Principal 8" && all[0].source.name.empty() && all[0].firstKey == 36 && all[0].keys == 61 && all[0].shift == 0, "a stop says its ranks");
     MP_CHECK(s->plays(902) && !s->plays(0) && !s->plays(12345), "and that it has pipes");
 
     MP_CHECK(s->keys(902, 0, "Keys", [](OrganEdits::StopRank& r) { r.firstKey = 60, r.keys = 37; }, "keys") && s->soundsOther(), "half the keyboard");
@@ -265,6 +268,101 @@ public:
   }
 };
 static EditorRanksTest g_ranks;
+
+// Ranks without recordings, which the program sounds by itself, among the
+// recorded ones.
+class EditorRecipesTest final : public mp::test::Test {
+public:
+  EditorRecipesTest() : Test("functional.editor.recipes", Category::Functional) {}
+  void run() override {
+    EditorFolder folder("mp-editor-recipes");
+    const auto odf = writeConsoleOrgan(folder.dir);
+    const auto organs = folder.dir.getChildFile("Organs");
+    mp::MasterpieceProcessor p;
+    if (p.extension() == nullptr || p.extension()->fields().empty()) return;  // a build without them
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
+    constexpr double c = 261.6256;
+    const Heard principal = hear(p, 902, 702, 60), subbass = hear(p, 901, 701, 60);
+    const auto near = [](double a, double b, double part) { return std::abs(a - b) <= part * std::abs(b); };
+    const auto text = [](double a, double b) { return std::to_string(a) + " and " + std::to_string(b); };
+
+    // A stop of its own, and a second rank for a recorded one.
+    Session s(p);
+    const auto [on, off] = s->framesOf(32);
+    NewStop::Part flute, quint;
+    flute.made.recipe = {{"StopType", "Gedackt"}, {"Footage", "4"}};
+    quint.made.recipe = {{"StopType", "Principal"}, {"Footage", "2-2/3"}};
+    const Id made = s->addStop({"Gedackt 4", 802, {flute}}, 1, mp::refOf(EditKind::Image, s.picture(32).imageSetId), 300, 300, on, off, 32);
+    MP_CHECK(s->parts(made).size() == 1 && s->parts(made)[0].name == "Gedackt 4'" && s->parts(made)[0].keys == 61, "a stop the program sounds by itself");
+    MP_CHECK(s->addPart(902, quint) && s->parts(902).size() == 2 && s->parts(902)[0].made.recipe.empty() && s->parts(902)[1].name == "Principal 2-2/3'" && s->soundsOther(),
+             "and a rank of that kind beside a recorded one");
+    mp::editor::christen(*s.s, "Both kinds");
+    const auto file = mp::editor::freeFileFor(organs, "Both kinds");
+    MP_CHECK(mp::editor::writeOrgan(*s.s, file).wasOk() && p.loadOrgan(file, 0, false).ok && p.stopList().size() == 5, "saved and opened");
+    const Heard four = hear(p, made, 702, 60);
+    MP_CHECK(four.at(2.0 * c) > 0.0003 && four.at(2.0 * c) > 20.0 * four.at(c), "it sounds, at its footage: " + text(four.at(2.0 * c), four.at(c)));
+    const Heard both = hear(p, 902, 702, 60);
+    MP_CHECK(near(both.at(c), principal.at(c), 0.02) && both.at(3.0 * c) > 0.0003 && both.at(3.0 * c) > 20.0 * principal.at(3.0 * c),
+             "one stop sounds a recorded rank and one without: " + text(both.at(c), both.at(3.0 * c)));
+    MP_CHECK(hear(p, 901, 701, 60).left == subbass.left, "the other stops as they did, to the bit");
+
+    // Heard while it is changed, with nothing loaded again.
+    Session again(p);
+    again->sound(made, 0, "Level", [](OrganEdits::Rank& r) { r.gain = -12.0412; });
+    p.hearEdits(again->edits(), made);
+    const Heard soft = hear(p, made, 702, 60);
+    MP_CHECK(near(soft.at(2.0 * c), 0.25 * four.at(2.0 * c), 0.03) && !again->soundsOther(), "12 dB less is heard at once: " + text(soft.at(2.0 * c), four.at(2.0 * c)));
+    again->sound(made, 0, "Footage", [](OrganEdits::Rank& r) { r.recipe["Footage"] = "2"; });
+    p.hearEdits(again->edits(), made);
+    const Heard two = hear(p, made, 702, 60);
+    MP_CHECK(two.at(4.0 * c) > 20.0 * two.at(2.0 * c) && !again->soundsOther(), "so is another footage: " + text(two.at(4.0 * c), two.at(2.0 * c)));
+    again->sound(901, 0, "Level", [](OrganEdits::Rank& r) { r.gain = -6.0206; });
+    again->sound(901, 0, "Tuning", [](OrganEdits::Rank& r) { r.tuning = 100.0; });
+    p.hearEdits(again->edits(), 901);
+    const Heard sharp = hear(p, 901, 701, 60);
+    MP_CHECK(near(sharp.at(c / 2.0 * std::exp2(1.0 / 12.0)), 0.5 * subbass.at(c / 2.0), 0.03), "and the level and the tuning of a recorded rank, on its own pipes until the organ is saved");
+    while (again->undo()) {}
+    p.hearEdits(again->edits());
+    MP_CHECK(hear(p, 901, 701, 60).left == subbass.left && near(hear(p, made, 702, 60).at(2.0 * c), four.at(2.0 * c), 0.03), "all of it undone sounds as before");
+
+    // Saved, it is heard as it was in hand.
+    again->sound(made, 0, "Level", [](OrganEdits::Rank& r) { r.gain = -12.0412; });
+    p.hearEdits(again->edits(), made);
+    MP_CHECK(mp::editor::writeOrgan(*again.s, file).wasOk(), "saved again");
+    p.takeLook(*again->look(), again->edits());
+    MP_CHECK(near(hear(p, made, 702, 60).at(2.0 * c), 0.25 * four.at(2.0 * c), 0.03), "the level stays");
+    MP_CHECK(p.loadOrgan(file, 0, false).ok && near(hear(p, made, 702, 60).at(2.0 * c), 0.25 * four.at(2.0 * c), 0.03), "and is there when the organ opens");
+
+    // An organ with no recording at all, in GrandOrgue's own words.
+    const auto own = folder.dir.getChildFile("All synthetic.organ");
+    own.replaceWithText("[Organ]\nChurchName=All synthetic\nHasPedals=N\nNumberOfManuals=1\nNumberOfRanks=1\nNumberOfWindchestGroups=1\nSynthStyle=dutch\n"
+                        "[WindchestGroup001]\nName=Main\n"
+                        "[Rank001]\nName=Prestant 8\nStopType=Principal\nFootage=8\nGain=-10\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=61\nWindchestGroup=1\n"
+                        "[Manual001]\nName=Great\nNumberOfLogicalKeys=61\nFirstAccessibleKeyLogicalKeyNumber=1\nFirstAccessibleKeyMIDINoteNumber=36\n"
+                        "NumberOfAccessibleKeys=61\nNumberOfStops=1\nStop001=1\n"
+                        "[Stop001]\nName=Prestant 8\nNumberOfRanks=1\nRank001=1\nFirstAccessiblePipeLogicalKeyNumber=1\nNumberOfAccessiblePipes=61\n",
+                        false, false, "\n");
+    const auto loaded = p.loadOrgan(own, 0, false);
+    MP_CHECK(loaded.ok, "an organ without one recording opens: " + loaded.error);
+    const Heard eight = hear(p, 2001, 2, 60);
+    MP_CHECK(eight.at(c) > 0.0003, "and plays: " + std::to_string(eight.at(c)));
+    Session synth(p);
+    MP_CHECK(synth->parts(2001).size() == 1 && synth->parts(2001)[0].made.recipe.at("StopType") == "Principal" && synth->parts(2001)[0].made.recipe.at("Style") == "dutch",
+             "the editor sees what its ranks are made from");
+    synth->sound(2001, 0, "Footage", [](OrganEdits::Rank& r) { r.recipe["Footage"] = "4"; });
+    p.hearEdits(synth->edits(), 2001);
+    const Heard up = hear(p, 2001, 2, 60);
+    MP_CHECK(up.at(2.0 * c) > 20.0 * up.at(c), "and changes it, heard at once: " + text(up.at(2.0 * c), up.at(c)));
+    mp::editor::christen(*synth.s, "Mine");
+    const auto mine = mp::editor::freeFileFor(organs, "Mine");
+    MP_CHECK(mp::editor::writeOrgan(*synth.s, mine).wasOk() && p.loadOrgan(mine, 0, false).ok, "it is saved and opens");
+    const Heard after = hear(p, 2001, 2, 60);
+    // Within a decibel or so: each pipe wavers in a way of its own.
+    MP_CHECK(after.at(2.0 * c) > 20.0 * after.at(c) && near(after.at(2.0 * c), up.at(2.0 * c), 0.15), "and sounds as it did in hand: " + text(after.at(2.0 * c), up.at(2.0 * c)));
+  }
+};
+static EditorRecipesTest g_recipes;
 
 class EditorSoundTest final : public mp::test::Test {
 public:
@@ -392,6 +490,164 @@ public:
 };
 static EditorOtherOrgansTest g_others;
 
+// The list of what there is to take from the organs installed here, and a stop
+// of one on a longer keyboard than its own.
+class EditorInstalledOrgansTest final : public mp::test::Test {
+public:
+  EditorInstalledOrgansTest() : Test("functional.editor.installed-organs", Category::Functional) {}
+  void run() override {
+    using mp::editor::Catalogue;
+    EditorFolder folder("mp-editor-installed");
+    const auto odf = writeConsoleOrgan(folder.dir.getChildFile("One"));
+    const auto other = writeConsoleOrgan(folder.dir.getChildFile("Two"), {"Other set", 9202, 921, 3});
+    const auto bare = writeConsoleOrgan(folder.dir.getChildFile("Three"), {"Without samples", 9203, 922, 2});
+    MP_CHECK(folder.dir.getChildFile("Three").getChildFile("OrganInstallationPackages").deleteRecursively(), "one has lost its samples");
+    const auto broken = folder.dir.getChildFile("Four").getChildFile("OrganDefinitions").getChildFile("Broken.Organ_Hauptwerk_xml");
+    MP_CHECK(broken.create().wasOk() && broken.replaceWithText("<Hauptwerk"), "and one is damaged");
+
+    const auto shelf = Catalogue::read(other, {}, false);
+    MP_CHECK(shelf.why.empty() && shelf.name == "Other set" && shelf.organId == 9202 && shelf.stops.size() == 4, "the list of an organ's stops: " + shelf.why);
+    MP_CHECK(shelf.stops[0].name == "Subbass 16" && shelf.stops[0].division == "Pedal" && shelf.stops[0].footage == "16" && shelf.stops[0].ranks.size() == 1 &&
+                 shelf.stops[0].ranks[0].made.rank == 201 && !shelf.stops[0].ranks[0].firstKey && !shelf.stops[0].ranks[0].keys,
+             "each with its division, its footage and its rank over the whole keyboard");
+    MP_CHECK(Catalogue::read(bare, {}, false).why == "missing" && Catalogue::read(bare, {}, false).stops.empty(), "nothing to take from the one without samples");
+    MP_CHECK(!Catalogue::read(broken, {}, false).why.empty(), "nor from the damaged one");
+
+    // All of them, read in the background, and kept.
+    const auto lists = folder.dir.getChildFile("lists");
+    {
+      int came = 0;
+      Catalogue all(lists, [&came] { ++came; });
+      all.look({other, bare, broken}, {}, false);
+      MP_CHECK(all.shelves().size() == 3 && all.shelves()[0].reading && all.shelves()[2].reading, "each has its place at once");
+      MP_CHECK(all.waitForTest(60000) && came > 0 && std::none_of(all.shelves().begin(), all.shelves().end(), [](const auto& s) { return s.reading; }), "and its stops when they are read");
+      const auto it = std::find_if(all.shelves().begin(), all.shelves().end(), [](const auto& s) { return s.name == "Other set"; });
+      MP_CHECK(it != all.shelves().end() && it->stops.size() == 4 && it->stops[1].ranks[0].source.organId == 9202 && it->stops[1].ranks[0].source.name == "Other set", "a stop says which organ it is of");
+    }
+    Catalogue kept(lists, [] {});
+    kept.look({other, bare}, {}, false);
+    MP_CHECK(!kept.shelves()[0].reading && !kept.shelves()[1].reading && kept.shelves()[0].stops.size() == 4 && kept.shelves()[1].why == "missing" &&
+                 kept.shelves()[0].stops[0].ranks[0].made.rankName == "Subbass 16",
+             "the next time they are there without reading");
+    mp::editor::Wanted wanted;
+    wanted.words = "OTHER subb";
+    MP_CHECK(mp::editor::matching(kept.shelves(), wanted) == std::vector<mp::editor::Pick>({{0, 0}}), "found by words of the organ and the stop");
+    wanted = {};
+    wanted.footage = "4";
+    MP_CHECK(mp::editor::matching(kept.shelves(), wanted).size() == 1 && mp::editor::footagesIn(kept.shelves()) == std::vector<std::string>({"16", "8", "4"}), "or by the footage");
+
+    // Its pedal stop on the Great: 32 pipes for 61 keys.
+    mp::MasterpieceProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(other, 0, false).ok, "the other organ opens");
+    const Heard high = hear(p, 901, 701, 67);
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
+    Session s(p);
+    NewStop stop{"Subbass 16", 802, kept.shelves()[0].stops[0].ranks};
+    const Id made = s->addStop(stop, 1, EditRef::of(11), 500, 100, 2, 1, 31);
+    MP_CHECK(s->edits().sources.size() == 1 && s->edits().sources.begin()->second.name == "Other set" && s->parts(made)[0].source.organId == 9202, "the file names the organ");
+    mp::editor::christen(*s.s, "Longer");
+    const auto file = mp::editor::freeFileFor(folder.dir.getChildFile("Organs"), "Longer");
+    MP_CHECK(mp::editor::writeOrgan(*s.s, file).wasOk() && p.loadOrgan(file, 0, false).ok, "saved and opened");
+    MP_CHECK(hear(p, made, 702, 67).left == high.left, "its last pipe as at home");
+    const double last = 0.5 * 261.6256 * std::exp2(7.0 / 12.0), fifth = 0.5 * 261.6256 * std::exp2(14.0 / 12.0);
+    const Heard above = hear(p, made, 702, 74);
+    MP_CHECK(above.at(fifth) > 0.5 * high.at(last) && above.at(fifth) > 10.0 * above.at(last), "seven keys further it plays that pipe, seven semitones higher");
+    MP_CHECK(hear(p, made, 702, 90).peak < 1e-5f, "more than an octave further nothing");
+  }
+};
+static EditorInstalledOrgansTest g_installed;
+
+// Stops of one organ among those of another, each recorded at a pitch and in
+// a temperament of its own.
+class EditorTuningTest final : public mp::test::Test {
+public:
+  EditorTuningTest() : Test("functional.editor.tuning", Category::Functional) {}
+
+  // How far a note is from `hz`, in cents, by how its phase runs on from one
+  // stretch of it to another.
+  static double centsFrom(double hz, const Heard& h) {
+    constexpr double turn = 2.0 * 3.141592653589793;
+    constexpr size_t length = 12288, step = 4096, first = 3000;
+    const auto phase = [&](size_t from) {
+      double re = 0.0, im = 0.0;
+      for (size_t i = 0; i < length; ++i) {
+        const double window = 0.5 - 0.5 * std::cos(turn * static_cast<double>(i) / static_cast<double>(length)), a = turn * hz * static_cast<double>(from + i) / 48000.0;
+        re += h.left[from + i] * window * std::cos(a);
+        im -= h.left[from + i] * window * std::sin(a);
+      }
+      return std::atan2(im, re);
+    };
+    const double off = std::remainder(phase(first + step) - phase(first), turn) / turn * 48000.0 / static_cast<double>(step);
+    return 1200.0 * std::log2((hz + off) / hz);
+  }
+
+  void run() override {
+    using mp::editor::Catalogue;
+    EditorFolder folder("mp-editor-tuning");
+    const auto even = writeConsoleOrgan(folder.dir.getChildFile("One"));
+    const std::array<double, 12> meantone{10, -14, 3, 21, -7, 14, -10, 7, -17, 0, 17, -3};
+    const auto old = mp::test::writeRecordedOrgan(folder.dir.getChildFile("Two"), 415.0, meantone);
+    const auto hzOf = [](double a, int key) { return a * std::exp2((key - 69) / 12.0); };
+    const int keys[] = {57, 60, 63, 64, 68};
+    mp::MasterpieceProcessor p;
+    p.prepareToPlay(48000.0, 256);
+
+    // The old organ's stops in the other one.
+    {
+      const auto there = Catalogue::read(old, {}, false);
+      MP_CHECK(there.why.empty() && there.stops.size() == 3, "the stops of the recorded organ: " + there.why);
+      MP_CHECK(p.loadOrgan(even, 0, false).ok, "the organ opens");
+      Session s(p);
+      Id made[2] = {0, 0};
+      for (int i = 0; i < 2; ++i) made[i] = s->addStop({there.stops[static_cast<size_t>(i)].name, 802, there.stops[static_cast<size_t>(i)].ranks}, 1, EditRef::of(11), 500, 100 + 100 * i, 2, 1, 31);
+      mp::editor::christen(*s.s, "Even");
+      const auto file = mp::editor::freeFileFor(folder.dir.getChildFile("Organs"), "Even");
+      MP_CHECK(mp::editor::writeOrgan(*s.s, file).wasOk() && p.loadOrgan(file, 0, false).ok, "it opens with them");
+      for (const int key : keys) {
+        const Heard heard[2] = {hear(p, made[0], 702, key), hear(p, made[1], 702, key)};
+        MP_CHECK(heard[0].peak > 0.01f && heard[1].peak > 0.01f, "they sound: " + std::to_string(heard[0].peak) + " and " + std::to_string(heard[1].peak));
+        const double principal = centsFrom(hzOf(440.0, key), heard[0]), celeste = centsFrom(hzOf(440.0, key), heard[1]);
+        MP_CHECK(std::abs(principal) < 0.5, "in tune with its own stops at key " + std::to_string(key) + ": " + std::to_string(principal) + " cents");
+        MP_CHECK(std::abs(celeste - 20.0) < 0.5, "and the celeste beats with them: " + std::to_string(celeste) + " cents");
+      }
+    }
+
+    // A stop of the other organ, and one the program makes, in the old one.
+    const auto there = Catalogue::read(even, {}, false);
+    MP_CHECK(there.stops.size() == 4, "the stops of the other organ");
+    MP_CHECK(p.loadOrgan(old, 0, false).ok, "the recorded organ opens");
+    Session s(p);
+    const auto& m = p.organModel();
+    Id principal = 0;
+    for (const auto& [id, stop] : m.stops)
+      if (stop.name == "Principal 8") principal = id;
+    const Id great = m.stops.at(principal).divisionId, keyboard = m.keyboards.begin()->first;
+    for (const int key : keys) {
+      const double off = centsFrom(hzOf(415.0, key), hear(p, principal, keyboard, key));
+      MP_CHECK(std::abs(off - meantone[static_cast<size_t>(key % 12)]) < 0.5, "it plays as recorded: " + std::to_string(off));
+    }
+    const Id page = s->addPage("More", 800, 600);
+    std::vector<Id> made{s->addStop({"Flute 8", great, there.stops[3].ranks}, page, EditRef(), 0, 0, 0, 0)};
+    if (p.extension() != nullptr) {
+      NewStop own{"Bourdon 8", great, {}};
+      own.ranks.push_back({});
+      own.ranks[0].made.recipe = {{"StopType", "Bourdon"}, {"Footage", "8"}};
+      made.push_back(s->addStop(own, page, EditRef(), 0, 0, 0, 0));
+    }
+    mp::editor::christen(*s.s, "Meantone");
+    const auto file = mp::editor::freeFileFor(folder.dir.getChildFile("Organs"), "Meantone");
+    const auto opened = mp::editor::writeOrgan(*s.s, file).wasOk() ? p.loadOrgan(file, 0, false) : mp::MasterpieceProcessor::LoadResult();
+    MP_CHECK(opened.ok, "it opens with them: " + opened.error);
+    for (size_t i = 0; i < made.size(); ++i)
+      for (const int key : keys) {
+        const double off = centsFrom(hzOf(415.0, key), hear(p, made[i], keyboard, key));
+        MP_CHECK(std::abs(off - meantone[static_cast<size_t>(key % 12)]) < (i == 0 ? 0.6 : 4.0), "stop " + std::to_string(i) + " is in its temperament at key " + std::to_string(key) + ": " + std::to_string(off));
+      }
+  }
+};
+static EditorTuningTest g_tuning;
+
 class EditorConsoleTest final : public mp::test::Test {
 public:
   EditorConsoleTest() : Test("functional.editor.console", Category::Functional) {}
@@ -434,6 +690,10 @@ public:
     MP_CHECK(find(Drawn::Kind::Picture, 32)->bounds == juce::Rectangle<int>(160, 200, 60, 50) && find(Drawn::Kind::Text, 52)->bounds.getY() == 255, "a knob stands elsewhere");
     MP_CHECK(find(Drawn::Kind::Picture, 33)->bounds == juce::Rectangle<int>(270, 100, 120, 100) && colourAt(385, 195) == ivory, "another is larger, drawn to its size");
     MP_CHECK(find(Drawn::Kind::Picture, copy).has_value() && colourAt(75, 410) == ivory && find(Drawn::Kind::Picture, copy)->switchId != 0, "and the copy is there before the organ has the stop");
+    s->move({{knob(31), -80, -130}}, 0);
+    console.showLook(s->look());
+    MP_CHECK(find(Drawn::Kind::Picture, 31)->bounds == juce::Rectangle<int>(-30, -30, 60, 50) && colourAt(10, 10) == ivory, "one that reaches beyond the corner of the page is drawn whole");
+    s->undo();
     // While it is dragged, only the things in hand move.
     const auto held = *find(Drawn::Kind::Picture, 34);
     console.shift({held}, {30, 0});
@@ -458,6 +718,57 @@ public:
   }
 };
 static EditorConsoleTest g_console;
+
+// Where new knobs go.
+class EditorPlacesTest final : public mp::test::Test {
+public:
+  EditorPlacesTest() : Test("functional.editor.places", Category::Functional) {}
+  void run() override {
+    using Rect = juce::Rectangle<int>;
+    using mp::editor::freePlaces;
+    mp::editor::Ground on;
+    on.page = {0, 0, 1000, 600};
+    on.pictures = {{50, 50, 400, 300}};
+    // Two rows of three on a panel, 100 by 90 apart, one of them missing.
+    std::vector<Rect> near;
+    for (const int i : {0, 1, 2, 3, 5}) near.push_back({80 + 100 * (i % 3), 80 + 90 * (i / 3), 60, 60});
+    on.taken = on.knobs = near;
+    const auto all = freePlaces(6, {60, 60}, near, on);
+    MP_CHECK(all.size() == 6 && all[0] == Rect(180, 170, 60, 60) && all[1] == Rect(380, 80, 60, 60) && all[2] == Rect(380, 170, 60, 60) && all[3] == Rect(80, 260, 60, 60),
+             "the hole first, then the ends of the rows, then a new row: " + all[0].toString().toStdString() + "; " + all[1].toString().toStdString() + "; " + all[2].toString().toStdString() +
+                 "; " + all[3].toString().toStdString());
+    for (size_t i = 0; i < all.size(); ++i) {
+      MP_CHECK(on.pictures[0].contains(all[i]), "all on the panel");
+      for (size_t k = 0; k < i; ++k) MP_CHECK(!all[i].intersects(all[k]), "none over another");
+    }
+    // The panel is full after two more rows: the others stand beside it.
+    const auto many = freePlaces(12, {60, 60}, near, on);
+    int outside = 0;
+    for (size_t i = 0; i < many.size(); ++i) {
+      outside += on.pictures[0].contains(many[i]) ? 0 : 1;
+      MP_CHECK(on.page.contains(many[i]), "still on the page");
+      for (const auto& t : on.taken) MP_CHECK(!t.intersects(many[i]), "in free places");
+      for (size_t k = 0; k < i; ++k) MP_CHECK(!many[i].intersects(many[k]), "of their own");
+    }
+    MP_CHECK(outside == 12 - 7, "and seven fit on the panel: " + std::to_string(12 - outside));
+
+    // An empty panel: under its title, a row in the middle.
+    on.taken = {{200, 55, 100, 24}};
+    on.knobs.clear();
+    const auto first = mp::editor::underTitle(on.taken[0], {60, 60}, on);
+    MP_CHECK(first && first->getY() == 89 && first->getX() > 50 && !mp::editor::underTitle({700, 500, 100, 24}, {60, 60}, on), "the first place under a title");
+    const auto row = freePlaces(6, {60, 60}, {*first}, on);
+    MP_CHECK(row[0] == *first && row[4].getY() == row[0].getY() && row[5].getY() > row[0].getY() && row[5].getX() == row[0].getX(), "read as a page is");
+    MP_CHECK(std::abs((row[0].getX() - 50) - (450 - row[4].getRight())) <= 60, "in its middle");
+
+    // Nothing near, and no room at all.
+    MP_CHECK(on.page.contains(freePlaces(1, {60, 60}, {}, on)[0]), "in the middle of the page");
+    on.taken = {on.page};
+    const auto over = freePlaces(3, {60, 60}, {{100, 100, 60, 60}}, on);
+    MP_CHECK(over.size() == 3 && over[0] != over[1] && over[1] != over[2] && on.page.contains(over[2]), "over what is there, one beside the other");
+  }
+};
+static EditorPlacesTest g_places;
 
 }  // namespace
 

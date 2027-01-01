@@ -6,6 +6,8 @@
 #include "../mp_core/OrganModel.h"
 
 #include <array>
+#include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -20,12 +22,22 @@ struct OrganSound {
   float organDb = 0.0f;  // how much louder they are than synthetic ones of their kinds
   // The room: how much of a held note it is, from 0 to 1, and how long it
   // takes to fall 60 dB. A dry organ has none.
-  int rooms = 0;  // pipes with a release long enough to tell
+  int told = 0;   // pipes with a release to judge by
+  int rooms = 0;  // those with a room behind them
   float reverb = 0.0f;
   float reverbSeconds = 0.0f;
   // How little the two sides of its recordings have in common, from 0 to 1.
   int stereo = 0;  // pipes recorded in stereo
   float width = 0.0f;
+};
+
+// The ranks to listen to.
+struct Ranks {
+  std::set<Id> only;  // empty: every one
+  std::set<Id> but;   // not these
+  // How much louder one is heard than its definition says, in dB.
+  std::function<double(Id)> louder;
+  bool takes(Id rank) const { return (only.empty() || only.count(rank) != 0) && but.count(rank) == 0; }
 };
 
 // A held pipe in octaves of its sound, from 63 Hz to 8 kHz.
@@ -46,7 +58,7 @@ struct HeardPipe {
   std::vector<float> fallDb;  // every 20 ms after the key, below the held level
 };
 std::vector<HeardPipe> hearPipes(const OrganModel& model, const SampleLibrary& samples, const mp::Stop& stop, const std::vector<int>& keys,
-                                 bool octaves = false);
+                                 bool octaves = false, const Ranks& which = {});
 
 // The kind of pipe (StopTypes) a stop of this name is, empty for none.
 std::string typeNamed(const std::string& stopName);
@@ -57,7 +69,7 @@ std::array<double, kOctaves> octavesOf(const PipeParams& p);
 
 // The stops of one division, or of the whole organ where it has too few. The
 // samples must be in memory.
-OrganSound listenTo(const OrganModel& model, const SampleLibrary& samples, Id division);
+OrganSound listenTo(const OrganModel& model, const SampleLibrary& samples, Id division, const Ranks& which = {});
 
 // The room in the release of a pipe, from its level every `step` seconds after
 // the key, in dB, and the level it had been held at. False when it stops too

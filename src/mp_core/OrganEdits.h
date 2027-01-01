@@ -19,6 +19,7 @@
 #pragma once
 
 #include "OrganModel.h"
+#include "OwnScale.h"
 
 #include <array>
 #include <functional>
@@ -183,6 +184,9 @@ struct OrganEdits {
     Id rank = 0;     // its number there, and its name, which finds it in another edition
     std::string rankName;
     std::optional<double> gain, tuning;  // dB, cents
+    // How much faster than recorded its releases die away, in dB a second: for
+    // a rank from a larger church than the organ's.
+    std::optional<double> releaseDecay;
     // The layers of its pipes that are left out: a take with the tremulant on.
     std::vector<int> layersLeftOut;
     // What the program makes it from ("StopType", "Footage", …), for the part
@@ -281,6 +285,8 @@ struct OpenedOrgan {
   std::unordered_map<Id, std::string> folders;
   // Its controls as it opens, 0 to 127. One that is not here is wide open.
   std::unordered_map<Id, int> atRest;
+  // How it is tuned, where its definition takes each recording for in tune.
+  std::optional<ScaleCents> recorded;
 };
 // `whyNot` gets the reason, for a person to read.
 using OrganOpener = std::function<OpenedOrgan(const OrganEdits::Source&, std::string& whyNot)>;
@@ -290,6 +296,8 @@ struct EditedOrgan {
   std::string file;      // the organ file itself
   std::string baseFile;  // the definition it is made from; empty: its own sections
   OrganEdits edits;
+  // Its ranks as the engine loaded them: the file may say other levels since.
+  std::map<int, OrganEdits::Rank> loadedRanks;
   // The organ without the changes, without its pipes (outlineOf).
   OrganModel base;
   // What the changes make of the samples to load (applyEdits).
@@ -303,9 +311,17 @@ OrganModel outlineOf(const OrganModel& model);
 // Makes the changes in a model just read. What cannot be made is left out,
 // and `notes` says so. Returns a stamp of what they change in the samples to
 // load, other organs' and those no stop has any more; empty for the base
-// organ's own, which its cache then serves.
+// organ's own, which its cache then serves. `scale`: how the organ is tuned,
+// where its definition takes each recording for in tune.
 std::string applyEdits(const OrganEdits& edits, const std::string& folder, const OrganOpener& open, OrganModel& model,
-                       std::vector<std::string>& notes);
+                       std::vector<std::string>& notes, const std::optional<ScaleCents>& scale = std::nullopt);
+
+// Of a recipe: the value of a key, whatever its capitals, and "Principal 8'"
+// for all of it.
+const std::string* recipeValue(const std::map<std::string, std::string>& recipe, const std::string& key);
+std::string recipeName(const std::map<std::string, std::string>& recipe);
+// Gives the pipes of a rank without recordings the pitches its recipe says.
+void tuneGenerated(Rank& rank);
 
 // The same for an outline: the names, the pages and what is drawn on them, for
 // the editor to show a change at once.

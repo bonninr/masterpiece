@@ -2,6 +2,7 @@
 #include "EqText.h"
 #include "../mp_ui/StyleParts.h"
 #include "../mp_control/ConsoleProfile.h"
+#include "../mp_control/OrganTrial.h"
 #include "MpControllers.h"
 #include "../mp_core/Prefetch.h"
 #include "DataFolder.h"
@@ -6756,6 +6757,22 @@ juce::Array<juce::File> MasterpieceProcessor::installedOrgans() const {
   return out;
 }
 
+juce::File MasterpieceProcessor::installedOrgan(const std::string& name, Id id) const {
+  auto all = installedOrgans();
+  // The files with a name like it first: each has to be read.
+  const juce::String like = juce::String::fromUTF8(name.c_str()).toLowerCase();
+  std::stable_sort(all.begin(), all.end(), [&](const juce::File& a, const juce::File& b) {
+    const auto near = [&](const juce::File& f) { return like.contains(f.getFileNameWithoutExtension().toLowerCase()) || f.getFileNameWithoutExtension().toLowerCase().contains(like); };
+    return near(a) && !near(b);
+  });
+  for (const auto& file : all) {
+    std::string own;
+    const std::string key = organKeyFor(file, &own);
+    if (id != 0 ? key.ends_with("-" + std::to_string(id)) && (name.empty() || own == name) : own == name) return file;
+  }
+  return {};
+}
+
 void MasterpieceProcessor::rememberSampleLibrary(const juce::File& root) {
   if (!root.isDirectory() || isUnpackedPackage(root)) return;
   if (!root.getChildFile("OrganInstallationPackages").isDirectory()) return;
@@ -8912,6 +8929,68 @@ void MasterpieceProcessor::buildPipeStarts() {
     }
 }
 
+void MasterpieceProcessor::hearEdits(const OrganEdits& edits, Id stopInHand) {
+  static const std::map<int, OrganEdits::Rank> none;
+  const auto& loaded = model_.edited != nullptr ? model_.edited->loadedRanks : none;
+  std::unordered_map<Id, EditTrim> trims;
+  std::map<Id, const Recipe*> recipes;
+  const auto take = [&](const OrganEdits::Stop& stop) {
+    for (const auto& r : stop.ranks) {
+      const auto now = r.rank.added ? edits.ranks.find(r.rank.n) : edits.ranks.end();
+      if (now == edits.ranks.end()) {
+        trims.erase(r.rank.n);
+        continue;
+      }
+      const OrganEdits::Rank& rank = now->second;
+      const Id own = editId(EditKind::Rank, r.rank.n);
+      const auto was = loaded.find(r.rank.n);
+      const bool there = was != loaded.end() && model_.ranks.count(own) != 0;
+      // A copy that is not loaded yet is heard on the rank it is a copy of.
+      const Id id = there ? own : rank.source == 0 ? rank.rank : 0;
+      const auto on = model_.ranks.find(id);
+      if (on == model_.ranks.end() || (!rank.recipe.empty() && !on->second.generated)) continue;
+      const double db = rank.gain.value_or(0.0) - (there ? was->second.gain.value_or(0.0) : 0.0);
+      const double cents = rank.tuning.value_or(0.0) - (there ? was->second.tuning.value_or(0.0) : 0.0);
+      const double decay = rank.releaseDecay.value_or(0.0) - (there ? was->second.releaseDecay.value_or(0.0) : 0.0);
+      trims[id] = {juce::Decibels::decibelsToGain(static_cast<float>(db), -100.0f), centsRatio(cents), decay};
+      if (!rank.recipe.empty()) recipes[id] = &rank.recipe;
+    }
+  };
+  for (const bool inHand : {false, true})
+    for (const auto& [n, stop] : edits.stops)
+      if (((stop.base != 0 ? stop.base : editId(EditKind::Stop, n)) == stopInHand) == inHand) take(stop);
+  std::erase_if(trims, [](const auto& t) { return t.second == EditTrim(); });
+
+  // The other ranks go back to what they were loaded with.
+  for (const auto& [id, recipe] : loadedRecipes_) recipes.emplace(id, &recipe);
+  std::vector<std::pair<Id, Recipe>> changed;
+  for (const auto& [id, recipe] : recipes)
+    if (const auto on = model_.ranks.find(id); on != model_.ranks.end() && on->second.recipe != *recipe) changed.emplace_back(id, *recipe);
+  if (trims == editTrims_ && changed.empty()) return;
+  std::map<Id, double> faster;
+  for (const auto& [id, t] : trims) faster[id] += t.decay;
+  for (const auto& [id, t] : editTrims_) faster[id] -= t.decay;
+  {
+    const AudioLock audio(*this);
+    editTrims_.swap(trims);
+    for (const auto& [id, by] : faster)
+      if (by != 0.0)
+        for (auto& pipe : model_.ranks.at(id).pipes)
+          for (auto& layer : pipe.layers) {
+            const double now = layer.releaseDecayDbPerSec + by;
+            layer.releaseDecayDbPerSec = now > 1.0e-6 ? now : 0.0;
+          }
+    for (const auto& [id, recipe] : changed) {
+      Rank& rank = model_.ranks.at(id);
+      loadedRecipes_.try_emplace(id, rank.recipe);
+      rank.recipe = recipe;
+      tuneGenerated(rank);
+    }
+  }
+  if (!changed.empty() && extension_ != nullptr) extension_->hear(changed);
+  voicingChanged();
+}
+
 void MasterpieceProcessor::takeLook(const OrganModel& look, const OrganEdits& edits) {
   if (model_.edited == nullptr) return;
   auto edited = std::make_shared<EditedOrgan>(*model_.edited);
@@ -9152,6 +9231,11 @@ void MasterpieceProcessor::describeStart(VoiceStart& vs, const Pipe& pipe, const
       vs.pipeBrightDb = juce::jlimit(-RankEq::kMaxDb, RankEq::kMaxDb, own.brightnessDb);
     }
   }
+  if (!editTrims_.empty())
+    if (const auto t = editTrims_.find(rankId); t != editTrims_.end()) {
+      vs.voicingGain *= t->second.gain;
+      vs.ratio *= t->second.ratio;
+    }
 
   // A layer may declare its own loop, overriding the audio file's.
   vs.loopStartOverride = layer.loopStartFrames;
@@ -14828,6 +14912,20 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   opts.reportUnreadFields = reportUnreadFields_;
   opts.grandOrgueTremulantPitch = goTremulantPitch_;
   opts.grandOrgueSwellFilter = goSwellFilter_;
+  opts.recipes = extension_ != nullptr;
+  opts.findOrgan = [this](const std::string& name, Id id) { return installedOrgan(name, id).getFullPathName().toStdString(); };
+  opts.rootOf = [this](const OrganModel& organ, const std::string& at) {
+    if (at.empty() || juce::File(juce::String::fromUTF8(at.c_str())).getChildFile("OrganInstallationPackages").isDirectory()) return std::string();
+    seedSampleLibraries();
+    return libraryHolding(organ).getFullPathName().toStdString();
+  };
+  opts.controlsAtRest = controlsAtRest;
+  opts.notesInFiles = [this](const OrganModel& organ, const std::vector<Id>& samples, const std::string& at) {
+    // The library the organ plays from still has the folders of the last one.
+    SampleLibrary files;
+    files.setPackageRoots(organ.packageFolders);
+    return files.readFileMidiNotes(samples, organ, at, 0, [this] { return loadProgress_.isCancelled(); });
+  };
   // A folder the player named for this organ wins over anything derived from
   // the definition's own path. Some layouts cannot be worked out from the
   // path at all: a link followed on the way in can leave the definition in a
@@ -14909,6 +15007,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   if (extension_ != nullptr)
     extension_->organOpening(loaded, organFile(effectiveOdf, kExtensionFolder, kExtensionEnding));
   model_ = std::move(loaded);
+  editTrims_.clear();
+  loadedRecipes_.clear();
   // The pipes by id, for the sparse loading. Rebuilt here because the pipes
   // are new: the old ones belong to the organ being left.
   buildPipeIndex();
@@ -17424,9 +17524,12 @@ void MasterpieceProcessor::followPitchControl(const Pipe& pipe, const PipeLayer&
 }
 
 float MasterpieceProcessor::voicingGainOf(Id rankId, Id pipeId) const {
-  if (!graph_.engineSwitch.enableVoicing || voicing_.live().empty()) return 1.0f;
+  float edited = 1.0f;
+  if (!editTrims_.empty())
+    if (const auto t = editTrims_.find(rankId); t != editTrims_.end()) edited = t->second.gain;
+  if (!graph_.engineSwitch.enableVoicing || voicing_.live().empty()) return edited;
   const float db = voicing_.live().effective(rankId, pipeId).gainDb;
-  return db == 0.0f ? 1.0f : juce::Decibels::decibelsToGain(db, -100.0f);
+  return db == 0.0f ? edited : edited * juce::Decibels::decibelsToGain(db, -100.0f);
 }
 
 void MasterpieceProcessor::retargetVoicing(int numFrames) {

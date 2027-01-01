@@ -2,11 +2,15 @@
 // organ, with its layer, its pane, and the way to the file and back.
 #pragma once
 
+#include "Builder.h"
+#include "Catalogue.h"
 #include "EditLayer.h"
 #include "EditPane.h"
 #include "EditSession.h"
 #include "Library.h"
+#include "Offers.h"
 
+#include "../mp_audio/OrganExtension.h"
 #include "../mp_ui/EditTool.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -17,7 +21,7 @@
 
 namespace mp::editor {
 
-class Editor final : public mp::ui::EditTool, public EditLayer::Host {
+class Editor final : public mp::ui::EditTool, public EditLayer::Host, private juce::Timer {
 public:
   Editor(mp::ui::MasterpieceEditor& window, MasterpieceProcessor& proc);
   ~Editor() override;
@@ -63,6 +67,8 @@ public:
   // Opens an organ in the window; the tests open it at once.
   std::function<void(const juce::File&)> reopen;
   EditPane& paneForTest() { return pane_; }
+  // Written into the organs folder and opened in edit mode.
+  void makeNew(const NewOrgan& what);
 
   // The knobs work while it is on, and nothing is marked.
   void setPlaying(bool playing);
@@ -86,6 +92,31 @@ public:
   void addPicture();
   void addMenu(juce::PopupMenu& m) const;
   bool added(int item);
+  // The stops to choose from, and the ready panels.
+  const std::vector<Shelf>& shelves() const { return shelves_; }
+  const std::vector<ReadyPanel>& readyPanels() const { return panels_; }
+  void gather();
+  Catalogue& catalogue() { return catalogue_; }
+  // Where a new stop would go: the division of what is marked, or of most on
+  // the page.
+  Id divisionHere() const;
+  // Each with a knob on this page.
+  void addStops(const std::vector<Pick>& picks, Id division);
+  // Their ranks, to the stop that is marked.
+  void addRanks(const std::vector<Pick>& picks);
+  // Each to one of the marked knobs, in the place of the stop it has.
+  void chooseStops(const std::vector<Pick>& picks);
+  // The marked knobs of stops, as they are read.
+  std::vector<Id> markedStops() const;
+  // A page with the stops of a ready panel; an empty one for -1.
+  void addPanel(int ready, Id division);
+  // How long the church in the releases of a loaded rank takes to fall 60 dB;
+  // 0 where none is heard.
+  double churchOf(Id rank);
+  // The pipes of other organs in the marked stops: at the level of the stops
+  // beside them, and no longer in the church than they are.
+  bool canMatch() const;
+  void match();
   void duplicate(bool sameStop = false);
   void remove();
   // In line, or at even distances, by the outer edges of what is marked.
@@ -99,10 +130,35 @@ private:
   // The library's pictures say the name of what they work, at their size.
   bool follow(OrganEdits& e);
   void makePictures();
-  juce::Result write(const juce::File& to);
+  void fillShelves();
+  // A knob of this page with its name beside it, for a new one to look like.
+  std::optional<Id> knobLike() const;
+  // Free places for so many knobs beside what is marked, or beside the others
+  // of the division. `cell`: a knob at 0, 0 with the name that goes with it.
+  std::vector<juce::Point<int>> spots(int count, juce::Rectangle<int> cell, Id division) const;
+  // As its organ has it, or at the level of the organ's own stops there.
+  NewStop stopFor(const Pick& pick, Id division);
+  // How large a new knob is to be, and one from the library for a new stop.
+  int knobSize() const;
+  const RecipeGround& groundOf(Id division);
+  void takeRoom(EditSession& s, Id division);
+  // A loaded rank of another organ, and where it plays.
+  struct Guest {
+    int rank = 0, source = 0;  // their sections in the file
+    Id stop = 0, division = 0;
+  };
+  std::vector<Guest> guests() const;
+  void match(const std::vector<Guest>& guests);
+  // Heard on the organ that is loaded. The church takes a moment to make: it
+  // follows once its slider rests.
+  void hear();
+  void hearRoom(const OrganEdits& edits);
+  void timerCallback() override;
   // `reload`: open the saved organ when it has to be loaded again.
   void saveTo(const juce::File& to, bool reload, std::function<void(bool)> then);
   void askName(std::function<void(juce::String)> then);
+  void askNew();
+  void readReady();
   void tell(const juce::String& title, const juce::String& text);
 
   mp::ui::MasterpieceEditor& window_;
@@ -110,6 +166,14 @@ private:
   EditLayer layer_;
   EditPane pane_;
   Library library_;
+  Catalogue catalogue_;
+  Shelf own_;
+  std::vector<Shelf> shelves_, ready_;
+  std::vector<ReadyPanel> panels_;
+  std::map<Id, RecipeGround> grounds_;
+  std::map<Id, double> churches_;
+  std::set<int> fresh_;  // ranks of other organs that the next load brings
+  std::pair<std::optional<double>, std::optional<double>> room_;  // as it is heard
   std::set<std::string> made_, named_;  // its files that are there; all that some step named
   std::string madeIn_;
   Id shownPage_ = 0;
@@ -119,6 +183,7 @@ private:
   bool reopening_ = false, asking_ = false;
   std::function<void(bool)> afterLoad_;
   std::vector<Thing> markAfter_;
+  juce::File next_;  // to be edited once it is open
   juce::WeakReference<Editor>::Master masterReference;
   friend class juce::WeakReference<Editor>;
 };

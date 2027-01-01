@@ -34,6 +34,8 @@ target_sources(mp_audio PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/Knob.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/SynthPanels.h
   ${CMAKE_CURRENT_SOURCE_DIR}/SynthPanels.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/Recipes.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/Recipes.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/SynthExtension.h
   ${CMAKE_CURRENT_SOURCE_DIR}/SynthExtension.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/SynthView.h

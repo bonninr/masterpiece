@@ -1,5 +1,6 @@
 // The program's own pictures for a console: knobs, tabs, pistons and shoes,
-// made with the name of what they work on them, and wood.
+// made with the name of what they work on them, the pieces a page is built
+// from, and wood.
 #pragma once
 
 #include "../mp_core/OrganEdits.h"
@@ -14,6 +15,7 @@
 
 namespace composite {
 class RenderedArt;
+struct ConsoleKey;
 }
 
 namespace mp::editor {
@@ -40,6 +42,8 @@ public:
     For what = For::Switch;
     int width = 72, height = 72;  // when nothing says another size
     bool coloured = false;        // it takes a colour
+    bool lettered = false;        // the name of what it works is on it
+    bool sized = true;            // made for its size; wood is laid out again and again instead
   };
   // Those for one kind of thing, or all.
   static std::vector<Style> styles();
@@ -60,6 +64,8 @@ public:
   static Art sizedTo(Art art, int width, int height);
   // The files of these pictures, but for those already in the folder.
   juce::Result write(const std::vector<Art>& all, const juce::File& folder);
+  // The same for the keys of keyboards: the pictures of each, up and down.
+  juce::Result write(const std::vector<composite::ConsoleKey>& keys, const juce::File& folder, std::vector<std::vector<std::string>>& files);
   // A picture to choose from.
   juce::Image preview(const Art& art, bool on);
 

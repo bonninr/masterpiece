@@ -60,6 +60,7 @@ public:
   bool empty() const { return firstIds_.empty(); }
   // How long the rooms ring, in seconds; heard at once, on what sounds too.
   void setReverbSeconds(double seconds);
+  double reverbSeconds() const { return reverbSeconds_; }
   // How wide the pipes and their church are heard: 0 in the middle, 1 all
   // around. At once too.
   void setWidth(float width);

@@ -22,6 +22,9 @@
 //   * an enclosure lowers the level of the pipes on its windchest groups,
 //     with no filter, as GrandOrgue's does.
 //
+// A rank may name a stop type (StopType=) in place of its pipes' files: the
+// program sounds it itself, where it can.
+//
 // GrandOrgue has no organ id, so one is made from a hash of the file: the
 // same file is always the same organ, with its own settings.
 #pragma once
@@ -44,6 +47,7 @@ struct GrandOrgueImportReport {
   std::string xml;                 // the Hauptwerk definition, when ok
   std::string error;               // why not, when not ok
   std::vector<std::string> notes;  // what was approximated or left out
+  bool noSamples = false;          // every rank names a stop type, and none a file
   bool ok = false;
 };
 

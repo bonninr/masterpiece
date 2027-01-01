@@ -11,6 +11,7 @@ add_library(mp_core STATIC
   DivisionGround.h DivisionGround.cpp
   OrganEdits.h OrganEdits.cpp
   OrganStructure.h OrganStructure.cpp
+  OwnScale.h OwnScale.cpp
   PathCase.h PathCase.cpp
   SparseLoading.h SparseLoading.cpp
   TremulantShape.h TremulantShape.cpp

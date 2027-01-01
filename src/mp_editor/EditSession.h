@@ -41,8 +41,13 @@ struct Live {
   std::function<Id(Id)> knobOf;
   // The ranks a stop reaches through the wires to the pallets.
   std::function<std::vector<StopRankEntry>(Id stop)> ranksOf;
-  // The lowest key of a division, and how many it has.
-  std::function<std::pair<int, int>(Id division)> keysOf;
+  // The divisions that are played from keys, the pedal first.
+  struct Keys {
+    Id division = 0;
+    int lowest = 36, count = 61;
+    bool pedal = false;
+  };
+  std::function<std::vector<Keys>()> divisions;
 };
 
 // A stop to be added.
@@ -52,6 +57,7 @@ struct NewStop {
   struct Part {
     Id rank = 0;  // of this organ, as it is; 0: the one that follows
     OrganEdits::Rank made;
+    OrganEdits::Source source;  // the organ `made` is from; no name: this one
     std::optional<int> firstKey, keys, shift;
   };
   std::vector<Part> ranks;
@@ -76,8 +82,9 @@ public:
   // Changes with the same `merge` in a row are one step, until settle().
   bool change(const std::string& what, const std::function<void(OrganEdits&)>& f, const std::string& merge = {});
   void settle() { merge_.clear(); }
-  // All that `f` changes is one step.
-  void together(const std::function<void()>& f);
+  // All that `f` changes is one step; with `merge`, the same one as what bore
+  // that name just before.
+  void together(const std::function<void()>& f, const std::string& merge = {});
   // Runs at the end of every change, in the same step, with the organ already
   // as the change makes it look. Says whether it changed something more.
   std::function<bool(OrganEdits&)> follow;
@@ -137,11 +144,17 @@ public:
   // A rank under a stop.
   struct Part {
     std::string name;
-    std::string organ;  // the one it is from, when it is not this one
+    EditRef rank;
+    OrganEdits::Source source;  // the organ it is from, when it is not this one
     OrganEdits::Rank made;
     int firstKey = 36, keys = 61, shift = 0;
   };
   std::vector<Part> parts(Id stop) const;
+  // The engine plays the ranks it has now, though maybe at another level.
+  bool isLoaded(Id stop) const;
+  // The keys of a division, and the divisions that have any.
+  Live::Keys keysOf(Id division) const;
+  std::vector<Live::Keys> keyed() const { return live_.divisions ? live_.divisions() : std::vector<Live::Keys>(); }
 
   // ---- edits ----
   // `layout`: the console's layout on show; a thing without a place of its
@@ -157,7 +170,7 @@ public:
   bool layer(const std::vector<Thing>& things, bool front);
   bool toPage(const std::vector<Thing>& things, Id page);
 
-  // The stop, and the texts that bear its name.
+  // Each with the texts that bear its name.
   bool renameStop(Id stop, const std::string& name, const std::string& merge = {});
   bool renameSwitch(Id sw, const std::string& name, const std::string& merge = {});
   bool renameControl(Id control, const std::string& name, const std::string& merge = {});
@@ -185,6 +198,8 @@ public:
   // For this stop alone: a rank that others play too is copied first.
   bool sound(Id stop, size_t part, const std::string& what, const std::function<void(OrganEdits::Rank&)>& f, const std::string& merge = {});
   bool addPart(Id stop, const NewStop::Part& part);
+  // These in place of those it has.
+  bool setParts(Id stop, const std::vector<NewStop::Part>& parts);
   bool dropPart(Id stop, size_t part);
 
   // Pages.
@@ -234,7 +249,10 @@ private:
   OrganEdits::Element copyOf(const ImageSetInstance& in, EditRef page, int dx, int dy) const;
   OrganEdits::Stop& ranksIn(OrganEdits& e, Id stop) const;
   static OrganEdits::StopRank made(OrganEdits& e, const NewStop::Part& part);
+  OrganEdits::Rank copyOfRank(Id rank) const;
   bool writesName(const TextInstance& t, const std::string& name) const;
+  // A title of a page: the division's name, or the organ's.
+  void renameTexts(OrganEdits& e, const std::string& was, const std::string& name) const;
 
   std::shared_ptr<const OrganModel> base_, look_;
   OrganEdits now_, saved_, opened_;
@@ -242,8 +260,7 @@ private:
   Live live_;
   std::vector<std::string> notes_;
   std::vector<Step> undo_, redo_;
-  std::string merge_;
-  bool together_ = false;
+  std::string merge_, together_;
   int version_ = 0;
   std::unordered_map<Id, std::pair<Id, size_t>> pictureAt_, textAt_;  // the page, and the place on it
   std::unordered_map<Id, Works> works_;

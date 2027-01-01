@@ -340,7 +340,9 @@ void Form::choice(const Text& name, std::function<Choices()> list, std::function
     auto now = list();
     if (now != had) {
       box->clear(juce::dontSendNotification);
-      for (const auto& [id, text] : now) box->addItem(text.isNotEmpty() ? text : juce::String(id), id);
+      for (const auto& [id, text] : now)
+        if (id == 0) box->addSectionHeading(text);
+        else box->addItem(text.isNotEmpty() ? text : juce::String(id), id);
       had = std::move(now);
     }
     box->setSelectedId(get(), juce::dontSendNotification);

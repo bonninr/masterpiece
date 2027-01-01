@@ -219,8 +219,8 @@ OrganEdits everything() {
   e.controls[12] = {5, "Echo box"};
   e.divisions[13] = {801, "Pedaal", 1, 600};
   e.sources[14] = {"Another organ", "Another.organ", 555};
-  e.ranks[15] = {"Mine", 14, 44, "Trumpet 8", -2.5, 12.75, {2, 3}, {}};
-  e.ranks[16] = {"", 0, 0, "", {}, {}, {}, {{"StopType", "Gedackt"}, {"Footage", "2 2/3"}, {"Breaks", "48:4, 60:5 1/3"}, {"tiltDb", "-1.5"}}};
+  e.ranks[15] = {"Mine", 14, 44, "Trumpet 8", -2.5, 12.75, 36.5, {2, 3}, {}};
+  e.ranks[16] = {"", 0, 0, "", {}, {}, {}, {}, {{"StopType", "Gedackt"}, {"Footage", "2 2/3"}, {"Breaks", "48:4, 60:5 1/3"}, {"tiltDb", "-1.5"}}};
   e.stops[9] = {0, "", "Mixed", 802, {}, true, {{EditRef::of(201), 36, 61, -12}, {EditRef::own(15), {}, {}, {}}, {EditRef::own(16), 48, {}, 12}}};
   e.stops[17] = {902, "Octave 4", {}, 803, true, false, {}};
   e.next = 40;

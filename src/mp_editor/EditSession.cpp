@@ -94,7 +94,7 @@ bool EditSession::change(const std::string& what, const std::function<void(Organ
     now_ = std::move(before);
     return false;
   }
-  const std::string key = together_ ? "together" : merge;
+  const std::string key = together_.empty() ? merge : together_;
   if (key.empty() || key != merge_ || undo_.empty()) {
     undo_.push_back({std::move(before), what});
     if (undo_.size() > kSteps) undo_.erase(undo_.begin());
@@ -106,12 +106,12 @@ bool EditSession::change(const std::string& what, const std::function<void(Organ
   return true;
 }
 
-void EditSession::together(const std::function<void()>& f) {
-  settle();
-  together_ = true;
+void EditSession::together(const std::function<void()>& f, const std::string& merge) {
+  if (merge.empty()) settle();
+  together_ = merge.empty() ? "together" : merge;
   f();
-  together_ = false;
-  settle();
+  together_.clear();
+  if (merge.empty()) settle();
 }
 
 bool EditSession::step(std::vector<Step>& from, std::vector<Step>& to) {
@@ -158,8 +158,19 @@ bool EditSession::soundsOther() const {
     std::erase_if(all, [](const auto& one) { return !one.second.enclosure && !one.second.tremulant; });
     return all;
   };
-  return stops(now_) != stops(opened_) || now_.ranks != opened_.ranks || now_.sources != opened_.sources || divisions(now_) != divisions(opened_) ||
-         now_.reverbSeconds != opened_.reverbSeconds || now_.reverbWidth != opened_.reverbWidth;
+  // The levels, the tunings, the releases and the recipes are heard on the
+  // organ as it is (MasterpieceProcessor::hearEdits).
+  const auto ranks = [](const OrganEdits& e) {
+    auto all = e.ranks;
+    for (auto& [n, r] : all) {
+      r.gain.reset();
+      r.tuning.reset();
+      r.releaseDecay.reset();
+      if (!r.recipe.empty()) r.recipe = {{"StopType", ""}};
+    }
+    return all;
+  };
+  return stops(now_) != stops(opened_) || ranks(now_) != ranks(opened_) || now_.sources != opened_.sources || divisions(now_) != divisions(opened_);
 }
 
 void EditSession::moveTo(const std::string& folder) {
@@ -294,28 +305,61 @@ std::vector<EditSession::Picture> EditSession::pictures(Id instance) const {
   return out;
 }
 
+Live::Keys EditSession::keysOf(Id division) const {
+  if (live_.divisions)
+    for (const auto& k : live_.divisions())
+      if (k.division == division) return k;
+  return {division};
+}
+
 std::vector<EditSession::Part> EditSession::parts(Id stop) const {
   std::vector<Part> out;
   const auto it = look_->stops.find(stop);
   if (it == look_->stops.end()) return out;
   OrganEdits with = now_;
-  const auto [lowest, count] = live_.keysOf ? live_.keysOf(it->second.divisionId) : std::pair<int, int>(36, 61);
+  const auto keys = keysOf(it->second.divisionId);
   for (const auto& r : ranksOf(stop, with)) {
     Part p;
-    if (r.rank.added) {
-      p.made = with.ranks[r.rank.n];
-    } else {
-      p.made.rank = r.rank.n;
-      if (const auto rank = base_->ranks.find(r.rank.n); rank != base_->ranks.end()) p.made.rankName = rank->second.name;
-    }
-    p.name = !p.made.name.empty() ? p.made.name : p.made.rankName;
-    if (const auto from = with.sources.find(p.made.source); from != with.sources.end()) p.organ = from->second.name;
-    p.firstKey = r.firstKey.value_or(lowest);
-    p.keys = r.keys.value_or(count);
+    p.made = r.rank.added ? with.ranks[r.rank.n] : copyOfRank(r.rank.n);
+    if (const auto had = base_->ranks.find(p.made.rank); p.made.recipe.empty() && p.made.source == 0 && had != base_->ranks.end()) p.made.recipe = had->second.recipe;
+    p.rank = r.rank;
+    p.name = !p.made.name.empty() ? p.made.name : !p.made.recipe.empty() ? recipeName(p.made.recipe) : p.made.rankName;
+    if (const auto from = with.sources.find(p.made.source); from != with.sources.end()) p.source = from->second;
+    p.firstKey = r.firstKey.value_or(keys.lowest);
+    p.keys = r.keys.value_or(keys.count);
     p.shift = r.shift.value_or(0);
     out.push_back(std::move(p));
   }
   return out;
+}
+
+bool EditSession::isLoaded(Id stop) const {
+  const int n = editNumber(EditKind::Stop, stop);
+  // Its ranks, a copy by what it is a copy of; none when `e` says nothing of
+  // them.
+  const auto ranks = [&](const OrganEdits& e) {
+    std::optional<std::vector<Id>> out;
+    for (const auto& [k, s] : e.stops) {
+      if (n != 0 ? k != n : s.base != stop || s.ranks.empty()) continue;
+      out.emplace();
+      for (const auto& r : s.ranks) {
+        const auto made = r.rank.added ? e.ranks.find(r.rank.n) : e.ranks.end();
+        const bool copy = made != e.ranks.end() && made->second.source == 0 && made->second.rank != 0;
+        out->push_back(copy ? made->second.rank : r.rank.added ? editId(EditKind::Rank, r.rank.n) : r.rank.n);
+      }
+    }
+    return out;
+  };
+  auto now = ranks(now_), was = ranks(opened_);
+  if (n != 0) return now == was;
+  const auto had = base_->stops.find(stop);
+  if (now == was || had == base_->stops.end()) return true;
+  std::vector<Id> own;
+  for (const auto& r : had->second.ranks)
+    if (!r.isActionNoise() && r.rankId != 0) own.push_back(r.rankId);
+  if (own.empty() && live_.ranksOf)
+    for (const auto& r : live_.ranksOf(stop)) own.push_back(r.rankId);
+  return now.value_or(own) == was.value_or(own);
 }
 
 std::vector<OrganEdits::StopRank> EditSession::ranksOf(Id stop, OrganEdits& into) const {
@@ -342,12 +386,16 @@ std::vector<OrganEdits::StopRank> EditSession::ranksOf(Id stop, OrganEdits& into
   for (const auto& r : live_.ranksOf(stop)) {
     if (out.size() == E::kMostRanks) break;
     const int n = into.take();
-    E::Rank rank;
-    rank.rank = r.rankId;
-    if (const auto name = base_->ranks.find(r.rankId); name != base_->ranks.end()) rank.rankName = name->second.name;
-    into.ranks[n] = std::move(rank);
+    into.ranks[n] = copyOfRank(r.rankId);
     out.push_back(entry(EditRef::own(n), r));
   }
+  return out;
+}
+
+OrganEdits::Rank EditSession::copyOfRank(Id rank) const {
+  E::Rank out;
+  out.rank = rank;
+  if (const auto had = base_->ranks.find(rank); had != base_->ranks.end()) out.rankName = had->second.name;
   return out;
 }
 
@@ -711,18 +759,16 @@ bool EditSession::sound(Id stop, size_t part, const std::string& what, const std
     if (r.added)
       for (const auto& [n, other] : e.stops) users += static_cast<int>(std::count_if(other.ranks.begin(), other.ranks.end(), [&](const E::StopRank& o) { return o.rank == r; }));
     if (users != 1) {
-      E::Rank rank;
-      if (r.added) {
-        rank = e.ranks[r.n];
-      } else {
-        rank.rank = r.n;
-        if (const auto had = base_->ranks.find(r.n); had != base_->ranks.end()) rank.rankName = had->second.name;
-      }
+      E::Rank rank = r.added ? e.ranks[r.n] : copyOfRank(r.n);
       const int n = e.take();
       e.ranks[n] = std::move(rank);
       r = EditRef::own(n);
     }
-    f(e.ranks[r.n]);
+    auto& rank = e.ranks[r.n];
+    // One without recordings, with what it is made from to change.
+    if (const auto had = base_->ranks.find(rank.rank); rank.recipe.empty() && rank.source == 0 && had != base_->ranks.end()) rank.recipe = had->second.recipe;
+    f(rank);
+    if (const auto had = base_->ranks.find(rank.rank); rank.source == 0 && had != base_->ranks.end() && rank.recipe == had->second.recipe) rank.recipe.clear();
   }, merge);
 }
 
@@ -732,7 +778,8 @@ OrganEdits::StopRank EditSession::made(OrganEdits& e, const NewStop::Part& part)
     r.rank = EditRef::of(part.rank);
   } else {
     const int number = e.take();
-    e.ranks[number] = part.made;
+    auto& rank = e.ranks[number] = part.made;
+    if (!part.source.name.empty()) rank.source = source(e, part.source.name, part.source.organId, part.source.file);
     r.rank = EditRef::own(number);
   }
   r.firstKey = part.firstKey;
@@ -745,6 +792,17 @@ bool EditSession::addPart(Id stop, const NewStop::Part& part) {
   if (look_->stops.count(stop) == 0) return false;
   return change("Add rank", [&](OrganEdits& e) {
     if (auto& s = ranksIn(e, stop); s.ranks.size() < E::kMostRanks) s.ranks.push_back(made(e, part));
+  });
+}
+
+bool EditSession::setParts(Id stop, const std::vector<NewStop::Part>& parts) {
+  if (look_->stops.count(stop) == 0 || parts.empty()) return false;
+  return change("Choose stop", [&](OrganEdits& e) {
+    std::vector<OrganEdits::StopRank> ranks;
+    for (const auto& part : parts)
+      if (ranks.size() < E::kMostRanks) ranks.push_back(made(e, part));
+    stopIn(e, stop).ranks = std::move(ranks);
+    sweep(e);
   });
 }
 
@@ -865,11 +923,25 @@ bool EditSession::renameControl(Id control, const std::string& name, const std::
 
 bool EditSession::renameDivision(Id division, const std::string& name, const std::string& merge) {
   if (look_->divisions.count(division) == 0) return false;
-  return change("Rename", [&](OrganEdits& e) { E::changeOf(e.divisions, division, e.next).name = name; }, merge);
+  return change("Rename", [&](OrganEdits& e) {
+    renameTexts(e, look_->divisions.at(division).name, name);
+    E::changeOf(e.divisions, division, e.next).name = name;
+  }, merge);
 }
 
 bool EditSession::renameOrgan(const std::string& name, const std::string& merge) {
-  return change("Rename", [&](OrganEdits& e) { e.name = name; }, merge);
+  return change("Rename", [&](OrganEdits& e) {
+    renameTexts(e, look_->organName, name);
+    e.name = name;
+  }, merge);
+}
+
+void EditSession::renameTexts(OrganEdits& e, const std::string& was, const std::string& name) const {
+  const auto old = plainName(was);
+  if (old.empty()) return;
+  for (const auto& [id, page] : look_->displayPages)
+    for (const auto& t : page.texts)
+      if (plainName(t.text) == old) labelIn(e, t.textInstanceId).text = name;
 }
 
 bool EditSession::toDivision(Id stop, Id division) {

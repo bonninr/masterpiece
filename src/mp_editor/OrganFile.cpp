@@ -1,8 +1,13 @@
 #include "OrganFile.h"
 
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "../mp_control/PedalCoupling.h"
 #include "../mp_core/DivisionGround.h"
 #include "../mp_core/GrandOrgueImport.h"
+
+#include <algorithm>
+#include <memory>
+#include <utility>
 
 namespace mp::editor {
 
@@ -19,15 +24,37 @@ std::unique_ptr<EditSession> openSession(MasterpieceProcessor& p, std::function<
   Live live;
   live.box = std::move(box);
   live.knobOf = [&p](Id sw) { return p.playerSwitchFor(sw); };
-  live.ranksOf = [&p](Id stop) {
+  // The wires are followed once, and again when the organ has been loaded
+  // again.
+  struct Wires {
+    const void* of = nullptr;
+    std::unique_ptr<OrganWiring> wiring;
+    std::vector<Live::Keys> keys;
+  };
+  const auto wires = [&p, known = std::make_shared<Wires>()]() -> Wires& {
     const OrganModel& m = p.organModel();
-    const auto it = m.stops.find(stop);
-    return it != m.stops.end() ? OrganWiring(m).ranksOfStop(it->second) : std::vector<StopRankEntry>();
+    const void* now = m.ranks.empty() ? nullptr : &*m.ranks.begin();
+    if (known->wiring != nullptr && now == known->of) return *known;
+    known->of = now;
+    known->wiring = std::make_unique<OrganWiring>(m);
+    known->keys.clear();
+    for (const auto& [id, d] : m.divisions) {
+      const auto ground = known->wiring->groundOf(id);
+      if (!ground.plays()) continue;
+      const bool pedal = pedal_coupling::namedPedal(d.name) || std::any_of(m.keyboards.begin(), m.keyboards.end(), [&, division = id](const auto& k) {
+                           return (k.second.primaryDivisionHint == division || std::count(d.keyboardIds.begin(), d.keyboardIds.end(), k.first) != 0) &&
+                                  (k.second.assignmentCode == 1 || pedal_coupling::namedPedal(k.second.name));
+                         });
+      known->keys.push_back({id, ground.lowest, ground.highest - ground.lowest + 1, pedal});
+    }
+    std::sort(known->keys.begin(), known->keys.end(), [](const Live::Keys& a, const Live::Keys& b) { return a.pedal != b.pedal ? a.pedal : a.division < b.division; });
+    return *known;
   };
-  live.keysOf = [&p](Id division) {
-    const auto ground = OrganWiring(p.organModel()).groundOf(division);
-    return ground.plays() ? std::pair<int, int>(ground.lowest, ground.highest - ground.lowest + 1) : std::pair<int, int>(36, 61);
+  live.ranksOf = [&p, wires](Id stop) {
+    const auto it = p.organModel().stops.find(stop);
+    return it != p.organModel().stops.end() ? wires().wiring->ranksOfStop(it->second) : std::vector<StopRankEntry>();
   };
+  live.divisions = [wires] { return wires().keys; };
   if (model.edited != nullptr) {
     const std::shared_ptr<const OrganModel> base(model.edited, &model.edited->base);
     const juce::File file(str(model.edited->file.empty() ? model.edited->baseFile : model.edited->file));
