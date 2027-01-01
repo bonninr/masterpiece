@@ -148,7 +148,7 @@ The noises of keys and stops keep their whole releases. Short releases are held 
 **Default:** off. **Takes effect:** at the next load. The settings file stores `shortreleases 1`.
 
 ### Preload
-**Preload** limits how much of each attack is resident. **Whole samples** holds the file from its start to its end. **First loop** holds each attack from its start to the end of its sustain loop plus a margin of 8,192 frames for the loop crossfade, which is all a held note plays.
+**Preload** limits how much of each attack is resident. **Whole samples** holds the file from its start to its end. **First loop** holds each attack from its start to the end of its sustain loop plus a margin of 8,192 frames for the loop crossfade, which is all a held note plays. Bells, drums and noises play to the end of their file, and **First loop** keeps them whole.
 
 **Default:** **Whole samples**. **Takes effect:** at the next load.
 

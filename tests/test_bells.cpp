@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -500,6 +501,131 @@ public:
   }
 };
 StruckInOlderCacheTest g_struckInOlderCache;
+
+// Preload at First loop holds an attack to the end of its loop. One that plays
+// past its loop, or has none, is in memory whole all the same: held to there,
+// a chime broke off and a noise was silent.
+class FirstLoopTest final : public mp::test::Test {
+public:
+  FirstLoopTest() : Test("functional.loading.first-loop", Category::Functional) {}
+
+  static void writeFiles(const juce::File& dir) {
+    const auto ring = [](double t) {
+      return 0.25 * std::sin(2.0 * 3.14159265358979 * kKeyHz * t) * std::exp(-t / 1.2);
+    };
+    writeFile(dir.getChildFile("chime.wav"), 3.0, 24000, 48000, ring);
+    writeFile(dir.getChildFile("bell.wav"), 3.0, 0, 0, ring);
+    writeFile(dir.getChildFile("pipe.wav"), 3.0, 24000, 48000, ring);
+    writeFile(dir.getChildFile("room.wav"), 2.0, 0, 0, ring);
+  }
+
+  static void check(const mp::MasterpieceProcessor& proc, const std::string& route) {
+    std::map<std::string, double> held;  // seconds in memory, by file
+    const auto provide = proc.sampleLibrary().provider();
+    for (const auto& [id, ref] : proc.organModel().samples)
+      if (const auto* b = provide(id))
+        held[ref.fileName.substr(ref.fileName.find_last_of("/\\") + 1)] = static_cast<double>(b->numFrames) / kRate;
+    const auto about = [&](const char* file, double seconds, const char* what) {
+      MP_CHECK(std::abs(held[file] - seconds) < 0.05,
+               route + ": " + what + " (" + file + ", " + fixed(held[file]) + " s in memory)");
+    };
+    about("chime.wav", 3.0, "a struck attack is whole, past its loop");
+    about("bell.wav", 3.0, "one with no loop is whole");
+    about("pipe.wav", 1.0 + 8192.0 / kRate, "a pipe's ends after its loop");
+    about("room.wav", 2.0, "a release in a file of its own is whole");
+  }
+
+  void run() override {
+    const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+    const auto root = temp.getChildFile("mp-first-loop"), cache = temp.getChildFile("mp-first-loop-cache");
+    root.deleteRecursively();
+    cache.deleteRecursively();
+    const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
+    pkg.createDirectory();
+    writeFiles(pkg);
+    const auto odf = writeOrgan(root, {
+        {"chime.wav", "", 0.0, kKeyHz, false, "<Main_Sustaining>N</Main_Sustaining>"},
+        {"bell.wav", "", 0.0, kKeyHz, false, "<Main_Sustaining>N</Main_Sustaining>"},
+        {"pipe.wav", "room.wav", 40.0, kKeyHz, false, "<Main_Sustaining>Y</Main_Sustaining>"},
+    });
+
+    enum class Route { Files, Cache, WhileLoading };
+    for (const Route by : {Route::Files, Route::Cache, Route::WhileLoading}) {
+      const std::string route = by == Route::Files   ? "from the files"
+                                : by == Route::Cache ? "from the cache"
+                                                     : "opened before its files are read";
+      mp::MasterpieceProcessor proc;
+      const bool was = proc.playWhileLoading();
+      proc.settingsFileFor(odf).deleteFile();
+      proc.setCacheDirectory(cache);
+      proc.setCacheMode(by == Route::WhileLoading ? mp::SampleLibrary::CacheMode::Off
+                                                  : mp::SampleLibrary::CacheMode::PerOrgan);
+      proc.setPlayWhileLoading(by == Route::WhileLoading);
+      proc.setPreloadHeadFrames(1);
+      proc.prepareToPlay(kRate, kBlock);
+      const bool ok = proc.loadOrgan(odf, 0, false).ok;
+      proc.setPlayWhileLoading(was);
+      MP_CHECK(ok, route + ": the organ loads");
+      proc.finishLoadingSamples();
+      MP_CHECK((proc.sampleLibrary().cacheBytesRead() > 0) == (by == Route::Cache), route + ": it came that way");
+      check(proc, route);
+      for (const mp::Id stop : {901, 902}) {
+        const Heard h = play(proc, stop, 0.1, 5.0);
+        MP_CHECK(h.end > 2.95 && h.end < 3.05,
+                 route + ": stop " + std::to_string(stop) + " rings to the end of its 3 s, not " + fixed(h.end) + " s");
+      }
+      for (int i = 0; i < 400 && proc.cacheWriting(); ++i) juce::Thread::sleep(10);
+      proc.settingsFileFor(odf).deleteFile();
+    }
+
+    // From a package, whose samples are never files on disk.
+    root.deleteRecursively();
+    root.createDirectory();
+    writeFiles(root);
+    juce::String stops;
+    for (const auto& [n, rows] : {std::pair<int, const char*>{1, "Name=Chime\nPercussive=Y\nPipe001=chime.wav\n"},
+                                  {2, "Name=Bell\nPercussive=Y\nPipe001=bell.wav\n"},
+                                  {3, "Name=Pipe\nPipe001=pipe.wav\nPipe001LoadRelease=N\nPipe001ReleaseCount=1\n"
+                                      "Pipe001Release001=room.wav\n"}})
+      stops << "[Stop00" << n << "]\nDisplayed=N\nDefaultToEngaged=N\nNumberOfLogicalPipes=1\nNumberOfAccessiblePipes=1\n"
+            << "FirstAccessiblePipeLogicalKeyNumber=1\nFirstAccessiblePipeLogicalPipeNumber=1\nWindchestGroup=1\n" << rows;
+    root.getChildFile("loop.organ")
+        .replaceWithText("[Organ]\nChurchName=First loop\nHasPedals=N\nNumberOfManuals=1\nNumberOfWindchestGroups=1\n"
+                         "NumberOfPanels=0\nAmplitudeLevel=100\n[WindchestGroup001]\nName=Main\n"
+                         "[Manual001]\nName=Great\nNumberOfLogicalKeys=1\nFirstAccessibleKeyMIDINoteNumber=36\n"
+                         "FirstAccessibleKeyLogicalKeyNumber=1\nNumberOfAccessibleKeys=1\nNumberOfStops=3\nStop001=1\n"
+                         "Stop002=2\nStop003=3\n" + stops,
+                         false, false, "\n");
+    const auto package = cache.getChildFile("loop.orgue");
+    cache.createDirectory();
+    {
+      juce::ZipFile::Builder zip;
+      const juce::String index = "[General]\nTitle=First loop\nPackageID=1902\nOrganCount=1\nDependencyCount=0\n"
+                                 "[Organ000]\nFilename=loop.organ\nTitle=First loop\n";
+      zip.addEntry(new juce::MemoryInputStream(index.toRawUTF8(), index.getNumBytesAsUTF8(), true), 0, "organindex.ini",
+                   juce::Time::getCurrentTime());
+      for (const auto& f : root.findChildFiles(juce::File::findFiles, false)) zip.addFile(f, 0, f.getFileName());
+      juce::FileOutputStream os(package);
+      zip.writeToStream(os, nullptr);
+    }
+    root.deleteRecursively();
+    {
+      mp::MasterpieceProcessor proc;
+      proc.setCacheMode(mp::SampleLibrary::CacheMode::Off);
+      proc.setPreloadHeadFrames(1);
+      proc.prepareToPlay(kRate, kBlock);
+      juce::String error;
+      const auto odfs = proc.openPackagedOrgan(package, error);
+      MP_CHECK(odfs.size() == 1, "the package opens: " + error.toStdString());
+      proc.settingsFileFor(odfs[0]).deleteFile();
+      MP_CHECK(proc.loadOrgan(odfs[0], 0, false).ok, "its organ loads");
+      check(proc, "from a package");
+      proc.settingsFileFor(odfs[0]).deleteFile();
+    }
+    cache.deleteRecursively();
+  }
+};
+FirstLoopTest g_firstLoop;
 
 }  // namespace
 

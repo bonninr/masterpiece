@@ -696,6 +696,20 @@ std::unordered_set<Id> SampleLibrary::struckReleasesOf(const OrganModel& model, 
   return struck;
 }
 
+// The attacks a preload head leaves whole: a struck stop's, which play to the
+// end of their file whatever loop it has, and a noise's.
+static std::unordered_set<Id> attacksPlayedOnce(const OrganModel& model) {
+  std::unordered_set<Id> once;
+  for (const auto& [rankId, rank] : model.ranks) {
+    (void)rankId;
+    for (const auto& pipe : rank.pipes)
+      for (const auto& layer : pipe.layers)
+        if (rank.isNoise || rank.noiseEffect || layer.struck())
+          for (const auto& a : layer.attacks) once.insert(a.sample.sampleId);
+  }
+  return once;
+}
+
 std::unordered_set<Id> SampleLibrary::shortReleaseSamplesOf(const OrganModel& model) {
   std::unordered_set<Id> cut, whole;
   for (const auto& [rankId, rank] : model.ranks) {
@@ -1011,6 +1025,9 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, LoadRoom& room, Sa
     // from; without them the blend at the wrap has nothing to fade out of.
     constexpr int64_t kCrossfadeMargin = 8192;
     want = std::max(want, std::min(total, lastLoopEnd + kCrossfadeMargin));
+  } else if (!releaseOnly) {
+    // No loop to hold on: all of the file sounds. A bell, a drum, a noise.
+    want = total;
   }
 
   // A file that carries its own release after the loop has to be read whole:
@@ -2226,6 +2243,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   shortSamples_ = shortReleases_ ? shortReleaseSamplesOf(model) : std::unordered_set<Id>{};
   // Short releases have their own end for every stop, 2 s at most.
   struckSamples_ = releaseMaxMs_ > 0 && !shortReleases_ ? struckReleasesOf(model, organRootDir) : std::unordered_set<Id>{};
+  const auto once = maxFramesPerSample > 0 ? attacksPlayedOnce(model) : std::unordered_set<Id>{};
   // The previous load's cache, if it is still being written, is stopped and
   // left unwritten: a write while playing runs only in silence and at the
   // lowest priority, so waiting for it held this load for minutes, or for
@@ -2683,7 +2701,9 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       const bool releaseOnly = releaseIds.count(refIt->first) != 0;
       const bool shortOne = shortSamples_.count(refIt->first) != 0;
       const bool stream = streamReleases_ && releaseOnly && releaseMaxMs_ == 0 && !shortOne;
-      const int64_t head = stream ? streamHeadFor(reader != nullptr ? static_cast<int64_t>(reader->lengthInSamples) : 0) : releaseOnly ? 0 : maxFramesPerSample;
+      const int64_t head = stream ? streamHeadFor(reader != nullptr ? static_cast<int64_t>(reader->lengthInSamples) : 0)
+                           : releaseOnly || once.count(refIt->first) != 0 ? 0
+                                                                          : maxFramesPerSample;
       Bake bakeOne;
       const bool ok =
           reader != nullptr &&
@@ -2892,9 +2912,10 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
               std::make_unique<juce::MemoryInputStream>(item.bytes.data(), item.bytes.size(), false)));
           auto buffer = std::make_shared<SampleBuffer>();
           Bake bakeOne;
+          const bool releaseOnly = releaseIds.count(id) != 0;
           const bool ok = reader != nullptr &&
-                          readInto(*reader, room, *buffer, maxFramesPerSample, loopSelection, storage_,
-                                   heldMono(id), loadRate_, releaseIds.count(id) != 0, releaseMaxMs_,
+                          readInto(*reader, room, *buffer, releaseOnly || once.count(id) != 0 ? 0 : maxFramesPerSample,
+                                   loopSelection, storage_, heldMono(id), loadRate_, releaseOnly, releaseMaxMs_,
                                    grandOrgueLoops_, bakeFor(id, bakeOne), shortSamples_.count(id) != 0,
                                    loopFadeMs_ ? loopFadeMs_(id) : 0.0, false, struckSamples_.count(id) != 0);
           if (ok) narrowSampleBuffer(*buffer);
@@ -3988,6 +4009,9 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // library that filters nothing keeps the fingerprint it had.
   if (!shelfStamp_.empty()) s += "|sh" + (bothRates ? sharedShelfStamp_ : shelfStamp_);
   s += "|h" + std::to_string(maxFramesPerSample);
+  // "w": an attack that plays past its loop, or has none, is whole. A cache
+  // from before holds it cut short.
+  if (maxFramesPerSample > 0) s += "w";
   s += "|l" + std::to_string(static_cast<int>(loopSelection));
   // GrandOrgue's loop rules hold other loops (usableLoops).
   // The others hold a file's only loop with a cue inside it since #1659.
@@ -4215,6 +4239,7 @@ struct SampleLibrary::FileJob {
   bool mono = false;       // held in mono (heldMono)
   bool shortOne = false;   // a release cut to the short length
   bool struck = false;     // a struck stop's release (struckReleasesOf)
+  bool once = false;       // an attack that plays once (attacksPlayedOnce)
   double alignFadeMs = 0;  // the fade its loops are lined up for (alignLoops)
   double ratio = -1.0;  // the retuning asked for its note, and the rest of its Bake
   double loopFadeMs = 0.0;
@@ -5162,6 +5187,7 @@ bool SampleLibrary::openFromFiles(Store& out, const std::vector<Id>& wanted,
     int64_t bytes = 0;
   };
   std::vector<Found> found(wanted.size());
+  const auto once = maxFrames > 0 ? attacksPlayedOnce(model) : std::unordered_set<Id>{};
   std::atomic<size_t> cursor{0};
   const auto readHeaders = [&] {
     LoadRoom room;
@@ -5186,6 +5212,7 @@ bool SampleLibrary::openFromFiles(Store& out, const std::vector<Id>& wanted,
         f.job.mono = heldMono(id);
         f.job.shortOne = shortSamples_.count(id) != 0;
         f.job.struck = struckSamples_.count(id) != 0;
+        f.job.once = once.count(id) != 0;
         f.job.alignFadeMs = loopFadeMs_ ? loopFadeMs_(id) : 0.0;
         // The retuning is asked now, once: its answer changes as the player
         // changes the tuning.
@@ -5282,8 +5309,8 @@ bool SampleLibrary::readFile(const FileJob& job, const Reading& as, const Bake& 
   const bool stream = as.streamReleases && job.releaseOnly && as.releaseMaxMs == 0 && !job.shortOne;
   const int64_t head =
       stream ? std::max(as.streamHead, static_cast<int64_t>(reader->lengthInSamples) * as.streamHeadPercent / 100)
-      : job.releaseOnly ? 0
-                        : maxFrames;
+      : job.releaseOnly || job.once ? 0
+                                    : maxFrames;
   const bool retunes = bake.ratio != nullptr || bake.shelves != nullptr;
   if (!readInto(*reader, room, *buffer, head, loops, as.storage, job.mono, as.loadRate, job.releaseOnly, as.releaseMaxMs,
                 as.grandOrgueLoops, retunes ? &bake : nullptr, job.shortOne, job.alignFadeMs, factsOnly,
