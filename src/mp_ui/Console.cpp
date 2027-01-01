@@ -18,6 +18,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -590,6 +592,18 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
   for (const auto& inst : pageIt->second.instances)
     byId[inst.instanceId] = &inst;
 
+#if JUCE_LINUX
+  // What stands in for a face this machine does not have, found once. JUCE
+  // searches the whole list of fonts for it at each label and each draw: with
+  // 2,900 fonts a page of 250 labels in Arial took a second to draw.
+  std::map<std::pair<juce::String, int>, std::optional<juce::Font>> standIns;
+  const auto present = [&standIns](const juce::Font& font, const juce::String& text) {
+    const auto [it, fresh] = standIns.try_emplace({font.getTypefaceName(), font.getStyleFlags()});
+    if (fresh && font.getTypefacePtr() == nullptr) it->second = font.findSuitableFontForText("A");
+    return it->second ? it->second->withHeight(font.getHeight()).findSuitableFontForText(text) : font;
+  };
+#endif
+
   for (const auto& t : pageIt->second.texts) {
     const std::string& text = t.textFor(drawLayout_);
     if (text.empty()) continue;
@@ -621,6 +635,9 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
     if (style.italic) flags |= juce::Font::italic;
     if (style.underline) flags |= juce::Font::underlined;
     item.font = juce::Font(juce::FontOptions(face, height, flags));
+#if JUCE_LINUX
+    item.font = present(item.font, item.text);
+#endif
     item.colour = juce::Colour(static_cast<juce::uint8>(style.red),
                                static_cast<juce::uint8>(style.green),
                                static_cast<juce::uint8>(style.blue));
