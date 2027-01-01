@@ -691,7 +691,8 @@ struct Reader {
 
 bool readAll(archive* a, int64_t size, std::vector<char>& out) {
   out.clear();
-  if (size > 0) out.reserve(static_cast<size_t>(size));
+  // No more at once than a large sample takes: the size is the header's word.
+  if (size > 0) out.reserve(static_cast<size_t>(std::min<int64_t>(size, int64_t(64) << 20)));
   char buf[1 << 16];
   for (;;) {
     const la_ssize_t n = archive_read_data(a, buf, sizeof buf);
@@ -843,13 +844,13 @@ public:
       if (n == nullptr) n = archive_entry_pathname(entry);
       if (n == nullptr) continue;
       name = composedName(n);
-      size = archive_entry_size(entry);
+      size = size_ = archive_entry_size(entry);
       encrypted = archive_entry_is_encrypted(entry) != 0;
       return true;
     }
     return false;
   }
-  bool readData(std::vector<char>& out) override { return readAll(r_.a, -1, out); }
+  bool readData(std::vector<char>& out) override { return readAll(r_.a, size_, out); }
   void skip() override { archive_read_data_skip(r_.a); }
   bool discard() override { return archive_read_data_skip(r_.a) == ARCHIVE_OK; }
   bool failed() const override { return !opened_ || rc_ != ARCHIVE_EOF; }
@@ -861,6 +862,7 @@ private:
   Reader r_;
   bool opened_ = false;
   int rc_ = ARCHIVE_OK;
+  int64_t size_ = 0;
 };
 
 #ifndef _WIN32
@@ -2250,34 +2252,32 @@ bool OrganArchive::unpackSmallFiles(const std::string& dir, std::string& error,
   return notify();
 }
 
-std::vector<std::unordered_set<std::string>> OrganArchive::runs(size_t archiveIndex,
-                                                               const std::unordered_set<std::string>& wanted,
-                                                               size_t parts) const {
-  if (archiveIndex >= archives_.size() || wanted.empty()) return {};
-  const auto& volumes = archives_[archiveIndex];
-  const auto kind = inspectArchive(volumes.front());
-  if (parts < 2 || kind.solid || kind.format == ArchiveKind::Format::Unknown) return {wanted};
-  std::vector<std::pair<std::string, int64_t>> files;  // in the archive's order
-  std::unordered_set<std::string> seen;
-  int64_t bytes = 0;
-  for (const auto& e : entries_) {
-    if (e.archive != archiveIndex) continue;
-    std::string k = key(e.path);
-    if (!wanted.count(k) || !seen.insert(k).second) continue;
-    bytes += e.size;
-    files.emplace_back(std::move(k), e.size);
-  }
-  const int64_t each = bytes / static_cast<int64_t>(parts) + 1;
-  std::vector<std::unordered_set<std::string>> out(1);
-  int64_t held = 0;
-  for (auto& [k, size] : files) {
-    if (held >= each) {
-      out.emplace_back();
-      held = 0;
+std::vector<OrganArchive::Share> OrganArchive::shares(const std::vector<std::unordered_set<std::string>>& wanted,
+                                                      size_t threads) const {
+  std::vector<Share> out;
+  for (size_t a = 0; a < archives_.size() && a < wanted.size(); ++a) {
+    if (wanted[a].empty()) continue;
+    int64_t bytes = 0;
+    for (const auto& name : wanted[a])
+      if (const Entry* e = find(name)) bytes += e->size;
+    const auto kind = inspectArchive(archives_[a].front());
+    if (threads < 2 || kind.solid || kind.format == ArchiveKind::Format::Unknown) {
+      out.push_back({a, wanted[a], bytes});
+      continue;
     }
-    out.back().insert(std::move(k));
-    held += size;
+    const int64_t each = bytes / static_cast<int64_t>(threads) + 1;
+    out.push_back({a, {}, 0});
+    for (const auto& e : entries_) {  // in the archive's order
+      if (e.archive != a) continue;
+      std::string k = key(e.path);
+      if (!wanted[a].count(k)) continue;
+      if (out.back().bytes >= each) out.push_back({a, {}, 0});
+      out.back().bytes += e.size;
+      out.back().wanted.insert(std::move(k));
+    }
   }
+  // A solid archive begun last would keep the others waiting for its one thread.
+  std::stable_sort(out.begin(), out.end(), [](const Share& x, const Share& y) { return x.bytes > y.bytes; });
   return out;
 }
 

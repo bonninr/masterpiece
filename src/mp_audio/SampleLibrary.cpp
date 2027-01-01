@@ -1988,7 +1988,9 @@ bool SampleLibrary::rankShipped(const Rank& rank, const OrganModel& model, const
 }
 
 std::string SampleLibrary::archiveKey(const std::string& fileName, Id installationPackageId) const {
-  return archivePrefix_ + std::filesystem::path(resolvePath("", fileName, installationPackageId)).generic_string();
+  // A package lists its files by their plain paths, and a definition may name
+  // them "./Principal/036-C.wav": a disk opens both.
+  return mp::utf8Of((mp::pathOf(archivePrefix_) / resolvePath("", fileName, installationPackageId)).lexically_normal());
 }
 
 bool SampleLibrary::samplePresent(Id sampleId, const OrganModel& model,
@@ -2734,7 +2736,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
 
     struct Item {
       std::string key;
-      std::shared_ptr<juce::MemoryBlock> bytes;
+      std::vector<char> bytes;
     };
     std::deque<Item> queue;
     std::mutex queueMutex;
@@ -2745,68 +2747,64 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     constexpr size_t kQueueCap = size_t(512) << 20;
 
     std::vector<std::thread> producers;
-    // Several readers for a package whose files are compressed on their own.
-    // The decoders need cores too: half of them read at most.
-    struct Run {
-      size_t archive = 0;
-      std::unordered_set<std::string> wanted;
-    };
-    const size_t readers = std::clamp<size_t>(std::thread::hardware_concurrency() / 2, 1, 4);
-    std::vector<Run> runs;
-    for (size_t a = 0; a < perArchive.size(); ++a)
-      for (auto& run : archive_->runs(a, perArchive[a], readers)) runs.push_back({a, std::move(run)});
-    producersLeft = static_cast<int>(runs.size());
+    // Unpacking is most of the work, about 125 MB/s a thread, so there are as
+    // many readers as processors. They wait at a full queue, and a hard disk
+    // gives sixteen of them what it gives four.
+    const size_t readers = std::clamp<size_t>(std::thread::hardware_concurrency(), 1, 16);
+    const auto shares = archive_->shares(perArchive, readers);
+    std::atomic<size_t> nextShare{0};
     std::unordered_set<std::string> reported;  // a damaged volume is one line, whichever readers met it
-    for (const auto& run : runs) {
+    const auto readShare = [&](const OrganArchive::Share& share) {
+      std::string error;
+      // Whatever happens in the archive, the decoders hear that this
+      // producer is done, or they would wait for it for ever.
+      try {
+        archive_->read(share.archive, share.wanted, [&](const std::string& key, std::vector<char>&& bytes) {
+          if (progress != nullptr) progress->waitWhileHeld();
+          std::unique_lock<std::mutex> lock(queueMutex);
+          queueChanged.wait(lock, [&] { return stop || queuedBytes < kQueueCap; });
+          if (stop) return false;
+          queuedBytes += bytes.size();
+          queue.push_back({key, std::move(bytes)});
+          queueChanged.notify_all();
+          return true;
+        }, error, [&] {
+          // Cancelled, or the decoders stopped (memory): the walk ends at
+          // the next file it passes, wanted or not (#1139).
+          if (progress != nullptr && progress->isCancelled()) return true;
+          const std::lock_guard<std::mutex> lock(queueMutex);
+          return stop;
+        });
+      } catch (const std::bad_alloc&) {
+        if (progress != nullptr) progress->memoryRefused();
+        error = "the system refused memory while reading the archive";
+      } catch (const std::exception& e) {
+        error = std::string("the archive could not be read: ") + e.what();
+      } catch (...) {
+        error = "the archive could not be read";
+      }
+      if (error.empty()) return;
+      // One line per file that did not read.
+      std::lock_guard<std::mutex> lock(resultMutex);
+      size_t from = 0;
+      while (from < error.size()) {
+        const size_t to = std::min(error.find('\n', from), error.size());
+        const std::string line = error.substr(from, to - from);
+        from = to + 1;
+        if (!reported.insert(line).second) continue;
+        ++report.failed;
+        if (report.failedFiles.size() < 50) report.failedFiles.push_back(line);
+      }
+    };
+    producersLeft = static_cast<int>(std::min(readers, shares.size()));
+    for (int t = producersLeft; t > 0; --t)
       producers.emplace_back([&] {
         runBehindTheDesktop();
-        std::string error;
-        // Whatever happens in the archive, the decoders hear that this
-        // producer is done, or they would wait for it for ever.
-        try {
-          archive_->read(run.archive, run.wanted, [&](const std::string& key, std::vector<char>&& bytes) {
-            if (progress != nullptr) progress->waitWhileHeld();
-            auto block = std::make_shared<juce::MemoryBlock>(bytes.data(), bytes.size());
-            std::unique_lock<std::mutex> lock(queueMutex);
-            queueChanged.wait(lock, [&] { return stop || queuedBytes < kQueueCap; });
-            if (stop) return false;
-            queuedBytes += block->getSize();
-            queue.push_back({key, std::move(block)});
-            queueChanged.notify_all();
-            return true;
-          }, error, [&] {
-            // Cancelled, or the decoders stopped (memory): the walk ends at
-            // the next file it passes, wanted or not (#1139).
-            if (progress != nullptr && progress->isCancelled()) return true;
-            const std::lock_guard<std::mutex> lock(queueMutex);
-            return stop;
-          });
-        } catch (const std::bad_alloc&) {
-          if (progress != nullptr) progress->memoryRefused();
-          error = "the system refused memory while reading the archive";
-        } catch (const std::exception& e) {
-          error = std::string("the archive could not be read: ") + e.what();
-        } catch (...) {
-          error = "the archive could not be read";
-        }
-        if (!error.empty()) {
-          // One line per file that did not read.
-          std::lock_guard<std::mutex> lock(resultMutex);
-          size_t from = 0;
-          while (from < error.size()) {
-            const size_t to = std::min(error.find('\n', from), error.size());
-            const std::string line = error.substr(from, to - from);
-            from = to + 1;
-            if (!reported.insert(line).second) continue;
-            ++report.failed;
-            if (report.failedFiles.size() < 50) report.failedFiles.push_back(line);
-          }
-        }
+        for (size_t s; (s = nextShare++) < shares.size();) readShare(shares[s]);
         std::lock_guard<std::mutex> lock(queueMutex);
         --producersLeft;
         queueChanged.notify_all();
       });
-    }
 
     auto decoder = [&]() {
       LoadRoom room(codeSamples_);
@@ -2818,7 +2816,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           if (stop || (queue.empty() && producersLeft == 0)) return;
           item = std::move(queue.front());
           queue.pop_front();
-          queuedBytes -= item.bytes->getSize();
+          queuedBytes -= item.bytes.size();
           queueChanged.notify_all();
         }
         for (const Id id : fromArchive[item.key]) {
@@ -2830,7 +2828,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
             return;
           }
           std::unique_ptr<juce::AudioFormatReader> reader(room.formats.createReaderFor(
-              std::make_unique<juce::MemoryInputStream>(*item.bytes, false)));
+              std::make_unique<juce::MemoryInputStream>(item.bytes.data(), item.bytes.size(), false)));
           auto buffer = std::make_shared<SampleBuffer>();
           Bake bakeOne;
           const bool ok = reader != nullptr &&
@@ -2849,14 +2847,14 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           std::lock_guard<std::mutex> lock(resultMutex);
           if (progress != nullptr) progress->done.fetch_add(1, std::memory_order_relaxed);
           if (!ok) {
-            if (isOtherCompressedWav(item.bytes->getData(), item.bytes->getSize())) {
+            if (isOtherCompressedWav(item.bytes.data(), item.bytes.size())) {
               report.otherCompressed += readsFor(id);
               continue;
             }
             report.failed += readsFor(id);
             if (report.failedFiles.size() < 50) {
               report.failedFiles.push_back(item.key);
-              report.failedWhy[item.key] = whyUnreadable(item.bytes->getData(), item.bytes->getSize());
+              report.failedWhy[item.key] = whyUnreadable(item.bytes.data(), item.bytes.size());
             }
             continue;
           }
