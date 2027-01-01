@@ -35,6 +35,12 @@ class RenderedArt : public ConsoleArt {
   juce::Image pageImage(const ConsoleLayout& page, bool on);
   // One key by itself, up or down, for the Voice tab's keyboard.
   juce::Image keyImage(const ConsoleKey& k, bool on);
+  // A piece of a page by itself: the "oak" behind it all, a "panel" for stops,
+  // the "desk", the "plate" a name stands on, and what a manual or a
+  // pedalboard lies in, the "keybed" and the "boards".
+  static bool isPart(const std::string& name);
+  juce::Image partImage(const std::string& name, int width, int height);
+  ArtImage part(const std::string& name, int width, int height);
   bool drawPage(const ConsoleLayout& page, bool on, const std::string& pngFile);
 
  private:

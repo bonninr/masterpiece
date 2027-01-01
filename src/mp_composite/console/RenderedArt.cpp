@@ -137,6 +137,9 @@ Picture scaled(const Picture& p, int w, int h) {
 struct Ink {
   float r, g, b;
 };
+// Round the keys, their bed.
+constexpr int kBedX = 15, kBedY = 7;
+
 Ink inkOf(juce::Colour c) {
   const auto& lin = linearTable();
   return {lin[c.getRed()], lin[c.getGreen()], lin[c.getBlue()]};
@@ -315,17 +318,6 @@ struct RenderedArt::Shop {
       for (int x = 0; x < m->mask.w; ++x)
         if (m->mask.at(x, y).g > 0.5f) x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
     if (x1 >= x0) m->face = {x0, y0, x1 - x0 + 1, y1 - y0 + 1};
-    // A knob's shadow fades out before the picture's edge cuts it.
-    if (name.rfind("ivory", 0) == 0 || name.rfind("ringed", 0) == 0 || name.rfind("piston", 0) == 0)
-      for (Picture* p : {&m->light, &m->dark})
-        for (int y = 0; y < p->h; ++y)
-          for (int x = 0; x < p->w; ++x) {
-            const float edge = static_cast<float>(std::min({x, y, p->w - 1 - x, p->h - 1 - y})) / (0.07f * static_cast<float>(p->w));
-            if (edge >= 1.0f) continue;
-            const float f = edge * edge * (3.0f - 2.0f * edge);
-            Pixel& q = p->at(x, y);
-            q = {q.r * f, q.g * f, q.b * f, q.a * f};
-          }
     const std::lock_guard<std::mutex> l(lock);
     return masters.emplace(name, std::move(m)).first->second;
   }
@@ -376,7 +368,7 @@ struct RenderedArt::Shop {
       // The round knob's face runs up to its ring.
       const bool rim = o.master.rfind("round", 0) == 0;
       const float roomW = mw * (rim ? 0.82f : o.round ? 0.93f : 0.90f), roomH = mh * (rim ? 0.80f : o.round ? 0.86f : 0.88f);
-      const float most = mh * (o.footage.isEmpty() && o.name.length() <= 4 ? 0.62f : o.name.length() <= 5 ? 0.42f : o.round ? 0.30f : 0.36f);
+      const float most = mh * (o.footage.isEmpty() && o.name.length() <= 4 ? 0.62f : o.round ? (o.name.length() <= 5 ? 0.34f : 0.30f) : (o.name.length() <= 5 ? 0.42f : 0.36f));
       Lettering text = fitted(o.name, o.footage, face, roomW, roomH, o.round, most);
       if (text.height / perPixel < 9.0f)
         if (const juce::String less = shorter(o.name); less != o.name)
@@ -418,7 +410,11 @@ struct RenderedArt::Shop {
     return scaled(out, o.w, o.h);
   }
 
-  static std::string fileOf(const Order& o, const std::string& state) { return o.file + (state.empty() ? "" : "-" + state) + ".png"; }
+  // All wood, with nothing to see through.
+  static bool isPhoto(const std::string& name) { return name == "oak" || name == "panel"; }
+  static std::string fileOf(const Order& o, const std::string& state) {
+    return o.file + (state.empty() ? "" : "-" + state) + (isPhoto(o.master) ? ".jpg" : ".png");
+  }
 
   ArtImage take(Order o) {
     // Named by all that makes it, so an unchanged control keeps its file and
@@ -449,14 +445,17 @@ struct RenderedArt::Shop {
     return v;
   }
 
-  static bool writePng(const juce::Image& image, const juce::File& to) {
+  static bool writeImage(const juce::Image& image, const juce::File& to) {
     to.getParentDirectory().createDirectory();
     const juce::File part = to.withFileExtension("part");
     part.deleteFile();
     {
       juce::FileOutputStream out(part);
       juce::PNGImageFormat png;
-      if (!out.openedOk() || !png.writeImageToStream(image, out)) return false;
+      juce::JPEGImageFormat jpeg;
+      jpeg.setQuality(0.92f);
+      const bool photo = to.hasFileExtension("jpg");
+      if (!out.openedOk() || !(photo ? jpeg.writeImageToStream(image, out) : png.writeImageToStream(image, out))) return false;
     }
     return part.moveFileTo(to);
   }
@@ -468,6 +467,14 @@ struct RenderedArt::Shop {
   }
 
   juce::Image backgroundImage(const ConsoleLayout& page) const;
+  // Its pieces, on whatever is there.
+  void tiled(juce::Graphics& g, const juce::Image& tile, juce::Rectangle<int> r, float scale, juce::Colour over) const;
+  void page(juce::Graphics& g, juce::Rectangle<int> r) const;
+  void panel(juce::Graphics& g, juce::Rectangle<int> r) const;
+  void plate(juce::Graphics& g, juce::Rectangle<float> r) const;
+  void desk(juce::Graphics& g, juce::Rectangle<int> r) const;
+  void keybed(juce::Graphics& g, juce::Rectangle<int> keys, bool pedal) const;
+  juce::Image partImage(const std::string& name, int width, int height) const;
 
   // What pageImage() made last, for the next one.
   std::map<std::string, juce::Image> made;
@@ -551,9 +558,9 @@ ArtImage RenderedArt::control(const Control& c) {
     // Seen from before the middle of the page: a picture for each part of it.
     o.master = c.style + "-" + std::to_string(c.viewX) + std::to_string(c.viewY);
     if (!Shop::drawn(o.master, "-off")) o.master = c.style + "-21";
-    // The picture is twice the control, for the stem and the shadow.
-    o.beyondX = c.box.w / 2;
-    o.beyondY = c.box.h / 2;
+    // The picture is half as large again as the control, for its shadow.
+    o.beyondX = c.box.w / 4;
+    o.beyondY = c.box.h / 4;
     o.w += 2 * o.beyondX;
     o.h += 2 * o.beyondY;
     o.round = true;
@@ -587,83 +594,136 @@ ArtImage RenderedArt::key(const ConsoleKey& k) {
   return shop_->take(std::move(o));
 }
 
+void RenderedArt::Shop::tiled(juce::Graphics& g, const juce::Image& tile, juce::Rectangle<int> r, float scale, juce::Colour over) const {
+  if (tile.isValid()) {
+    const juce::Graphics::ScopedSaveState s(g);
+    g.reduceClipRegion(r);
+    g.setFillType(juce::FillType(tile, juce::AffineTransform::scale(scale).translated(static_cast<float>(r.getX() * 0.37f), static_cast<float>(r.getY()))));
+    g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+    g.fillRect(r);
+  }
+  g.setColour(over);
+  g.fillRect(r);
+}
+
+void RenderedArt::Shop::page(juce::Graphics& g, juce::Rectangle<int> r) const {
+  tiled(g, wood("oak_jpg"), r, 0.55f, juce::Colour(0x00000000));
+  // The room's light falls from the upper left.
+  g.setGradientFill(juce::ColourGradient(juce::Colour(0x14fff0d8), 0.0f, 0.0f, juce::Colour(0x66000000), static_cast<float>(r.getWidth()),
+                                         static_cast<float>(r.getHeight()), false));
+  g.fillRect(r);
+}
+
+// A panel of veneer let into the oak, flush with it, a black line round it.
+void RenderedArt::Shop::panel(juce::Graphics& g, juce::Rectangle<int> r) const {
+  tiled(g, wood("rosewood_jpg"), r, 0.5f, juce::Colour(0x38000000));
+  g.setColour(juce::Colour(0xff100b08));
+  g.drawRect(r, 1);
+  g.drawRect(r.reduced(4), 2);
+}
+
+// The small ivory plate for a name.
+void RenderedArt::Shop::plate(juce::Graphics& g, juce::Rectangle<float> r) const {
+  for (int i = 3; i > 0; --i) {
+    g.setColour(juce::Colours::black.withAlpha(0.16f));
+    g.fillRoundedRectangle(r.translated(static_cast<float>(i) * 0.7f, static_cast<float>(i)), 3.0f);
+  }
+  g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff0e6cd), r.getX(), r.getY(), juce::Colour(0xffcfc2a2), r.getRight(), r.getBottom(), false));
+  g.fillRoundedRectangle(r, 2.5f);
+  g.setColour(juce::Colour(0x90ffffff));
+  g.drawLine(r.getX() + 2, r.getY() + 0.8f, r.getRight() - 2, r.getY() + 0.8f, 0.8f);
+}
+
+// The desk: a lighter board that leans back, its ledge under it.
+void RenderedArt::Shop::desk(juce::Graphics& g, juce::Rectangle<int> r) const {
+  const juce::Image oak = wood("oak_jpg");
+  const juce::Rectangle<int> ledge = r.withTop(r.getBottom() - 12), board = r.withTrimmedBottom(12).reduced(14, 0);
+  for (int i = 6; i > 0; --i) {
+    g.setColour(juce::Colours::black.withAlpha(0.07f));
+    g.fillRect(board.expanded(i, 0).translated(2, i));
+    g.fillRect(ledge.translated(0, i));
+  }
+  tiled(g, oak, board, 0.45f, juce::Colour(0x30401c08));
+  g.setGradientFill(juce::ColourGradient(juce::Colour(0x30fff0d0), 0.0f, static_cast<float>(board.getY()), juce::Colour(0x50000000), 0.0f,
+                                         static_cast<float>(board.getBottom()), false));
+  g.fillRect(board);
+  g.setColour(juce::Colour(0x70000000));
+  g.drawRect(board, 1);
+  g.drawRect(board.reduced(12), 1);
+  g.setColour(juce::Colour(0x30ffe8c0));
+  g.drawRect(board.reduced(13), 1);
+  tiled(g, oak, ledge, 0.45f, juce::Colour(0x20401c08));
+  g.setColour(juce::Colour(0x50fff0d0));
+  g.fillRect(ledge.getX(), ledge.getY(), ledge.getWidth(), 2);
+  g.setColour(juce::Colour(0x80000000));
+  g.fillRect(ledge.getX(), ledge.getBottom() - 1, ledge.getWidth(), 1);
+}
+
+// A dark bed behind the keys, with its cheeks; boards under the pedals.
+void RenderedArt::Shop::keybed(juce::Graphics& g, juce::Rectangle<int> keys, bool pedal) const {
+  const juce::Image rose = wood("rosewood_jpg");
+  const juce::Rectangle<int> cheeks = keys.expanded(12, 3);
+  g.setColour(juce::Colours::black.withAlpha(0.35f));
+  g.fillRoundedRectangle(cheeks.toFloat().translated(2.0f, 3.0f), 3.0f);
+  tiled(g, rose, cheeks, 0.4f, juce::Colour(0x30000000));
+  if (pedal) {
+    const juce::Rectangle<int> boards = keys.expanded(3, 2);
+    tiled(g, rose, boards, 0.5f, juce::Colour(0x18ffd0a0));
+    // Darker towards the knee board, where the light does not reach.
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0x70000000), 0.0f, static_cast<float>(boards.getY()), juce::Colour(0x10000000), 0.0f,
+                                           static_cast<float>(boards.getY() + boards.getHeight() / 2), false));
+    g.fillRect(boards);
+    g.setColour(juce::Colour(0x90000000));
+    g.drawRect(boards, 1);
+    return;
+  }
+  g.setColour(juce::Colour(0xff0d0a08));
+  g.fillRect(keys.expanded(1, 2));
+  // Red felt behind the keys.
+  g.setColour(juce::Colour(0xff5a1512));
+  g.fillRect(keys.getX(), keys.getY() - 2, keys.getWidth(), 2);
+}
+
+juce::Image RenderedArt::Shop::partImage(const std::string& name, int width, int height) const {
+  juce::Image image(isPhoto(name) ? juce::Image::RGB : juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+  juce::Graphics g(image);
+  const juce::Rectangle<int> all = image.getBounds();
+  if (name == "oak") page(g, all);
+  else if (name == "panel") panel(g, all);
+  else if (name == "plate") plate(g, all.toFloat().withTrimmedRight(3.0f).withTrimmedBottom(4.0f));
+  else if (name == "desk") desk(g, all.withTrimmedBottom(6));
+  else keybed(g, all.reduced(kBedX, kBedY), name == "boards");
+  return image;
+}
+
 juce::Image RenderedArt::Shop::backgroundImage(const ConsoleLayout& page) const {
   juce::Image image(juce::Image::RGB, page.width, page.height, true, juce::SoftwareImageType());
   juce::Graphics g(image);
-  const juce::Image oak = wood("oak_jpg"), rose = wood("rosewood_jpg");
-  const auto tiled = [&](const juce::Image& tile, juce::Rectangle<int> r, float scale, juce::Colour over) {
-    if (tile.isValid()) {
-      const juce::Graphics::ScopedSaveState s(g);
-      g.reduceClipRegion(r);
-      g.setFillType(juce::FillType(tile, juce::AffineTransform::scale(scale).translated(static_cast<float>(r.getX() * 0.37f), static_cast<float>(r.getY()))));
-      g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
-      g.fillRect(r);
-    }
-    g.setColour(over);
-    g.fillRect(r);
-  };
   const auto rect = [](const Box& b) { return juce::Rectangle<int>(b.x, b.y, b.w, b.h); };
-  tiled(oak, image.getBounds(), 0.55f, juce::Colour(0x00000000));
-  // The room's light falls from the upper left.
-  g.setGradientFill(juce::ColourGradient(juce::Colour(0x14fff0d8), 0.0f, 0.0f, juce::Colour(0x66000000), static_cast<float>(page.width),
-                                         static_cast<float>(page.height), false));
-  g.fillAll();
-
+  this->page(g, image.getBounds());
   for (const Block& b : page.blocks) {
     const juce::Rectangle<int> r = rect(b.box);
-    // A panel of veneer let into the oak, flush with it, a black line round it.
-    tiled(rose, r, 0.5f, juce::Colour(0x38000000));
-    g.setColour(juce::Colour(0xff100b08));
-    g.drawRect(r, 1);
-    g.drawRect(r.reduced(4), 2);
+    panel(g, r);
     g.setColour(juce::Colour(0x24ffe2b8));
     g.fillRect(r.getX(), r.getBottom(), r.getWidth(), 1);
     g.fillRect(r.getRight(), r.getY(), 1, r.getHeight());
     if (b.title.empty()) continue;
-    // The name on a small ivory plate, a line of the division's colour under it.
+    // Its name, a line of the division's colour under it.
     const juce::Font font = fontAt(painted, 16.0f);
     const juce::String title = juce::String::fromUTF8(b.title.c_str());
     const int w = std::min(r.getWidth() - 12, juce::roundToInt(juce::GlyphArrangement::getStringWidth(font, title)) + 24);
-    const juce::Rectangle<float> plate = juce::Rectangle<int>(r.getCentreX() - w / 2, r.getY() + 5, w, std::max(14, b.titleHeight - 4)).toFloat();
-    for (int i = 3; i > 0; --i) {
-      g.setColour(juce::Colours::black.withAlpha(0.16f));
-      g.fillRoundedRectangle(plate.translated(static_cast<float>(i) * 0.7f, static_cast<float>(i)), 3.0f);
-    }
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff0e6cd), plate.getX(), plate.getY(), juce::Colour(0xffcfc2a2), plate.getRight(),
-                                           plate.getBottom(), false));
-    g.fillRoundedRectangle(plate, 2.5f);
-    g.setColour(juce::Colour(0x90ffffff));
-    g.drawLine(plate.getX() + 2, plate.getY() + 0.8f, plate.getRight() - 2, plate.getY() + 0.8f, 0.8f);
+    const juce::Rectangle<float> at = juce::Rectangle<int>(r.getCentreX() - w / 2, r.getY() + 5, w, std::max(14, b.titleHeight - 4)).toFloat();
+    plate(g, at);
     g.setColour(colourOf(b.colour));
-    g.fillRect(plate.reduced(5.0f, 0.0f).removeFromBottom(3.0f).withHeight(1.6f));
+    g.fillRect(at.reduced(5.0f, 0.0f).removeFromBottom(3.0f).withHeight(1.6f));
     g.setFont(font);
     g.setColour(juce::Colour(0xff17120e));
-    g.drawText(title, plate, juce::Justification::centred, true);
+    g.drawText(title, at, juce::Justification::centred, true);
   }
 
-  // The desk: a lighter board that leans back, its ledge under it.
   if (page.desk.h > 0) {
-    const juce::Rectangle<int> r = rect(page.desk), ledge = r.withTop(r.getBottom() - 12);
-    const juce::Rectangle<int> board = r.withTrimmedBottom(12).reduced(14, 0);
-    for (int i = 6; i > 0; --i) {
-      g.setColour(juce::Colours::black.withAlpha(0.07f));
-      g.fillRect(board.expanded(i, 0).translated(2, i));
-      g.fillRect(ledge.translated(0, i));
-    }
-    tiled(oak, board, 0.45f, juce::Colour(0x30401c08));
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0x30fff0d0), 0.0f, static_cast<float>(board.getY()), juce::Colour(0x50000000), 0.0f,
-                                           static_cast<float>(board.getBottom()), false));
-    g.fillRect(board);
-    g.setColour(juce::Colour(0x70000000));
-    g.drawRect(board, 1);
-    g.drawRect(board.reduced(12), 1);
-    g.setColour(juce::Colour(0x30ffe8c0));
-    g.drawRect(board.reduced(13), 1);
-    tiled(oak, ledge, 0.45f, juce::Colour(0x20401c08));
-    g.setColour(juce::Colour(0x50fff0d0));
-    g.fillRect(ledge.getX(), ledge.getY(), ledge.getWidth(), 2);
-    g.setColour(juce::Colour(0x80000000));
-    g.fillRect(ledge.getX(), ledge.getBottom() - 1, ledge.getWidth(), 1);
+    desk(g, rect(page.desk));
+    const juce::Rectangle<int> board = rect(page.desk).withTrimmedBottom(12).reduced(14, 0);
     if (!page.deskTitle.empty() && board.getHeight() >= 60) {
       const juce::Font font = fontAt(painted, juce::jlimit(18.0f, 34.0f, static_cast<float>(board.getHeight()) * 0.14f));
       const juce::Rectangle<int> at = board.reduced(24, 16);
@@ -675,7 +735,6 @@ juce::Image RenderedArt::Shop::backgroundImage(const ConsoleLayout& page) const 
     }
   }
 
-  // A dark bed behind each keyboard, with its cheeks; boards under the pedals.
   std::map<int, juce::Rectangle<int>> beds;
   std::set<int> pedals;
   for (const ConsoleKey& k : page.keys) {
@@ -685,28 +744,7 @@ juce::Image RenderedArt::Shop::backgroundImage(const ConsoleLayout& page) const 
     if (it == beds.end()) beds[k.division] = r;
     else it->second = it->second.getUnion(r);
   }
-  for (const auto& [division, bed] : beds) {
-    const juce::Rectangle<int> cheeks = bed.expanded(12, 3);
-    g.setColour(juce::Colours::black.withAlpha(0.35f));
-    g.fillRoundedRectangle(cheeks.toFloat().translated(2.0f, 3.0f), 3.0f);
-    tiled(rose, cheeks, 0.4f, juce::Colour(0x30000000));
-    if (pedals.count(division) != 0) {
-      const juce::Rectangle<int> boards = bed.expanded(3, 2);
-      tiled(rose, boards, 0.5f, juce::Colour(0x18ffd0a0));
-      // Darker towards the knee board, where the light does not reach.
-      g.setGradientFill(juce::ColourGradient(juce::Colour(0x70000000), 0.0f, static_cast<float>(boards.getY()), juce::Colour(0x10000000), 0.0f,
-                                             static_cast<float>(boards.getY() + boards.getHeight() / 2), false));
-      g.fillRect(boards);
-      g.setColour(juce::Colour(0x90000000));
-      g.drawRect(boards, 1);
-      continue;
-    }
-    g.setColour(juce::Colour(0xff0d0a08));
-    g.fillRect(bed.expanded(1, 2));
-    // Red felt behind the keys.
-    g.setColour(juce::Colour(0xff5a1512));
-    g.fillRect(bed.getX(), bed.getY() - 2, bed.getWidth(), 2);
-  }
+  for (const auto& [division, bed] : beds) keybed(g, bed, pedals.count(division) != 0);
 
   for (const Control& c : page.controls) {
     if (c.what != Control::What::Shoe) continue;
@@ -720,6 +758,21 @@ juce::Image RenderedArt::Shop::backgroundImage(const ConsoleLayout& page) const 
   return image;
 }
 
+bool RenderedArt::isPart(const std::string& name) {
+  return name == "oak" || name == "panel" || name == "desk" || name == "plate" || name == "keybed" || name == "boards";
+}
+
+juce::Image RenderedArt::partImage(const std::string& name, int width, int height) { return shop_->partImage(name, width, height); }
+
+ArtImage RenderedArt::part(const std::string& name, int width, int height) {
+  Shop::Order o;
+  o.master = name;
+  o.w = width;
+  o.h = height;
+  o.states = {""};
+  return shop_->take(std::move(o));
+}
+
 ArtImage RenderedArt::background(const ConsoleLayout& page) {
   const juce::Image image = shop_->backgroundImage(page);
   // Named by its pixels, for the same reason as the controls.
@@ -731,7 +784,7 @@ ArtImage RenderedArt::background(const ConsoleLayout& page) {
   shop_->kept.insert(name);
   if (shop_->writes) {
     const juce::File to = shop_->folder.getChildFile(juce::String(name));
-    if (!to.existsAsFile()) Shop::writePng(image, to);
+    if (!to.existsAsFile()) Shop::writeImage(image, to);
   }
   return {shop_->package, page.width, page.height, {name}};
 }
@@ -746,8 +799,13 @@ bool RenderedArt::write(std::string& error) {
   std::atomic<int> bad{0};
   Shop::onEveryCore(jobs.size(), [&](size_t n) {
     const auto& [order, state] = jobs[n];
+    const juce::File to = s.folder.getChildFile(juce::String(Shop::fileOf(*order, state)));
+    if (isPart(order->master)) {
+      if (!Shop::writeImage(s.partImage(order->master, order->w, order->h), to)) ++bad;
+      return;
+    }
     const Picture p = s.make(*order, state);
-    if (p.px.empty() || !Shop::writePng(toImage(p), s.folder.getChildFile(juce::String(Shop::fileOf(*order, state))))) ++bad;
+    if (p.px.empty() || !Shop::writeImage(toImage(p), to)) ++bad;
   });
   if (bad > 0) {
     error = std::to_string(bad) + " of them could not be made in " + s.folder.getFullPathName().toStdString();
@@ -820,7 +878,7 @@ juce::Image RenderedArt::pageImage(const ConsoleLayout& page, bool on) {
 }
 
 bool RenderedArt::drawPage(const ConsoleLayout& page, bool on, const std::string& pngFile) {
-  return Shop::writePng(pageImage(page, on), juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(pngFile.c_str())));
+  return Shop::writeImage(pageImage(page, on), juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(pngFile.c_str())));
 }
 
 std::unique_ptr<ConsoleArt> artFor(const std::string& style) {
