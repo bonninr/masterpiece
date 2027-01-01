@@ -1,6 +1,7 @@
 #include "SampleLibrary.h"
 #include "BakeResampler.h"
 #include "DataFolder.h"
+#include "../mp_core/InParallel.h"
 #include "../mp_core/LoadPriority.h"
 #include "../mp_core/Utf8Path.h"
 #include "PathCase.h"
@@ -2016,10 +2017,7 @@ bool SampleLibrary::samplePresent(Id sampleId, const OrganModel& model,
   return false;
 }
 
-int SampleLibrary::decodingThreads() const {
-  const int cores = static_cast<int>(std::thread::hardware_concurrency());
-  return loadThreads_ > 0 ? loadThreads_ : std::clamp(cores * 2, 4, 32);
-}
+int SampleLibrary::decodingThreads() const { return loadThreads_ > 0 ? loadThreads_ : loadingThreads(); }
 
 // On the threads of a load: a thousand files opened one after another, each
 // looked through by a virus scanner, take seconds.
@@ -2027,43 +2025,20 @@ std::vector<Id> SampleLibrary::openEach(const std::vector<Id>& sampleIds, const 
                                         const std::string& organRootDir, const OrganArchive::Stopped& stopped,
                                         const std::function<void(size_t, juce::AudioFormatReader&)>& each) const {
   std::vector<char> missing(sampleIds.size(), 0);
-  std::atomic<size_t> next{0};
-  std::exception_ptr threw;
-  std::mutex mutex;
-  const auto work = [&] {
-    try {
-      juce::AudioFormatManager formats;
-      registerSampleFormats(formats);
-      for (size_t i; (i = next.fetch_add(1)) < sampleIds.size() && !(stopped && stopped());) {
-        const SampleRef& ref = model.samples.at(sampleIds[i]);
-        const auto path = resolveIgnoringCase(
-            resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
-        std::error_code ec;
-        missing[i] = std::filesystem::exists(path, ec) ? 0 : 1;
-        if (missing[i] != 0) continue;
-        const std::unique_ptr<juce::AudioFormatReader> reader(
-            formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
-        if (reader != nullptr) each(i, *reader);
-      }
-    } catch (...) {
-      next.store(sampleIds.size());
-      const std::lock_guard<std::mutex> lock(mutex);
-      if (threw == nullptr) threw = std::current_exception();
-    }
-  };
-  std::vector<std::thread> pool;
-  try {
-    for (size_t t = 1; t < std::min(sampleIds.size(), static_cast<size_t>(decodingThreads())); ++t)
-      pool.emplace_back([&work] {
-        runBehindTheDesktop();
-        work();
-      });
-  } catch (const std::system_error&) {
-    // The system has no more threads to give: those there are do it.
-  }
-  work();
-  for (auto& t : pool) t.join();
-  if (threw != nullptr) std::rethrow_exception(threw);
+  inParallel(sampleIds.size(), decodingThreads(), [&](size_t i) {
+    if (stopped && stopped()) return;
+    const SampleRef& ref = model.samples.at(sampleIds[i]);
+    const auto path = resolveIgnoringCase(
+        resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
+    std::error_code ec;
+    missing[i] = std::filesystem::exists(path, ec) ? 0 : 1;
+    if (missing[i] != 0) return;
+    juce::AudioFormatManager formats;
+    registerSampleFormats(formats);
+    const std::unique_ptr<juce::AudioFormatReader> reader(
+        formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
+    if (reader != nullptr) each(i, *reader);
+  });
   std::vector<Id> out;
   for (size_t i = 0; i < missing.size(); ++i)
     if (missing[i] != 0) out.push_back(sampleIds[i]);

@@ -104,7 +104,7 @@ Each output of the mixer is rendered on its own: what other outputs send into it
 | `LoadingSamples` | Decode samples on worker threads |
 | `SavingCache` | Write the sample cache when it is set to be saved before the organ plays |
 | `Preparing` | Rebuild the voice pool and everything derived from the model; load the MIDI map and combinations saved for the organ |
-| `BuildingConsole` | Decode artwork on the message thread |
+| `BuildingConsole` | Lay out the console on the message thread. `ConsoleView::readPictures` decodes the page's pictures on up to eight threads |
 | `Done`, `Cancelled`, `Failed` | End states |
 
 The details that matter when changing the path:
@@ -114,6 +114,8 @@ The details that matter when changing the path:
 - Only the samples the pipework references are read, which can be far fewer than the rows of the Sample table: a demo set lists the whole instrument and ships part of it.
 - A load can run with `graphicsOnly`, which builds the model and console and reads no audio (`--gui-only`).
 - Some definitions state no pitch. `findOwnPitchBeforeLoad` then reads it from the notes in the files of the A pipes, before the samples are retuned to it. The notes come from the sample cache while definition and sample files stand as they did, and otherwise from the files' headers, opened on every loading thread.
+- A GrandOrgue definition gives most controls no size. Their pictures do, and `convertGrandOrgueText` opens them on the loading threads before it lays out the panels.
+- The console keeps the decoded pictures while the player turns pages, up to 128 MB or 1/64 of the computer's memory. Phones keep none. Every load starts with none.
 - The memory budget is the memory limit (95% of the computer's memory by default) less the voice pool; a load that reaches it stops and reports `outOfMemory`. A load also keeps 200 MB of the system's free memory on a computer, and a sample cache larger than the memory free is passed over in favour of the sample files.
 - `SampleLibrary::loadAll` decodes on a pool of threads (by default twice the core count, clamped to 4 to 32) because decoding is bound by input and output. Samples held in archives are read by one producer thread per archive, front to back, into a bounded queue (512 MB) that the decoder threads drain.
 - The result is published as a new immutable generation behind one atomic pointer. Old generations are freed by `retireOldGenerations()` on the message thread with audio stopped.

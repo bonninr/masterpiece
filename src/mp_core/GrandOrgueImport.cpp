@@ -1,6 +1,7 @@
 #include "GrandOrgueImport.h"
 #include "OrganModel.h"
 #include "GrandOrgueStockImages.h"
+#include "InParallel.h"
 #include "Utf8Path.h"
 
 #include <pugixml.hpp>
@@ -108,6 +109,15 @@ public:
   bool hasKey(const std::string& section, const std::string& key) const {
     const auto s = sections_.find(lower(section));
     return s != sections_.end() && s->second.count(lower(key)) != 0;
+  }
+  // The values of every key that `wanted` takes, in all sections, each once.
+  template <class Wanted>
+  std::set<std::string> values(const Wanted& wanted) const {
+    std::set<std::string> out;
+    for (const auto& [section, keys] : sections_)
+      for (const auto& [key, value] : keys)
+        if (!value.empty() && wanted(key)) out.insert(value);
+    return out;
   }
   int num(const std::string& section, const std::string& key, int fallback) const {
     const std::string v = str(section, key);
@@ -1409,6 +1419,24 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       std::error_code ec;
       return folderThere[dir] = std::filesystem::is_directory(pathOf(dir), ec);
     };
+    auto fullPath = [&root](std::string file) {
+      std::replace(file.begin(), file.end(), '\\', '/');
+      return root + "/" + file;
+    };
+    // The pictures that give the controls their size, measured together
+    // before the layout asks for them: a set has hundreds, and a virus
+    // scanner looks through each one that is opened.
+    if (!root.empty()) {
+      const std::string off = "imageoff";
+      std::vector<std::pair<std::string, std::pair<int, int>>> files;
+      for (const auto& file : ini.values([&off](const std::string& key) {
+             return key == "image" || key == "bitmap001" || key.rfind(off, 0) == 0 ||
+                    (key.size() > off.size() && key.compare(key.size() - off.size(), off.size(), off) == 0);
+           }))
+        if (!isStock(file) && inFolderThere(fullPath(file))) files.push_back({file, {0, 0}});
+      inParallel(files.size(), loadingThreads(), [&](size_t i) { files[i].second = imageSize(fullPath(files[i].first)); });
+      sizes.insert(files.begin(), files.end());
+    }
     auto sizeOf = [&](const std::string& file) -> std::pair<int, int> {
       const auto it = sizes.find(file);
       if (it != sizes.end()) return it->second;
@@ -1417,11 +1445,8 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         const std::string name = file.substr(kStock.size());
         for (const auto& img : kGrandOrgueStockImages)
           if (name == img.name) wh = {img.width, img.height};
-      } else if (!root.empty()) {
-        std::string rel = file;
-        std::replace(rel.begin(), rel.end(), '\\', '/');
-        const std::string full = root + "/" + rel;
-        if (inFolderThere(full)) wh = imageSize(full);
+      } else if (!root.empty() && inFolderThere(fullPath(file))) {
+        wh = imageSize(fullPath(file));
       }
       return sizes[file] = wh;
     };

@@ -22,6 +22,12 @@ juce::Image loadBmpImage(const juce::File& file);
 // Any image the console asks for: JUCE's own formats first, then BMP.
 juce::Image loadConsoleImage(const juce::File& file);
 
+// The picture seen through its mask: black shows it, white the console behind
+// it. Hauptwerk predates transparent pictures, and the sets that ship BMPs
+// carry these beside them. Like the readers above it draws nothing, so any
+// thread can call it.
+juce::Image maskedImage(juce::Image picture, const juce::Image& mask);
+
 // JUCE's decoders behind a check of JPEG headers: a damaged JPEG gives an
 // invalid image (see mp_core/JpegCheck.h).
 juce::Image decodeImage(const void* data, size_t size);
