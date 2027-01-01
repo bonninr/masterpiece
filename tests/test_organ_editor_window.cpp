@@ -145,16 +145,16 @@ public:
     // Dragged.
     w.drag(190, 125, 40, 60);
     MP_CHECK(w.picture(32).leftPx == 200 && w.picture(32).topPx == 160 && s.undoes() == "Move" && w.shown("X") == "200", "a knob is dragged");
-    MP_CHECK(w.key('z', M::ctrlModifier) && w.picture(32).leftPx == 160 && w.shown("X") == "160", "and Ctrl+Z takes it back");
-    MP_CHECK(w.key('y', M::ctrlModifier) && w.picture(32).leftPx == 200, "Ctrl+Y forward");
+    MP_CHECK(w.key('z', M::commandModifier) && w.picture(32).leftPx == 160 && w.shown("X") == "160", "and Ctrl+Z takes it back");
+    MP_CHECK(w.key('y', M::commandModifier) && w.picture(32).leftPx == 200, "Ctrl+Y forward");
     w.drag(230, 185, -1000, 0);
     MP_CHECK(w.picture(32).leftPx == -52, "it cannot be lost beyond the edge");
-    w.key('z', M::ctrlModifier);
+    w.key('z', M::commandModifier);
     // Near the line of the others it goes to that line.
     w.drag(230, 185, 0, -57, 0);
     MP_CHECK(w.picture(32).topPx == 100 && w.picture(32).leftPx == 200, "near the others it stands in their line");
-    w.key('z', M::ctrlModifier);
-    w.key('z', M::ctrlModifier);
+    w.key('z', M::commandModifier);
+    w.key('z', M::commandModifier);
     MP_CHECK(!s.changed(), "all back");
 
     // Several.
@@ -167,7 +167,7 @@ public:
     MP_CHECK(w.editor->marked() == std::vector<Thing>({knob(31), knob(32), knob(33), knob(34)}), "a box drawn round the knobs marks them");
     w.press("Delete");
     MP_CHECK(s.look()->stops.empty() && w.editor->marked().empty(), "Delete takes them away with their stops");
-    w.key('z', M::ctrlModifier);
+    w.key('z', M::commandModifier);
     MP_CHECK(s.look()->stops.size() == 4, "and one step brings them back");
 
     // Keys.
@@ -176,7 +176,7 @@ public:
     w.key(juce::KeyPress::rightKey);
     w.key(juce::KeyPress::downKey, M::shiftModifier);
     MP_CHECK(w.picture(32).leftPx == 162 && w.picture(32).topPx == 110, "the arrow keys move it, Shift by ten");
-    w.key('z', M::ctrlModifier);
+    w.key('z', M::commandModifier);
     MP_CHECK(!s.changed(), "in one step");
 
     // Sized by its corner, keeping its shape.
@@ -185,11 +185,11 @@ public:
              "a corner sizes it: " + std::to_string(w.picture(32).widthPx) + " x " + std::to_string(w.picture(32).heightPx));
     w.type("Width", "90");
     MP_CHECK(w.picture(32).widthPx == 90 && w.picture(32).heightPx == 100, "and so does its field");
-    while (s.canUndo()) w.key('z', M::ctrlModifier);
+    while (s.canUndo()) w.key('z', M::commandModifier);
 
     // Copied, by key and by the mouse with Alt.
     w.click(190, 125);
-    w.key('d', M::ctrlModifier);
+    w.key('d', M::commandModifier);
     MP_CHECK(w.editor->marked().size() == 1 && mp::isEditId(w.editor->marked()[0].id) && s.look()->stops.size() == 5, "Ctrl+D copies the stop and marks the copy");
     w.type("Name", "Second 8");
     const Id copy = w.editor->marked()[0].id;
@@ -242,7 +242,7 @@ public:
     w.p.setStopEngaged(902, true);
     w.drag(190, 125, 0, 300);
     w.type("Name", "Montre 8");
-    w.key('s', M::ctrlModifier);
+    w.key('s', M::commandModifier);
     MP_CHECK(loads == 0 && !w.session().changed() && w.p.stopEngaged(902), "a move and a name are saved with the organ playing on");
     w.editor->leave({});
     const auto& shown = w.p.organModel();
@@ -307,7 +307,7 @@ public:
     w.press("Back");
     w.type("Name", "Montre 8");
     MP_CHECK(w.editor->artOf(32)->name == "Montre 8" && s.edits().images.size() == 1 && s.edits().images.begin()->second.files[0] != first && files() == 4, "another name, another picture");
-    w.key('z', M::ctrlModifier);
+    w.key('z', M::commandModifier);
     MP_CHECK(w.editor->artOf(32)->name == "Principal 8" && s.edits().images.begin()->second.files[0] == first && s.look()->stops.at(902).name == "Principal 8", "one step takes both back");
     w.type("Width", "90");
     w.type("Height", "90");
@@ -324,7 +324,7 @@ public:
 
     // A copy has the picture until it gets a name.
     w.press("Back");
-    w.key('d', M::ctrlModifier);
+    w.key('d', M::commandModifier);
     const Id copy = w.editor->marked()[0].id;
     MP_CHECK(w.editor->artOf(copy) && s.edits().images.size() == 1, "a copy shares the picture");
     w.type("Name", "Second 8");
@@ -375,7 +375,7 @@ public:
     MP_CHECK(saved && files() == 18 + 2 + 1, "the saved organ has the pictures it needs: " + std::to_string(files()));
     MP_CHECK(w.editor->artOf(32) && w.editor->artOf(32)->style == "round" && w.editor->artOf(39), "and they are the library's still");
     w.press("Tab");
-    w.key('z', M::ctrlModifier);
+    w.key('z', M::commandModifier);
     MP_CHECK(files() == 18 + 4 + 1, "one tried out is there for the undo");
     w.editor->leave({});
     const auto left = w.p.loadedOrganFile().getSiblingFile("console").getNumberOfChildFiles(juce::File::findFiles);

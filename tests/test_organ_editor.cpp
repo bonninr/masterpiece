@@ -511,6 +511,123 @@ private:
 };
 static EditorCacheTest g_cache;
 
+// Recorded stops, a copy, a stop of another organ and stops without recordings
+// in one organ, under everything that renders them in another way: plain and
+// compressed samples, each step of Sound realism, the mixer shown and not.
+class EditorTogetherTest final : public mp::test::Test {
+public:
+  EditorTogetherTest() : Test("functional.editor.together", Category::Functional) {}
+  void run() override {
+    EditorFolder folder("mp-editor-together");
+    ConsoleOrgan one, two;
+    one.church = two.church = 1.5;
+    two.name = "Other set", two.id = 9202, two.package = 921, two.harmonics = 3;
+    const auto odf = writeConsoleOrgan(folder.dir.getChildFile("One"), one);
+    const auto other = writeConsoleOrgan(folder.dir.getChildFile("Two"), two);
+    const auto file = mp::editor::freeFileFor(folder.dir.getChildFile("Organs"), "Together");
+    mp::MasterpieceProcessor p;
+    if (p.extension() == nullptr || p.extension()->fields().empty()) return;  // a build without them
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
+    Session s(p);
+    const auto [on, off] = s->framesOf(32);
+    const Id copy = s->stopOf(s->clone({knob(32)}, 0, 80)[0].id);
+    const auto shelf = mp::editor::Catalogue::read(other, {}, false);
+    const auto theirs = std::find_if(shelf.stops.begin(), shelf.stops.end(), [](const auto& x) { return x.name == "Principal 8"; });
+    MP_CHECK(theirs != shelf.stops.end(), "the other organ's stop is listed");
+    const Id borrowed = s->addStop({"Borrowed 8", 802, theirs->ranks}, 1, EditRef::of(11), 500, 100, 2, 1, 31);
+    NewStop::Part made;
+    made.made.recipe = {{"StopType", "Gedackt"}, {"Footage", "4"}};
+    const Id great = s->addStop({"Gedackt 4", 802, {made}}, 1, EditRef::of(11), 500, 200, on, off, 32);
+    const Id swell = s->addStop({"Gedackt 4 S", 803, {made}}, 1, EditRef::of(11), 500, 300, on, off, 32);
+    mp::editor::christen(*s.s, "Together");
+    MP_CHECK(mp::editor::writeOrgan(*s.s, file).wasOk(), "it is saved");
+
+    const std::vector<std::pair<Id, Id>> stops = {{902, 702}, {904, 703}, {copy, 702}, {borrowed, 702}, {great, 702}, {swell, 703}};
+    std::map<Id, Heard> first;
+    for (const bool packed : {false, true}) {
+      p.settingsFileFor(file).getParentDirectory().createDirectory();
+      MP_CHECK(p.settingsFileFor(file).replaceWithText(juce::String("# Masterpiece per-organ settings\ncompress ") + (packed ? "8" : "0") + "\n"), "its settings");
+      MP_CHECK(p.loadOrgan(file, 0, false).ok && p.stopList().size() == 8, "the organ opens with eight stops");
+      p.finishLoadingSamples();
+      for (const int realism : {1, 2, 3})
+        for (const bool mixer : {false, true}) {
+          p.setWindRealism(realism);
+          p.setStripMeters(mixer);
+          const std::string how = std::string(packed ? "compressed" : "plain") + ", realism " + std::to_string(realism) + (mixer ? ", the mixer shown" : "");
+          for (const auto& [stop, board] : stops) {
+            const Heard h = whole(p, stop, board);
+            const std::string what = how + ", stop " + std::to_string(stop);
+            MP_CHECK(h.peak > 0.001f, what + " sounds");
+            if (first.count(stop) == 0) {
+              first[stop] = h;
+              continue;
+            }
+            const Heard& was = first[stop];
+            if (stop == great || stop == swell) {
+              // Each pipe wavers in a way of its own: its tone within a decibel or so.
+              const double now = h.at(523.2512), before = was.at(523.2512);
+              MP_CHECK(std::abs(now - before) < 0.15 * before, what + ": as loud: " + std::to_string(now) + " and " + std::to_string(before));
+              continue;
+            }
+            double apart = 0.0;
+            for (size_t i = 0; i < h.left.size(); ++i) apart = std::max(apart, static_cast<double>(std::fabs(h.left[i] - was.left[i])));
+            MP_CHECK(apart < 2.0e-6, what + ": the same sound, apart " + std::to_string(apart * 1.0e6) + " millionths");
+          }
+          together(p, stops, how);
+        }
+    }
+    MP_CHECK(first.at(copy).left == first.at(902).left, "the copy sounds as the stop it is of");
+  }
+
+private:
+  // A key held and let go, with its release and the church.
+  static Heard whole(mp::MasterpieceProcessor& p, Id stop, Id keyboard) {
+    play(p, 500);
+    p.setStopEngaged(stop, true);
+    play(p, 8);
+    p.pressKeyDirect(keyboard, 60, true);
+    Heard h = play(p, 60);
+    p.pressKeyDirect(keyboard, 60, false);
+    const Heard tail = play(p, 120);
+    h.left.insert(h.left.end(), tail.left.begin(), tail.left.end());
+    p.setStopEngaged(stop, false);
+    return h;
+  }
+
+  // All of them in chords with the tremulant, until only releases are left.
+  static void together(mp::MasterpieceProcessor& p, const std::vector<std::pair<Id, Id>>& stops, const std::string& how) {
+    for (const auto& [stop, board] : stops) p.setStopEngaged(stop, true);
+    p.setSwitchEngaged(1301, true);
+    play(p, 8);
+    Heard all;
+    int most = 0;
+    for (int chord = 0; chord < 6; ++chord) {
+      for (const Id board : {702, 703})
+        for (const int note : {48, 52, 55, 60}) p.pressKeyDirect(board, note + chord, true);
+      const Heard held = play(p, 20);
+      most = std::max(most, p.soundingVoices());
+      for (const Id board : {702, 703})
+        for (const int note : {48, 52, 55, 60}) p.pressKeyDirect(board, note + chord, false);
+      const Heard gone = play(p, 10);
+      all.left.insert(all.left.end(), held.left.begin(), held.left.end());
+      all.left.insert(all.left.end(), gone.left.begin(), gone.left.end());
+    }
+    float peak = 0.0f;
+    for (const float x : all.left) {
+      MP_CHECK(std::isfinite(x), how + ": every sample is a number");
+      peak = std::max(peak, std::fabs(x));
+    }
+    MP_CHECK(peak > 0.05f && peak < 8.0f && most >= 24, how + ": chords of all the stops: peak " + std::to_string(peak) + ", voices " + std::to_string(most));
+    for (const auto& [stop, board] : stops) p.setStopEngaged(stop, false);
+    p.setSwitchEngaged(1301, false);
+    play(p, 1200);
+    const Heard after = play(p, 100);
+    MP_CHECK(p.soundingVoices() == 0 && after.peak < 1.0e-5f, how + ": and silence after them: " + std::to_string(p.soundingVoices()) + " voices, " + std::to_string(after.peak));
+  }
+};
+static EditorTogetherTest g_together;
+
 class EditorOtherOrgansTest final : public mp::test::Test {
 public:
   EditorOtherOrgansTest() : Test("functional.editor.stops-of-other-organs", Category::Functional) {}
