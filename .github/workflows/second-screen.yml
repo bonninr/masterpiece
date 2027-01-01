@@ -32,7 +32,7 @@ jobs:
               *) gh run download "$from" -R "$GITHUB_REPOSITORY" -n masterpiece-windows -D $name ;;
             esac
             find $name -iname 'Masterpiece.exe' -exec ls -la {} +
-          done < .github/scripts/second-screen.run
+          done < <(tr -d '\r' < .github/scripts/second-screen.run)
       - name: Taps
         shell: powershell
         run: |
