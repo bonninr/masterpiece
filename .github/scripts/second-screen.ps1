@@ -86,6 +86,8 @@ function Win($like) { Wins | Where-Object { $_.Title -like $like } | Select-Obje
 $main = Win 'Masterpiece*'; $page = Win 'Right jamb*'
 Write-Host ("windows: " + ((Wins | ForEach-Object { $_.ToString() }) -join ' | '))
 [Hand]::Place($main.Handle, 0, 0, 950, 540); [Hand]::Place($page.Handle, 0, 560, 950, 480); Start-Sleep 1
+foreach ($w in $page, $main) { [Hand]::Front($w.Handle) }
+[Hand]::Click(500, 575, $false); Start-Sleep -Milliseconds 300; [Hand]::Click(500, 15, $false); Start-Sleep -Milliseconds 700
 [Hand]::Shot("$out\$Name-start.png")
 
 # The stops: one on the main window, one on the page's own.
@@ -138,8 +140,7 @@ $null = Menu 'Settings', 'General...'
 $null = Opened 'Settings' 'Settings'
 Scene 'Settings'
 $w = Win 'Settings'; if ($w) { [Hand]::Close($w.Handle) }
-$null = Menu 'Organ', 'Audio', 'Voicing...'
-if (-not (Win 'Organ settings')) { $null = Menu 'Organ', 'Audio', 'Voicing' }
+$null = if ($Name -like 'v0.11*') { Menu 'Organ', 'Voicing...' } else { Menu 'Organ', 'Audio', 'Voicing...' }
 $null = Opened 'Organ settings' 'Organ settings, Voicing'
 Scene 'Organ settings, Voicing'
 $w = Win 'Organ settings'; if ($w) { [Hand]::Close($w.Handle) }
@@ -154,4 +155,4 @@ Write-Host ($table | Format-Table -AutoSize | Out-String -Width 160)
 $table | Export-Csv -NoTypeInformation "$out\$Name.csv"
 Write-Host '--- the log'
 Get-Content $log | Select-String 'modal:|touch:' | Select-Object -Last 60 | ForEach-Object { Write-Host $_.Line.Substring(0, [Math]::Min(230, $_.Line.Length)) }
-[Hand]::Close($main.Handle); if (-not $p.WaitForExit(20000)) { $p.Kill(); Write-Host 'the program did not close by itself' }
+[Hand]::Close($main.Handle); if (-not $p.WaitForExit(10000)) { [Hand]::Shot("$out\$Name-closing.png"); Write-Host ("still open: " + ((Wins | ForEach-Object { $_.ToString() }) -join ' | ')); $p.Kill(); Write-Host 'the program did not close by itself' }
