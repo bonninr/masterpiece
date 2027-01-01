@@ -3499,15 +3499,17 @@ public:
       return error.toStdString();
     };
 
-    const auto encrypted =
-        open("Old.Organ.CompPkg.Hauptwerk.rar",
-             {{"OrganDefinitions\\Old-Evaluation.Organ.Hauptwerk.hbx", std::string(64, 'x')},
-              {"OrganInstallationPackages\\000958\\PackageID000958.InstallationPackageDefinition.Hauptwerk.xml",
-               "<Hauptwerk/>"}});
-    MP_CHECK(encrypted.find("is encrypted (Old-Evaluation.Organ.Hauptwerk.hbx)") != std::string::npos,
-             "the encrypted definition is named: " + encrypted);
-    MP_CHECK(encrypted.find("no organ definition file") == std::string::npos,
-             "and not reported missing: " + encrypted);
+    for (const std::string name : {"Old-Evaluation.Organ.Hauptwerk.hbx", "Evaluation.Organ_Hauptwerk_hbx"}) {
+      const auto encrypted =
+          open("Old.Organ.CompPkg.Hauptwerk.rar",
+               {{"OrganDefinitions\\" + name, std::string(64, 'x')},
+                {"OrganInstallationPackages\\000958\\PackageID000958.InstallationPackageDefinition.Hauptwerk.xml",
+                 "<Hauptwerk/>"}});
+      MP_CHECK(encrypted.find("is encrypted (" + name + ")") != std::string::npos,
+               "the encrypted definition is named: " + encrypted);
+      MP_CHECK(encrypted.find("no organ definition file") == std::string::npos,
+               "and not reported missing: " + encrypted);
+    }
 
     const auto none = open("Samples.Organ.CompPkg.Hauptwerk.rar",
                            {{"OrganInstallationPackages\\000959\\Principal\\036-C.wav", std::string(64, 'x')}});

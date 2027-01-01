@@ -467,8 +467,10 @@ public:
                  fs::exists(fs::path(small) / "OrganInstallationPackages" / "000555" / "console.bmp"),
              "reading the package unpacks no locked sample");
     const auto named = locked("Named.rar", {{in + "a.hbw", pattern(1, 4000)},
+                                            {odf + "Later.Organ_Hauptwerk_hbx", pattern(6, 900)},
                                             {odf + "Paid.Organ_Hauptwerk_xml", mark + pattern(4, 900)}});
-    MP_CHECK(named.definitions == 1 && named.lockedDefinitions == 1, "a definition is known by the lock's mark too");
+    MP_CHECK(named.definitions == 2 && named.lockedDefinitions == 2,
+             "a definition is known by the later name and by the lock's mark too");
     const auto part = locked("Part.rar", {{in + "a.wav", pattern(1, 4000)},
                                           {in + "b.hbw", pattern(2, 4000)},
                                           {in + "c.hbw", pattern(5, 4000)},

@@ -345,7 +345,7 @@ LockedFiles lockedFiles(const OrganArchive& archive, const std::string& smallFil
       if (endsWith(name, ".hbw")) ++n.lockedSamples;
       continue;
     }
-    const bool hbx = endsWith(name, ".hbx");
+    const bool hbx = endsWith(name, ".hbx") || endsWith(name, "_hbx");
     if (!hbx && !isHauptwerkDefinition(name) && !endsWith(name, ".organ")) continue;
     ++n.definitions;
     char start[8] = {};

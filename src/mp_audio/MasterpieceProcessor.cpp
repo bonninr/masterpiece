@@ -16596,14 +16596,14 @@ juce::Array<juce::File> MasterpieceProcessor::openPackagedOrgan(const juce::File
               "corrupted. Test it in 7-Zip or WinRAR, and download it again.";
   }
   if (definitions.isEmpty()) {
-    // A Hauptwerk 3 set carries its definition encrypted (.hbx) in the
-    // definitions folder: the definition is there, in a form only the program
-    // it was made for reads (Haverhill).
+    // A set can carry its definition encrypted in the definitions folder
+    // (.Organ.Hauptwerk.hbx, later .Organ_Hauptwerk_hbx): the definition is
+    // there, in a form only the program it was made for reads (Haverhill).
     juce::String encryptedDefinition;
     for (const auto& e : archive.entries()) {
       const juce::String path = juce::String::fromUTF8(e.path.c_str());
       if (path.startsWithIgnoreCase("OrganDefinitions/") &&
-          (path.endsWithIgnoreCase(".hbx") || path.endsWithIgnoreCase(".hbw"))) {
+          (path.endsWithIgnoreCase(".hbx") || path.endsWithIgnoreCase("_hbx") || path.endsWithIgnoreCase(".hbw"))) {
         encryptedDefinition = path.fromLastOccurrenceOf("/", false, false);
         break;
       }
