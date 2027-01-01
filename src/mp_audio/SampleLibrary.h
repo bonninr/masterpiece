@@ -661,8 +661,9 @@ public:
   // out. `stopped`, when given, ends an archive's pass at the next file it
   // passes: in a solid set the waveform can lie at the far end, a walk of a
   // minute or more, and a cancelled load does not wait for it (#1139).
-  // The note each of these samples' files states (readFileMidiNote), read
-  // from the header alone. Files on disk; a sample with no note is left out.
+  // The note each of these samples' files states (readFileMidiNote), from the
+  // organ's cache while it is of these files, otherwise from the file's
+  // header. Files on disk; a sample with no note is left out.
   // `packed` adds up to that many of the files inside the organ's package,
   // spread over the list: each has to be unpacked whole.
   std::unordered_map<Id, double> readFileMidiNotes(const std::vector<Id>& sampleIds, const OrganModel& model,
@@ -788,6 +789,14 @@ private:
   // The write itself, on the cache's own thread, and what became of it in the
   // log and the cache's history. `saved`: it is written already.
   void runCacheWrite(const Store& written, const std::string& fingerprint, const std::string& path, bool saved);
+  int decodingThreads() const;
+  // Opens the files of `sampleIds`, all of them in `model`, and hands `each`
+  // the place in the list and the reader, on several threads at once. Returns
+  // those with no file on the disk.
+  std::vector<Id> openEach(const std::vector<Id>& sampleIds, const OrganModel& model, const std::string& organRootDir,
+                           const OrganArchive::Stopped& stopped,
+                           const std::function<void(size_t, juce::AudioFormatReader&)>& each) const;
+  std::unordered_map<Id, double> notesInCache(const OrganModel& model, const std::string& organRootDir) const;
   // The cache of the load running now, written while its samples are read.
   struct Beside;
   void startBeside(const Store& in, int64_t bytes, const std::string& fingerprint, LoadProgress* progress);

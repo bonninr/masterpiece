@@ -2016,37 +2016,96 @@ bool SampleLibrary::samplePresent(Id sampleId, const OrganModel& model,
   return false;
 }
 
+int SampleLibrary::decodingThreads() const {
+  const int cores = static_cast<int>(std::thread::hardware_concurrency());
+  return loadThreads_ > 0 ? loadThreads_ : std::clamp(cores * 2, 4, 32);
+}
+
+// On the threads of a load: a thousand files opened one after another, each
+// looked through by a virus scanner, take seconds.
+std::vector<Id> SampleLibrary::openEach(const std::vector<Id>& sampleIds, const OrganModel& model,
+                                        const std::string& organRootDir, const OrganArchive::Stopped& stopped,
+                                        const std::function<void(size_t, juce::AudioFormatReader&)>& each) const {
+  std::vector<char> missing(sampleIds.size(), 0);
+  std::atomic<size_t> next{0};
+  std::exception_ptr threw;
+  std::mutex mutex;
+  const auto work = [&] {
+    try {
+      juce::AudioFormatManager formats;
+      registerSampleFormats(formats);
+      for (size_t i; (i = next.fetch_add(1)) < sampleIds.size() && !(stopped && stopped());) {
+        const SampleRef& ref = model.samples.at(sampleIds[i]);
+        const auto path = resolveIgnoringCase(
+            resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
+        std::error_code ec;
+        missing[i] = std::filesystem::exists(path, ec) ? 0 : 1;
+        if (missing[i] != 0) continue;
+        const std::unique_ptr<juce::AudioFormatReader> reader(
+            formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
+        if (reader != nullptr) each(i, *reader);
+      }
+    } catch (...) {
+      next.store(sampleIds.size());
+      const std::lock_guard<std::mutex> lock(mutex);
+      if (threw == nullptr) threw = std::current_exception();
+    }
+  };
+  std::vector<std::thread> pool;
+  try {
+    for (size_t t = 1; t < std::min(sampleIds.size(), static_cast<size_t>(decodingThreads())); ++t)
+      pool.emplace_back([&work] {
+        runBehindTheDesktop();
+        work();
+      });
+  } catch (const std::system_error&) {
+    // The system has no more threads to give: those there are do it.
+  }
+  work();
+  for (auto& t : pool) t.join();
+  if (threw != nullptr) std::rethrow_exception(threw);
+  std::vector<Id> out;
+  for (size_t i = 0; i < missing.size(); ++i)
+    if (missing[i] != 0) out.push_back(sampleIds[i]);
+  return out;
+}
+
 std::unordered_map<Id, double> SampleLibrary::readFileMidiNotes(const std::vector<Id>& sampleIds,
                                                                const OrganModel& model,
                                                                const std::string& organRootDir, size_t packed,
                                                                const OrganArchive::Stopped& stopped) const {
   std::unordered_map<Id, double> out;
-  juce::AudioFormatManager formats;
-  registerSampleFormats(formats);
-  const auto take = [&](Id id, const juce::AudioFormatReader* reader) {
-    if (reader == nullptr) return;
-    SampleBuffer note;
-    readFileMidiNote(*reader, note);
-    if (note.fileMidiNote >= 0.0) out.emplace(id, note.fileMidiNote);
+  const auto take = [&out](Id id, double note) {
+    if (note >= 0.0) out.emplace(id, note);
   };
-  std::vector<std::pair<std::string, Id>> inPackage;
+  const auto noteOf = [](const juce::AudioFormatReader& reader) {
+    SampleBuffer note;
+    readFileMidiNote(reader, note);
+    return note.fileMidiNote;
+  };
+  const auto cached = notesInCache(model, organRootDir);
+  std::vector<Id> ask;
   for (const Id id : sampleIds) {
     const auto it = model.samples.find(id);
     if (it == model.samples.end()) continue;
     const SampleRef& ref = it->second;
     if (ref.fileName.empty() || ref.encrypted || isEncrypted(ref.fileName)) continue;
-    const auto path = resolveIgnoringCase(
-        resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) {
-      if (packed == 0 || archive_ == nullptr) continue;
-      const auto rel = archiveKey(ref.fileName, ref.installationPackageId);
-      if (archive_->find(rel) != nullptr) inPackage.emplace_back(OrganArchive::key(rel), id);
-      continue;
-    }
-    const std::unique_ptr<juce::AudioFormatReader> reader(
-        formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
-    take(id, reader.get());
+    // With no package a cached sample is its file's, but for the format's
+    // standard components: one that is missing is generated.
+    const auto known = cached.find(id);
+    if (known != cached.end() && archive_ == nullptr && ref.installationPackageId != 1) take(id, known->second);
+    else ask.push_back(id);
+  }
+  std::vector<double> notes(ask.size(), -1.0);
+  const auto missing = openEach(ask, model, organRootDir, stopped,
+                                [&](size_t i, juce::AudioFormatReader& reader) { notes[i] = noteOf(reader); });
+  for (size_t i = 0; i < ask.size(); ++i) take(ask[i], notes[i]);
+  if (packed == 0 || archive_ == nullptr) return out;
+  std::vector<std::pair<std::string, Id>> inPackage;
+  for (const Id id : missing) {
+    const SampleRef& ref = model.samples.at(id);
+    const auto rel = archiveKey(ref.fileName, ref.installationPackageId);
+    if (archive_->find(rel) != nullptr) inPackage.emplace_back(OrganArchive::key(rel), id);
   }
   if (inPackage.empty()) return out;
 
@@ -2055,9 +2114,12 @@ std::unordered_map<Id, double> SampleLibrary::readFileMidiNotes(const std::vecto
   std::unordered_map<std::string, Id> chosen;
   const size_t count = std::min(packed, inPackage.size());
   for (size_t i = 0; i < count; ++i) chosen.insert(inPackage[i * inPackage.size() / count]);
+  juce::AudioFormatManager formats;
+  registerSampleFormats(formats);
   std::vector<std::unordered_set<std::string>> perArchive(archive_->archives().size());
   for (const auto& [key, id] : chosen)
-    if (const auto* e = archive_->find(key)) perArchive[e->archive].insert(key);
+    if (const auto known = cached.find(id); known != cached.end()) take(id, known->second);
+    else if (const auto* e = archive_->find(key)) perArchive[e->archive].insert(key);
   for (size_t a = 0; a < perArchive.size(); ++a) {
     if (perArchive[a].empty()) continue;
     if (stopped && stopped()) break;
@@ -2069,7 +2131,7 @@ std::unordered_map<Id, double> SampleLibrary::readFileMidiNotes(const std::vecto
         const juce::MemoryBlock block(bytes.data(), bytes.size());
         const std::unique_ptr<juce::AudioFormatReader> reader(
             formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(block, false)));
-        take(it->second, reader.get());
+        if (reader != nullptr) take(it->second, noteOf(*reader));
         return true;
       }, error, stopped);
     } catch (const std::bad_alloc&) {
@@ -2081,66 +2143,65 @@ std::unordered_map<Id, double> SampleLibrary::readFileMidiNotes(const std::vecto
 std::unordered_map<Id, SampleLibrary::WaveformFile> SampleLibrary::readWaveformFiles(
     const std::vector<Id>& sampleIds, const OrganModel& model, const std::string& organRootDir,
     const OrganArchive::Stopped& stopped) const {
-  std::unordered_map<Id, WaveformFile> out;
-  juce::AudioFormatManager formats;
-  registerSampleFormats(formats);
   // One file's channels and loop, from a reader. A file with no loop has no
   // cycle to repeat and is left out. The longest loop the file declares, read
   // as it stands: a waveform is no sound, and the cue a sample's release
   // starts at means nothing in it. Lemmer's files mark a cue inside their
   // loop, which usableLoops() rightly drops for a sound.
-  const auto take = [&](Id id, std::unique_ptr<juce::AudioFormatReader> reader) {
-    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels < 1) return;
-    if (reader->lengthInSamples > (int64_t(1) << 24)) return;
+  const auto take = [](juce::AudioFormatReader& reader, WaveformFile& file) {
+    if (reader.lengthInSamples <= 0 || reader.numChannels < 1) return;
+    if (reader.lengthInSamples > (int64_t(1) << 24)) return;
     int64_t start = -1, end = -1;
-    const auto& md = reader->metadataValues;
+    const auto& md = reader.metadataValues;
     const int declared = juce::jmin(64, md.getValue("NumSampleLoops", "0").getIntValue());
     for (int i = 0; i < declared; ++i) {
       const juce::String prefix = "Loop" + juce::String(i);
       const int64_t s = md.getValue(prefix + "Start", "-1").getLargeIntValue();
       const int64_t e = md.getValue(prefix + "End", "-1").getLargeIntValue() + 1; // dwEnd is inclusive
-      if (s < 0 || e <= s || e > reader->lengthInSamples) continue;
+      if (s < 0 || e <= s || e > reader.lengthInSamples) continue;
       if (start < 0 || e - s > end - start) {
         start = s;
         end = e;
       }
     }
     if (start < 0 || end <= start) return;
-    const int frames = static_cast<int>(reader->lengthInSamples);
-    const int channels = juce::jmin(2, static_cast<int>(reader->numChannels));
+    const int frames = static_cast<int>(reader.lengthInSamples);
+    const int channels = juce::jmin(2, static_cast<int>(reader.numChannels));
     juce::AudioBuffer<float> buffer(channels, frames);
-    if (!reader->read(&buffer, 0, frames, 0, true, channels > 1)) return;
-    WaveformFile file;
+    if (!reader.read(&buffer, 0, frames, 0, true, channels > 1)) return;
     file.ch0.assign(buffer.getReadPointer(0), buffer.getReadPointer(0) + frames);
     if (channels > 1) file.ch1.assign(buffer.getReadPointer(1), buffer.getReadPointer(1) + frames);
     file.loopStart = start;
     file.loopEnd = end;
-    out.emplace(id, std::move(file));
   };
 
-  std::unordered_map<std::string, std::vector<Id>> fromArchive;
+  std::vector<Id> ask;
+  std::unordered_set<Id> seen;
   for (const Id id : sampleIds) {
-    if (out.count(id) != 0) continue;
     const auto it = model.samples.find(id);
-    if (it == model.samples.end()) continue;
+    if (it == model.samples.end() || !seen.insert(id).second) continue;
     const SampleRef& ref = it->second;
     if (ref.fileName.empty() || ref.encrypted || isEncrypted(ref.fileName)) continue;
     if (ref.licenceRequired && !licenceConfirmed_) continue;
-    const auto path = resolveIgnoringCase(
-        resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
-    std::error_code ec;
-    if (std::filesystem::exists(path, ec)) {
-      take(id, std::unique_ptr<juce::AudioFormatReader>(
-                   formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str())))));
-      continue;
-    }
-    if (archive_ != nullptr) {
-      const auto rel = archiveKey(ref.fileName, ref.installationPackageId);
-      if (archive_->find(rel) != nullptr) fromArchive[OrganArchive::key(rel)].push_back(id);
-    }
+    ask.push_back(id);
+  }
+  std::vector<WaveformFile> files(ask.size());
+  const auto missing = openEach(ask, model, organRootDir, stopped,
+                                [&](size_t i, juce::AudioFormatReader& reader) { take(reader, files[i]); });
+  std::unordered_map<Id, WaveformFile> out;
+  for (size_t i = 0; i < ask.size(); ++i)
+    if (files[i].loopEnd > 0) out.emplace(ask[i], std::move(files[i]));
+  if (archive_ == nullptr) return out;
+  std::unordered_map<std::string, std::vector<Id>> fromArchive;
+  for (const Id id : missing) {
+    const SampleRef& ref = model.samples.at(id);
+    const auto rel = archiveKey(ref.fileName, ref.installationPackageId);
+    if (archive_->find(rel) != nullptr) fromArchive[OrganArchive::key(rel)].push_back(id);
   }
   if (fromArchive.empty()) return out;
 
+  juce::AudioFormatManager formats;
+  registerSampleFormats(formats);
   std::vector<std::unordered_set<std::string>> perArchive(archive_->archives().size());
   for (const auto& [key, ids] : fromArchive)
     if (const auto* e = archive_->find(key)) perArchive[e->archive].insert(key);
@@ -2153,9 +2214,12 @@ std::unordered_map<Id, SampleLibrary::WaveformFile> SampleLibrary::readWaveformF
         const auto ids = fromArchive.find(key);
         if (ids == fromArchive.end()) return true;
         const juce::MemoryBlock block(bytes.data(), bytes.size());
-        for (const Id id : ids->second)
-          take(id, std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(
-                       std::make_unique<juce::MemoryInputStream>(block, false))));
+        const std::unique_ptr<juce::AudioFormatReader> reader(
+            formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(block, false)));
+        WaveformFile file;
+        if (reader != nullptr) take(*reader, file);
+        if (file.loopEnd > 0)
+          for (const Id id : ids->second) out.emplace(id, file);
         return true;
       }, error, stopped);
     } catch (const std::bad_alloc&) {
@@ -2400,11 +2464,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
 
   // Decoding is I/O bound, and on a network or 9p-backed path overwhelmingly
   // so, which is why this uses more threads than cores by default.
-  int threads = loadThreads_;
-  if (threads <= 0) {
-    const int cores = static_cast<int>(std::thread::hardware_concurrency());
-    threads = std::clamp(cores * 2, 4, 32);
-  }
+  const int threads = decodingThreads();
 
   std::mutex resultMutex;
   std::atomic<size_t> cursor{0};
@@ -3806,6 +3866,45 @@ std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::
 
 bool SampleLibrary::sampleFilesAway(const OrganModel& model, const std::string& organRootDir) const {
   return archive_ == nullptr && sampleFilesStamp(model, organRootDir).rfind("0-", 0) == 0;
+}
+
+// The note of each sample in the organ's cache, -1 for a file that states
+// none, as the load that wrote it read them. Nothing unless the definition and
+// the sample files stand as they did then; the other settings change no file.
+// Files that are away (sampleFilesAway) are as the cache has them.
+std::unordered_map<Id, double> SampleLibrary::notesInCache(const OrganModel& model, const std::string& organRootDir) const {
+  const std::string path = cachePath();
+  if (path.empty() || standIns_) return {};
+  std::error_code ec;
+  const uint64_t bytes = std::filesystem::file_size(mp::pathOf(path), ec);
+  std::ifstream is(mp::pathOf(path), std::ios::binary);
+  char magic[4] = {};
+  uint32_t version = 0;
+  std::string written;
+  uint64_t count = 0;
+  if (ec || !is.read(magic, 4) || std::memcmp(magic, kCacheMagic, 4) != 0 || !getPod(is, version) ||
+      (version != kCacheVersion && version != kCacheVersionBaked && version != kCacheVersionShelves) ||
+      !getStr(is, written) || !getPod(is, count) || written.rfind("v1|" + cacheOdfStamp_ + "|w", 0) != 0)
+    return {};
+  const std::string files = sampleFilesStamp(model, organRootDir);
+  const bool away = archive_ == nullptr && files.rfind("0-", 0) == 0;
+  if (!away && (written + "|").find("|n" + files + "|") == std::string::npos) return {};
+  bool damaged = false;
+  const std::string block = indexBlock(is, bytes, damaged);
+  std::unordered_map<Id, double> notes;
+  std::vector<std::pair<Id, Id>> sharing;
+  if (block.empty() || !readIndex(block, count, version, bytes, [&](const IndexRecord& e) {
+        if (e.buf == nullptr) sharing.emplace_back(e.id, e.sharedWith);
+        else notes[e.id] = e.buf->fileMidiNote;
+        return true;
+      }))
+    return {};
+  for (const auto& [id, other] : sharing)
+    if (const auto it = notes.find(other); it != notes.end()) {
+      const double note = it->second;
+      notes[id] = note;
+    }
+  return notes;
 }
 
 std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRanks,
