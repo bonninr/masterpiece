@@ -3763,8 +3763,9 @@ bool sameFacts(const mp::SampleBuffer& a, const mp::SampleBuffer& b) {
 // Every folder the organ reads samples from, named from the organ's own
 // folder so a set moved to another drive keeps its cache, and every file in
 // it by name, size and time of change: "<files>-<hash>". A file replaced, cut short,
-// swapped or touched changes it. One listing per folder; Windows lists sizes
-// and times with the names, elsewhere each file is one stat.
+// swapped or touched changes it. One listing per folder, on the threads of a
+// load: the largest sets have over a thousand folders. Windows lists sizes and
+// times with the names, elsewhere each file is one stat.
 std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::string& organRootDir,
                                             bool namedOnly) const {
   // Only the files the definition names, by folder. Any other file in those
@@ -3777,15 +3778,21 @@ std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::
   };
   std::vector<std::filesystem::path> folders;
   std::unordered_map<std::string, std::unordered_set<std::string>> named;  // folder -> file names, lower case
+  // The names of a folder by its package and its text in the definition: a
+  // path is put together once for each, and not once for each sample.
+  std::unordered_map<std::string, std::unordered_set<std::string>*> byText;
   for (const auto& [id, ref] : model.samples) {
     (void)id;
     if (ref.fileName.empty()) continue;
-    const auto file =
-        resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId);
-    auto folder = file.parent_path();
-    auto& names = named[mp::utf8Of(folder)];
-    if (names.empty()) folders.push_back(std::move(folder));
-    names.insert(lower(mp::utf8Of(file.filename())));
+    const size_t cut = ref.fileName.find_last_of("/\\") + 1;  // 0 without a folder
+    auto*& names = byText[ref.fileName.substr(0, cut) + "|" + std::to_string(ref.installationPackageId)];
+    if (names == nullptr) {
+      auto folder = resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId)
+                        .parent_path();
+      names = &named[mp::utf8Of(folder)];
+      if (names->empty()) folders.push_back(std::move(folder));
+    }
+    names->insert(lower(ref.fileName.substr(cut)));
   }
   std::sort(folders.begin(), folders.end());
   const auto fnv = [](uint64_t x, const void* p, size_t n) {
@@ -3796,14 +3803,16 @@ std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::
     }
     return x;
   };
-  uint64_t h = 1469598103934665603ull;
-  uint64_t files = 0;
-  for (const auto& wanted : folders) {
+  struct Found {
+    uint64_t files = 0, sum = 0;
+  };
+  std::vector<Found> found(folders.size());
+  inParallel(folders.size(), decodingThreads(), [&](size_t i) {
     std::error_code ec;
+    const auto& wanted = folders[i];
     const auto folder = std::filesystem::is_directory(wanted, ec) ? wanted : resolveIgnoringCase(wanted);
-    const auto& names = named[mp::utf8Of(wanted)];
+    const auto& names = named.at(mp::utf8Of(wanted));
     // The files of a folder in any order: their hashes are summed.
-    uint64_t sum = 0;
     for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
       std::error_code fe;
       if (namedOnly && names.count(lower(mp::utf8Of(it->path().filename()))) == 0) continue;
@@ -3828,13 +3837,18 @@ std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::
       uint64_t e = fnv(1469598103934665603ull, name.data(), name.size());
       e = fnv(e, &size, sizeof size);
       e = fnv(e, &when, sizeof when);
-      sum += e;
-      ++files;
+      found[i].sum += e;
+      ++found[i].files;
     }
-    const auto relative = wanted.lexically_relative(mp::pathOf(organRootDir));
-    const std::string f = mp::utf8Of(relative.empty() ? wanted.filename() : relative);
+  });
+  uint64_t h = 1469598103934665603ull;
+  uint64_t files = 0;
+  for (size_t i = 0; i < folders.size(); ++i) {
+    const auto relative = folders[i].lexically_relative(mp::pathOf(organRootDir));
+    const std::string f = mp::utf8Of(relative.empty() ? folders[i].filename() : relative);
     h = fnv(h, f.data(), f.size());
-    h = fnv(h, &sum, sizeof sum);
+    h = fnv(h, &found[i].sum, sizeof found[i].sum);
+    files += found[i].files;
   }
   return std::to_string(files) + "-" + std::to_string(h);
 }
