@@ -970,6 +970,8 @@ public:
   // lists that keyboard's, or null. Replaced in place, so nothing allocates.
   const KeyboardBinding* keyboardBindingAt(Id keyboardId, int row) const;
   bool replaceKeyboardBinding(Id keyboardId, int row, const KeyboardBinding& b);
+  // Gives one keyboard's bindings to another, each in its place in the list.
+  int moveKeyboardBindings(Id from, Id to);
   void removeKeyboardBindingsFor(Id keyboardId);  // Drop every claim on this channel from a DIFFERENT keyboard, for the same
   // console. Two manuals on one channel make one of them unreachable, and
   // nothing on screen says which, so an assignment takes the channel rather
@@ -1090,5 +1092,10 @@ std::unordered_map<Id, Id> switchesTogether(const OrganModel& model);
 // answers, what it sends, its computer keys. A stop that already has its own
 // keeps them, beside the copy's. Returns how many rows moved.
 int moveSwitchMidiToOwners(MidiMap& map, const std::unordered_map<Id, Id>& owners);
+
+// What was learned on a manual's picture joins the manual that moves it: its
+// keys, what it sends and the controls that bring it to a keyboard. Returns
+// how many moved.
+int moveKeyboardMidi(MidiMap& map, Id picture, Id manual);
 
 } // namespace mp

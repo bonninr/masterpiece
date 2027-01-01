@@ -3645,7 +3645,7 @@ void MasterpieceProcessor::beginKeyboardLearn(Id keyboardId, int row) {
   if (keyboardId == 0) return;
   keyboardLearnRow_ = row;
   keyboardLearnWhole_ = false;
-  keyboardLearn_.store(keyboardId, std::memory_order_release);
+  keyboardLearn_.store(midiKeyboardFor(keyboardId), std::memory_order_release);
   capture_.store(MidiCapture::KeyboardLearn, std::memory_order_release);
 }
 
@@ -7592,6 +7592,15 @@ bool MasterpieceProcessor::loadMidiMap() {
   if (const int moved = moveSwitchMidiToOwners(midiMap_, switchMidiOwner_); moved > 0)
     juce::Logger::writeToLog("midi: " + juce::String(moved) +
                              " event(s) of a stop's copy on another page moved to the stop");
+  // Keys taught to a manual's picture join the manual itself. A console drawn
+  // key by key lays the picture on top, and a right-click there taught a
+  // keyboard with no pipes behind it: the manual stayed silent.
+  int toManuals = 0;
+  for (const auto& [id, kb] : model_.keyboards)
+    if (const Id manual = midiKeyboardFor(id); manual != id) toManuals += moveKeyboardMidi(midiMap_, id, manual);
+  if (toManuals > 0)
+    juce::Logger::writeToLog("midi: " + juce::String(toManuals) +
+                             " event(s) of a manual's picture moved to the manual that plays");
   // A mapping saved for other things -- pistons, stops -- but no manuals.
   if (midiMap_.keyboardBindings().empty()) applyDefaultConsole();
 
@@ -8209,9 +8218,10 @@ std::vector<std::string> MasterpieceProcessor::keyboardRouting() const {
   std::sort(ids.begin(), ids.end());
   for (Id id : ids) {
     const Keyboard& kb = model_.keyboards.at(id);
+    const Id own = kb.primaryDivisionHint != 0 ? kb.primaryDivisionHint : couplers_.primaryDivisionFor(id);
     int stops = 0;
     for (const auto& [sid, stop] : model_.stops)
-      if (kb.primaryDivisionHint != 0 && stop.divisionId == kb.primaryDivisionHint) ++stops;
+      if (own != 0 && stop.divisionId == own) ++stops;
     std::vector<std::string> by;
     for (const auto& b : midiMap_.keyboardBindings()) {
       if (b.keyboardId != id) continue;

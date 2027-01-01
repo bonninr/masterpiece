@@ -166,6 +166,9 @@ public:
              "a played keyboard stands for itself");
     MP_CHECK(flow.inputKeyboardFor(11) == 1, "the drawn pedal is the pedal, fed from it");
     MP_CHECK(flow.inputKeyboardFor(12) == 2, "the drawn manual is manual I, feeding it");
+    MP_CHECK(flow.midiKeyboardFor(11) == 1, "MIDI taught on a picture the pedal moves is the pedal's");
+    MP_CHECK(flow.midiKeyboardFor(12) == 12 && flow.midiKeyboardFor(2) == 2,
+             "a drawn manual that plays manual I keeps its own, as every played one does");
   }
 };
 static DrawnKeyboardInputTest g_drawnKeyboardInput;

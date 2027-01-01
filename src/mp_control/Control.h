@@ -173,6 +173,13 @@ public:
   // plain unison key flow, and it is the playable one the player assigns to
   // a MIDI channel. A playable keyboard is its own; 0 when none is joined.
   Id inputKeyboardFor(Id keyboardId) const;
+  // The keyboard whose MIDI plays this one. A playable keyboard that moves a
+  // drawn one plays all the drawn one does and carries the couplers; the drawn
+  // one may reach no pipes at all. So its MIDI is the playable one's. Any
+  // other keyboard, a drawn one that plays the playable included, is its own.
+  Id midiKeyboardFor(Id keyboardId) const {
+    return movedByInput_.count(keyboardId) != 0 ? inputKeyboardFor(keyboardId) : keyboardId;
+  }
   // A display name for a playable keyboard, taken from the division it
   // reaches rather than from its own name, which is a layout label
   // ("CustPg1_InputKbd_DivCode2") and no use to a player.
@@ -229,6 +236,7 @@ private:
   std::unordered_map<Id, Id> primaryDivision_;
   std::unordered_map<Id, int> assignmentCode_;
   std::unordered_map<Id, Id> inputFor_;
+  std::unordered_set<Id> movedByInput_;  // those of inputFor_ a playable keyboard moves
   // The division each keyboard sounds. Usually the organ's own hint; for the
   // internal coupling keyboards, inherited from whatever feeds them.
   std::unordered_map<Id, Id> divisionOfKeyboard_;

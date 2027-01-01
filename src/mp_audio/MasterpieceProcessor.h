@@ -1049,6 +1049,8 @@ public:
   const std::vector<Id>& playableKeyboards() const {
     return couplers_.inputKeyboards();
   }
+  // The manual a drawn keyboard's MIDI belongs to: see CouplerMatrix.
+  Id midiKeyboardFor(Id keyboardId) const { return couplers_.midiKeyboardFor(keyboardId); }
   std::string keyboardName(Id keyboardId) const {
     return couplers_.keyboardName(keyboardId);
   }

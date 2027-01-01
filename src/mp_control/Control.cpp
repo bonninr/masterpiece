@@ -16,6 +16,7 @@ void CouplerMatrix::reset(const OrganModel& m) {
   primaryDivision_.clear();
   assignmentCode_.clear();
   inputFor_.clear();
+  movedByInput_.clear();
   divisionOfKeyboard_.clear();
   rowGatedDivisions_.clear();
   needsFallback_.clear();
@@ -218,7 +219,7 @@ void CouplerMatrix::reset(const OrganModel& m) {
       for (Id at : frontier)
         for (Id n : unisonFrom(at))
           if (seen.insert(n).second) {
-            if (!inputFor_.count(n)) inputFor_[n] = kb;
+            if (inputFor_.emplace(n, kb).second) movedByInput_.insert(n);
             next.push_back(n);
           }
       frontier = std::move(next);
