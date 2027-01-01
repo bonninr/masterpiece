@@ -1,0 +1,46 @@
+name: load-windows
+# Loads a generated organ with the published program and with the new one on
+# Windows and prints the times. Starts on a push to this branch alone and
+# publishes nothing.
+on:
+  push:
+    branches: [ci/load-windows]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: load-windows
+  cancel-in-progress: true
+jobs:
+  load:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Programs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -sSfL -o old.zip https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-f25faee-windows.zip
+          7z x -y -oold old.zip > /dev/null
+          new=$(head -1 .github/scripts/load-windows.run)
+          if [ "$new" = published ]; then cp -r old new; else gh run download "$new" -R "$GITHUB_REPOSITORY" -n masterpiece-windows -D new; fi
+          find old new -name '*.exe' -exec ls -la {} +
+      - name: Organ
+        shell: bash
+        run: |
+          g++ -O2 -std=c++20 -static -o mkload.exe .github/scripts/mkload.cpp
+          ./mkload.exe D:/organ $(sed -n 2p .github/scripts/load-windows.run)
+          du -sm /d/organ
+      - name: Loads
+        shell: pwsh
+        run: ./.github/scripts/load-windows.ps1 -Rounds (Get-Content .github/scripts/load-windows.run)[2]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: load-windows
+          path: out
+          retention-days: 5
