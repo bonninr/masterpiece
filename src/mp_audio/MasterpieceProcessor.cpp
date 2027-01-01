@@ -15636,9 +15636,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   std::unordered_map<std::string, Id> knobByName;
   for (const auto& [id, sw] : model_.switches) {
     if (sw.dispInstanceId == 0 || !sw.clickable || nameInSet(model_.switches, &OrganModel::switches, id).empty()) continue;
-    // A knob the program adds stands for its own stop, whatever the organ's are
-    // called.
-    if (sw.programProvided) continue;
+    // A knob added by the program or in an organ file stands for its own stop,
+    // whatever the organ's are called.
+    if (sw.programProvided || isEditId(id)) continue;
     // First wins: the console page is listed before the shadow copies, and
     // either lights the same stop anyway.
     knobByName.emplace(tidy(nameInSet(model_.switches, &OrganModel::switches, id)), id);
@@ -15730,6 +15730,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     if (stop.controllingSwitchId == 0 || organsOwn(stop.controllingSwitchId)) continue;
     const Id ps = playerSwitchFor(stop.controllingSwitchId);
     if (isKnob(ps)) continue;                 // the wiring already found one
+    if (isEditId(stopId)) continue;           // an added stop has a switch of its own
     const auto it = knobByName.find(tidy(stopName(stopId)));
     if (it != knobByName.end()) stopKnob_[stopId] = it->second;
   }
