@@ -1478,10 +1478,12 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     if (!root.empty()) {
       constexpr std::string_view off = "ImageOff";
       std::vector<std::pair<std::string, std::pair<int, int>>> files;
-      for (const auto& file : ini.values([off](std::string_view key) {
-             return Ini::same(key, "Image") || Ini::same(key, "Bitmap001") || Ini::same(key.substr(0, off.size()), off) ||
-                    (key.size() > off.size() && Ini::same(key.substr(key.size() - off.size()), off));
-           }))
+      // Named first: inside the loop's own line MSVC does not take it.
+      const auto picture = [off](std::string_view key) {
+        return Ini::same(key, "Image") || Ini::same(key, "Bitmap001") || Ini::same(key.substr(0, off.size()), off) ||
+               (key.size() > off.size() && Ini::same(key.substr(key.size() - off.size()), off));
+      };
+      for (const auto& file : ini.values(picture))
         if (!isStock(file) && inFolderThere(fullPath(file))) files.push_back({file, {0, 0}});
       inParallel(files.size(), loadingThreads(), [&](size_t i) { files[i].second = imageSize(fullPath(files[i].first)); });
       sizes.insert(files.begin(), files.end());
