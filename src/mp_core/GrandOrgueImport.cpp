@@ -13,12 +13,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <set>
 #include <sstream>
+#include <string_view>
+#include <type_traits>
 #include <unordered_map>
 
 #if MP_CORE_GZIP
@@ -28,17 +31,19 @@
 namespace mp {
 namespace {
 
+// ASCII letters alone, whatever the program's locale: a byte of a UTF-8
+// character is no letter of its own.
+constexpr char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; }
+
 std::string lower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  for (char& c : s) c = lower(c);
   return s;
 }
 
-std::string trim(const std::string& s) {
-  size_t b = 0, e = s.size();
-  while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
-  while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
-  return s.substr(b, e - b);
+std::string_view trim(std::string_view s) {
+  constexpr std::string_view kSpace = " \t\n\v\f\r";
+  const size_t b = s.find_first_not_of(kSpace);
+  return b == std::string_view::npos ? std::string_view() : s.substr(b, s.find_last_not_of(kSpace) + 1 - b);
 }
 
 // Valid UTF-8, or not. GrandOrgue files come in both UTF-8 and the Western
@@ -47,6 +52,12 @@ std::string trim(const std::string& s) {
 bool isUtf8(const std::string& s) {
   size_t i = 0;
   while (i < s.size()) {
+    // Plain ASCII, as nearly every line is, eight at a time.
+    for (uint64_t w; i + 8 <= s.size(); i += 8) {
+      std::memcpy(&w, s.data() + i, 8);
+      if ((w & 0x8080808080808080ull) != 0) break;
+    }
+    if (i == s.size()) break;
     const unsigned char c = static_cast<unsigned char>(s[i]);
     const int n = c < 0x80 ? 0 : (c >> 5) == 0x6 ? 1 : (c >> 4) == 0xE ? 2 : (c >> 3) == 0x1E ? 3 : -1;
     if (n < 0) return false;
@@ -75,52 +86,57 @@ std::string latin1ToUtf8(const std::string& s) {
 
 // The file as GrandOrgue reads it: [Section] headers, Key=Value lines, ';'
 // comments. Keys are matched without regard to case, which is what the sets
-// in the wild need even where the reader is stricter.
+// in the wild need even where the reader is stricter. It points into the text,
+// which has to stay: a large set has a hundred thousand lines.
 class Ini {
 public:
-  explicit Ini(const std::string& text) {
-    std::istringstream in(text);
-    std::string line, section;
-    while (std::getline(in, line)) {
-      if (!line.empty() && line.back() == '\r') line.pop_back();
-      const std::string t = trim(line);
-      if (t.empty() || t[0] == ';' || t[0] == '#') continue;
-      if (t.front() == '[') {
-        const auto close = t.find(']');
-        section = lower(trim(t.substr(1, close == std::string::npos ? std::string::npos : close - 1)));
+  // With `only`, that section and no other.
+  explicit Ini(std::string_view text, std::string_view only = {}) {
+    std::string_view section;
+    Keys* keys = nullptr;
+    for (size_t at = 0; at < text.size();) {
+      const size_t end = std::min(text.find('\n', at), text.size());
+      const std::string_view line = trim(text.substr(at, end - at));
+      at = end + 1;
+      if (line.empty() || line[0] == ';' || line[0] == '#') continue;
+      if (line[0] == '[') {
+        const auto close = line.find(']');
+        section = trim(line.substr(1, close == std::string_view::npos ? close : close - 1));
+        keys = nullptr;
         continue;
       }
-      const auto eq = t.find('=');
-      if (eq == std::string::npos) continue;
-      const std::string key = lower(trim(t.substr(0, eq)));
+      if (!only.empty() && !same(section, only)) continue;
+      const auto eq = line.find('=');
+      if (eq == std::string_view::npos) continue;
+      if (keys == nullptr) keys = &sections_[section];
       // A later line wins, as in GrandOrgue.
-      sections_[section][key] = trim(t.substr(eq + 1));
+      (*keys)[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
     }
   }
 
-  bool has(const std::string& section) const { return sections_.count(lower(section)) != 0; }
+  // Two names, without regard to case.
+  static bool same(std::string_view a, std::string_view b) {
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return lower(x) == lower(y); });
+  }
 
-  std::string str(const std::string& section, const std::string& key,
-                  const std::string& fallback = "") const {
-    const auto s = sections_.find(lower(section));
-    if (s == sections_.end()) return fallback;
-    const auto k = s->second.find(lower(key));
-    return k == s->second.end() ? fallback : k->second;
+  bool has(std::string_view section) const { return sections_.count(section) != 0; }
+
+  std::string str(std::string_view section, std::string_view key, const std::string& fallback = "") const {
+    const std::string_view* v = find(section, key);
+    return v == nullptr ? fallback : std::string(*v);
   }
-  bool hasKey(const std::string& section, const std::string& key) const {
-    const auto s = sections_.find(lower(section));
-    return s != sections_.end() && s->second.count(lower(key)) != 0;
-  }
+  bool hasKey(std::string_view section, std::string_view key) const { return find(section, key) != nullptr; }
   // The values of every key that `wanted` takes, in all sections, each once.
   template <class Wanted>
   std::set<std::string> values(const Wanted& wanted) const {
     std::set<std::string> out;
     for (const auto& [section, keys] : sections_)
       for (const auto& [key, value] : keys)
-        if (!value.empty() && wanted(key)) out.insert(value);
+        if (!value.empty() && wanted(key)) out.emplace(value);
     return out;
   }
-  int num(const std::string& section, const std::string& key, int fallback) const {
+  int num(std::string_view section, std::string_view key, int fallback) const {
     const std::string v = str(section, key);
     if (v.empty()) return fallback;
     int n = 0;
@@ -133,12 +149,10 @@ public:
     // 999. A damaged count of two billion would otherwise loop for hours.
     return isCount(key) ? std::clamp(n, 0, 999) : n;
   }
-  static bool isCount(const std::string& key) {
-    static const std::string tail = "Count";
-    return key.rfind("NumberOf", 0) == 0 || key == "DisplayKeys" ||
-           (key.size() >= tail.size() && key.compare(key.size() - tail.size(), tail.size(), tail) == 0);
+  static bool isCount(std::string_view key) {
+    return key.starts_with("NumberOf") || key == "DisplayKeys" || key.ends_with("Count");
   }
-  double real(const std::string& section, const std::string& key, double fallback) const {
+  double real(std::string_view section, std::string_view key, double fallback) const {
     const std::string v = str(section, key);
     if (v.empty()) return fallback;
     try {
@@ -147,17 +161,36 @@ public:
       return fallback;
     }
   }
-  bool yes(const std::string& section, const std::string& key, bool fallback) const {
+  bool yes(std::string_view section, std::string_view key, bool fallback) const {
     const std::string v = lower(str(section, key));
     if (v.empty()) return fallback;
     return v == "y" || v == "yes" || v == "true" || v == "1";
   }
 
 private:
-  std::map<std::string, std::map<std::string, std::string>> sections_;
+  struct Hash {
+    size_t operator()(std::string_view s) const {
+      uint64_t h = 1469598103934665603ull;
+      for (char c : s) h = (h ^ static_cast<unsigned char>(lower(c))) * 1099511628211ull;
+      return static_cast<size_t>(h);
+    }
+  };
+  struct Same {
+    bool operator()(std::string_view a, std::string_view b) const { return same(a, b); }
+  };
+  using Keys = std::unordered_map<std::string_view, std::string_view, Hash, Same>;
+  const std::string_view* find(std::string_view section, std::string_view key) const {
+    const auto s = sections_.find(section);
+    if (s == sections_.end()) return nullptr;
+    const auto k = s->second.find(key);
+    return k == s->second.end() ? nullptr : &k->second;
+  }
+  std::unordered_map<std::string_view, Keys, Hash, Same> sections_;
 };
 
 std::string n3(int n) {
+  if (n >= 0 && n <= 999)
+    return {static_cast<char>('0' + n / 100), static_cast<char>('0' + n / 10 % 10), static_cast<char>('0' + n % 10)};
   char b[16];
   std::snprintf(b, sizeof b, "%03d", n);
   return b;
@@ -213,7 +246,7 @@ bool parseColour(const std::string& text, int& r, int& g, int& b) {
       {"red", 0xFF0000},        {"magenta", 0xFF00FF},      {"yellow", 0xFFFF00},
       {"white", 0xFFFFFF}};
   int v = -1;
-  const std::string t = lower(trim(text));
+  const std::string t = lower(std::string(trim(text)));
   const auto it = named.find(t);
   if (it != named.end()) v = it->second;
   else if (t.size() == 7 && t[0] == '#') v = static_cast<int>(std::strtol(t.c_str() + 1, nullptr, 16));
@@ -275,9 +308,15 @@ struct Emitter {
   }
   template <typename T>
   static void set(pugi::xml_node r, const char* field, const T& v) {
-    std::ostringstream os;
-    os << v;
-    r.append_child(field).text() = os.str().c_str();
+    if constexpr (std::is_integral_v<T>) {
+      r.append_child(field).text() = static_cast<long long>(v);
+    } else {
+      // One stream kept: making one costs more than writing a number to it.
+      static thread_local std::ostringstream os;
+      os.str({});
+      os << v;
+      r.append_child(field).text() = os.str().c_str();
+    }
   }
   static void set(pugi::xml_node r, const char* field, const std::string& v) {
     r.append_child(field).text() = v.c_str();
@@ -286,6 +325,18 @@ struct Emitter {
     r.append_child(field).text() = v;
   }
   static void yn(pugi::xml_node r, const char* field, bool v) { set(r, field, v ? "Y" : "N"); }
+
+  // The definition, built: into the caller's document, or printed.
+  void into(GrandOrgueImportReport& rep, pugi::xml_document* document) {
+    if (document != nullptr) {
+      *document = std::move(doc);
+    } else {
+      std::ostringstream xml;
+      doc.save(xml, "  ", pugi::format_indent, pugi::encoding_utf8);
+      rep.xml = xml.str();
+    }
+    rep.ok = true;
+  }
 };
 
 // Ids, allocated per table in ranges that cannot collide and that read back
@@ -354,18 +405,18 @@ static bool onlySyntheticStops(const std::string& text) {
 }
 
 GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
-                                             bool headerOnly) {
+                                             bool headerOnly, pugi::xml_document* document) {
   GrandOrgueImportReport rep;
   // The file's bytes, unpacked when gzip-compressed: the organ's id comes
   // from them, so one organ keeps one id, packed or plain.
-  const std::string fileBytes = gunzipped(rawText);
-  std::string text = fileBytes;
+  std::string text = gunzipped(rawText);
+  const long long id = idFromBytes(text);
   if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
       static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
     text.erase(0, 3);
   if (!isUtf8(text)) text = latin1ToUtf8(text);
 
-  const Ini ini(text);
+  const Ini ini(text, headerOnly ? "Organ" : "");
   if (!ini.has("Organ")) {
     rep.error = "not a GrandOrgue organ definition: no [Organ] section";
     return rep;
@@ -381,7 +432,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   {
     auto g = out.row("_General");
     Emitter::set(g, "Identification_Name", church);
-    Emitter::set(g, "Identification_UniqueOrganID", idFromBytes(fileBytes));
+    Emitter::set(g, "Identification_UniqueOrganID", id);
     Emitter::set(g, "OrganInfo_Location", ini.str("Organ", "ChurchAddress"));
     Emitter::set(g, "OrganInfo_Builder", ini.str("Organ", "OrganBuilder"));
     Emitter::set(g, "OrganInfo_BuildDate", ini.str("Organ", "OrganBuildDate"));
@@ -394,10 +445,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   }
   // Asked only who the organ is: the same _General row, nothing after it.
   if (headerOnly) {
-    std::ostringstream xml;
-    out.doc.save(xml, "  ", pugi::format_indent, pugi::encoding_utf8);
-    rep.xml = xml.str();
-    rep.ok = true;
+    out.into(rep, document);
     return rep;
   }
   // An organ whose ranks name a synthetic stop and no pipe has no samples to
@@ -1428,11 +1476,11 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     // before the layout asks for them: a set has hundreds, and a virus
     // scanner looks through each one that is opened.
     if (!root.empty()) {
-      const std::string off = "imageoff";
+      constexpr std::string_view off = "ImageOff";
       std::vector<std::pair<std::string, std::pair<int, int>>> files;
-      for (const auto& file : ini.values([&off](const std::string& key) {
-             return key == "image" || key == "bitmap001" || key.rfind(off, 0) == 0 ||
-                    (key.size() > off.size() && key.compare(key.size() - off.size(), off.size(), off) == 0);
+      for (const auto& file : ini.values([off](std::string_view key) {
+             return Ini::same(key, "Image") || Ini::same(key, "Bitmap001") || Ini::same(key.substr(0, off.size()), off) ||
+                    (key.size() > off.size() && Ini::same(key.substr(key.size() - off.size()), off));
            }))
         if (!isStock(file) && inFolderThere(fullPath(file))) files.push_back({file, {0, 0}});
       inParallel(files.size(), loadingThreads(), [&](size_t i) { files[i].second = imageSize(fullPath(files[i].first)); });
@@ -2349,14 +2397,11 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         Emitter::yn(cc, "RememberStateFromLastLoad", true);
   }
 
-  std::ostringstream xml;
-  out.doc.save(xml, "  ", pugi::format_indent, pugi::encoding_utf8);
-  rep.xml = xml.str();
-  rep.ok = true;
+  out.into(rep, document);
   return rep;
 }
 
-GrandOrgueImportReport convertGrandOrgue(const std::string& path, bool headerOnly) {
+GrandOrgueImportReport convertGrandOrgue(const std::string& path, bool headerOnly, pugi::xml_document* document) {
   std::string text;
   if (!readFile(pathOf(path), text)) {
     GrandOrgueImportReport rep;
@@ -2365,7 +2410,7 @@ GrandOrgueImportReport convertGrandOrgue(const std::string& path, bool headerOnl
   }
   const auto slash = path.find_last_of("/\\");
   return convertGrandOrgueText(text, slash == std::string::npos ? "." : path.substr(0, slash),
-                               headerOnly);
+                               headerOnly, document);
 }
 
 }  // namespace mp

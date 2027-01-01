@@ -470,13 +470,14 @@ bool OdfLoader::load(const std::string& odfPath, const Options& opts,
   // A GrandOrgue definition is converted to the equivalent definition in
   // memory and loaded as that; nothing past this point knows the difference.
   if (isGrandOrgueDefinition(odfPath)) {
-    GrandOrgueImportReport go = convertGrandOrgue(odfPath, opts.headerOnly);
+    pugi::xml_document definition;
+    GrandOrgueImportReport go = convertGrandOrgue(odfPath, opts.headerOnly, &definition);
     if (!go.ok) {
       outDiag.errors.emplace_back(go.error);
       return false;
     }
     for (const auto& n : go.notes) outDiag.warnings.emplace_back("GrandOrgue import: " + n);
-    const bool ok = loadFromXmlString(std::move(go.xml), odfPath, opts, outModel, outDiag);
+    const bool ok = loadFromDocument(definition, {}, odfPath, opts, outModel, outDiag);
     // Its keyboards are all manuals (#638).
     outModel.everyKeyboardPlayable = true;
     // Its swell boxes follow GrandOrgue's level law (#774).
@@ -537,6 +538,12 @@ bool OdfLoader::loadFromXmlString(std::string xml, const std::string& fileNameHi
                                 parseResult.description());
     return false;
   }
+  return loadFromDocument(doc, head, fileNameHint, opts, outModel, outDiag);
+}
+
+bool OdfLoader::loadFromDocument(const pugi::xml_document& doc, const std::string& head, const std::string& fileNameHint,
+                                 const Options& opts, OrganModel& outModel, OdfDiagnostics& outDiag) {
+  outModel = OrganModel{};
 
   // Root is <Hauptwerk> in both formats (FileFormat attr selects the
   // vocabulary). A bare table-root fragment (unit tests, SQLite exports)

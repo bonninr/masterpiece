@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+namespace pugi {
+class xml_document;
+}
+
 namespace mp {
 
 struct OdfDiagnostics {
@@ -101,6 +105,12 @@ public:
   bool loadFromXmlString(std::string xml, const std::string& fileNameHint,
                          const Options& opts, OrganModel& outModel,
                          OdfDiagnostics& outDiag);
+
+private:
+  // The same from the parsed document. `head` is the start of its text, for a
+  // root element that does not say which format it is.
+  bool loadFromDocument(const pugi::xml_document& doc, const std::string& head, const std::string& fileNameHint,
+                        const Options& opts, OrganModel& outModel, OdfDiagnostics& outDiag);
 };
 
 // A native file chooser may resolve a symlinked OrganDefinitions directory

@@ -29,6 +29,10 @@
 #include <string>
 #include <vector>
 
+namespace pugi {
+class xml_document;
+}
+
 namespace mp {
 
 // The switches the import gives GrandOrgue's own setter buttons, for the code
@@ -50,14 +54,18 @@ struct GrandOrgueImportReport {
 // Convert the .organ file at `path`. Sample and image paths stay relative to
 // the file's own folder, which the loader is given as the organ's root.
 // `headerOnly` stops after the _General row: who the organ is, without the
-// console layout, whose bitmaps are each looked for on disk.
-GrandOrgueImportReport convertGrandOrgue(const std::string& path, bool headerOnly = false);
+// console layout, whose bitmaps are each looked for on disk. With `document`,
+// the definition goes there and `xml` stays empty: the loader reads it as it
+// was built, without printing a large set's 60 MB and parsing them again.
+GrandOrgueImportReport convertGrandOrgue(const std::string& path, bool headerOnly = false,
+                                         pugi::xml_document* document = nullptr);
 
 // The same, from the file's text. `organRoot` is the folder its paths are
 // relative to; the console layout needs it to measure the set's bitmaps, and
 // without it only what the text states is drawn.
 GrandOrgueImportReport convertGrandOrgueText(const std::string& text,
                                              const std::string& organRoot = "",
-                                             bool headerOnly = false);
+                                             bool headerOnly = false,
+                                             pugi::xml_document* document = nullptr);
 
 }  // namespace mp
