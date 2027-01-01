@@ -1013,9 +1013,9 @@ bool isHauptwerkDefinition(const std::string& path) {
 }
 
 std::string definitionTitle(const std::string& path) {
-  const std::string name = path.substr(path.find_last_of("/\\") + 1), small = lower(name);
+  const std::string name = path.substr(path.find_last_of("/\\") + 1), p = lower(name);
   for (const std::string ending : {".customorgan.hauptwerk.xml", ".organ.hauptwerk.xml"})
-    if (endsWith(small, ending)) return name.substr(0, name.size() - ending.size());
+    if (endsWith(p, ending)) return name.substr(0, name.size() - ending.size());
   return name.substr(0, name.rfind('.'));
 }
 
