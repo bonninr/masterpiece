@@ -32,6 +32,9 @@
 #include "../../src/mp_ui/Mobile.h"
 #include "../../src/mp_ui/Styles.h"
 #include "../../src/mp_control/Registration.h"
+#ifdef MP_HAS_EDITOR
+#include "../../src/mp_editor/InstallEditor.h"
+#endif
 #if MP_ENABLE_API
 #include "../../src/mp_api/ApiServer.h"
 #include "../../src/mp_api/OscTransport.h"
@@ -392,6 +395,9 @@ public:
     mp::ui::applyStyle(mp::ui::StyleParts::fromString(proc_->styleSetting()), proc_->textFontSetting());
     mp::ui::keepFileDialogsWithProgram();
     mp::ui::restoreLinkedDocuments();
+#ifdef MP_HAS_EDITOR
+    mp::editor::install();
+#endif
     win_ = std::make_unique<DocWindow>(*proc_, *devices_);
     win_->setVisible(true);
     // Shown in front of the other programs, with the keyboard focus (#1030):
@@ -1107,6 +1113,10 @@ public:
   // only ever opens and quits never sees the Favourites list otherwise. Asked
   // once per organ; any answer quits.
   void systemRequestedQuit() override {
+    if (win_ != nullptr && win_->editor().editing()) {
+      win_->editor().leaveEditor([this] { systemRequestedQuit(); });
+      return;
+    }
     if (mp::ui::kMobile || !proc_ || quitAsked_ || !proc_->shouldOfferFavourite()) {
       quit();
       return;

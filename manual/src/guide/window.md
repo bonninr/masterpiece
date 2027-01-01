@@ -75,14 +75,16 @@ The archives are described on [Files and folders](files.md).
 ![The Organ menu](../images/menu-organ.png)
 
 The organ that is loaded: its settings, its tuning, its combinations. Every
-item but **Console profile...** and **All notes off** is disabled until an organ
-is loaded.
+item but **New organ...**, **Console profile...** and **All notes off** is
+disabled until an organ is loaded.
 
 | Item | What it does |
 |---|---|
 | **Loading...**, **Stops, ranks and perspectives...**, **Outputs...**, **Voicing...**, **Organ EQ...**, **Reverb...**, **MIDI...** | One item per tab of Organ settings, each opening the window on that tab. See [Organ settings](organ-settings.md). |
 | **Temperament and tuning...** | Opens the tuning panel, as the tuning button in the bar does. See [Transposer, temperament and pitch](playing.md#transposer-temperament-and-pitch). |
 | **Combinations** | Shows or hides the Combinations window. Ticked while shown. See [The player's own combinations](playing.md#the-players-own-combinations). |
+| **New organ...** | Makes an organ from a template and opens it for editing. Standalone program on a computer only. See [New organs](organ-editor.md#new-organs). |
+| **Edit organ** | Turns edit mode on and off. Ticked while on. Standalone program on a computer only. See [Organ editor](organ-editor.md). |
 | **Reload organ** | Loads the organ again from its files, with its current settings. |
 | **Copy settings from another organ...** | Copies the **MIDI map**, the **Combinations** or the **Mixer and voicing** of another organ that has settings saved, chosen under **From**, to this one. They replace this organ's own. Absent on phones and tablets. |
 | **Learn MIDI in turn...** | Opens a window that asks for each tab of the console in the order of the stop list. See [Learning the tabs in turn](midi.md#learning-the-tabs-in-turn). |

@@ -1931,6 +1931,7 @@ void MasterpieceEditor::WheelFocus::mouseWheelMove(const juce::MouseEvent& e, co
 }
 
 MasterpieceEditor::~MasterpieceEditor() {
+  editTool_ = nullptr;       // its layer lies on the console
   proc_.setAskOnLearnConflict(false);
   proc_.resolveLearnConflict(MasterpieceProcessor::LearnChoice::Cancel);
 #if JUCE_MAC
@@ -1967,6 +1968,7 @@ void MasterpieceEditor::parentHierarchyChanged() {
 }
 
 bool MasterpieceEditor::keyPressed(const juce::KeyPress& key, juce::Component*) {
+  if (editing() && view_.kind == MainView::Kind::Console && editTool_->keyPressed(key)) return true;
   // F11 goes in and out of full screen, and Escape out of it.
   if (onFullScreen && key == juce::KeyPress(juce::KeyPress::F11Key)) {
     setFullScreen(!fullScreen_);
@@ -2111,6 +2113,13 @@ void MasterpieceEditor::toggleCombinations() {
 }
 
 void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly, bool settingsFirst) {
+  if (editing() && !editTool_->isReopening()) {
+    if (!loading_)
+      editTool_->leave([safe = juce::Component::SafePointer<MasterpieceEditor>(this), requested, graphicsOnly, settingsFirst] {
+        if (safe != nullptr) safe->loadOrgan(requested, graphicsOnly, settingsFirst);
+      });
+    return;
+  }
   // The organ's files are not here -- its drive unplugged -- but a copy of its
   // definition was kept with its cache: open that (#90).
   juce::File odf = requested;
@@ -2814,6 +2823,45 @@ void MasterpieceEditor::toggleMidiMonitor() {
   showFloating(*midiMonitorWindow_, !midiMonitorWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
 
+EditTool* MasterpieceEditor::editTool() {
+  if (editTool_ == nullptr && editMaker() != nullptr) {
+    editTool_ = editMaker()(*this, proc_);
+    addChildComponent(editTool_->pane());
+    consoleHolder_.addChildComponent(editTool_->layer());
+  }
+  return editTool_.get();
+}
+
+void MasterpieceEditor::consoleEdited() {
+  if (editing()) view_ = {MainView::Kind::Console, -1};
+  if (pagesNow() != tabbedPages_) rebuildPageTabs();
+  else setView(view_);
+}
+
+std::vector<std::pair<Id, juce::String>> MasterpieceEditor::pagesNow() const {
+  std::vector<std::pair<Id, juce::String>> out;
+  for (int i = 0; i < console_.pageCount(); ++i) out.emplace_back(console_.pageId(i), console_.pageName(i));
+  return out;
+}
+
+void MasterpieceEditor::namesChanged() {
+  jamb_.rebuild();
+  expression_.rebuild();
+  if (combinations_ != nullptr) combinations_->panel().rebuild();
+  if (couplersWindow_ != nullptr) couplersWindow_->panel().rebuild();
+  if (onOrganLoaded) onOrganLoaded(juce::String::fromUTF8(proc_.organModel().organName.c_str()));
+}
+
+void MasterpieceEditor::showConsolePageOf(Id page) {
+  for (int i = 0; i < console_.pageCount(); ++i)
+    if (console_.pageId(i) == page) showPage(i);
+}
+
+void MasterpieceEditor::leaveEditor(std::function<void()> then) {
+  if (editing()) editTool_->leave(std::move(then));
+  else then();
+}
+
 void MasterpieceEditor::toggleTuner() {
   if (tunerWindow_ == nullptr) {
     tunerWindow_ = std::make_unique<TunerWindow>(proc_);
@@ -3082,6 +3130,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
     jamb_.rebuild();
     expression_.rebuild();
     console_.rebuild();
+    if (editTool_ != nullptr) editTool_->loadEnded(false);
     return;
   }
   // A licence confirmed during this load is the organ's from now on: saved
@@ -3287,6 +3336,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
     onOrganLoaded(m.organName.empty()
                       ? odf.getFileNameWithoutExtension()
                       : juce::String(m.organName));
+  if (editTool_ != nullptr) editTool_->loadEnded(true);
   if (!graphicsOnly) MasterpieceProcessor::rememberDefinition(odf);
   if (!graphicsOnly && perfCheckAfterLoad_) {
     perfCheckAfterLoad_ = false;
@@ -3449,6 +3499,13 @@ void MasterpieceEditor::resized() {
   expression_.setVisible(swellVisible);
   if (swellVisible) expression_.setBounds(r.removeFromRight(120));
 
+  if (editTool_ != nullptr) {
+    const bool seen = editTool_->isOn() && showable(view_).kind == MainView::Kind::Console;
+    editTool_->pane().setVisible(seen);
+    editTool_->layer().setVisible(seen);
+    if (seen) editTool_->pane().setBounds(r.removeFromRight(juce::jmin(320, r.getWidth() / 2)));
+  }
+
   for (size_t i = 0; i < panels_.size(); ++i)
     if (panelWindows_[i] == nullptr) panels_[i]->setVisible(false);
 #if MP_HAS_SCORE
@@ -3532,6 +3589,10 @@ void MasterpieceEditor::resized() {
           r.withSizeKeepingCentre(juce::jmin(w, r.getWidth()),
                                   juce::jmin(h, r.getHeight())));
     }
+    if (editTool_ != nullptr) {
+      editTool_->layer().setBounds(consoleHolder_.getLocalBounds());
+      editTool_->layer().toFront(false);
+    }
   } else {
     jambView_.setBounds(r);
     const int jambWidth = jambView_.getWidth() - 12;
@@ -3565,6 +3626,7 @@ void MasterpieceEditor::rebuildPageTabs() {
   // What the window shows stays as it was once the tabs are made again: a
   // panel put back from its window, or a tab renamed, leaves it where it was.
   // A panel or the score gone into a window of its own leaves the base view.
+  tabbedPages_ = pagesNow();
   pageTabs_.clearTabs();
   pageTabPages_.clear();
   for (int i = 0; i < console_.pageCount(); ++i)
@@ -4148,6 +4210,11 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
   menu.addItem(2, TRANS("Temperament and tuning..."), loaded);
   menu.addItem(3, TRANS("Combinations"), loaded && combinations_ != nullptr,
                combinations_ != nullptr && combinations_->isVisible());
+  if (editMaker() != nullptr) {
+    menu.addSeparator();
+    menu.addItem(14, TRANS("New organ..."), !loading_);
+    menu.addItem(15, TRANS("Edit organ"), loaded && !loading_ && console_.hasArtwork(), editing());
+  }
   // The program couplers (#468) live on Organ settings > Loading and in the
   // Couplers window (#842).
   menu.addSeparator();
@@ -4178,6 +4245,9 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
                                                                              : TRANS("Could not save"));
                        if (c == 2) safe->tuningButton_.triggerClick();
                        if (c == 3) safe->toggleCombinations();
+                       if ((c == 14 || c == 15) && settingsHeld(safe->proc_)) return;
+                       if (c == 14) safe->editTool()->newOrgan();
+                       if (c == 15) safe->editTool()->toggle();
                        if (c == 5) safe->reloadOrgan();
                        if (c == 6) safe->copySettingsFrom();
                        if (c == 9) safe->showLearnInTurn();

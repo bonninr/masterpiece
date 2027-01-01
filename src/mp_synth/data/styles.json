@@ -1,0 +1,237 @@
+{
+ "comment": "National and period styles. An organ names one with [Organ] SynthStyle=. Per class (principal, flute, string, reed, mixture, all): levelDb, tiltDb (dB per octave of harmonic number), evenDb, chiffDb, windDb, ovDb (attack overshoot) are added; attack and release multiply the speech and release times.",
+ "styles": {
+  "north-german": {
+   "_why": "Low wind, open toes, little nicking: quick speech with a clear chiff; bright principal choruses crowned by sharp mixtures; brassy, fast reeds (Schnarrwerk).",
+   "principal": {
+    "tiltDb": 1.0,
+    "chiffDb": 5,
+    "attack": 0.8,
+    "windDb": 2
+   },
+   "flute": {
+    "chiffDb": 7,
+    "windDb": 3,
+    "attack": 0.8
+   },
+   "mixture": {
+    "levelDb": 2.0,
+    "tiltDb": 1.0,
+    "chiffDb": 3
+   },
+   "reed": {
+    "levelDb": 1.0,
+    "tiltDb": 2.0,
+    "evenDb": 2.0,
+    "attack": 0.7,
+    "ovDb": 2
+   },
+   "string": {
+    "tiltDb": 0.5,
+    "chiffDb": 3
+   }
+  },
+  "dutch": {
+   "_why": "Broad, round principals over a 16' Prestant; flutes with a gentle chiff; mixtures that blend rather than cut; reeds full but less raw than in North Germany.",
+   "principal": {
+    "levelDb": 0.5,
+    "tiltDb": -0.5,
+    "chiffDb": 3,
+    "attack": 0.9
+   },
+   "flute": {
+    "chiffDb": 4,
+    "windDb": 2
+   },
+   "mixture": {
+    "levelDb": 1.0,
+    "chiffDb": 2
+   },
+   "reed": {
+    "tiltDb": 1.0,
+    "evenDb": 1.0,
+    "attack": 0.85
+   }
+  },
+  "french-classical": {
+   "_why": "The reeds lead: fiery, brilliant Trompettes and Clairons with a strong attack; bold tierce mutations and cornets; a silvery plein jeu over moderate Montres.",
+   "principal": {
+    "tiltDb": 0.5,
+    "chiffDb": 2
+   },
+   "flute": {
+    "levelDb": 1.0,
+    "tiltDb": 0.5,
+    "chiffDb": 2
+   },
+   "mixture": {
+    "tiltDb": 1.5,
+    "chiffDb": 2
+   },
+   "reed": {
+    "levelDb": 2.5,
+    "tiltDb": 2.0,
+    "ovDb": 3,
+    "attack": 0.8
+   }
+  },
+  "french-symphonic": {
+   "_why": "Higher wind, nicked flues: smooth speech without chiff; broad foundations; airy harmonic flutes; keen gambes; powerful harmonic reeds that stay round.",
+   "principal": {
+    "levelDb": 1.0,
+    "tiltDb": -0.5,
+    "chiffDb": -8,
+    "attack": 1.15
+   },
+   "flute": {
+    "chiffDb": -10,
+    "windDb": 2,
+    "attack": 1.1
+   },
+   "string": {
+    "levelDb": 0.5,
+    "tiltDb": 1.5,
+    "attack": 1.1
+   },
+   "mixture": {
+    "levelDb": -2.0,
+    "chiffDb": -6
+   },
+   "reed": {
+    "levelDb": 2.0,
+    "tiltDb": 0.5,
+    "evenDb": 1.0,
+    "attack": 0.9
+   }
+  },
+  "italian": {
+   "_why": "Very low wind and a singing, vocal tone: principals sweet and unforced, the ripieno ranks soft one by one; wide, gentle flutes; few and soft reeds.",
+   "principal": {
+    "tiltDb": -0.5,
+    "chiffDb": -3,
+    "attack": 1.1,
+    "windDb": 1
+   },
+   "flute": {
+    "levelDb": -1.0,
+    "tiltDb": -1.5,
+    "chiffDb": -3
+   },
+   "mixture": {
+    "levelDb": -1.0,
+    "chiffDb": -3
+   },
+   "reed": {
+    "levelDb": -3.0,
+    "tiltDb": 1.0,
+    "attack": 0.9
+   }
+  },
+  "spanish": {
+   "_why": "Brilliant flue choruses (lleno, címbala) and the trompetería: horizontal reeds with short resonators, raucous and very fast; bright, outspoken principals.",
+   "principal": {
+    "levelDb": 0.5,
+    "tiltDb": 1.0,
+    "chiffDb": 3,
+    "attack": 0.85
+   },
+   "flute": {
+    "tiltDb": 0.5,
+    "chiffDb": 2
+   },
+   "mixture": {
+    "levelDb": 1.0,
+    "tiltDb": 2.0,
+    "chiffDb": 3
+   },
+   "reed": {
+    "levelDb": 3.0,
+    "tiltDb": 3.0,
+    "ovDb": 4,
+    "attack": 0.6
+   }
+  },
+  "english": {
+   "_why": "High wind and leathered lips: thick, dark diapasons without chiff; smooth, closed-shallot reeds and dark tubas; mixtures kept under the diapasons; slow, soft strings.",
+   "principal": {
+    "levelDb": 1.5,
+    "tiltDb": -2.0,
+    "chiffDb": -8,
+    "attack": 1.2
+   },
+   "flute": {
+    "tiltDb": -1.0,
+    "chiffDb": -6
+   },
+   "string": {
+    "levelDb": -1.0,
+    "tiltDb": 1.0,
+    "attack": 1.3
+   },
+   "mixture": {
+    "levelDb": -3.0,
+    "tiltDb": -0.5,
+    "chiffDb": -6
+   },
+   "reed": {
+    "levelDb": 1.0,
+    "tiltDb": -1.5,
+    "evenDb": -1.0,
+    "ovDb": -2,
+    "attack": 1.1
+   }
+  },
+  "german-romantic": {
+   "_why": "Dark, fundamental tone for orchestral shading: round principals, soft strings and flutes, gentle reeds, small mixtures, plenty of 16' gravity.",
+   "principal": {
+    "levelDb": 1.0,
+    "tiltDb": -1.5,
+    "chiffDb": -6,
+    "attack": 1.15
+   },
+   "flute": {
+    "tiltDb": -1.5,
+    "chiffDb": -6
+   },
+   "string": {
+    "levelDb": -1.0,
+    "tiltDb": 1.0,
+    "attack": 1.2
+   },
+   "mixture": {
+    "levelDb": -3.0,
+    "tiltDb": -1.0,
+    "chiffDb": -6
+   },
+   "reed": {
+    "levelDb": -1.0,
+    "tiltDb": -2.0,
+    "attack": 1.1
+   }
+  },
+  "swedish": {
+   "_why": "Low-pressure Nordic romanticism: warm, mild principals, gentle flutes and strings, reeds that blend.",
+   "principal": {
+    "tiltDb": -1.0,
+    "chiffDb": -4,
+    "attack": 1.1
+   },
+   "flute": {
+    "tiltDb": -1.0,
+    "chiffDb": -4
+   },
+   "string": {
+    "levelDb": -0.5,
+    "tiltDb": 0.5
+   },
+   "mixture": {
+    "levelDb": -2.0,
+    "chiffDb": -4
+   },
+   "reed": {
+    "levelDb": -1.0,
+    "tiltDb": -1.0
+   }
+  }
+ }
+}

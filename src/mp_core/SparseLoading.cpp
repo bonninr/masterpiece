@@ -54,15 +54,15 @@ SparsePlan planSparseLoading(const OrganModel& model, int every,
     const auto it = model.ranks.find(rankId);
     if (it == model.ranks.end()) continue;
     const Rank& rank = it->second;
-    // A rank left alone: a noise, a percussive rank, a sampled tremulant the
-    // caller named, or one too small to thin out.
+    // A rank left alone: a noise, a percussive rank, one with no recordings, a
+    // sampled tremulant the caller named, or one too small to thin out.
     //
     // The tremulant ranks are the caller's to name, and NOT the model's own
     // tremulant list: that lists every pipe a synthesised tremulant reaches,
     // which is nearly every pipe of most organs. Those pipes are fine to
     // borrow, because the tremulant follows the pipe id, and the id stays.
-    if (rank.isNoise || rank.noiseEffect || rank.percussive || protectedRanks.count(rankId) != 0 ||
-        rank.pipes.size() < 8) {
+    if (rank.isNoise || rank.noiseEffect || rank.percussive || rank.generated ||
+        protectedRanks.count(rankId) != 0 || rank.pipes.size() < 8) {
       ++plan.ranksLeftAlone;
       continue;
     }

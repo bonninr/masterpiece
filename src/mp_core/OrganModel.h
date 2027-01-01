@@ -10,6 +10,8 @@
 #include <cmath>
 
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -221,6 +223,13 @@ struct PipeLayer {
   // None, #1126). Its key-up fades the attack out, so a recording with no
   // loop stops with its key.
   bool releasesLeftOut = false;
+  // No recording: a source outside the engine makes the sound (PipeSource).
+  // The layer still has one attack, with no sample, for the pitch it is made
+  // at and for whatever counts attacks.
+  bool generated = false;
+  // From an organ file: how much faster than recorded this layer's releases
+  // die away, so that ranks of different rooms end together.
+  double releaseDecayDbPerSec = 0.0;
 };
 
 struct Pipe {
@@ -290,6 +299,11 @@ struct Rank {
   // no tuning at all, is one; a GrandOrgue rank that does not accept
   // retuning is one.
   bool noiseEffect = false;
+  // Every pipe of it is generated (PipeLayer::generated): nothing to load.
+  bool generated = false;
+  // What a generated rank of an organ file is made from ("StopType",
+  // "Footage", ...), for the source that sounds it.
+  std::map<std::string, std::string> recipe;
 };
 
 struct StopRankEntry {
@@ -599,7 +613,8 @@ struct Switch {
   // second page is marked N: the organ's MIDI belongs to the stop it mirrors.
   bool accessibleForInput = true;
   // A switch the program provides rather than the organ: a program coupler
-  // between two manuals, which the organ's own definition does not name.
+  // between two manuals or the knob of an added stop, which the organ's own
+  // definition does not name.
   // The editor and the stop counts tell them apart from the organ's own.
   bool programProvided = false;
   // A program coupler that carries only the lowest or the highest key held:
@@ -615,6 +630,18 @@ struct Switch {
   // GrandOrgue reversible piston is lit while its stop is drawn (#587).
   // 0 = this switch.
   Id dispShownSwitchId = 0;
+  // Further knobs of it, which the organ editor adds.
+  struct Drawing {
+    Id instanceId = 0;
+    int indexEngaged = 0, indexDisengaged = 0;
+  };
+  std::vector<Drawing> otherDrawings;
+  // The one at this instance.
+  Drawing drawingAt(Id instance) const {
+    for (const auto& d : otherDrawings)
+      if (d.instanceId == instance) return d;
+    return {dispInstanceId, dispIndexEngaged, dispIndexDisengaged};
+  }
   // What a general cancel does to it: 0 puts it off, 1 draws it, -1 leaves
   // it as it is. A GrandOrgue set's GCState: a blower is -1 (#1027).
   int cancelState = 0;
@@ -1009,7 +1036,10 @@ struct ImageSetInstance {
   // leaves a narrow strip of artwork and bare background everywhere else.
   // -1 means "not tiled": draw the image at its own size.
   int tileRightPx = -1, tileBottomPx = -1;
-  bool tiles() const { return tileRightPx > leftPx && tileBottomPx > topPx; }
+  bool tiles() const { return tileRightPx >= 0 && tileBottomPx >= 0 && tileRightPx > leftPx && tileBottomPx > topPx; }
+  // The size the image is drawn at, when the organ editor has changed it; 0
+  // for its own.
+  int widthPx = 0, heightPx = 0;
 
   // Alternate screen layouts. A set that ships for more than one console size
   // gives each drawn thing up to three more positions — and often a different
@@ -1022,7 +1052,8 @@ struct ImageSetInstance {
     Id imageSetId = 0;
     int leftPx = 0, topPx = 0;
     int tileRightPx = -1, tileBottomPx = -1;
-    bool tiles() const { return tileRightPx > leftPx && tileBottomPx > topPx; }
+    bool tiles() const { return tileRightPx >= 0 && tileBottomPx >= 0 && tileRightPx > leftPx && tileBottomPx > topPx; }
+    int widthPx = 0, heightPx = 0;
   };
   Alternate alternates[3];
 
@@ -1053,8 +1084,14 @@ struct ImageSetInstance {
                                            : tileBottomPx;
   }
   bool tilesFor(int layout) const {
-    return tileRightFor(layout) > leftFor(layout) &&
+    return tileRightFor(layout) >= 0 && tileBottomFor(layout) >= 0 && tileRightFor(layout) > leftFor(layout) &&
            tileBottomFor(layout) > topFor(layout);
+  }
+  int widthFor(int layout) const {
+    return hasLayout(layout) && layout > 0 ? alternates[layout - 1].widthPx : widthPx;
+  }
+  int heightFor(int layout) const {
+    return hasLayout(layout) && layout > 0 ? alternates[layout - 1].heightPx : heightPx;
   }
 };
 
@@ -1137,6 +1174,9 @@ struct DisplayPage {
   // is that size, as GrandOrgue shows it, whatever its images reach (#1220).
   // 0 when the page takes the organ's console screen.
   int widthPx = 0, heightPx = 0;
+  // Its place among the pages, from 1, when the organ editor has moved them;
+  // 0 for the order of their ids.
+  int order = 0;
   std::vector<ImageSetInstance> instances;
   std::vector<TextInstance> texts;
 };
@@ -1152,6 +1192,8 @@ struct OrganTemperament {
   std::vector<double> centsOffset12; // empty until resolved
   bool resolved = false;             // false -> temperament-unknown-code
 };
+
+struct EditedOrgan;
 
 struct OrganModel {
   OdfType odfType = OdfType::Unknown;
@@ -1192,6 +1234,9 @@ struct OrganModel {
   // and its fifth manual and those after it were taken for internal keyboards
   // (#638: Barton's second-touch and traps manuals). Set by the loader.
   bool everyKeyboardPlayable = false;
+  // Its definition takes each recording for in tune, as GrandOrgue's do: the
+  // pitch it has is in its file alone. Set by the loader.
+  bool tunedAsRecorded = false;
   std::vector<KeyAction> keyActions; // M1.3: global key-flow list (matrix built in M3)
   // Switch id -> the key it is. Keyed by switch because that is what a console
   // click arrives as.
@@ -1264,6 +1309,15 @@ struct OrganModel {
 
   std::unordered_map<Id, SampleRef> samples; // Sample table registry (M1.1/M1.2)
   std::unordered_map<Id, InstallationPackage> packages; // where the audio lives
+
+  // ---- an organ file of the program's own (OrganEdits) ----
+  // What it changes and what it was made from; null for any other organ.
+  std::shared_ptr<const EditedOrgan> edited;
+  // Packages that are folders by themselves, by their numbers below 0: the
+  // organ file's own and those of the organs it takes stops from.
+  std::unordered_map<Id, std::string> packageFolders;
+  // Stops with an organ missing that they are from, and the name of it.
+  std::unordered_map<Id, std::string> silentStops;
 
   // Unknown tables/attributes preserved for forward-compat (never hard-fail).
   std::vector<std::string> warnings;

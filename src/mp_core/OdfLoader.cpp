@@ -67,7 +67,7 @@ const std::unordered_set<std::string>& knownTables() {
     // Masterpiece's own, written by the GrandOrgue import
     "MasterpieceRankWindchest", "MasterpieceSwitchDisplay", "MasterpieceGrandOrgueObject",
     "MasterpieceGrandOrgueRank", "MasterpieceGrandOrgueVoicing",
-    "MasterpieceGeneralCancel", "MasterpieceNoiseEffect",
+    "MasterpieceGeneralCancel", "MasterpieceNoiseEffect", "MasterpieceRankRecipe",
     // combinations
     "Combination", "CombinationElement",
     // physical modelling (parsed in M2/M3; recognised now so they don't warn)
@@ -455,7 +455,128 @@ OdfType OdfLoader::detectType(const std::string& xmlHead, const std::string& fil
 bool OdfLoader::load(const std::string& odfPath, const Options& opts,
                      OrganModel& outModel, OdfDiagnostics& outDiag, ProgressFn progress) {
   (void)progress;
-  // A jOrgan disposition likewise, by the jOrgan module (src/mp_jorgan).
+  std::string organ;
+  if (isGrandOrgueDefinition(odfPath)) {
+    if (!readFile(pathOf(odfPath), organ)) {
+      outDiag.errors.emplace_back("cannot open " + odfPath);
+      return false;
+    }
+    // One of the program's own: GrandOrgue's text, with sections beside its.
+    if (const std::string text = grandOrgueText(organ); OrganEdits::inText(text)) {
+      const OrganText file(text);
+      if (OrganEdits::isOne(file)) {
+        std::vector<std::string> notes;
+        const OrganEdits edits = opts.edits != nullptr ? *opts.edits : OrganEdits::read(file, notes);
+        for (const auto& n : notes) outDiag.warnings.emplace_back("organ file: " + n);
+        return loadChanged(odfPath, organ, true, edits, opts, outModel, outDiag);
+      }
+    }
+  }
+  if (opts.edits != nullptr && !opts.headerOnly) return loadChanged(odfPath, organ, false, *opts.edits, opts, outModel, outDiag);
+  return loadPlain(odfPath, organ, opts, outModel, outDiag);
+}
+
+namespace {
+
+std::string folderOf(const std::string& path) { return utf8Of(pathOf(path).parent_path()); }
+
+// Where an organ is that a file names: there, or beside the file, or wherever
+// the program finds it. Empty when it is nowhere.
+std::string placeOf(const std::string& file, const std::string& name, Id id, const std::string& from,
+                    const OdfLoader::Options& opts) {
+  std::error_code ec;
+  if (!file.empty())
+    for (const auto& p : {pathOf(file), pathOf(folderOf(from)) / pathOf(file)})
+      if (std::filesystem::is_regular_file(p, ec)) return utf8Of(p);
+  return opts.findOrgan ? opts.findOrgan(name, id) : std::string();
+}
+
+}  // namespace
+
+bool OdfLoader::loadChanged(const std::string& odfPath, const std::string& organ, bool ownFile,
+                            const OrganEdits& edits, const Options& opts, OrganModel& outModel,
+                            OdfDiagnostics& outDiag) {
+  if (opts.headerOnly && edits.organId != 0) {
+    outModel = OrganModel{};
+    outModel.organName = edits.name;
+    outModel.uniqueOrganId = edits.organId;
+    return true;
+  }
+  auto kept = std::make_shared<EditedOrgan>();
+  Options plain = opts;
+  plain.edits = nullptr;
+  if (ownFile && !edits.baseFile.empty()) {
+    const std::string base = placeOf(edits.baseFile, edits.baseName, edits.baseId, odfPath, opts);
+    if (base.empty()) {
+      outDiag.errors.emplace_back("this organ is made from " + (edits.baseName.empty() ? edits.baseFile : edits.baseName) +
+                                  ", which is not installed");
+      return false;
+    }
+    plain.organRootDir = deriveOrganRoot(base);
+    plain.depth = opts.depth + 1;
+    if (plain.depth > 4 || !load(base, plain, outModel, outDiag)) {
+      if (outDiag.errors.empty()) outDiag.errors.emplace_back("this organ is made from itself");
+      return false;
+    }
+    if (outModel.edited != nullptr) {
+      outDiag.errors.emplace_back("this organ is made from " + edits.baseName + ", which is a changed organ itself");
+      return false;
+    }
+    kept->baseFile = base;
+  } else {
+    if (!loadPlain(odfPath, organ, plain, outModel, outDiag)) return false;
+    if (!ownFile) kept->baseFile = odfPath;
+  }
+  if (ownFile) kept->file = odfPath;
+  kept->edits = edits;
+  kept->loadedRanks = edits.ranks;
+  kept->base = outlineOf(outModel);
+
+  const OrganOpener open = opts.openOrgan ? opts.openOrgan : [&](const OrganEdits::Source& from, std::string& whyNot) {
+    OpenedOrgan out;
+    const std::string file = placeOf(from.file, from.name, from.organId, odfPath, opts);
+    if (file.empty()) return out;
+    if (opts.depth > 3) {
+      whyNot = "the two organs take stops from each other";
+      return out;
+    }
+    Options other;
+    other.organRootDir = deriveOrganRoot(file);
+    other.findOrgan = opts.findOrgan;
+    other.rootOf = opts.rootOf;
+    other.controlsAtRest = opts.controlsAtRest;
+    other.notesInFiles = opts.notesInFiles;
+    other.recipes = opts.recipes;
+    other.depth = opts.depth + 1;
+    auto model = std::make_shared<OrganModel>();
+    OdfDiagnostics diag;
+    OdfLoader loader;
+    if (!loader.load(file, other, *model, diag)) {
+      whyNot = diag.errors.empty() ? "it cannot be read" : diag.errors.front();
+      return out;
+    }
+    if (opts.controlsAtRest) out.atRest = opts.controlsAtRest(*model);
+    out.root = model->edited != nullptr && !model->edited->baseFile.empty() ? deriveOrganRoot(model->edited->baseFile) : other.organRootDir;
+    if (opts.rootOf)
+      if (auto elsewhere = opts.rootOf(*model, out.root); !elsewhere.empty()) out.root = std::move(elsewhere);
+    if (model->tunedAsRecorded && opts.notesInFiles) out.recorded = scaleInFiles(*model, opts.notesInFiles(*model, someOfEachNote(*model), out.root));
+    out.model = std::move(model);
+    return out;
+  };
+  // What comes to it from elsewhere is tuned to its own pipes.
+  std::optional<ScaleCents> scale;
+  if (outModel.tunedAsRecorded && !edits.ranks.empty() && opts.notesInFiles)
+    scale = scaleInFiles(outModel, opts.notesInFiles(outModel, someOfEachNote(outModel), plain.organRootDir));
+  std::vector<std::string> notes;
+  kept->samples = applyEdits(edits, opts.editsFolder.empty() ? folderOf(odfPath) : opts.editsFolder, open, outModel, notes, scale);
+  for (const auto& n : notes) outDiag.warnings.emplace_back("organ file: " + n);
+  outModel.edited = std::move(kept);
+  return true;
+}
+
+bool OdfLoader::loadPlain(const std::string& odfPath, const std::string& organ, const Options& opts,
+                          OrganModel& outModel, OdfDiagnostics& outDiag) {
+  // A jOrgan disposition is converted by the jOrgan module (src/mp_jorgan).
   if (isJOrganDisposition(odfPath)) {
     JOrganImportReport j = convertJOrgan(odfPath, "", opts.headerOnly);
     if (!j.ok) {
@@ -470,16 +591,24 @@ bool OdfLoader::load(const std::string& odfPath, const Options& opts,
   // A GrandOrgue definition is converted to the equivalent definition in
   // memory and loaded as that; nothing past this point knows the difference.
   if (isGrandOrgueDefinition(odfPath)) {
+    const auto slash = odfPath.find_last_of("/\\");
     pugi::xml_document definition;
-    GrandOrgueImportReport go = convertGrandOrgue(odfPath, opts.headerOnly, &definition);
+    const GrandOrgueImportReport go = convertGrandOrgueText(
+        organ, slash == std::string::npos ? "." : odfPath.substr(0, slash), opts.headerOnly, &definition);
     if (!go.ok) {
       outDiag.errors.emplace_back(go.error);
+      return false;
+    }
+    // It opened with a console and stayed silent (D#1757).
+    if (go.noSamples && !opts.recipes && !opts.headerOnly) {
+      outDiag.errors.emplace_back("this organ has no samples, only the names of synthetic stops");
       return false;
     }
     for (const auto& n : go.notes) outDiag.warnings.emplace_back("GrandOrgue import: " + n);
     const bool ok = loadFromDocument(definition, {}, odfPath, opts, outModel, outDiag);
     // Its keyboards are all manuals (#638).
     outModel.everyKeyboardPlayable = true;
+    outModel.tunedAsRecorded = true;
     // Its swell boxes follow GrandOrgue's level law (#774).
     for (auto& [id, e] : outModel.enclosures) e.linearAmplitude = true;
     // The pitch swings in proportion to the level: a pipe's level swing over
@@ -781,6 +910,14 @@ bool OdfLoader::loadFromDocument(const pugi::xml_document& doc, const std::strin
     const auto it = outModel.ranks.find(fieldInt(row, "RankID", "a", 0));
     if (it != outModel.ranks.end()) it->second.noiseEffect = true;
   });
+  // What the program makes a rank from that has no recordings.
+  forEachRow(odfRoot, "MasterpieceRankRecipe", [&](pugi::xml_node row) {
+    const auto it = outModel.ranks.find(fieldInt(row, "RankID", "a", 0));
+    const std::string key = field(row, "Key", "b");
+    if (it == outModel.ranks.end() || key.empty()) return;
+    it->second.generated = true;
+    it->second.recipe[key] = field(row, "Value", "c");
+  });
 
   // ---- M1.2: Pipe table (linked into ranks) ----
   // Count first: vectors must not reallocate after pipeById takes addresses.
@@ -1065,6 +1202,17 @@ bool OdfLoader::loadFromDocument(const pugi::xml_document& doc, const std::strin
     release.phaseAlign = fieldBool(row, "PhaseAlignAutomatically", "m", isCompact(row));
     layerIt->second->releases.push_back(std::move(release));
   });
+  for (auto& [rankId, rank] : outModel.ranks) {
+    if (!rank.generated) continue;
+    for (auto& pipe : rank.pipes)
+      for (auto& layer : pipe.layers) {
+        layer.generated = true;
+        layer.attacks.resize(1);
+        layer.attacks.front().id = layer.layerId;
+        layer.releases.clear();
+      }
+    tuneGenerated(rank);
+  }
   // A release whose definition gives no crossfade takes one by its pipe's
   // MIDI note, as GrandOrgue does: 184 ms up to note 42, 6 ms from note 87,
   // in a straight line between, 46 ms for a pipe of no known note. A fixed

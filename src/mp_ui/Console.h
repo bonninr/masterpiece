@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -179,6 +180,7 @@ public:
   // The next rebuild draws the first page: a newly opened organ starts on it.
   void startOnFirstPage() { pageIndex_ = 0; }
   int pageCount() const { return static_cast<int>(pageIds_.size()); }
+  Id pageId(int index) const { return index >= 0 && index < pageCount() ? pageIds_[static_cast<size_t>(index)] : 0; }
   juce::String pageName(int index) const;
   int currentPage() const { return pageIndex_; }
 
@@ -212,6 +214,43 @@ public:
     return juce::AffineTransform::translation(static_cast<float>(-art.getX()), static_cast<float>(-art.getY()))
         .scaled(scale);
   }
+
+  // ---- the organ editor ----
+
+  // Draws `look` in place of the loaded organ: the organ as the editor's
+  // changes make it, while the engine goes on reading the one it has. Null
+  // goes back to that one. The pictures read are kept from one look to the
+  // next.
+  void showLook(std::shared_ptr<const OrganModel> look);
+  // The picture is read again: its file is another one now.
+  void forgetPicture(Id imageSet);
+  // One frame of a picture of the organ, not valid when it cannot be read.
+  juce::Image picture(Id imageSet, int frame) {
+    const auto* img = imageFor(imageSet, frame);
+    return img != nullptr ? *img : juce::Image();
+  }
+  // A thing drawn on the page on show, for the editor to take hold of.
+  struct Drawn {
+    enum class Kind { Picture, Text, Keyboard };
+    Kind kind = Kind::Picture;
+    Id id = 0;  // the instance, the text or the keyboard
+    Id switchId = 0, controlId = 0;
+    int layer = 0;
+    juce::Rectangle<int> bounds;
+    juce::Rectangle<int> touch;  // the part of it a click counts on
+    // A picture that fills the page or a good part of it: wood, a case.
+    bool background = false;
+  };
+  // In painter's order.
+  std::vector<Drawn> drawn() const;
+  // Shows these things so far from their places, while a drag lasts; the next
+  // look takes them back.
+  void shift(const std::vector<Drawn>& things, juce::Point<int> by);
+  // The page is drawn anew: another one, another layout, another look.
+  std::function<void()> onRebuilt;
+  // The page on show, and the console layout it is drawn in.
+  Id currentPageId() const;
+  int drawnLayout() const { return drawLayout_; }
 
   // An outline `reach` wide round a shape, bright beside it and dark at its
   // edge so that it shows on any wood, with a light wash over the shape. The
@@ -259,6 +298,8 @@ private:
     // button that springs back nor a picture of half the page.
     bool glows = false;
     bool shownOn = false;
+    // The organ file gives it a size of its own.
+    bool scaled = false;
     // Written on the plain button drawn when the control's picture is not
     // here: its stop's name, or its own. Empty when the set writes a text of
     // its own over the control.
@@ -304,6 +345,7 @@ private:
   // the artwork; the rest write them as text over it, and a console that
   // ignores that draws blank knobs.
   struct TextItem {
+    Id textId = 0;
     juce::String text;
     juce::Rectangle<int> bounds;
     juce::Font font{juce::FontOptions{}};
@@ -328,6 +370,7 @@ private:
   // The right-click menu on a drawstop: what it is mapped to now, and the
   // behaviours it can be taught.
   void showMidiMenu(Id switchId, juce::Rectangle<int> bounds);
+  void build();
   const juce::Image* imageFor(Id imageSetId, int index);
   // Lays out the page on show, as rebuild() does, with the pictures kept.
   void layOutPage();
@@ -342,6 +385,12 @@ private:
   juce::Image readPicture(const ImageSet& set, const std::string& bitmapFile) const;
   // Where the organ's packages have this file.
   std::filesystem::path locate(const std::string& fileName, Id packageId) const;
+  // The picture of an item, at the size the item has.
+  const juce::Image* pictureFor(const Item& item, int index);
+  // What is drawn: the loaded organ, or the editor's look at it.
+  const OrganModel& model() const { return look_ != nullptr ? *look_ : proc_.organModel(); }
+  std::shared_ptr<const OrganModel> look_;
+  juce::Point<int> shifted_;
   // A bitmap from "Hauptwerk Standard Components" (package ids 1 to 10),
   // which ships with Hauptwerk rather than with the set. When the set's own
   // root does not have it, a Hauptwerk installation among the known sample
@@ -465,6 +514,8 @@ private:
   std::unordered_map<int64_t, juce::Image> cache_;
   juce::File picturesOf_;      // the organ they are of
   bool picturesRead_ = false;  // those of the page on show, by its first paint
+  // The same at another size: set, frame, width, height.
+  std::map<std::array<int, 4>, juce::Image> scaled_;
 };
 
 } // namespace mp::ui

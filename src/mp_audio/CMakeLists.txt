@@ -31,6 +31,7 @@ add_library(mp_audio STATIC
   MidiPorts.h MidiPorts.cpp
   PatientDevice.h PatientDevice.cpp
   SplitKeyboardHost.h SplitKeyboardHost.cpp
+  OrganExtension.h OrganExtension.cpp
   DataFolder.h DataFolder.cpp
   SystemMemory.h SystemMemory.cpp
   Convolver.h Convolver.cpp

@@ -36,8 +36,18 @@ struct VoicingTarget {
   std::vector<Id> ranks;
   VoicingScope scope = VoicingScope::Rank;
   int note = 60;  // for VoicingScope::Pipe
+  // For the test note, rank by rank: the keys that sound it, and how far from
+  // the key its pipe is. None: every key, each on its own pipe.
+  struct Keys {
+    int first = 0, last = 127, shift = 0;
+    // The pipe of a key, by its note; -1 for none.
+    int pipeAt(int key) const { return key >= first && key <= last ? key + shift : -1; }
+    bool operator==(const Keys&) const = default;
+  };
+  std::vector<Keys> keys;
+  Keys keysOf(size_t rank) const { return rank < keys.size() ? keys[rank] : Keys(); }
   bool operator==(const VoicingTarget& o) const {
-    return ranks == o.ranks && scope == o.scope && (scope != VoicingScope::Pipe || note == o.note);
+    return ranks == o.ranks && keys == o.keys && scope == o.scope && (scope != VoicingScope::Pipe || note == o.note);
   }
 };
 

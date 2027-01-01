@@ -404,6 +404,15 @@ static bool onlySyntheticStops(const std::string& text) {
   return synthetic;
 }
 
+static std::string plainText(std::string text) {
+  if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+      static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
+    text.erase(0, 3);
+  return isUtf8(text) ? text : latin1ToUtf8(text);
+}
+
+std::string grandOrgueText(const std::string& fileBytes) { return plainText(gunzipped(fileBytes)); }
+
 GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
                                              bool headerOnly, pugi::xml_document* document) {
   GrandOrgueImportReport rep;
@@ -411,10 +420,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   // from them, so one organ keeps one id, packed or plain.
   std::string text = gunzipped(rawText);
   const long long id = idFromBytes(text);
-  if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
-      static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
-    text.erase(0, 3);
-  if (!isUtf8(text)) text = latin1ToUtf8(text);
+  text = plainText(std::move(text));
 
   const Ini ini(text, headerOnly ? "Organ" : "");
   if (!ini.has("Organ")) {
@@ -448,12 +454,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     out.into(rep, document);
     return rep;
   }
-  // An organ whose ranks name a synthetic stop and no pipe has no samples to
-  // play: it opened with a console and stayed silent (D#1757).
-  if (onlySyntheticStops(text)) {
-    rep.error = "this organ has no samples, only the names of synthetic stops";
-    return rep;
-  }
+  rep.noSamples = onlySyntheticStops(text);
   const double organCents = centsAt(ini, "Organ");
 
   // ---- windchest groups: which enclosures and tremulants reach a pipe ------
@@ -595,6 +596,21 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       Emitter::set(g, "Windchest", ini.num(rankSec, "WindchestGroup", 1));
     }
     if (tremulantTake == 0) voicingDefault(rankSec, "");
+    // One without recordings says what the program is to make it from.
+    const bool made = ini.hasKey(rankSec, "StopType") && ini.str(rankSec, "Pipe001").empty();
+    if (made) {
+      const auto say = [&](const char* key, const std::string& value) {
+        if (value.empty()) return;
+        auto k = out.row("MasterpieceRankRecipe");
+        Emitter::set(k, "RankID", rankId);
+        Emitter::set(k, "Key", key);
+        Emitter::set(k, "Value", value);
+      };
+      for (const char* key : {"StopType", "Footage", "Breaks", "LevelDb", "TiltDb", "EvenDb", "Harmonics", "CelesteCents", "Attack", "ChiffDb",
+                              "WindDb", "Release", "Reverb"})
+        say(key, ini.str(rankSec, key));
+      say("Style", ini.str(rankSec, "Style", ini.str("Organ", "SynthStyle")));
+    }
     const int count = ini.num(rankSec, "NumberOfLogicalPipes", 0);
     auto& ids = rankPipeIds[rankId];
     for (int p = 1; p <= count; ++p) {
@@ -604,7 +620,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       const std::string sec = source.first, key = source.second;
       const std::string file = sec.empty() ? std::string() : ini.str(sec, key);
       if (sec.empty()) note("a REF: pipe that points nowhere is silent");
-      if (file.empty() || lower(file) == "dummy") continue;
+      if ((file.empty() && !made) || lower(file) == "dummy") continue;
       if (sec != rankSec) note("REF: pipes play the pipe they name as a pipe of their own");
       const int pipeId = nextPipeId++;
       ids.back() = pipeId;
@@ -636,6 +652,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       Emitter::set(layer, "PipeID", pipeId);
       const double db = chestDb[chest] + rankDb + levelDb(ini, sec, key);
       if (db != 0.0) Emitter::set(layer, "AmpLvl_LevelAdjustDecibels", db);
+      if (made) continue;
 
       const bool percussive = ini.yes(sec, key + "Percussive", rankPercussive);
       // A percussive pipe is struck and plays its recording to the end, its

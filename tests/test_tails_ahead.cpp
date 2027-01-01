@@ -229,7 +229,8 @@ struct Organ {
   std::vector<mp::SampleBuffer> attacks, releases;
   std::vector<mp::Pipe> pipes;
 
-  explicit Organ(int bits) {
+  // `fall`: the dB a second its releases die away faster than recorded.
+  explicit Organ(int bits, double fall = 0.0) {
     for (int k = 0; k < 6; ++k)
       attacks.push_back(sound(14000 + 900 * k, 1 + k % 2, 180.0 + 53.0 * k, 0.0, true, k % 3 != 0, bits));
     for (int k = 0; k < 5; ++k)
@@ -242,6 +243,7 @@ struct Organ {
       mp::PipeLayer layer;
       layer.layerId = 1 + p;
       if (p % 11 == 4) layer.harmonicLevelDb = 2.0;
+      layer.releaseDecayDbPerSec = fall;
       mp::AttackSample a;
       a.id = 11;
       a.sample.sampleId = 1 + p % 6;
@@ -288,9 +290,11 @@ struct Organ {
   }
 };
 
-const Organ& organ(int bits) {
-  static const Organ made[] = {Organ(16), Organ(20), Organ(24), Organ(32)};
-  return made[bits == 16 ? 0 : bits == 20 ? 1 : bits == 24 ? 2 : 3];
+constexpr double kFall = 60.0;  // dB a second
+
+const Organ& organ(int bits, bool falls) {
+  static const Organ made[] = {Organ(16), Organ(20), Organ(24), Organ(32)}, falling(16, kFall);
+  return falls ? falling : made[bits == 16 ? 0 : bits == 20 ? 1 : bits == 24 ? 2 : 3];
 }
 
 enum class Into { Buses, Pairs, Every, PairByPair };
@@ -310,6 +314,7 @@ struct Playing {
   bool shelves = true;    // with the pipes that have a shelf
   bool pauses = false;    // now and then a block of tails kept back
   int bits = 16;          // how its samples are held
+  bool falls = false;     // releases that die away faster than recorded
   bool runs = true;       // tails read straight into a sum where they can be
   size_t walk = 0;        // the slots a thread takes of the pass over the pool, 0 the engine's own number
   bool meters = false;    // the mixer's meters are on, read four times a second
@@ -329,7 +334,7 @@ struct Played {
 constexpr int kStill = 48000;  // frames at the end in which no key moves
 
 Played play(const Playing& p, bool ahead) {
-  const Organ& o = organ(p.bits);
+  const Organ& o = organ(p.bits, p.falls);
   mp::VoiceEngine engine;
   engine.setCodedWindows(true);
   engine.setTailStretches(ahead);
@@ -547,6 +552,7 @@ public:
     moving();
     cutShort();
     metering();
+    fallingFaster();
   }
 
 private:
@@ -669,6 +675,95 @@ private:
       MP_CHECK(click(swung) < 1.02 * click(still), "without a click");
       MP_CHECK(swung.ahead > int64_t{48000}, "tails went ahead beside the tremulant");
     }
+  }
+
+  // Releases that die away faster than they were recorded: as much faster as
+  // asked, in an even fall, and ahead of time as they do block by block.
+  static void fallingFaster() {
+    const auto loud = [](const Played& p, double from, double seconds) {
+      double sum = 0.0;
+      const auto first = static_cast<size_t>(from * kRate), past = static_cast<size_t>((from + seconds) * kRate);
+      for (const auto& x : p.out)
+        for (size_t i = first; i < past; ++i) sum += static_cast<double>(x[i]) * x[i];
+      return 10.0 * std::log10(std::max(1.0e-20, sum));
+    };
+    for (const int threads : {0, 4}) {
+      Playing p;
+      p.threads = threads;
+      p.shelves = false;
+      const Played recorded = play(p, true);
+      p.falls = true;
+      compare(p, "releases that fall faster", 2.0e-3);
+      const Played faster = play(p, true);
+      // The last key goes up a second before the end.
+      const double less = loud(recorded, 3.5, 0.1) - loud(faster, 3.5, 0.1);
+      std::printf("tails-ahead: releases that fall faster: %.1f dB less half a second on\n", less);
+      MP_CHECK(less > 0.5 * kFall && less < 0.5 * kFall + 15.0, "half a second on they are down by half of it, or more: " + std::to_string(less));
+    }
+    // One pipe alone, its release as long and as loud as its tone: what comes
+    // out is that, along the curve asked for.
+    const mp::SampleBuffer tone = sound(14400, 1, 200.0, 0.0, true, false, 16), tail = sound(96000, 1, 200.0, 0.0, false, false, 16);
+    for (const int block : {128, 1024})
+      for (const bool ahead : {false, true}) {
+        std::vector<float> out[2];
+        for (const bool falls : {false, true}) {
+          mp::Pipe pipe;
+          pipe.pipeId = 100;
+          pipe.midiNote = 55;
+          mp::PipeLayer layer;
+          layer.layerId = 1;
+          layer.releaseDecayDbPerSec = falls ? kFall : 0.0;
+          mp::AttackSample a;
+          a.sample.sampleId = 1;
+          a.sample.resolvedPitchHz = 200.0;
+          layer.attacks.push_back(a);
+          mp::ReleaseSample r;
+          r.sample.sampleId = 2;
+          r.sample.resolvedPitchHz = 200.0;
+          layer.releases.push_back(r);
+          pipe.layers.push_back(std::move(layer));
+          mp::VoiceEngine engine;
+          engine.setTailStretches(ahead);
+          engine.prepare(kRate, 16, 2, block);
+          engine.setSimd(true);
+          engine.setReleaseCutoff(3.2e-5f);
+          engine.setSampleProvider([&](mp::Id id) { return id == 1 ? &tone : &tail; });
+          engine.setBusCount(1);
+          mp::VoiceStart s;
+          s.pipe = &pipe;
+          s.layer = &pipe.layers[0];
+          s.velocity = 100;
+          s.gain = 0.5f;
+          s.ratio = 1.0;
+          s.busIndex = 0;
+          MP_CHECK(engine.startVoice(s, 1) >= 0, "the pipe speaks");
+          auto& x = out[falls ? 1 : 0];
+          std::vector<float> right(static_cast<size_t>(10 * 1024 + 94 * 1024));
+          x.assign(right.size(), 0.0f);
+          for (int at = 0; at + block <= static_cast<int>(x.size()); at += block) {
+            engine.beginBlock(block);
+            if (at == 10 * 1024) engine.noteOffPipe(1, 100, mp::NoteRelease{});
+            float* planes[2] = {x.data() + at, right.data() + at};
+            float* const* lists[1] = {planes};
+            engine.renderBuses(lists, 1, 2, block);
+          }
+        }
+        double most = 0.0;
+        int heard = 0;
+        for (int i = 10 * 1024 + 4800; i < 10 * 1024 + 43200; ++i) {
+          const auto at = static_cast<size_t>(i);
+          if (std::fabs(out[0][at]) < 0.1f) continue;
+          ++heard;
+          const double asked = out[0][at] * std::pow(10.0, -kFall * (i - 10 * 1024) / kRate / 20.0);
+          most = std::max(most, std::fabs(out[1][at] / asked - 1.0));
+        }
+        std::printf("tails-ahead: one release that falls faster, blocks of %d%s: %.2e off its curve\n", block, ahead ? ", ahead" : "", most);
+        MP_CHECK(heard > 10000 && most < 0.01, "an even fall, without steps: " + std::to_string(most));
+        // Once it is below the cutoff it is over.
+        float last = 0.0f;
+        for (size_t i = 10 * 1024 + 69600; i < out[1].size(); ++i) last = std::max(last, std::fabs(out[1][i]));
+        MP_CHECK(last < 1.0e-4f, "and gone at its end: " + std::to_string(last));
+      }
   }
 
   // Too few voices, and tails that end early: what sounds stays sound.

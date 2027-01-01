@@ -2,12 +2,15 @@
 # in this file. A test that needs a module only some builds have guards
 # itself with the MP_TEST_HAS_* definition below, and compiles to nothing
 # where that module is absent.
-file(GLOB MP_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp)
+# So are the ones a module keeps in a tests folder of its own.
+file(GLOB MP_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp
+     ${CMAKE_CURRENT_SOURCE_DIR}/../src/*/tests/test_*.cpp)
 add_executable(mp_tests
   MpTest.h MpTest.cpp
   ${MP_TEST_SOURCES}
 )
 target_compile_features(mp_tests PRIVATE cxx_std_20)
+target_include_directories(mp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # This test holds the reader against its formula to the last bit: no multiply
 # and add fused into one here either, as in mp_sampler.
 set_source_files_properties(test_eight_taps.cpp PROPERTIES
@@ -28,6 +31,10 @@ target_compile_definitions(mp_tests PRIVATE
   MP_TEST_TRANSLATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../resources/translations"
   MP_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/.."
 )
+if(TARGET mp_editor)
+  target_link_libraries(mp_tests PRIVATE mp_editor)
+  target_compile_definitions(mp_tests PRIVATE MP_TEST_HAS_EDITOR=1)
+endif()
 if(TARGET mp_sampler)
   target_link_libraries(mp_tests PRIVATE mp_sampler)
   target_compile_definitions(mp_tests PRIVATE MP_TEST_HAS_SAMPLER=1)

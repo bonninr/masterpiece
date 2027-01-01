@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <type_traits>
 #include <utility>
 
 #if defined(_M_X64) || defined(__x86_64__)
@@ -244,6 +245,12 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   maxFrames_ = maxBlockFrames > 0 ? maxBlockFrames : 2048;
   voices_.assign(static_cast<size_t>(std::max(1, maxVoices)), Voice{});
   meterPeaks_.assign(voices_.size(), MeterPeak{});
+  noRecording_ = SampleBuffer{};
+  noRecording_.numChannels = 1;
+  noRecording_.numFrames = 1;
+  noRecording_.sampleRate = sampleRate_;
+  noRecording_.frames.assign(8, 0.0f);
+  if (source_ != nullptr) source_->prepare(sampleRate_, static_cast<int>(voices_.size()), maxFrames_);
   speaking_.assign(voices_.size(), SpeakingPipe{});
   {
     size_t buckets = 64;
@@ -985,6 +992,7 @@ void VoiceEngine::reset() {
   blockCache_.dropWants();
   for (size_t i = 0; i < voices_.size(); ++i) disarmStream(i);
   for (auto& v : voices_) v = Voice{};
+  if (source_ != nullptr) source_->dropAll();
   awaited_.clear();
   std::fill(glances_.begin(), glances_.end(), Glance{});
   forgetTails();
@@ -1005,6 +1013,20 @@ void VoiceEngine::reset() {
   liveCount_ = 0;
   scanEnd_ = 0;
   stealStage_ = 0;
+}
+
+void VoiceEngine::setPipeSource(PipeSource* source) {
+  if (source == source_) return;
+  // Voices of the source being left end with it.
+  for (size_t i = 0; i < voices_.size(); ++i)
+    if (voices_[i].generated) {
+      voices_[i] = Voice{};
+      noteGlance(i);
+    }
+  if (source_ != nullptr) source_->dropAll();
+  source_ = source;
+  if (source_ != nullptr && !voices_.empty())
+    source_->prepare(sampleRate_, static_cast<int>(voices_.size()), maxFrames_);
 }
 
 int VoiceEngine::activeVoiceCount() const {
@@ -1179,9 +1201,11 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   const AttackSample& attack =
       start.layer->attacks[static_cast<size_t>(start.attackIndex)];
 
+  const bool generated = start.layer->generated;
+  if (generated && source_ == nullptr) return -1;
   const SampleBuffer* buf =
-      provider_ ? provider_(attack.sample.sampleId) : nullptr;
-  const bool filling = filling_.load(std::memory_order_relaxed);
+      generated ? &noRecording_ : provider_ ? provider_(attack.sample.sampleId) : nullptr;
+  const bool filling = !generated && filling_.load(std::memory_order_relaxed);
   if (buf == nullptr || buf->numFrames <= 0) {
     // On its way in: the key waits for it. A noise does not, it would sound
     // apart from what made it.
@@ -1208,6 +1232,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     return -1;
   }
   const auto slot = static_cast<size_t>(taken);
+  if (generated && !startGenerated(slot, start, noteId)) return -1;
   // The free slots mostly lie in a row, and a start writes all of one: the
   // slot after the next is on its way while this one is written.
   if (const size_t ahead = slot + 2; ahead < voices_.size()) {
@@ -1222,6 +1247,40 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   writeStart(slot, start, *buf, noteId, now);
   if (start.layer->independentRelease) holdRelease(voices_[slot], noteId);
   return taken;
+}
+
+// A pipe with no recording begins at its source, on the audio thread. False
+// when the source has no such pipe or no voice left for it: the slot is then
+// free, without the voice it was taken from.
+bool VoiceEngine::startGenerated(size_t slot, const VoiceStart& start, uint64_t noteId) {
+  dropGenerated(slot);
+  if (source_->start(static_cast<int>(slot), *start.pipe, *start.layer, noteId)) return true;
+  ++stats_.startsDropped;
+  voices_[slot] = Voice{};
+  setSpeaking(slot, SpeakingPipe{});
+  if (heldAt_[slot] >= 0) dropHeldAt(static_cast<size_t>(heldAt_[slot]));
+  noteGlance(slot);
+  return false;
+}
+
+// The slot is wanted for another voice: its source lets go of the pipe that
+// sounds there. On any render thread, as writeStart.
+void VoiceEngine::dropGenerated(size_t slot) {
+  Voice& v = voices_[slot];
+  if (!v.generated) return;
+  if (source_ != nullptr) source_->drop(static_cast<int>(slot));
+  v.generated = false;
+}
+
+// The key let go: the pipe dies away on its own, within the release length set
+// for the organ or its rank.
+void VoiceEngine::letGoGenerated(const Voice& v, size_t slot) {
+  if (source_ != nullptr) source_->release(static_cast<int>(slot), tailLimitMs(v));
+}
+
+int VoiceEngine::tailLimitMs(const Voice& v) const {
+  const int organ = releaseTailMs_.load(std::memory_order_relaxed);
+  return v.releaseTailMs > 0 && (organ <= 0 || v.releaseTailMs < organ) ? v.releaseTailMs : organ;
 }
 
 // A start's place among the others: the audio thread's part of it.
@@ -1239,8 +1298,11 @@ void VoiceEngine::writeStart(size_t slot, const VoiceStart& start, const SampleB
   // render: its phase, routing, wind draw, steal order and whether it is
   // struck. The rest is finishStart's.
   const AttackSample& attack = start.layer->attacks[static_cast<size_t>(start.attackIndex)];
+  const bool generated = start.layer->generated;
+  dropGenerated(slot);
   Voice& v = voices_[slot];
   v = Voice{};
+  v.generated = generated;
   v.phase = VoicePhase::Attack;
   v.buffer = &buf;
   v.pipeId = start.pipe->pipeId;
@@ -1282,7 +1344,7 @@ void VoiceEngine::writeStart(size_t slot, const VoiceStart& start, const SampleB
   // loop invents a pitch, which is worse than a note that stops.
   // A percussive pipe is struck: its file's loop is not used, as GrandOrgue
   // leaves it unread.
-  const bool once = start.oneShot || start.layer->percussive;
+  const bool once = start.oneShot || start.layer->percussive || generated;
   v.loopStart = once ? -1 : buf.loopStart;
   v.loopEnd = once ? -1 : buf.loopEnd;
   if (!once && start.loopStartOverride >= 0 &&
@@ -1300,9 +1362,10 @@ void VoiceEngine::writeStart(size_t slot, const VoiceStart& start, const SampleB
   // has: an independent one sounds beside it (holdRelease). A pipe whose
   // releases the player left out (Releases: None) still stops at key-up:
   // its file has a release, and only its loop is missing (#1126).
+  // A generated pipe sounds for as long as it is held.
   v.percussive = start.layer->percussive ||
                  (!start.oneShot && !v.loops() && start.layer->releases.empty() &&
-                  !start.layer->releasesLeftOut);
+                  !start.layer->releasesLeftOut && !generated);
   // If only this sample's head is resident, tell the streamer to start
   // fetching the rest. It has from now until the voice reaches the end of the
   // head — seconds — which is why a two second ring is ample. Armed here,
@@ -1326,7 +1389,7 @@ bool VoiceEngine::chordsTogether() const {
 }
 
 const SampleBuffer* VoiceEngine::chordSample(Id pipeId, const PipeLayer& layer, int attackIndex) const {
-  if (layer.independentRelease || !provider_ || attackIndex < 0 ||
+  if (layer.independentRelease || layer.generated || !provider_ || attackIndex < 0 ||
       attackIndex >= static_cast<int>(layer.attacks.size()))
     return nullptr;
   const SampleBuffer* buf = provider_(layer.attacks[static_cast<size_t>(attackIndex)].sample.sampleId);
@@ -1563,6 +1626,7 @@ void VoiceEngine::startIndependentRelease(const Voice& started, const NoteReleas
     return;
   }
   const auto s = static_cast<size_t>(slot);
+  dropGenerated(s);
   Voice& r = voices_[s];
   // The attack's voice as it started: its pipe, level, routing and pitch,
   // and the moment of the strike, from which the hold time is read.
@@ -1894,7 +1958,10 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
   v.releasedAtBlock = blockCounter_;
   noteGlance(slot);
   queueReleased(slot);
-  finishRelease(v, rel, independent, true);
+  if (v.generated)
+    letGoGenerated(v, slot);
+  else
+    finishRelease(v, rel, independent, true);
   noteGlance(slot);
 }
 
@@ -1924,6 +1991,12 @@ NoteRelease VoiceEngine::releaseAsLetGo(const Voice& v, const NoteRelease& relea
 void VoiceEngine::writeRelease(Voice& v, size_t slot, const NoteRelease& rel) {
   v.phase = VoicePhase::Release;
   v.releasedAtBlock = blockCounter_;
+  if (v.generated) {
+    // No release to choose: the source ends the pipe its own way.
+    letGoGenerated(v, slot);
+    noteGlance(slot);
+    return;
+  }
   int chosen = kChooseHere;
   if (ringsMade_) {
     chosen = chooseRelease(v, rel, false);
@@ -2142,12 +2215,12 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
         }
       }
     }
+    if (v.layer->releaseDecayDbPerSec > 0.0)
+      v.releaseFall = static_cast<uint16_t>(std::lround(100.0 * std::min(v.layer->releaseDecayDbPerSec, 600.0)));
     // The live release tail (#1747): the release falls to silence over the
     // set length, the steeper of this and a staccato fade winning. A rank's
     // own length counts where it is the shorter (#1784).
-    int tailMs = releaseTailMs_.load(std::memory_order_relaxed);
-    if (v.releaseTailMs > 0 && (tailMs <= 0 || v.releaseTailMs < tailMs)) tailMs = v.releaseTailMs;
-    if (tailMs > 0) {
+    if (const int tailMs = tailLimitMs(v); tailMs > 0) {
       const auto step = static_cast<float>(v.releaseLevel / (tailMs * sampleRate_ / 1000.0));
       if (step > v.releaseLevelStep) v.releaseLevelStep = step;
     }
@@ -2313,11 +2386,11 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
   followHarmonics(v, index);
   const bool meter = meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_;
   const float tilt = windTiltFor(v);
-  if (!v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f) {
+  if (!v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f && !v.generated) {
     renderVoiceRaw(v, index, out, numChannels, numFrames, scratch, frameOffset);
     return;
   }
-  const int group = (tilt != 0.0f || v.windTiltWas != 0.0f) && !v.shelf
+  const int group = (tilt != 0.0f || v.windTiltWas != 0.0f) && !v.shelf && !v.generated
                         ? tiltGroupFor(v, thread, frameOffset + numFrames)
                         : -1;
   renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter, tilt, group, frameOffset);
@@ -2346,6 +2419,7 @@ float VoiceEngine::windTiltFor(const Voice& v) const {
 // alone into this thread's buffer, a chunk at a time, passed through its shelf
 // channel by channel and added to the output. A metered voice leaves its peak,
 // taken before a filter it shares with its chest, and sounds as it did.
+// A generated voice always is: it has one channel, and its source adds it.
 void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels,
                                  int numFrames, int thread, DecodeScratch* scratch, bool meter, float tilt,
                                  int tiltGroup, int frameOffset, float* const* tiltInto) {
@@ -2353,12 +2427,13 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
       thread >= 0 && static_cast<size_t>(thread) < shelfScratch_.size()
           ? shelfScratch_[static_cast<size_t>(thread)].get()
           : nullptr;
-  if (buf == nullptr || numChannels > numChannels_) {
-    renderVoiceRaw(v, index, out, numChannels, numFrames, scratch, frameOffset);
+  const bool generated = v.generated;
+  if (buf == nullptr || (numChannels > numChannels_ && !generated)) {
+    if (!generated) renderVoiceRaw(v, index, out, numChannels, numFrames, scratch, frameOffset);
     return;
   }
   constexpr int kMaxChannels = 16;
-  const int channels = std::min(numChannels, kMaxChannels);
+  const int channels = generated ? 1 : std::min(numChannels, kMaxChannels);
   float* planes[kMaxChannels];
   for (int c = 0; c < channels; ++c) planes[c] = buf->data() + static_cast<size_t>(c) * kShelfChunk;
   const ShelfFigures& f = shelfFigures_[index];
@@ -2412,12 +2487,12 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
       }
     for (int c = 0; c < channels; ++c) {
       // Every section but the last filters the plane in place; the last adds
-      // to the output. Metered, the last one stays in place too, and the
-      // plane is measured and added below.
+      // to the output. Metered or generated, the last one stays in place too,
+      // and the plane is measured and added below.
       float* x = planes[c];
       float* y = out[c] + done;
       // Only the wind's tilt: the plane as it is.
-      if (sections == 0 && !meter) {
+      if (sections == 0 && !meter && !generated) {
         for (int i = 0; i < n; ++i) y[i] += x[i];
         continue;
       }
@@ -2425,7 +2500,7 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
         const ShelfSection& q = f.section[s];
         float* z = state + c * kShelfStates + s * 2;
         float z1 = z[0], z2 = z[1];
-        if (s + 1 < sections || meter) {
+        if (s + 1 < sections || meter || generated) {
           for (int i = 0; i < n; ++i) {
             const float in = x[i];
             const float o = q.b0 * in + z1;
@@ -2450,11 +2525,16 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
         z[1] = z2;
       }
       if (meter) {
-        for (int i = 0; i < n; ++i) {
-          y[i] += x[i];
-          peak = std::max(peak, std::fabs(x[i]));
-        }
+        for (int i = 0; i < n; ++i) peak = std::max(peak, std::fabs(x[i]));
+        if (!generated)
+          for (int i = 0; i < n; ++i) y[i] += x[i];
       }
+    }
+    if (generated && source_ != nullptr) {
+      float* to[kMaxChannels];
+      const int outs = std::min(numChannels, kMaxChannels);
+      for (int c = 0; c < outs; ++c) to[c] = out[c] + done;
+      source_->place(static_cast<int>(index), planes[0], to, outs, n, frameOffset + done, PipeSource::busOf(v.mixBus, v.busIndex));
     }
     done += n;
   }
@@ -2497,7 +2577,21 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
   fallReleaseLevel(v, index, numFrames);
 }
 
+float VoiceEngine::releaseFallOver(const Voice& v, int numFrames) const {
+  return static_cast<float>(std::pow(10.0, -0.01 * v.releaseFall * numFrames / sampleRate_ / 20.0));
+}
+
 void VoiceEngine::fallReleaseLevel(Voice& v, size_t index, int numFrames) {
+  if (v.releaseFall > 0 && v.phase == VoicePhase::Release && v.releaseIsSample) {
+    v.releaseLevel *= releaseFallOver(v, numFrames);
+    // 100 dB down nothing is left of it.
+    if (v.releaseLevel < 1.0e-5f) {
+      v.releaseLevel = 0.0f;
+      v.phase = VoicePhase::Idle;
+      disarmStream(index);
+      return;
+    }
+  }
   if (v.releaseLevelStep <= 0.0f || v.phase != VoicePhase::Release) return;
   v.releaseLevel -= v.releaseLevelStep * static_cast<float>(numFrames);
   if (v.releaseLevel <= 0.0f) {
@@ -2758,13 +2852,43 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   const double oldSweep = simd::onGrid(sweep * v.xfadeRatioScale);
   const double oldGrow = simd::growOnGrid(sweepGrow * v.xfadeRatioScale);
   const auto oldStepAt = [&](int m) { return oldSweep + static_cast<double>(m) * oldGrow; };
+  // A pipe with no recording: its source plays the block, at the pitch and the
+  // level worked out above as for any other. Such a voice stands on a
+  // Float32 buffer, so the readers of samples do not carry the question.
+  if constexpr (std::is_same_v<T, float> && !Coded) {
+    if (v.generated) {
+      PipeSource::Block block;
+      block.pitch = sweep;
+      block.pitchGrow = sweepGrow;
+      block.level = v.gain * wind.ampMul;
+      block.swings = tremMoving;
+      block.swing = ampDepth;
+      block.from = tremPhase;
+      block.step = ampStep;
+      if (source_ == nullptr || !source_->render(static_cast<int>(voiceIndex), out[0], numFrames, block))
+        v.phase = VoicePhase::Idle;
+      return;
+    }
+  }
   // Folded in once rather than applied per tap. For Float32 this is 1.0f and
   // the multiply below is the one the gain needed anyway.
   // A release sample sounds at its own level, which is 1 unless a GrandOrgue
-  // release technique lowered it (Voice::releaseLevel). The part read from
-  // the disk is in real units and takes that level alone.
-  const float releaseLevel = v.phase == VoicePhase::Release && v.releaseIsSample ? v.releaseLevel : 1.0f;
+  // release technique lowered it (Voice::releaseLevel). It keeps that level
+  // while it is faded out at the cutoff, and where it is read from the disk.
+  const float releaseLevel = v.phase == VoicePhase::Release ? v.releaseLevel : 1.0f;
   const float storeScale = storageScale(buf) * releaseLevel;
+  // One that dies away faster than recorded goes in a straight line over the
+  // block to the level fallReleaseLevel leaves after it: a run is given its
+  // levels frame by frame, as under a tremulant.
+  const float fallStep = v.releaseFall > 0 && v.phase == VoicePhase::Release && v.releaseIsSample && numFrames > 0
+                             ? (releaseFallOver(v, numFrames) - 1.0f) / static_cast<float>(numFrames)
+                             : 0.0f;
+  if (fallStep != 0.0f) tremMoving = true;
+  const auto fallen = [fallStep](int m) { return 1.0f + fallStep * static_cast<float>(m); };
+  const auto fall = [&](float* levels, int first, int n) {
+    if (fallStep != 0.0f)
+      for (int k = 0; k < n; ++k) levels[k] *= fallen(first + k);
+  };
 
   // What a coded sample's windows decode (DecodeScratch::groupReads): the
   // frames before the block its loop's reads start in are played once.
@@ -3156,6 +3280,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             tailLevels[k] = (levels[k] * ins[k]) * storeScale;
             attackLevels[k] = levels[k] * oldScale * gones[k];
           }
+          fall(tailLevels, i, n);
           v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
                                           tailLevels, out, numChannels, i, n, fbase, taps);
           v.xfadeOldCursor = renderOld(ob, old, attackLevels, i, n);
@@ -3229,6 +3354,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             }
             float envs[kTremChunk];
             fillLevels(v.gain * wind.ampMul, i, n, storeScale, envs);
+            fall(envs, i, n);
             v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
                                             envs, out, numChannels, i, n, fbase, taps);
             simdFramesHere += static_cast<uint64_t>(n);
@@ -3356,6 +3482,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.relXfadeLeft = 0;
               float envs[kTremChunk];
               fillLevels(v.gain * wind.ampMul, i, n, releaseLevel, envs);
+              fall(envs, i, n);
               v.cursor = base + simd::renderRunSweep(isa_, ring, st.channels, v.cursor - base, stepAt(i),
                                                      sweepGrow, envs, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);
@@ -3430,6 +3557,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             if (framesLeft < static_cast<double>(kReleaseEndFadeFrames))
               e *= static_cast<float>(
                   std::max(0.0, framesLeft / static_cast<double>(kReleaseEndFadeFrames)));
+            e *= fallen(i + n);
           }
           envs[n] = e * scale;
           p += stepAt(i + n);
@@ -3520,6 +3648,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           v.relXfadeLeft = 0;
         }
         envReal *= v.releaseGain;
+        if (fallStep != 0.0f) envReal *= fallen(i);
         // A file cut dead at its end still must not click.
         const double framesLeft = static_cast<double>(total) - v.cursor;
         if (framesLeft < static_cast<double>(kReleaseEndFadeFrames))
@@ -3939,6 +4068,7 @@ void VoiceEngine::setBusCount(int buses) {
   if (buses == busCount_ && static_cast<int>(busLists_.size()) == buses) return;
   busCount_ = buses;
   busLists_.assign(static_cast<size_t>(buses), {});
+  roomOnBus_.assign(static_cast<size_t>(buses), 0);
   for (auto& list : busLists_) {
     list.reserve(voices_.size());
     touchReserved(list);
@@ -4206,6 +4336,15 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     int channels, frames;
     ~TiltFlush() { e->flushTilt(out, nullptr, 0, channels, frames); }
   } tiltFlush{this, out, numChannels, numFrames};
+  struct Rooms {
+    VoiceEngine* e;
+    float* const* out;
+    int channels, frames, bus, mixBus;
+    ~Rooms() {
+      e->playRooms([this](int pair, int b) { return (bus < 0 || b == bus) && (mixBus < 0 || pair == mixBus) ? out : nullptr; },
+                   channels, frames);
+    }
+  } rooms{this, out, numChannels, numFrames, busIndex, mixBus};
 
   // The voices this call renders, found in one pass over the pool. The split
   // below is of these: sharing out the pool by slot gave the first threads
@@ -4775,6 +4914,25 @@ void VoiceEngine::renderPool(float* const* const* busOut, int numBuses, int numC
     ~TiltFlush() { e->flushTilt(out, busOut, buses, channels, frames); }
   } tiltFlush{this, every ? busOut[0] : nullptr, busOut, numBuses, numChannels, numFrames};
   const bool tails = beginTails(numBuses, numFrames, numChannels, mixBus, mixBuses, every);
+  if (source_ != nullptr) std::fill(roomOnBus_.begin(), roomOnBus_.end(), uint8_t{0});
+  struct Rooms {
+    VoiceEngine* e;
+    float* const* const* busOut;
+    int buses, channels, frames, mixBus, pairs;
+    bool every;
+    ~Rooms() {
+      e->playRooms(
+          [this](int pair, int bus) -> float* const* {
+            const int perPair = pairs > 0 ? buses / pairs : buses;
+            if (pairs > 0 ? pair >= pairs : mixBus >= 0 && pair != mixBus) return nullptr;
+            if (!every && bus >= perPair) return nullptr;
+            const int at = every ? 0 : (pairs > 0 ? pair * perPair : 0) + bus;
+            e->roomOnBus_[static_cast<size_t>(at)] = 1;
+            return busOut[at];
+          },
+          channels, frames);
+    }
+  } rooms{this, busOut, numBuses, numChannels, numFrames, mixBus, mixBuses, every};
 
   // One pass over the pool for every bus: the same voices, in the same
   // order, as render() finds for each bus.
@@ -5363,7 +5521,7 @@ void VoiceEngine::prefetchRun(const TailRun& r, int lines) const {
 bool VoiceEngine::runFits(const Voice& v, int& lead) const {
   if (v.phase != VoicePhase::Release || !v.releaseIsSample || v.xfadeBuf != nullptr || v.relXfadeLeft > 0 || !v.rests ||
       v.pending != 0 || v.alignPending || v.delayFrames > 0 || v.attackLeft > 0 || v.quietFrames > 0 || v.shelf ||
-      v.releaseLevelStep > 0.0f || v.voicingGain != v.voicingTarget || (v.harmonicIndex >= 0 && harmonicValues_ != nullptr))
+      v.releaseLevelStep > 0.0f || v.releaseFall > 0 || v.voicingGain != v.voicingTarget || (v.harmonicIndex >= 0 && harmonicValues_ != nullptr))
     return false;
   const SampleBuffer& b = *v.buffer;
   const int64_t total = b.totalFrames();

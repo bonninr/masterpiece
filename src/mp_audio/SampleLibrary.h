@@ -451,7 +451,13 @@ public:
   void setCacheIdentity(const std::string& organId, const std::string& odfStamp) {
     cacheOrganId_ = organId;
     cacheOdfStamp_ = odfStamp;
+    cacheBaseId_.clear();
   }
+  // After setCacheIdentity: the organ this one is made from, whose samples it
+  // plays. The next load takes that organ's cache where it was written with
+  // the same settings. Otherwise this organ has a cache of its own and leaves
+  // the other as it is.
+  void setCacheBase(const std::string& organId) { cacheBaseId_ = organId; }
 
   // Bytes read from a cache on the last load, and written to one. Zero for
   // both means the load did it the long way.
@@ -715,6 +721,9 @@ private:
                                LoopSelection loopSelection,
                                size_t licensedLeftOut, bool bothRates = false) const;
   std::string cachePath() const;
+  std::string cachePathOf(const std::string& organId) const;
+  // Whether the file is a whole cache written for one of these fingerprints.
+  static bool isCacheOf(const std::string& path, const std::string& fingerprint, const std::string& bothRates);
   bool writeCache(const Store& store, const std::string& fingerprint,
                   const std::string& path) const;
 public:
@@ -830,6 +839,7 @@ private:
   std::string cacheDir_;
   std::string standardNoiseDir_;
   std::string cacheOrganId_;
+  std::string cacheBaseId_;
   std::string cacheOdfStamp_;
   // The sample files as the load found them (sampleFilesStamp), part of the
   // cache's fingerprint; empty when no cache is read or written.

@@ -2531,10 +2531,12 @@ public:
     // to fill the ring: the same samples, and the vector code does the tail.
     {
       // `shortNote`: its level turned down for the short note, and falling to
-      // silence over a shortened tail.
-      auto releaseVoice = [&](mp::simd::Isa isa, uint64_t* simdFrames, const mp::SampleBuffer& release, bool shortNote) {
+      // silence over a shortened tail. `falls`: falling faster than recorded.
+      auto releaseVoice = [&](mp::simd::Isa isa, uint64_t* simdFrames, const mp::SampleBuffer& release, bool shortNote,
+                              bool falls = false) {
         voicetest::Fixture fx;
         fx.release = release;
+        fx.pipe.layers[0].releaseDecayDbPerSec = falls ? 60.0 : 0.0;
         mp::VoiceEngine eng;
         eng.setReleaseShortNoteGain(shortNote);
         eng.setReleaseTailMs(shortNote ? 300 : 0);
@@ -2606,15 +2608,17 @@ public:
       auto units = mp::simd::available();
       units.insert(units.begin(), mp::simd::Isa::None);
       for (const auto isa : units) {
-        const auto held = releaseVoice(isa, nullptr, whole, true), part = releaseVoice(isa, nullptr, streamed, true);
-        double most = 0.0, apart = 0.0;
-        for (size_t i = 24 * 512; i < held.size(); ++i) {
-          most = std::max(most, static_cast<double>(std::fabs(held[i])));
-          apart = std::max(apart, static_cast<double>(std::fabs(held[i] - part[i])));
+        for (const bool falls : {false, true}) {
+          const auto held = releaseVoice(isa, nullptr, whole, !falls, falls), part = releaseVoice(isa, nullptr, streamed, !falls, falls);
+          double most = 0.0, apart = 0.0;
+          for (size_t i = 24 * 512; i < held.size(); ++i) {
+            most = std::max(most, static_cast<double>(std::fabs(held[i])));
+            apart = std::max(apart, static_cast<double>(std::fabs(held[i] - part[i])));
+          }
+          const std::string what = mp::simd::isaName(isa);
+          MP_CHECK(most > 0.005 && most < (falls ? 0.5 : 0.8) * level, what + ": the release is turned down: " + std::to_string(most));
+          MP_CHECK(apart < 1e-6, what + ": the streamed one as well, apart " + std::to_string(apart));
         }
-        const std::string what = mp::simd::isaName(isa);
-        MP_CHECK(most > 0.005 && most < 0.8 * level, what + ": the release is turned down: " + std::to_string(most));
-        MP_CHECK(apart < 1e-6, what + ": the streamed one as well, apart " + std::to_string(apart));
       }
     }
 

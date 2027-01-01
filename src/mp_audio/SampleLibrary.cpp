@@ -2268,6 +2268,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   servesBothRates_.store(!forBoth.empty());
   const auto writtenAs = [&]() -> const std::string& { return servesBothRates_.load() ? forBoth : fingerprint; };
   if (cacheMode_ != CacheMode::Off && !cacheDir_.empty() && !standIns_) {
+    if (!cacheBaseId_.empty() && isCacheOf(cachePathOf(cacheBaseId_), fingerprint, forBoth)) cacheOrganId_ = cacheBaseId_;
     auto cached = std::make_shared<Store>();
     // A cache that throws as it is read -- damaged, or more than memory
     // allows -- is passed over, and the samples are read from their files.
@@ -4110,12 +4111,24 @@ void SampleLibrary::noteCacheEvent(const std::string& what, const std::string& c
   for (size_t i = from; i < lines.size(); ++i) out << lines[i] << '\n';
 }
 
-std::string SampleLibrary::cachePath() const {
+std::string SampleLibrary::cachePath() const { return cachePathOf(cacheOrganId_); }
+
+bool SampleLibrary::isCacheOf(const std::string& path, const std::string& fingerprint, const std::string& bothRates) {
+  std::ifstream is(mp::pathOf(path), std::ios::binary);
+  char magic[4] = {};
+  uint32_t version = 0;
+  std::string written;
+  return is.read(magic, 4) && std::memcmp(magic, kCacheMagic, 4) == 0 && getPod(is, version) &&
+         (version == kCacheVersion || version == kCacheVersionBaked || version == kCacheVersionShelves) &&
+         getStr(is, written) && (written == fingerprint || (!bothRates.empty() && written == bothRates));
+}
+
+std::string SampleLibrary::cachePathOf(const std::string& organId) const {
   if (cacheDir_.empty() || cacheMode_ == CacheMode::Off) return {};
   std::filesystem::path dir = mp::pathOf(cacheDir_);
   // One file, replaced as organs change, unless asked for one per organ.
-  const std::string name = (cacheMode_ == CacheMode::PerOrgan && !cacheOrganId_.empty())
-                               ? ("samples-" + cacheOrganId_ + ".mpcache")
+  const std::string name = (cacheMode_ == CacheMode::PerOrgan && !organId.empty())
+                               ? ("samples-" + organId + ".mpcache")
                                : std::string("samples.mpcache");
   return mp::utf8Of(dir / name);
 }

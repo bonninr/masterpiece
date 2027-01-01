@@ -10,6 +10,8 @@
 - [Playing](guide/playing.md)
 - [MIDI and consoles](guide/midi.md)
 - [Split keyboard](guide/split-keyboard.md)
+- [Synthetic stops](guide/synthetic-stops.md)
+- [Organ editor](guide/organ-editor.md)
 - [Audio, room and mixer](guide/audio.md)
 - [Room correction](guide/room-correction.md)
 - [Memory, loading and streaming](guide/memory.md)
@@ -27,6 +29,7 @@
 
 - [Building from source](dev/building.md)
 - [Architecture](dev/architecture.md)
+- [Organ files](dev/organ-files.md)
 - [Control protocol](dev/control-protocol.md)
 - [Testing](dev/testing.md)
 - [Performance](dev/performance.md)

@@ -2,6 +2,7 @@
 #include "EqText.h"
 #include "../mp_ui/StyleParts.h"
 #include "../mp_control/ConsoleProfile.h"
+#include "../mp_control/OrganTrial.h"
 #include "MpControllers.h"
 #include "../mp_core/Prefetch.h"
 #include "DataFolder.h"
@@ -167,6 +168,8 @@ MasterpieceProcessor::MasterpieceProcessor()
   clockKeeper_.log = [](const std::string& line) { juce::Logger::writeToLog(juce::String(line)); };
   blockHints_.log = clockKeeper_.log;
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
+  extension_ = makeOrganExtension();
+  if (extension_ != nullptr) voices_.setPipeSource(&extension_->pipes());
   // The divisionals share the generals' levels: one level for the console.
   player_.setEmptyCancels([this] { return emptyCombinationsClear_.load(); });
   player_.setLevelSource([this] { return stepperLevels_ || simpleMode() ? levelSize_ : 0; });
@@ -3530,16 +3533,18 @@ std::string definitionStamp(const juce::File& odf) {
 
 } // namespace
 
-std::string MasterpieceProcessor::organKey() const {
-  if (model_.uniqueOrganId != 0)
-    return sanitise(model_.organName) + "-" +
-           std::to_string(model_.uniqueOrganId);
+std::string MasterpieceProcessor::organKey() const { return keyOf(model_, loadedOdf_); }
+
+std::string MasterpieceProcessor::keyOf(const OrganModel& organ, const juce::File& odf) {
+  if (organ.uniqueOrganId != 0)
+    return sanitise(organ.organName) + "-" +
+           std::to_string(organ.uniqueOrganId);
   // The same fallback name as organKeyFor, or an organ that declares no name
   // is written under one file and read from another.
-  return sanitise(model_.organName.empty()
-                      ? loadedOdf_.getFileNameWithoutExtension().toStdString()
-                      : model_.organName) +
-         "-" + pathHash(loadedOdf_);
+  return sanitise(organ.organName.empty()
+                      ? odf.getFileNameWithoutExtension().toStdString()
+                      : organ.organName) +
+         "-" + pathHash(odf);
 }
 
 std::string MasterpieceProcessor::organKeyFor(const juce::File& odf, std::string* name) {
@@ -6751,6 +6756,22 @@ juce::Array<juce::File> MasterpieceProcessor::installedOrgans() const {
   return out;
 }
 
+juce::File MasterpieceProcessor::installedOrgan(const std::string& name, Id id) const {
+  auto all = installedOrgans();
+  // The files with a name like it first: each has to be read.
+  const juce::String like = juce::String::fromUTF8(name.c_str()).toLowerCase();
+  std::stable_sort(all.begin(), all.end(), [&](const juce::File& a, const juce::File& b) {
+    const auto near = [&](const juce::File& f) { return like.contains(f.getFileNameWithoutExtension().toLowerCase()) || f.getFileNameWithoutExtension().toLowerCase().contains(like); };
+    return near(a) && !near(b);
+  });
+  for (const auto& file : all) {
+    std::string own;
+    const std::string key = organKeyFor(file, &own);
+    if (id != 0 ? key.ends_with("-" + std::to_string(id)) && (name.empty() || own == name) : own == name) return file;
+  }
+  return {};
+}
+
 void MasterpieceProcessor::rememberSampleLibrary(const juce::File& root) {
   if (!root.isDirectory() || isUnpackedPackage(root)) return;
   if (!root.getChildFile("OrganInstallationPackages").isDirectory()) return;
@@ -7659,7 +7680,8 @@ void MasterpieceProcessor::resolveSamplePitches() {
   };
 
   for (auto& [id, ref] : model_.samples) resolveOne(ref);
-  for (auto& [rankId, rank] : model_.ranks)
+  for (auto& [rankId, rank] : model_.ranks) {
+    if (rank.generated) continue;  // no recording: its pitch is known
     for (auto& pipe : rank.pipes) {
       // A pipe that plays a neighbour's samples is judged by the pipe they
       // were recorded for: the shared sample is resolved as if it were
@@ -7681,6 +7703,7 @@ void MasterpieceProcessor::resolveSamplePitches() {
         for (auto& rel : layer.releases) resolveOne(rel.sample, pipeHz);
       }
     }
+  }
 
   // Said out loud, because a set resolving entirely by file name or not at
   // all is a set whose pitch nobody has checked -- and it sounds plausible
@@ -7710,8 +7733,8 @@ bool MasterpieceProcessor::findOwnPitch(const std::function<double(const SampleR
   // an editor's default, stay out: that is 300 cents from any A.
   const double widest = grandOrgueSet_ ? 250.0 : 150.0;
   for (const auto& [rankId, rank] : model_.ranks) {
-    (void)rankId;
-    if (rank.isNoise || rank.noiseEffect) continue;
+    // The ranks of an organ file are its own, or another organ's.
+    if (rank.isNoise || rank.noiseEffect || rank.generated || isEditId(rankId)) continue;
     for (const auto& pipe : rank.pipes) {
       if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
       const int harm = pipe.basePitch64ftHarmonicNum > 0 ? pipe.basePitch64ftHarmonicNum : 8;
@@ -7746,8 +7769,8 @@ void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDi
   std::vector<Id> ids;
   std::unordered_set<Id> seen;
   for (const auto& [rankId, rank] : model_.ranks) {
-    (void)rankId;
-    if (rank.isNoise || rank.noiseEffect) continue;
+    // The ranks of an organ file are its own, or another organ's.
+    if (rank.isNoise || rank.noiseEffect || rank.generated || isEditId(rankId)) continue;
     for (const auto& pipe : rank.pipes) {
       if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
       for (const auto& layer : pipe.layers)
@@ -7773,8 +7796,9 @@ void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDi
     if (!ownPitchFromFiles_ || !(stated > 0.0)) return;
     const double moved = model_.basePitchHz / stated;
     const auto move = [moved](SampleRef& ref) {
-      // 100 Hz is the mark of a noise, not a pitch.
-      if (ref.pitchMethodCode == 4 && std::abs(ref.pitchHz - 100.0) > 1e-9) ref.pitchHz *= moved;
+      // 100 Hz is the mark of a noise, not a pitch. Another organ's samples
+      // say their own.
+      if (ref.pitchMethodCode == 4 && std::abs(ref.pitchHz - 100.0) > 1e-9 && !isEditId(ref.sampleId)) ref.pitchHz *= moved;
     };
     for (auto& [id, ref] : model_.samples) move(ref);
     for (auto& [id, rank] : model_.ranks)
@@ -7945,7 +7969,7 @@ void MasterpieceProcessor::armBake() {
   // same owners and the same stamp on every load.
   std::vector<Id> rankIds;
   for (const auto& [id, rank] : model_.ranks)
-    if (!rank.isNoise) rankIds.push_back(id);
+    if (!rank.isNoise && !rank.generated) rankIds.push_back(id);
   std::sort(rankIds.begin(), rankIds.end());
   const double base = model_.basePitchHz > 0.0 ? model_.basePitchHz : 440.0;
   uint64_t hash = 1469598103934665603ull;
@@ -8502,6 +8526,7 @@ void MasterpieceProcessor::setVoicingTarget(const VoicingTarget& target) {
 // again stops it. Audio thread.
 bool MasterpieceProcessor::testNoteKeyDown(int midiNote, int velocity) {
   if (voicingTarget_.ranks.empty()) return false;
+  testNoteWanted_.store(-1, std::memory_order_release);  // the player's key comes after it
   if (!testNoteIds_.empty()) {
     const bool same = testNoteKey_.load(std::memory_order_acquire) == midiNote;
     stopTestNote();
@@ -8519,14 +8544,20 @@ void MasterpieceProcessor::stopTestNote() {
 
 // Every rank of the target at the key, each that has a pipe there.
 bool MasterpieceProcessor::soundTestNote(int midiNote, int velocity) {
-  for (const Id rankId : voicingTarget_.ranks) {
+  const auto& target = voicingTarget_;
+  for (size_t r = 0; r < target.ranks.size(); ++r) {
     if (testNoteIds_.size() == testNoteIds_.capacity()) break;
-    const auto rank = model_.ranks.find(rankId);
-    if (rank == model_.ranks.end()) continue;
+    const int note = target.keysOf(r).pipeAt(midiNote);
+    const auto rank = model_.ranks.find(target.ranks[r]);
+    if (note < 0 || rank == model_.ranks.end()) continue;
+    // Two stops may share a rank: a pipe sounds once.
+    bool sounds = false;
+    for (size_t k = 0; k < r && !sounds; ++k) sounds = target.ranks[k] == target.ranks[r] && target.keysOf(k).pipeAt(midiNote) == note;
+    if (sounds) continue;
     for (const auto& pipe : rank->second.pipes) {
-      if (pipe.midiNote != midiNote) continue;
+      if (pipe.midiNote != note) continue;
       const uint64_t noteId = nextNoteId_++;
-      if (startPipeLayers(pipe, rank->first, midiNote, velocity, noteId)) testNoteIds_.push_back(noteId);
+      if (startPipeLayers(pipe, rank->first, note, velocity, noteId)) testNoteIds_.push_back(noteId);
       break;
     }
   }
@@ -8539,10 +8570,14 @@ bool MasterpieceProcessor::soundTestNote(int midiNote, int velocity) {
 // Voicing is read when a pipe starts, so a test note sounding is struck
 // again to be heard with a change; turned off, it stops. Audio thread.
 void MasterpieceProcessor::serviceTestNote() {
-  if (!testNoteRestart_.exchange(false, std::memory_order_acq_rel) || testNoteIds_.empty()) return;
-  const int key = testNoteKey_.load(std::memory_order_acquire);
+  if (!testNoteRestart_.exchange(false, std::memory_order_acq_rel)) return;
+  const int wanted = testNoteWanted_.exchange(-1, std::memory_order_acq_rel);
+  const bool sounds = !testNoteIds_.empty();
+  if (!sounds && wanted < 0) return;
+  const int key = wanted >= 0 ? wanted : testNoteKey_.load(std::memory_order_acquire);
+  const int velocity = sounds ? testNoteVelocity_ : 100;
   stopTestNote();
-  if (testNoteOn_.load(std::memory_order_acquire)) soundTestNote(key, testNoteVelocity_);
+  if (testNoteOn_.load(std::memory_order_acquire)) soundTestNote(key, velocity);
 }
 
 bool MasterpieceProcessor::applyVoicingStep(MidiTargetKind kind) {
@@ -8904,6 +8939,125 @@ void MasterpieceProcessor::buildPipeStarts() {
     }
 }
 
+void MasterpieceProcessor::hearEdits(const OrganEdits& edits, Id stopInHand) {
+  static const std::map<int, OrganEdits::Rank> none;
+  const auto& loaded = model_.edited != nullptr ? model_.edited->loadedRanks : none;
+  std::unordered_map<Id, EditTrim> trims;
+  std::map<Id, const Recipe*> recipes;
+  const auto take = [&](const OrganEdits::Stop& stop) {
+    for (const auto& r : stop.ranks) {
+      const auto now = r.rank.added ? edits.ranks.find(r.rank.n) : edits.ranks.end();
+      if (now == edits.ranks.end()) {
+        trims.erase(r.rank.n);
+        continue;
+      }
+      const OrganEdits::Rank& rank = now->second;
+      const Id own = editId(EditKind::Rank, r.rank.n);
+      const auto was = loaded.find(r.rank.n);
+      const bool there = was != loaded.end() && model_.ranks.count(own) != 0;
+      // A copy that is not loaded yet is heard on the rank it is a copy of.
+      const Id id = there ? own : rank.source == 0 ? rank.rank : 0;
+      const auto on = model_.ranks.find(id);
+      if (on == model_.ranks.end() || (!rank.recipe.empty() && !on->second.generated)) continue;
+      const double db = rank.gain.value_or(0.0) - (there ? was->second.gain.value_or(0.0) : 0.0);
+      const double cents = rank.tuning.value_or(0.0) - (there ? was->second.tuning.value_or(0.0) : 0.0);
+      const double decay = rank.releaseDecay.value_or(0.0) - (there ? was->second.releaseDecay.value_or(0.0) : 0.0);
+      trims[id] = {juce::Decibels::decibelsToGain(static_cast<float>(db), -100.0f), centsRatio(cents), decay};
+      if (!rank.recipe.empty()) recipes[id] = &rank.recipe;
+    }
+  };
+  for (const bool inHand : {false, true})
+    for (const auto& [n, stop] : edits.stops)
+      if (((stop.base != 0 ? stop.base : editId(EditKind::Stop, n)) == stopInHand) == inHand) take(stop);
+  std::erase_if(trims, [](const auto& t) { return t.second == EditTrim(); });
+
+  // The other ranks go back to what they were loaded with.
+  for (const auto& [id, recipe] : loadedRecipes_) recipes.emplace(id, &recipe);
+  std::vector<std::pair<Id, Recipe>> changed;
+  for (const auto& [id, recipe] : recipes)
+    if (const auto on = model_.ranks.find(id); on != model_.ranks.end() && on->second.recipe != *recipe) changed.emplace_back(id, *recipe);
+  if (trims == editTrims_ && changed.empty()) return;
+  std::map<Id, double> faster;
+  for (const auto& [id, t] : trims) faster[id] += t.decay;
+  for (const auto& [id, t] : editTrims_) faster[id] -= t.decay;
+  // A pipe is tuned as it starts.
+  const auto ratioIn = [](const std::unordered_map<Id, EditTrim>& all, Id id) {
+    const auto it = all.find(id);
+    return it != all.end() ? it->second.ratio : 1.0;
+  };
+  const bool retuned = std::any_of(faster.begin(), faster.end(), [&](const auto& one) { return ratioIn(trims, one.first) != ratioIn(editTrims_, one.first); });
+  {
+    const AudioLock audio(*this);
+    editTrims_.swap(trims);
+    for (const auto& [id, by] : faster)
+      if (by != 0.0)
+        for (auto& pipe : model_.ranks.at(id).pipes)
+          for (auto& layer : pipe.layers) {
+            const double now = layer.releaseDecayDbPerSec + by;
+            layer.releaseDecayDbPerSec = now > 1.0e-6 ? now : 0.0;
+          }
+    for (const auto& [id, recipe] : changed) {
+      Rank& rank = model_.ranks.at(id);
+      loadedRecipes_.try_emplace(id, rank.recipe);
+      rank.recipe = recipe;
+      tuneGenerated(rank);
+    }
+  }
+  if (!changed.empty() && extension_ != nullptr) extension_->hear(changed);
+  voicingChanged();
+  if (retuned) restartTestNote();
+}
+
+void MasterpieceProcessor::takeLook(const OrganModel& look, const OrganEdits& edits) {
+  if (model_.edited == nullptr) return;
+  auto edited = std::make_shared<EditedOrgan>(*model_.edited);
+  edited->edits = edits;
+  // Copied before the audio waits, and freed after it goes on.
+  auto pages = look.displayPages;
+  auto sets = look.imageSets;
+  auto styles = look.textStyles;
+  auto keySets = look.keyImageSets;
+  auto folders = look.packageFolders;
+  {
+    const AudioLock audio(*this);
+    model_.organName = look.organName;
+    model_.displayPages.swap(pages);
+    model_.imageSets.swap(sets);
+    model_.textStyles.swap(styles);
+    model_.keyImageSets.swap(keySets);
+    model_.packageFolders.swap(folders);
+    // One thing of the look, for one there is.
+    const auto each = [](auto& mine, const auto& theirs, auto take) {
+      for (auto& [id, one] : mine)
+        if (const auto it = theirs.find(id); it != theirs.end()) take(one, it->second);
+    };
+    each(model_.stops, look.stops, [](Stop& s, const Stop& l) { s.name = l.name; });
+    each(model_.divisions, look.divisions, [](Division& d, const Division& l) { d.name = l.name; });
+    each(model_.switches, look.switches, [](Switch& s, const Switch& l) {
+      s.name = l.name;
+      s.dispInstanceId = l.dispInstanceId;
+      s.dispIndexEngaged = l.dispIndexEngaged;
+      s.dispIndexDisengaged = l.dispIndexDisengaged;
+      s.otherDrawings = l.otherDrawings;
+    });
+    each(model_.continuousControls, look.continuousControls, [](ContinuousControl& c, const ContinuousControl& l) {
+      c.name = l.name;
+      c.imageSetInstanceId = l.imageSetInstanceId;
+      c.otherInstanceIds = l.otherInstanceIds;
+    });
+    each(model_.keyboards, look.keyboards, [](Keyboard& k, const Keyboard& l) {
+      k.displayPageId = l.displayPageId;
+      k.keyImageSetId = l.keyImageSetId;
+      k.dispLeftPx = l.dispLeftPx;
+      k.dispTopPx = l.dispTopPx;
+      std::copy(std::begin(l.altKeyImageSetId), std::end(l.altKeyImageSetId), std::begin(k.altKeyImageSetId));
+      std::copy(std::begin(l.altLeftPx), std::end(l.altLeftPx), std::begin(k.altLeftPx));
+      std::copy(std::begin(l.altTopPx), std::end(l.altTopPx), std::begin(k.altTopPx));
+    });
+    model_.edited = std::move(edited);
+  }
+}
+
 // One pipe, every layer of it, under `noteId`. Shared by the key path, which
 // reaches pipes through the stops, and the pallet path, which reaches them
 // through the organ's own switch wiring: a pipe sounds the same whichever way
@@ -9051,6 +9205,11 @@ void MasterpieceProcessor::describeStart(VoiceStart& vs, const Pipe& pipe, const
       vs.pipeBrightDb = juce::jlimit(-RankEq::kMaxDb, RankEq::kMaxDb, own.brightnessDb);
     }
   }
+  if (!editTrims_.empty())
+    if (const auto t = editTrims_.find(rankId); t != editTrims_.end()) {
+      vs.voicingGain *= t->second.gain;
+      vs.ratio *= t->second.ratio;
+    }
 
   // A layer may declare its own loop, overriding the audio file's.
   vs.loopStartOverride = layer.loopStartFrames;
@@ -12986,8 +13145,9 @@ void MasterpieceProcessor::buildProgramCouplers() {
   Id highest = 0;
   // The organ's own switches only: the engine numbers switches of its own
   // from 0x40000000, and counting those would move these ids.
+  // Nor those of an organ file, whose base organ keeps its couplers' ids.
   for (const auto& [id, s] : model_.switches)
-    if (id < 0x40000000 && !s.programProvided) highest = std::max(highest, id);
+    if (id < 0x40000000 && !s.programProvided && !isEditId(id)) highest = std::max(highest, id);
   Id nextId = ((highest / 100000) + 1) * 100000;
 
   // The name a player knows a division by.
@@ -13235,7 +13395,7 @@ void MasterpieceProcessor::divisionInputMoved(Id switchId, bool engaged) {
 std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
     std::shared_ptr<OrganArchive>& archive, const std::string& root, const std::string& archivePath,
     std::vector<OrganArchive>& joinedSets) {
-  samples_.setPackageRoots({});
+  samples_.setPackageRoots(model_.packageFolders);
   samples_.setPackagesFromElsewhere({});
   auto dirName = [](Id id) {
     const std::string d = std::to_string(id);
@@ -13253,7 +13413,7 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
       std::replace(rel.begin(), rel.end(), '\\', '/');
       samplesOf[s.installationPackageId].push_back(std::move(rel));
     }
-  std::unordered_map<Id, std::string> roots;
+  std::unordered_map<Id, std::string> roots = model_.packageFolders;
   auto packageRel = [&](Id package) { return "OrganInstallationPackages/" + dirName(package) + "/"; };
   // Matched as the samples are read, ignoring case: a package unpacked on a
   // case-sensitive disk with "pipes/GO/04-Rea" for the definition's
@@ -14682,7 +14842,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // symlinks -- OrganDefinitions or OrganInstallationPackages relocated onto
   // another drive -- where the plain parent walk can land somewhere that no
   // longer has OrganInstallationPackages beside it.
-  const juce::File root(
+  juce::File root(
       mp::deriveOrganRoot(effectiveOdf.getFullPathName().toStdString()));
 
   loadSettingsFor(effectiveOdf);
@@ -14726,6 +14886,20 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   opts.reportUnreadFields = reportUnreadFields_;
   opts.grandOrgueTremulantPitch = goTremulantPitch_;
   opts.grandOrgueSwellFilter = goSwellFilter_;
+  opts.recipes = extension_ != nullptr;
+  opts.findOrgan = [this](const std::string& name, Id id) { return installedOrgan(name, id).getFullPathName().toStdString(); };
+  opts.rootOf = [this](const OrganModel& organ, const std::string& at) {
+    if (at.empty() || juce::File(juce::String::fromUTF8(at.c_str())).getChildFile("OrganInstallationPackages").isDirectory()) return std::string();
+    seedSampleLibraries();
+    return libraryHolding(organ).getFullPathName().toStdString();
+  };
+  opts.controlsAtRest = controlsAtRest;
+  opts.notesInFiles = [this](const OrganModel& organ, const std::vector<Id>& samples, const std::string& at) {
+    // The library the organ plays from still has the folders of the last one.
+    SampleLibrary files;
+    files.setPackageRoots(organ.packageFolders);
+    return files.readFileMidiNotes(samples, organ, at, 0, [this] { return loadProgress_.isCancelled(); });
+  };
   // A folder the player named for this organ wins over anything derived from
   // the definition's own path. Some layouts cannot be worked out from the
   // path at all: a link followed on the way in can leave the definition in a
@@ -14766,7 +14940,15 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   }
 
   phases.mark("odf parse");
-  grandOrgueSet_ = isGrandOrgueDefinition(effectiveOdf.getFullPathName().toStdString());
+  // An organ file of the program's own plays the samples of the organ it is
+  // made from: what follows goes by that one's definition.
+  juce::File setOdf = effectiveOdf;
+  if (loaded.edited != nullptr && !loaded.edited->baseFile.empty()) {
+    setOdf = juce::File(juce::String::fromUTF8(loaded.edited->baseFile.c_str()));
+    root = juce::File(juce::String::fromUTF8(mp::deriveOrganRoot(loaded.edited->baseFile).c_str()));
+    if (!organRootOverride_.isDirectory()) opts.organRootDir = root.getFullPathName().toStdString();
+  }
+  grandOrgueSet_ = isGrandOrgueDefinition(setOdf.getFullPathName().toStdString());
   if (!result.diagnostics.latchedDrawstops.empty())
     juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(result.diagnostics.latchedDrawstops.size())) +
                              " drawstop switch(es) the definition marks momentary latch");
@@ -14794,7 +14976,11 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // The organ being left: what was played on it, while its name is known.
   savePlayedPipes(true);
   pipeStarts_.clear();
+  // The stops the program sounds itself.
+  if (extension_ != nullptr) extension_->organOpening(loaded);
   model_ = std::move(loaded);
+  editTrims_.clear();
+  loadedRecipes_.clear();
   // The pipes by id, for the sparse loading. Rebuilt here because the pipes
   // are new: the old ones belong to the organ being left.
   buildPipeIndex();
@@ -15437,12 +15623,22 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s;
   };
+  // By the names the set gives them: an organ file may rename either.
+  const auto nameInSet = [this](const auto& all, const auto& base, Id id) -> const std::string& {
+    if (model_.edited != nullptr)
+      if (const auto it = (model_.edited->base.*base).find(id); it != (model_.edited->base.*base).end()) return it->second.name;
+    return all.at(id).name;
+  };
+  const auto stopName = [&](Id id) -> const std::string& { return nameInSet(model_.stops, &OrganModel::stops, id); };
   std::unordered_map<std::string, Id> knobByName;
   for (const auto& [id, sw] : model_.switches) {
-    if (sw.dispInstanceId == 0 || !sw.clickable || sw.name.empty()) continue;
+    if (sw.dispInstanceId == 0 || !sw.clickable || nameInSet(model_.switches, &OrganModel::switches, id).empty()) continue;
+    // A knob added by the program or in an organ file stands for its own stop,
+    // whatever the organ's are called.
+    if (sw.programProvided || isEditId(id)) continue;
     // First wins: the console page is listed before the shadow copies, and
     // either lights the same stop anyway.
-    knobByName.emplace(tidy(sw.name), id);
+    knobByName.emplace(tidy(nameInSet(model_.switches, &OrganModel::switches, id)), id);
   }
 
   // A knob wired into the nodes of several stops of one division, none of
@@ -15471,7 +15667,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
           theirs = false;
         const auto [from, to] = stopsOfNode.equal_range(node);
         for (auto it = from; it != to && theirs; ++it) {
-          const auto named = knobByName.find(tidy(it->second->name));
+          const auto named = knobByName.find(tidy(stopName(it->second->stopId)));
           if (named != knobByName.end() && named->second != knob) theirs = false;
         }
         if (!theirs) break;
@@ -15531,7 +15727,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     if (stop.controllingSwitchId == 0 || organsOwn(stop.controllingSwitchId)) continue;
     const Id ps = playerSwitchFor(stop.controllingSwitchId);
     if (isKnob(ps)) continue;                 // the wiring already found one
-    const auto it = knobByName.find(tidy(stop.name));
+    if (isEditId(stopId)) continue;           // an added stop has a switch of its own
+    const auto it = knobByName.find(tidy(stopName(stopId)));
     if (it != knobByName.end()) stopKnob_[stopId] = it->second;
   }
   // Drawn switch -> stops, for the console click path. The wiring carries a
@@ -15573,17 +15770,17 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     for (const auto& [stopId, stop] : model_.stops)
       if (const auto gate = onlyOnCondition.find(stop.controllingSwitchId);
           gate != onlyOnCondition.end() && gate->second)
-        takes[{playerSwitchFor(stop.controllingSwitchId), stop.name}].insert(stop.controllingSwitchId);
+        takes[{playerSwitchFor(stop.controllingSwitchId), stopName(stopId)}].insert(stop.controllingSwitchId);
     for (const auto& [stopId, stop] : model_.stops) {
       if (stop.controllingSwitchId == 0) continue;
       standsFor(stop.controllingSwitchId, stopId);
       const Id player = playerSwitchFor(stop.controllingSwitchId);
       const auto gate = onlyOnCondition.find(stop.controllingSwitchId);
-      const auto twins = takes.find({player, stop.name});
+      const auto twins = takes.find({player, stopName(stopId)});
       standsFor(player, stopId,
                 gate == onlyOnCondition.end() || !gate->second ||
                     (twins != takes.end() && twins->second.size() > 1 && isKnob(player) &&
-                     knobByName.count(tidy(stop.name)) != 0 && knobByName.at(tidy(stop.name)) == player));
+                     knobByName.count(tidy(stopName(stopId))) != 0 && knobByName.at(tidy(stopName(stopId))) == player));
       const auto knob = stopKnob_.find(stopId);
       if (knob != stopKnob_.end()) standsFor(knob->second, stopId);
     }
@@ -15695,14 +15892,14 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // its folder: a cache written for a set on one drive serves the same set
     // opened from another (#1106).
     samples_.setCacheDir(cacheDirectory().getFullPathName().toStdString());
-    std::string odfStamp = definitionStamp(effectiveOdf);
+    std::string odfStamp = definitionStamp(setOdf);
     // A converted organ's sample table is the importer's work, not the
     // file's: a newer importer can number the same samples differently
     // while the .organ file stays as it was. The stamp covers the table
     // itself, so a cache from another importer is never read against it.
     // A jOrgan organ's samples are files its translation wrote: its stamp
     // covers the translation's own stamp too.
-    const std::string odfPath = effectiveOdf.getFullPathName().toStdString();
+    const std::string odfPath = setOdf.getFullPathName().toStdString();
     if (isJOrganDisposition(odfPath))
       odfStamp += "|" + root.getChildFile("import.stamp").loadFileAsString().toStdString();
     if (isGrandOrgueDefinition(odfPath) || isJOrganDisposition(odfPath)) {
@@ -15734,7 +15931,12 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // shared one is replaced by the next organ loaded. An organ's own choice
     // comes next (#1033), then the program's.
     samples_.setCacheMode(organCacheMode());
+    // A changed organ that needs the same samples may read the cache of the
+    // organ it is made from.
+    const bool ownSamples = model_.edited != nullptr && !model_.edited->samples.empty();
+    if (ownSamples) odfStamp += "|changed " + model_.edited->samples;
     samples_.setCacheIdentity(organKey(), odfStamp);
+    if (model_.edited != nullptr && !ownSamples) samples_.setCacheBase(keyOf(model_.edited->base, setOdf));
     loadedStamp_ = odfStamp;
 
     // An organ unpacked from its packages keeps its samples there: the
@@ -17286,9 +17488,12 @@ void MasterpieceProcessor::followPitchControl(const Pipe& pipe, const PipeLayer&
 }
 
 float MasterpieceProcessor::voicingGainOf(Id rankId, Id pipeId) const {
-  if (!graph_.engineSwitch.enableVoicing || voicing_.live().empty()) return 1.0f;
+  float edited = 1.0f;
+  if (!editTrims_.empty())
+    if (const auto t = editTrims_.find(rankId); t != editTrims_.end()) edited = t->second.gain;
+  if (!graph_.engineSwitch.enableVoicing || voicing_.live().empty()) return edited;
   const float db = voicing_.live().effective(rankId, pipeId).gainDb;
-  return db == 0.0f ? 1.0f : juce::Decibels::decibelsToGain(db, -100.0f);
+  return db == 0.0f ? edited : edited * juce::Decibels::decibelsToGain(db, -100.0f);
 }
 
 void MasterpieceProcessor::retargetVoicing(int numFrames) {

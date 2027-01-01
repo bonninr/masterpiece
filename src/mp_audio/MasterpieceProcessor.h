@@ -49,6 +49,7 @@
 #include "MidiRecorder.h"
 #include "MidiWatch.h"
 #include "ScorePlayer.h"
+#include "OrganExtension.h"
 #include "SplitKeyboardHost.h"
 #include "SampleLibrary.h"
 #include "HalfBandUpsampler.h"
@@ -483,6 +484,19 @@ public:
   // `timeoutMs`.
   bool stopLoad(int timeoutMs);
   const OrganModel& organModel() const { return model_; }
+  // Takes the names, pages, pictures and knobs of `look`: this organ after
+  // changes to its organ file that leave the sound as it is. `edits` is what
+  // the file says now. Message thread.
+  void takeLook(const OrganModel& look, const OrganEdits& edits);
+  // The levels, tunings and recipes of the organ file's ranks as an editor has
+  // them, heard at once on what is loaded, and written nowhere. A rank that
+  // stops of two minds share follows `stopInHand`. Message thread.
+  void hearEdits(const OrganEdits& edits, Id stopInHand = 0);
+  // How much louder that makes a rank, in dB.
+  double editedGainDb(Id rankId) const {
+    const auto it = editTrims_.find(rankId);
+    return it != editTrims_.end() ? juce::Decibels::gainToDecibels(static_cast<double>(it->second.gain), -100.0) : 0.0;
+  }
   // What a display send writes for its object: the stop or control's name.
   std::string displayNameOf(MidiTargetKind kind, Id id) const;
   const SampleLibrary& sampleLibrary() const { return samples_; }
@@ -698,6 +712,12 @@ public:
   // or on a set that pairs them by name (Friesach) the knob of the same name.
   // 0 for a stop with no controlling switch.
   Id stopKnobFor(Id stopId) const;
+  // The one switch that stands for a control and all its copies here.
+  Id keepSwitchFor(Id switchId) const {
+    const Id id = midiSwitchFor(switchId);
+    const auto it = switchTogether_.find(id);
+    return it == switchTogether_.end() ? id : it->second;
+  }
 
   // --- controls kept on (#1832) -----------------------------------------
   // A control the player wants in for good, such as a Barker machine, a
@@ -1477,6 +1497,9 @@ public:
   // the two calls in the MIDI handling.
   SplitKeyboardHost& splitKeyboard() { return split_; }
   const SplitKeyboardHost& splitKeyboard() const { return split_; }
+  // The part of the program that adds stops of its own to the organ; null in
+  // a build with none.
+  OrganExtension* extension() { return extension_.get(); }
   // Persisted next to the organ definition, per organ: a player's console
   // mapping is theirs, and must never be written into a licensed sample set.
   // --- which organ is this? ----------------------------------------------
@@ -1502,6 +1525,7 @@ public:
   // _General table, which is the first thing in the file. The organ's own
   // name goes to `name` when one is asked for.
   static std::string organKeyFor(const juce::File& odf, std::string* name = nullptr);
+  static std::string keyOf(const OrganModel& organ, const juce::File& odf);
 
   // Where one of an organ's files lives, adopting the older filename-based
   // name when that is what is on disk.
@@ -3077,6 +3101,11 @@ public:
     testNoteOn_.store(on, std::memory_order_release);
     testNoteRestart_.store(true, std::memory_order_release);
   }
+  // Sounds it at this key, whether or not it sounds at another or at the same.
+  void playTestNote(int key) {
+    testNoteWanted_.store(key, std::memory_order_release);
+    testNoteRestart_.store(true, std::memory_order_release);
+  }
   // The key the test note sounds at, or -1.
   int testNoteKey() const { return testNoteKey_.load(std::memory_order_acquire); }
   // The last key pressed, on any keyboard, from MIDI or the screen, and a
@@ -3615,6 +3644,8 @@ public:
   // The organs installed here and in every known library, as definition
   // files: what the Open window lists under Installed.
   juce::Array<juce::File> installedOrgans() const;
+  // The one of that name and number, wherever it is now.
+  juce::File installedOrgan(const std::string& name, Id id) const;
   void setOrganRootOverride(const juce::File& dir) { organRootOverride_ = dir; }
   // The next loads list the definition's fields nothing read, in
   // LoadResult::diagnostics.unreadFields. For mp-render --check.
@@ -3947,6 +3978,15 @@ private:
   std::atomic<bool> voicingChanged_{false};
   // The voicing's level for a pipe, as a gain; 1 for none.
   float voicingGainOf(Id rankId, Id pipeId) const;
+  // What hearEdits() adds to a rank. Empty but while an organ is edited.
+  struct EditTrim {
+    float gain = 1.0f;
+    double ratio = 1.0;
+    double decay = 0.0;  // of its releases, in dB a second; it is in the pipes of the model
+    bool operator==(const EditTrim&) const = default;
+  };
+  std::unordered_map<Id, EditTrim> editTrims_;
+  std::map<Id, std::map<std::string, std::string>> loadedRecipes_;  // of the ranks heard with another
   // How many notes of a rank are loaded: 1 for every note, 2 for every second
   // note, 3 for every third. Saved with the organ.
   int sparseEvery_ = 1;
@@ -4073,6 +4113,8 @@ private:
   std::unordered_map<Id, std::vector<Id>> stopsBySwitch_;
   // The continuous controls live in the network (network_ below).
   BlockHints blockHints_;  // before the voices, whose render threads name themselves to it
+  // Outlives the voices, which may play its pipes.
+  std::unique_ptr<OrganExtension> extension_;
   VoiceEngine voices_;
   SampleLibrary samples_;
   std::vector<Id> preloadStops_;
@@ -4602,7 +4644,7 @@ private:
   std::atomic<int> pendingVoicingStep_{0};
   std::atomic<uint32_t> voicingSteps_{0};
   std::atomic<bool> testNoteOn_{false}, testNoteRestart_{false};
-  std::atomic<int> testNoteKey_{-1};
+  std::atomic<int> testNoteKey_{-1}, testNoteWanted_{-1};
   std::atomic<int> lastKey_{-1};
   std::atomic<uint32_t> keysPressed_{0};
   void keyPressed(int midiNote) {
@@ -4800,12 +4842,6 @@ private:
   std::unordered_set<Id> keptSwitches_;
   bool keptSwitch(Id switchId) const { return !keptSwitches_.empty() && keptSwitches_.count(switchId) != 0; }
   void followKeptOn();
-  // The one switch that stands for a control and all its copies here.
-  Id keepSwitchFor(Id switchId) const {
-    const Id id = midiSwitchFor(switchId);
-    const auto it = switchTogether_.find(id);
-    return it == switchTogether_.end() ? id : it->second;
-  }
   // Whether this organ remembers anything at all; most do not, and they never
   // pay for a write.
   bool hasRememberedState_ = false;

@@ -7,7 +7,11 @@ add_library(mp_core STATIC
   Perspectives.h Perspectives.cpp
   LoadPlan.h
   ObjectLabels.h ObjectLabels.cpp
+  Footage.h Footage.cpp
+  DivisionGround.h DivisionGround.cpp
+  OrganEdits.h OrganEdits.cpp
   OrganStructure.h OrganStructure.cpp
+  OwnScale.h OwnScale.cpp
   PathCase.h PathCase.cpp
   SparseLoading.h SparseLoading.cpp
   TremulantShape.h TremulantShape.cpp

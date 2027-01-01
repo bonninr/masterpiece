@@ -6,6 +6,7 @@
 //  - CODM compile with HW defaults (MP-CODM-HWv9)
 //  - WAV-only v1; detect HBW/HBX + licence-gated, report rank list.
 #pragma once
+#include "OrganEdits.h"
 #include "OrganModel.h"
 #include <functional>
 #include <string>
@@ -90,6 +91,30 @@ public:
     // default shade filter on every box.
     bool grandOrgueTremulantPitch = false;
     bool grandOrgueSwellFilter = false;
+    // The program can sound a rank that has a recipe and no recordings. An
+    // organ of nothing else is an error where it cannot.
+    bool recipes = false;
+    // For the organs of the program's own files (OrganEdits). The changes as
+    // the editor holds them, in place of those in the file, with the folder
+    // their pictures are in: with them any organ can be opened changed.
+    const OrganEdits* edits = nullptr;
+    std::string editsFolder;
+    // Where an organ is now that is not where the file says: its definition,
+    // or nothing.
+    std::function<std::string(const std::string& name, Id organId)> findOrgan;
+    // Where the packages of an organ are that stops are taken from, when they
+    // may be elsewhere than beside its definition. Empty: they are there.
+    std::function<std::string(const OrganModel&, const std::string& root)> rootOf;
+    // Opens an organ that stops are taken from; the loader's own when null.
+    OrganOpener openOrgan;
+    // What the controls of an organ are at once it has started, for the
+    // levels of the stops taken from it.
+    std::function<std::unordered_map<Id, int>(const OrganModel&)> controlsAtRest;
+    // The notes in the files of some of an organ's samples, MIDI numbers with
+    // their fraction, for an organ whose definition tells no pitch.
+    std::function<std::unordered_map<Id, double>(const OrganModel&, const std::vector<Id>& samples, const std::string& root)> notesInFiles;
+    // How many organs deep: one may take stops from another that does.
+    int depth = 0;
   };
 
   // Detect by header/extension: full vs CODM vs SQLite-exported XML.
@@ -111,6 +136,13 @@ private:
   // root element that does not say which format it is.
   bool loadFromDocument(const pugi::xml_document& doc, const std::string& head, const std::string& fileNameHint,
                         const Options& opts, OrganModel& outModel, OdfDiagnostics& outDiag);
+  // A definition as it stands; `organ` holds the bytes of an .organ file.
+  bool loadPlain(const std::string& odfPath, const std::string& organ, const Options& opts,
+                 OrganModel& outModel, OdfDiagnostics& outDiag);
+  // One with the program's own changes made in it.
+  bool loadChanged(const std::string& odfPath, const std::string& organ, bool ownFile,
+                   const OrganEdits& edits, const Options& opts, OrganModel& outModel,
+                   OdfDiagnostics& outDiag);
 };
 
 // A native file chooser may resolve a symlinked OrganDefinitions directory
