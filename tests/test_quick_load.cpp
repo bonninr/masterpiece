@@ -572,8 +572,11 @@ public:
       same(f, fresh, again, "a damaged cache");
     }
 
-    // Cancelled half way: neither a cache nor a part of one.
-    {
+    // Cancelled half way: neither a cache nor a part of one. On a busy computer
+    // the cancel may come when every sample is in, and the cache is then whole
+    // and rightly kept: that load is made again.
+    bool cut = false;
+    for (int attempt = 0; attempt < 50 && !cut; ++attempt) {
       f.cache.deleteRecursively();
       f.cache.createDirectory();
       L lib;
@@ -584,11 +587,12 @@ public:
         while (progress.done.load() < 20) std::this_thread::yield();
         progress.cancelled.store(true);
       });
-      f.load(lib, &progress);
+      cut = f.load(lib, &progress).loaded < count;
       cancel.join();
       lib.finishCacheWrite(false);
-      MP_CHECK(files(f, "*") == files(f, "*.txt"), "cancelled: no cache is left, nor a part of one");
+      if (cut) MP_CHECK(files(f, "*") == files(f, "*.txt"), "cancelled: no cache is left, nor a part of one");
     }
+    MP_CHECK(cut, "a load is cancelled half way");
 
     // A file that cannot be read: a cache holds the whole organ or is none.
     {
