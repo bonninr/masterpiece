@@ -24,6 +24,7 @@
 using mp::test::Category;
 using mp::test::ConsoleOrgan;
 using mp::test::EditorFolder;
+using mp::test::Heard;
 using mp::test::writeConsoleOrgan;
 
 namespace {
@@ -40,22 +41,6 @@ using Msg = juce::MidiMessage;
 
 std::string pathOf(const juce::File& f) { return f.getFullPathName().toStdString(); }
 
-struct Heard {
-  float peak = 0.0f;
-  std::vector<float> left;
-  double at(double hz) const {
-    double re = 0.0, im = 0.0, w = 0.0;
-    for (size_t i = 0; i < left.size(); ++i) {
-      const double window = 0.5 - 0.5 * std::cos(2.0 * 3.141592653589793 * static_cast<double>(i) / static_cast<double>(left.size()));
-      const double a = 2.0 * 3.141592653589793 * hz * static_cast<double>(i) / 48000.0;
-      re += left[i] * window * std::cos(a);
-      im += left[i] * window * std::sin(a);
-      w += window;
-    }
-    return 2.0 * std::sqrt(re * re + im * im) / w;
-  }
-};
-
 Heard play(mp::MasterpieceProcessor& p, int blocks) {
   Heard h;
   for (int b = 0; b < blocks; ++b) {
@@ -63,8 +48,7 @@ Heard play(mp::MasterpieceProcessor& p, int blocks) {
     buf.clear();
     juce::MidiBuffer m;
     p.processBlock(buf, m);
-    h.peak = std::max(h.peak, buf.getMagnitude(0, 256));
-    for (int i = 0; i < 256; ++i) h.left.push_back(buf.getSample(0, i));
+    h.take(buf);
   }
   return h;
 }

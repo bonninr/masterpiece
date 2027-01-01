@@ -99,7 +99,10 @@ public:
   bool changed() const { return !same(now_, saved_); }
   void saved() { saved_ = now_; }
   // The organ is loaded with the changes as they are.
-  void opened() { opened_ = now_; }
+  void opened() {
+    opened_ = now_;
+    parts_.clear();
+  }
   // They change what the engine plays: the organ has to be loaded again.
   bool soundsOther() const;
   // For what is no edit, the organ's name and number in its file: in every
@@ -149,7 +152,7 @@ public:
     OrganEdits::Rank made;
     int firstKey = 36, keys = 61, shift = 0;
   };
-  std::vector<Part> parts(Id stop) const;
+  const std::vector<Part>& parts(Id stop) const;  // until the next change
   // The engine plays the ranks it has now, though maybe at another level.
   bool isLoaded(Id stop) const;
   // The keys of a division, and the divisions that have any.
@@ -196,7 +199,12 @@ public:
   // The ranks under a stop, by their places in parts().
   bool keys(Id stop, size_t part, const std::string& what, const std::function<void(OrganEdits::StopRank&)>& f, const std::string& merge = {});
   // For this stop alone: a rank that others play too is copied first.
-  bool sound(Id stop, size_t part, const std::string& what, const std::function<void(OrganEdits::Rank&)>& f, const std::string& merge = {});
+  bool sound(Id stop, size_t part, const std::string& what, const std::function<void(OrganEdits::Rank&)>& f, const std::string& merge = {}) {
+    return sound({{stop, part}}, what, f, merge);
+  }
+  // Several ranks, of whatever stops, in one step.
+  using Ranks = std::vector<std::pair<Id, size_t>>;
+  bool sound(const Ranks& ranks, const std::string& what, const std::function<void(OrganEdits::Rank&)>& f, const std::string& merge = {});
   bool addPart(Id stop, const NewStop::Part& part);
   // These in place of those it has.
   bool setParts(Id stop, const std::vector<NewStop::Part>& parts);
@@ -250,6 +258,7 @@ private:
   OrganEdits::Stop& ranksIn(OrganEdits& e, Id stop) const;
   static OrganEdits::StopRank made(OrganEdits& e, const NewStop::Part& part);
   OrganEdits::Rank copyOfRank(Id rank) const;
+  OrganEdits::Rank* rankIn(OrganEdits& e, Id stop, size_t part) const;
   bool writesName(const TextInstance& t, const std::string& name) const;
   // A title of a page: the division's name, or the organ's.
   void renameTexts(OrganEdits& e, const std::string& was, const std::string& name) const;
@@ -265,6 +274,7 @@ private:
   std::unordered_map<Id, std::pair<Id, size_t>> pictureAt_, textAt_;  // the page, and the place on it
   std::unordered_map<Id, Works> works_;
   std::unordered_map<Id, Id> stopOfSwitch_, knobSwitch_;  // by the knob's switch; by the stop
+  mutable std::unordered_map<Id, std::vector<Part>> parts_;
 };
 
 // "Principal\n8'" and "principal 8'" are one name.

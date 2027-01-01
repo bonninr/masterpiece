@@ -58,6 +58,7 @@ Editor::Editor(mp::ui::MasterpieceEditor& window, MasterpieceProcessor& proc)
 }
 
 Editor::~Editor() {
+  listen(false);
   masterReference.clear();
   if (session_ != nullptr) console().onRebuilt = nullptr;
 }
@@ -180,6 +181,7 @@ void Editor::start() {
 
 void Editor::stop() {
   if (!isOn()) return;
+  listen(false);
   setPlaying(false);
   layer_.mark({});
   console().onRebuilt = nullptr;
@@ -210,6 +212,68 @@ void Editor::hear() {
   const auto& edits = session_->edits();
   proc_.hearEdits(edits, things.size() == 1 && things[0].kind == Thing::Kind::Picture ? session_->stopOf(things[0].id) : 0);
   if (room_ != std::pair(edits.reverbSeconds, edits.reverbWidth)) startTimer(200);
+  // Other ranks, or the same ones on other keys.
+  if (listening_ && heard() != proc_.voicingTarget()) listen(true);
+}
+
+Id Editor::loadedRank(const EditSession::Part& part) const {
+  const auto& ranks = proc_.organModel().ranks;
+  if (const Id own = idOf(EditKind::Rank, part.rank); ranks.count(own) != 0) return own;
+  // A copy sounds on the rank it is a copy of.
+  return part.source.name.empty() && ranks.count(part.made.rank) != 0 ? part.made.rank : 0;
+}
+
+VoicingTarget Editor::heard() const {
+  VoicingTarget out;
+  if (!isOn() || reopening_) return out;
+  // A stop that waits for a save too, as far as its pipes are loaded.
+  for (const Id stop : stopsInHand())
+    for (const auto& p : session_->parts(stop))
+      if (const Id rank = loadedRank(p); rank != 0) {
+        out.ranks.push_back(rank);
+        out.keys.push_back({p.firstKey, p.firstKey + p.keys - 1, p.shift});
+      }
+  return out;
+}
+
+void Editor::listen(bool on) {
+  const auto to = on ? heard() : VoicingTarget();
+  if (to.ranks.empty()) {
+    if (std::exchange(listening_, false)) {
+      keyWatch_.stopTimer();
+      proc_.setTestNote(false);
+      proc_.setVoicingTarget(before_);
+    }
+    pane_.refresh();
+    return;
+  }
+  if (!listening_) before_ = proc_.voicingTarget();
+  proc_.setVoicingTarget(to);
+  if (!std::exchange(listening_, true)) proc_.setTestNote(true);
+  setListenKey(listenKey_);
+  keyWatch_.startTimerHz(10);
+}
+
+int Editor::listenKey() const {
+  int key = listenKey_, off = 128;
+  for (const auto& k : heard().keys) {
+    const int near = std::clamp(listenKey_, k.first, std::max(k.first, k.last));
+    if (std::abs(near - listenKey_) < off) off = std::abs(near - listenKey_), key = near;
+  }
+  return key;
+}
+
+void Editor::setListenKey(int key) {
+  listenKey_ = std::clamp(key, 0, 127);
+  if (listening_) proc_.playTestNote(listenKey());
+  pane_.refresh();
+}
+
+void Editor::followKey() {
+  const int now = proc_.testNoteKey();
+  if (std::exchange(playedKey_, now) == now || now < 0 || now == listenKey()) return;
+  listenKey_ = now;
+  pane_.refresh();
 }
 
 void Editor::hearRoom(const OrganEdits& edits) {
@@ -348,7 +412,8 @@ void Editor::loadEnded(bool ok) {
     if (auto then = std::exchange(afterLoad_, nullptr)) then(ok);
     return;
   }
-  // Another organ is there.
+  // Another organ is there, with ranks of its own.
+  before_ = {};
   stop();
 }
 
@@ -417,6 +482,7 @@ void Editor::saveTo(const juce::File& to, bool reload, std::function<void(bool)>
   fresh_.clear();
   for (const auto& [n, r] : session_->edits().ranks)
     if (r.source != 0 && !r.gain && !r.releaseDecay && proc_.organModel().ranks.count(editId(EditKind::Rank, n)) == 0) fresh_.insert(n);
+  listen(false);
   reopening_ = true;
   afterLoad_ = std::move(then);
   markAfter_ = layer_.marked();
@@ -428,6 +494,7 @@ void Editor::saveTo(const juce::File& to, bool reload, std::function<void(bool)>
 void Editor::marksChanged() {
   pane_.chose();
   pane_.showFields();
+  if (listening_) listen(true);
 }
 
 void Editor::open(Thing) { pane_.focusName(); }
@@ -760,6 +827,13 @@ std::vector<Id> Editor::markedStops() const {
   return out;
 }
 
+std::vector<Id> Editor::stopsInHand() const {
+  std::vector<Id> out;
+  for (const Id knob : markedStops())
+    if (const Id stop = session_->stopOf(knob); std::find(out.begin(), out.end(), stop) == out.end()) out.push_back(stop);
+  return out;
+}
+
 void Editor::chooseStops(const std::vector<Pick>& picks) {
   if (!isOn()) return;
   const auto knobs = markedStops();
@@ -799,19 +873,16 @@ std::vector<Editor::Guest> Editor::guests() const {
 
 bool Editor::canMatch() const {
   if (proc_.extension() == nullptr || session_ == nullptr) return false;
-  const auto knobs = markedStops();
+  const auto stops = stopsInHand();
   const auto all = guests();
-  return std::any_of(all.begin(), all.end(), [&](const Guest& g) {
-    return std::any_of(knobs.begin(), knobs.end(), [&](Id knob) { return session_->stopOf(knob) == g.stop; });
-  });
+  return std::any_of(all.begin(), all.end(), [&](const Guest& g) { return std::find(stops.begin(), stops.end(), g.stop) != stops.end(); });
 }
 
 void Editor::match() {
   if (!canMatch()) return;
-  std::set<Id> stops;
-  for (const Id knob : markedStops()) stops.insert(session_->stopOf(knob));
+  const auto stops = stopsInHand();
   auto all = guests();
-  std::erase_if(all, [&](const Guest& g) { return stops.count(g.stop) == 0; });
+  std::erase_if(all, [&](const Guest& g) { return std::find(stops.begin(), stops.end(), g.stop) == stops.end(); });
   match(all);
 }
 
@@ -924,6 +995,8 @@ bool Editor::added(int item) {
 }
 
 void Editor::setPlaying(bool playing) {
+  // The test note takes every key.
+  if (playing) listen(false);
   layer_.setPlaying(playing);
   pane_.refresh();
 }

@@ -55,8 +55,11 @@ private:
   void pictureForm(EditSession& s, const std::vector<Id>& things);
   void pictureRow(const std::vector<Id>& things);
   void rankRows(Id stop);
+  // The test note of the marked stops, and its key.
+  void listenRow();
   Form::Button matchButton();
-  void soundForm(EditSession& s, Id stop);
+  Form::Button soundButton(std::function<void()> press);
+  void soundForm(EditSession& s, const std::vector<Id>& stops);
   void placeRows(Thing thing);
   void commonRows();
   void button(juce::TextButton& b, const juce::String& text, const juce::String& tip, std::function<void()> press);
@@ -69,7 +72,7 @@ private:
   std::unique_ptr<Chooser> chooser_;
   Chooser::Memory memory_;
   bool focusName_ = false, choosing_ = false, sounding_ = false, turned_ = false;
-  int soundOf_ = -1;  // the rank; -1: all of them
+  int soundOf_ = -1;  // the rank of the only stop; -1: all there are
   juce::String shape_;
   std::vector<Thing> shown_;
 };

@@ -25,6 +25,7 @@ public:
   std::unique_ptr<juce::Component> makeView(MasterpieceProcessor& processor, std::function<void()> reopen) override;
   std::vector<ReadyPanel> readyPanels() const override;
   std::vector<RecipeField> fields() const override;
+  PipeTone toneOf(const Recipe& recipe, int key) const override;
   RecipeGround groundIn(const MasterpieceProcessor& processor, Id division) const override;
   StopsSound soundOf(const MasterpieceProcessor& processor, const std::set<Id>& ranks) const override;
   StopsSound soundBeside(const MasterpieceProcessor& processor, const std::set<Id>& ranks, Id division) const override;

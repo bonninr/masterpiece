@@ -8,7 +8,9 @@
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/OrganExtension.h"
 #include "../src/mp_editor/Editor.h"
+#include "../src/mp_editor/Harmonics.h"
 #include "../src/mp_editor/InstallEditor.h"
+#include "../src/mp_editor/Library.h"
 #include "../src/mp_editor/OrganFile.h"
 #include "../src/mp_ui/Ui.h"
 
@@ -19,6 +21,7 @@
 
 using mp::test::Category;
 using mp::test::EditorFolder;
+using mp::test::Heard;
 using mp::test::writeConsoleOrgan;
 
 namespace {
@@ -92,12 +95,22 @@ struct Window {
     MP_CHECK(f != nullptr, std::string("the pane has the field ") + field);
     return f->getText();
   }
-  float block() {
-    juce::AudioBuffer<float> buf(2, 256);
-    buf.clear();
-    juce::MidiBuffer m;
-    p.processBlock(buf, m);
-    return buf.getMagnitude(0, 256);
+  Heard hear(int blocks) {
+    Heard h;
+    for (int b = 0; b < blocks; ++b) {
+      juce::AudioBuffer<float> buf(2, 256);
+      buf.clear();
+      juce::MidiBuffer m;
+      p.processBlock(buf, m);
+      h.take(buf);
+    }
+    return h;
+  }
+  float block() { return hear(1).peak; }
+  juce::Slider& slider(const char* field) {
+    auto* f = dynamic_cast<juce::Slider*>(form().field(TRANS(field)));
+    MP_CHECK(f != nullptr, std::string("the pane has the slider ") + field);
+    return *f;
   }
   void press(const char* button) {
     auto* b = dynamic_cast<juce::Button*>(form().field(TRANS(button)));
@@ -259,6 +272,24 @@ public:
     w.press("Picture");
     for (const char* style : {"Ivory", "Ringed", "Round", "Tab", "Tablet", "Piston"}) MP_CHECK(w.form().field(TRANS(style)) != nullptr, std::string("the library has ") + style);
     MP_CHECK(w.form().field(TRANS("Shoe")) == nullptr && w.form().field(TRANS("Letters")) == nullptr, "and for a knob no shoe");
+    // Whether a stop is drawn is seen from afar.
+    using mp::editor::Library;
+    Library library;
+    for (const auto& style : Library::styles(Library::For::Switch)) {
+      if (style.id == "piston") continue;  // it goes out again
+      mp::editor::Art a;
+      a.style = style.id, a.name = "Principal 8", a.width = style.width, a.height = style.height;
+      const auto light = [&](bool on) {
+        const auto image = library.preview(a, on);
+        const auto r = image.getBounds().withSizeKeepingCentre(image.getWidth() / 3, image.getHeight() / 3);
+        double sum = 0.0;
+        for (int y = r.getY(); y < r.getBottom(); ++y)
+          for (int x = r.getX(); x < r.getRight(); ++x) sum += image.getPixelAt(x, y).getPerceivedBrightness();
+        return sum / std::max(1, r.getWidth() * r.getHeight());
+      };
+      const double off = light(false), on = light(true);
+      MP_CHECK(off > 0.2 && on > 1.1 * off, style.id + " is brighter when drawn: " + std::to_string(off) + " and " + std::to_string(on));
+    }
 
     w.press("Ivory");
     auto art = w.editor->artOf(32);
@@ -412,7 +443,37 @@ public:
       for (size_t k = 0; k < i; ++k) apart = apart && !knobs[i].intersects(knobs[k]);
     }
     MP_CHECK(apart, "every knob in a place of its own on it");
-    MP_CHECK(s.undoes() == "New page" || !s.undoes().empty(), "a step");
+    MP_CHECK(!s.undoes().empty(), "a step");
+
+    // All of them voiced at once.
+    std::vector<Thing> all;
+    for (const auto& in : page.instances)
+      if (s.stopOf(in.instanceId) != 0) all.push_back(knob(in.instanceId));
+    w.layer().mark(all);
+    size_t ranks = 0;
+    const auto saying = [&](const char* key, const std::string& value) {
+      size_t n = 0;
+      ranks = 0;
+      for (const auto& t : all)
+        for (const auto& p : s.parts(s.stopOf(t.id))) {
+          const auto* v = mp::recipeValue(p.made.recipe, key);
+          ++ranks;
+          n += v != nullptr && *v == value ? 1 : 0;
+        }
+      return n;
+    };
+    w.press("Sound");
+    w.slider("Brightness").setValue(1.5, juce::sendNotificationSync);
+    MP_CHECK(saying("TiltDb", "1.50") == ranks && ranks >= 11, "every rank of the panel is brighter: " + std::to_string(saying("TiltDb", "1.50")) + " of " + std::to_string(ranks));
+    auto* style = dynamic_cast<juce::ComboBox*>(w.form().field(TRANS("Style")));
+    MP_CHECK(style != nullptr && style->getText() == "Dutch" && w.form().field(TRANS("Rank")) == nullptr, "the style is the same for all of them");
+    style->setText("English", juce::sendNotificationSync);
+    MP_CHECK(saying("Style", "english") == ranks, "and another one is put into all: " + std::to_string(saying("Style", "english")));
+    w.editor->undo();
+    w.editor->undo();
+    MP_CHECK(saying("TiltDb", "1.50") == 0 && saying("Style", "dutch") == ranks, "two steps");
+    w.press("Back");
+    w.layer().mark({});
     w.editor->undo();
     MP_CHECK(s.look()->stops.size() == 4 && w.editor->console().pageCount() == pages && !s.changed(), "one step back takes all of it");
     w.editor->redo();
@@ -431,6 +492,15 @@ public:
     bright->setValue(1.5, juce::sendNotificationSync);
     bright->setValue(2.0, juce::sendNotificationSync);
     MP_CHECK(*mp::recipeValue(s.parts(stop)[0].made.recipe, "TiltDb") == "2.00", "it goes into the recipe");
+    // What the pipe is made of, drawn.
+    const auto* drawn = dynamic_cast<mp::editor::Harmonics*>(w.form().field("Harmonics"));
+    MP_CHECK(drawn != nullptr && drawn->tone().harmonicsDb.size() > 4, "the harmonics are drawn");
+    const double pitch = drawn->tone().hz, second = drawn->tone().harmonicsDb[1] - drawn->tone().harmonicsDb[0];
+    bright->setValue(-4.0, juce::sendNotificationSync);
+    MP_CHECK(std::abs(drawn->tone().harmonicsDb[1] - drawn->tone().harmonicsDb[0] - second + 6.0) < 0.2, "and follow the slider: " + std::to_string(second) + " dB, " + std::to_string(drawn->tone().harmonicsDb[1] - drawn->tone().harmonicsDb[0]));
+    w.type("Key", "C5");
+    MP_CHECK(std::abs(drawn->tone().hz / pitch - 2.0) < 0.01, "and the key: " + std::to_string(pitch) + " Hz, " + std::to_string(drawn->tone().hz));
+    w.type("Key", "C4");
     auto* pipes = dynamic_cast<juce::ComboBox*>(w.form().field(TRANS("Footage")));
     MP_CHECK(pipes != nullptr && pipes->getNumItems() > 10, "and a list for the footage");
     pipes->setText("4'", juce::sendNotificationSync);
@@ -467,6 +537,127 @@ public:
   }
 };
 static EditorPanelsTest g_panels;
+
+// The marked stops alone on a key, while they are worked on.
+class EditorListenTest final : public mp::test::Test {
+public:
+  EditorListenTest() : Test("functional.editor.listen", Category::Functional) {}
+
+  void run() override {
+    Window w("mp-editor-listen");
+    auto& s = w.session();
+    const double c = 261.6256;
+    // After what rang before has died away.
+    const auto now = [&] {
+      w.hear(150);
+      return w.hear(60);
+    };
+    const auto says = [](const Heard& h) { return std::to_string(h.at(261.6256)) + " " + std::to_string(h.at(523.2511)) + " " + std::to_string(h.at(1046.5023)); };
+    w.p.setStopEngaged(902, true);
+    w.hear(8);
+    w.p.pressKeyDirect(702, 60, true);
+    const auto own = now();
+    w.p.pressKeyDirect(702, 60, false);
+    w.p.setStopEngaged(902, false);
+    const float rest = now().peak;
+    MP_CHECK(own.at(c) > 0.01 && rest < 1e-4f, "the Principal by its knob: " + says(own) + ", and then nothing: " + std::to_string(rest));
+
+    w.layer().mark({knob(32)});
+    MP_CHECK(w.shown("Key") == "C4" && !w.editor->isListening(), "a key to sound it at");
+    w.press("Test note");
+    auto h = now();
+    MP_CHECK(w.editor->isListening() && !w.p.stopEngaged(902) && std::abs(h.at(c) / own.at(c) - 1.0) < 0.02, "the same with the test note, and no stop drawn: " + says(h));
+    w.layer().mark({knob(33)});
+    h = now();
+    MP_CHECK(w.editor->isListening() && h.at(c) < 0.02 * own.at(c) && h.at(2.0 * c) > 0.5 * own.at(c), "it goes on to the Octave: " + says(h));
+    w.layer().mark({knob(32), knob(33)});
+    h = now();
+    MP_CHECK(std::abs(h.at(c) / own.at(c) - 1.0) < 0.02 && h.at(2.0 * c) > own.at(2.0 * c) + 0.5 * own.at(c), "or to both of them: " + says(h));
+
+    // Every edit is heard on it.
+    w.layer().mark({knob(32)});
+    w.type("Key", "C5");
+    h = now();
+    MP_CHECK(w.p.testNoteKey() == 72 && h.at(c) < 0.02 * own.at(c) && std::abs(h.at(2.0 * c) / own.at(c) - 1.0) < 0.05, "another key: " + says(h));
+    w.type("Key", "60");
+    w.slider("Level").setValue(-20.0, juce::sendNotificationSync);
+    h = now();
+    MP_CHECK(std::abs(h.at(c) / own.at(c) - 0.1) < 0.01, "a level: " + says(h));
+    w.editor->undo();
+    w.type("Shift", "12");
+    h = now();
+    MP_CHECK(w.p.testNoteKey() == 60 && h.at(c) < 0.02 * own.at(c) && std::abs(h.at(2.0 * c) / own.at(c) - 1.0) < 0.05, "a shift: " + says(h));
+    w.editor->undo();
+    w.type("Tuning", "100");
+    h = now();
+    MP_CHECK(std::abs(h.at(c * std::exp2(1.0 / 12.0)) / own.at(c) - 1.0) < 0.05, "a tuning: " + std::to_string(h.at(c * std::exp2(1.0 / 12.0))));
+    w.editor->undo();
+    w.type("Keys", "C5");
+    h = now();
+    MP_CHECK(w.p.testNoteKey() == 72 && w.shown("Key") == "C5" && h.at(2.0 * c) > 0.9 * own.at(c), "without that key it goes to the nearest one: " + std::to_string(w.p.testNoteKey()) + ", " + says(h));
+    w.editor->undo();
+    h = now();
+    MP_CHECK(!s.changed() && w.p.testNoteKey() == 60 && w.shown("Key") == "C4", "all back, and the key it was asked for with it: " + w.shown("Key").toStdString());
+
+    // The player's keys move it, and the field follows.
+    w.p.pressKeyDirect(703, 64, true);
+    w.p.pressKeyDirect(703, 64, false);
+    h = now();
+    w.editor->followKey();
+    MP_CHECK(w.p.testNoteKey() == 64 && w.shown("Key") == "E4" && h.at(c * std::exp2(4.0 / 12.0)) > 0.9 * own.at(c), "the player's key: " + w.shown("Key").toStdString());
+    w.press("Test note");
+    MP_CHECK(!w.editor->isListening() && now().peak < 1e-4f && w.p.voicingTarget().ranks.empty(), "the button ends it");
+
+    // It ends with the marks, with playing, and with the load after a save.
+    w.press("Test note");
+    now();
+    MP_CHECK(w.p.testNoteKey() == 64, "it remembers the key");
+    w.layer().mark({});
+    MP_CHECK(!w.editor->isListening() && now().peak < 1e-4f, "without a mark there is nothing to hear");
+    w.layer().mark({knob(39)});
+    MP_CHECK(w.form().field(TRANS("Test note")) == nullptr, "a shoe has no sound");
+    w.layer().mark({knob(32)});
+    w.press("Test note");
+    w.editor->setPlaying(true);
+    MP_CHECK(!w.editor->isListening() && now().peak < 1e-4f, "the organ played ends it");
+    w.p.setStopEngaged(902, true);
+    w.hear(8);
+    w.p.pressKeyDirect(702, 60, true);
+    h = now();
+    MP_CHECK(std::abs(h.at(c) / own.at(c) - 1.0) < 0.02, "and its keys play it: " + says(h));
+    w.p.pressKeyDirect(702, 60, false);
+    w.p.setStopEngaged(902, false);
+    w.editor->setPlaying(false);
+    w.editor->edit([](mp::editor::EditSession& e) { e.renameStop(902, "Diapason"); });
+    w.layer().mark({knob(32)});
+    w.press("Test note");
+    w.editor->saveAs("Heard", {});
+    MP_CHECK(!w.editor->isListening() && now().peak < 1e-4f && w.p.organModel().stops.at(902).name == "Diapason", "a load ends it");
+
+    // A copy that is not in the file yet sounds on the rank it is a copy of.
+    w.layer().mark({knob(32)});
+    w.editor->duplicate();
+    const Id copy = w.session().stopOf(w.editor->marked().at(0).id);
+    w.slider("Level").setValue(-6.0, juce::sendNotificationSync);
+    w.type("Key", "C4");
+    w.press("Test note");
+    h = now();
+    MP_CHECK(copy != 902 && std::abs(h.at(c) / own.at(c) - 0.501) < 0.02, "a copy of it: " + says(h));
+    w.press("Test note");
+
+    // The levels of several move together.
+    w.layer().mark({knob(32), knob(33), knob(34)});
+    w.editor->undo();
+    auto& now2 = w.session();
+    now2.sound(903, 0, "Level", [](mp::OrganEdits::Rank& r) { r.gain = 3.0; });
+    const auto gain = [&](Id stop) { return now2.parts(stop).at(0).made.gain.value_or(0.0); };
+    w.slider("Level").setValue(-4.0, juce::sendNotificationSync);
+    MP_CHECK(gain(902) == -4.0 && gain(903) == -1.0 && gain(904) == -4.0 && gain(901) == 0.0, "all by the same amount: " + std::to_string(gain(902)) + " " + std::to_string(gain(903)) + " " + std::to_string(gain(904)));
+    w.editor->undo();
+    MP_CHECK(gain(902) == 0.0 && gain(903) == 3.0 && gain(904) == 0.0, "in one step");
+  }
+};
+static EditorListenTest g_listen;
 
 // Organ > New: the console, what works on it, and stops given to its knobs.
 class EditorNewOrganTest final : public mp::test::Test {

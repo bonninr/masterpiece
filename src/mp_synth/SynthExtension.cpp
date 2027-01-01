@@ -102,6 +102,14 @@ void SynthExtension::hearRoom(std::optional<double> reverbSeconds, std::optional
 std::vector<ReadyPanel> SynthExtension::readyPanels() const { return recipePanels(); }
 std::vector<RecipeField> SynthExtension::fields() const { return recipeFields(); }
 
+PipeTone SynthExtension::toneOf(const Recipe& recipe, int key) const {
+  const RecipeRank made = rankOf(recipe);
+  PipeParams p;
+  float db = 0.0f;
+  if (key < 0 || key > 127 || !StopTypes::get().pipe(made.rank.type, made.rank.feetAt(key), key, made.style, made.rank.voicing, p, db)) return {};
+  return {p.f0, {p.hDb.begin(), p.hDb.begin() + std::clamp(p.harmonics, 0, kMaxHarmonics)}};
+}
+
 RecipeGround SynthExtension::groundIn(const MasterpieceProcessor& processor, Id division) const {
   const OrganSound own = listenTo(processor.organModel(), processor.sampleLibrary(), division, heardOf(processor));
   RecipeGround out;

@@ -1,5 +1,6 @@
 #include "Form.h"
 
+#include "../mp_ui/Styles.h"
 #include "../mp_ui/TextRoom.h"
 
 #include <algorithm>
@@ -259,10 +260,7 @@ void Form::named(std::function<Text()> name, std::function<void()> press, const 
   r.parts.push_back(std::move(l));
   readers_.push_back([&shown, name = std::move(name)] { shown.setText(name(), juce::dontSendNotification); });
   if (!press) return;
-  auto b = std::make_unique<juce::TextButton>(button);
-  b->onClick = std::move(press);
-  addAndMakeVisible(*b);
-  r.parts.push_back(std::move(b));
+  addButton(r, {button, std::move(press), {}, {}});
   r.end = true;
 }
 
@@ -294,37 +292,48 @@ void Form::text(const Text& name, std::function<Text()> get, std::function<void(
   r.parts.push_back(std::move(f));
 }
 
+void Form::addNumber(Row& r, Number n) {
+  auto f = std::make_unique<Field>();
+  auto* field = f.get();
+  field->setTitle(n.name);
+  field->setTooltip(n.tip);
+  field->setFont(juce::FontOptions(15.0f));
+  if (!n.say) field->setInputRestrictions(7, "-0123456789");
+  field->setJustification(juce::Justification::topRight);
+  const auto put = [this, set = std::move(n.set), low = n.low, high = n.high](int v) {
+    if (!reading_) set(std::clamp(v, low, high));
+  };
+  field->set = [this, put, read = std::move(n.read)](const juce::String& t) {
+    const auto v = read ? read(t) : t.containsAnyOf("0123456789") ? std::optional<int>(t.getIntValue()) : std::nullopt;
+    if (v) put(*v);
+    refresh();
+  };
+  field->step = [this, put, get = n.get](int by) {
+    if (const auto now = get()) put(*now + by);
+    refresh();
+  };
+  readers_.push_back([field, get = std::move(n.get), say = std::move(n.say)] {
+    const auto v = get();
+    field->show(!v ? juce::String() : say ? say(*v) : juce::String(*v));
+  });
+  addAndMakeVisible(*field);
+  r.parts.push_back(std::move(f));
+}
+
 void Form::numbers(std::vector<Number> fields) {
   auto& r = row({});
   for (auto& n : fields) {
     r.names.emplace_back();
     label(r.names.back(), n.name, 14.0f, 0.75f);
-    auto f = std::make_unique<Field>();
-    auto* field = f.get();
-    field->setTitle(n.name);
-    field->setTooltip(n.tip);
-    field->setFont(juce::FontOptions(15.0f));
-    if (!n.say) field->setInputRestrictions(7, "-0123456789");
-    field->setJustification(juce::Justification::topRight);
-    const auto put = [this, set = std::move(n.set), low = n.low, high = n.high](int v) {
-      if (!reading_) set(std::clamp(v, low, high));
-    };
-    field->set = [this, put, read = std::move(n.read)](const juce::String& t) {
-      const auto v = read ? read(t) : t.containsAnyOf("0123456789") ? std::optional<int>(t.getIntValue()) : std::nullopt;
-      if (v) put(*v);
-      refresh();
-    };
-    field->step = [this, put, get = n.get](int by) {
-      if (const auto now = get()) put(*now + by);
-      refresh();
-    };
-    readers_.push_back([field, get = std::move(n.get), say = std::move(n.say)] {
-      const auto v = get();
-      field->show(!v ? juce::String() : say ? say(*v) : juce::String(*v));
-    });
-    addAndMakeVisible(*field);
-    r.parts.push_back(std::move(f));
+    addNumber(r, std::move(n));
   }
+}
+
+void Form::number(Number n, Button b) {
+  auto& r = row(n.name);
+  addNumber(r, std::move(n));
+  addButton(r, std::move(b));
+  r.end = true;
 }
 
 void Form::choice(const Text& name, std::function<Choices()> list, std::function<int()> get, std::function<void(int)> set, const Text& tip) {
@@ -402,17 +411,24 @@ void Form::colour(const Text& name, std::function<juce::Colour()> get, std::func
   r.parts.push_back(std::move(s));
 }
 
+void Form::addButton(Row& r, Button b) {
+  auto t = std::make_unique<juce::TextButton>(b.name);
+  t->setTooltip(b.tip);
+  t->onClick = std::move(b.press);
+  if (b.enabled) readers_.push_back([button = t.get(), enabled = std::move(b.enabled)] { button->setEnabled(enabled()); });
+  if (b.on)
+    readers_.push_back([button = t.get(), on = std::move(b.on)] {
+      button->setColour(juce::TextButton::buttonOnColourId, mp::ui::chosenColour());
+      button->setToggleState(on(), juce::dontSendNotification);
+    });
+  addAndMakeVisible(*t);
+  r.parts.push_back(std::move(t));
+}
+
 void Form::buttons(std::vector<Button> all) {
   auto& r = row({});
   r.buttons = true;
-  for (auto& b : all) {
-    auto t = std::make_unique<juce::TextButton>(b.name);
-    t->setTooltip(b.tip);
-    t->onClick = std::move(b.press);
-    if (b.enabled) readers_.push_back([button = t.get(), enabled = std::move(b.enabled)] { button->setEnabled(enabled()); });
-    addAndMakeVisible(*t);
-    r.parts.push_back(std::move(t));
-  }
+  for (auto& b : all) addButton(r, std::move(b));
 }
 
 void Form::picture(const Text& name, std::function<juce::Image()> image, std::function<void()> press, const Text& tip) {
@@ -437,9 +453,10 @@ void Form::thumbs(std::vector<Thumb> all) {
   }
 }
 
-void Form::add(std::unique_ptr<juce::Component> own, int height) {
+void Form::add(std::unique_ptr<juce::Component> own, int height, std::function<void()> read) {
   auto& r = row({});
   r.height = height;
+  if (read) readers_.push_back(std::move(read));
   addAndMakeVisible(*own);
   r.parts.push_back(std::move(own));
 }

@@ -11,6 +11,7 @@
 #include "Offers.h"
 
 #include "../mp_audio/OrganExtension.h"
+#include "../mp_audio/VoicingSelection.h"
 #include "../mp_ui/EditTool.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -106,8 +107,11 @@ public:
   void addRanks(const std::vector<Pick>& picks);
   // Each to one of the marked knobs, in the place of the stop it has.
   void chooseStops(const std::vector<Pick>& picks);
-  // The marked knobs of stops, as they are read.
+  // The marked knobs of stops, as they are read; and those stops, each once.
   std::vector<Id> markedStops() const;
+  std::vector<Id> stopsInHand() const;
+  // The rank of the open organ that sounds this one; 0 for none.
+  Id loadedRank(const EditSession::Part& part) const;
   // A page with the stops of a ready panel; an empty one for -1.
   void addPanel(int ready, Id division);
   // How long the church in the releases of a loaded rank takes to fall 60 dB;
@@ -117,6 +121,17 @@ public:
   // beside them, and no longer in the church than they are.
   bool canMatch() const;
   void match();
+  // The marked stops alone, whatever is drawn, on one key or on those the
+  // player presses. It goes with the marks from stop to stop, and ends where
+  // nothing sounds.
+  bool canListen() const { return !heard().ranks.empty(); }
+  bool isListening() const { return listening_; }
+  void listen(bool on);
+  // The key asked for, or the nearest one that sounds them.
+  int listenKey() const;
+  void setListenKey(int key);
+  // The key the player went to meanwhile.
+  void followKey();
   void duplicate(bool sameStop = false);
   void remove();
   // In line, or at even distances, by the outer edges of what is marked.
@@ -153,6 +168,7 @@ private:
   // follows once its slider rests.
   void hear();
   void hearRoom(const OrganEdits& edits);
+  VoicingTarget heard() const;
   void timerCallback() override;
   // `reload`: open the saved organ when it has to be loaded again.
   void saveTo(const juce::File& to, bool reload, std::function<void(bool)> then);
@@ -181,6 +197,10 @@ private:
   std::set<Id> couplers_, tremulants_, pistons_;  // their switches
   juce::File draft_;                              // new pictures, until the first save
   bool reopening_ = false, asking_ = false;
+  bool listening_ = false;
+  int listenKey_ = 60, playedKey_ = -1;
+  VoicingTarget before_;  // what the test note was for
+  juce::TimedCallback keyWatch_{[this] { followKey(); }};
   std::function<void(bool)> afterLoad_;
   std::vector<Thing> markAfter_;
   juce::File next_;  // to be edited once it is open

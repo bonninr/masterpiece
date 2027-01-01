@@ -8527,6 +8527,7 @@ void MasterpieceProcessor::setVoicingTarget(const VoicingTarget& target) {
 // again stops it. Audio thread.
 bool MasterpieceProcessor::testNoteKeyDown(int midiNote, int velocity) {
   if (voicingTarget_.ranks.empty()) return false;
+  testNoteWanted_.store(-1, std::memory_order_release);  // the player's key comes after it
   if (!testNoteIds_.empty()) {
     const bool same = testNoteKey_.load(std::memory_order_acquire) == midiNote;
     stopTestNote();
@@ -8544,14 +8545,20 @@ void MasterpieceProcessor::stopTestNote() {
 
 // Every rank of the target at the key, each that has a pipe there.
 bool MasterpieceProcessor::soundTestNote(int midiNote, int velocity) {
-  for (const Id rankId : voicingTarget_.ranks) {
+  const auto& target = voicingTarget_;
+  for (size_t r = 0; r < target.ranks.size(); ++r) {
     if (testNoteIds_.size() == testNoteIds_.capacity()) break;
-    const auto rank = model_.ranks.find(rankId);
-    if (rank == model_.ranks.end()) continue;
+    const int note = target.keysOf(r).pipeAt(midiNote);
+    const auto rank = model_.ranks.find(target.ranks[r]);
+    if (note < 0 || rank == model_.ranks.end()) continue;
+    // Two stops may share a rank: a pipe sounds once.
+    bool sounds = false;
+    for (size_t k = 0; k < r && !sounds; ++k) sounds = target.ranks[k] == target.ranks[r] && target.keysOf(k).pipeAt(midiNote) == note;
+    if (sounds) continue;
     for (const auto& pipe : rank->second.pipes) {
-      if (pipe.midiNote != midiNote) continue;
+      if (pipe.midiNote != note) continue;
       const uint64_t noteId = nextNoteId_++;
-      if (startPipeLayers(pipe, rank->first, midiNote, velocity, noteId)) testNoteIds_.push_back(noteId);
+      if (startPipeLayers(pipe, rank->first, note, velocity, noteId)) testNoteIds_.push_back(noteId);
       break;
     }
   }
@@ -8564,10 +8571,14 @@ bool MasterpieceProcessor::soundTestNote(int midiNote, int velocity) {
 // Voicing is read when a pipe starts, so a test note sounding is struck
 // again to be heard with a change; turned off, it stops. Audio thread.
 void MasterpieceProcessor::serviceTestNote() {
-  if (!testNoteRestart_.exchange(false, std::memory_order_acq_rel) || testNoteIds_.empty()) return;
-  const int key = testNoteKey_.load(std::memory_order_acquire);
+  if (!testNoteRestart_.exchange(false, std::memory_order_acq_rel)) return;
+  const int wanted = testNoteWanted_.exchange(-1, std::memory_order_acq_rel);
+  const bool sounds = !testNoteIds_.empty();
+  if (!sounds && wanted < 0) return;
+  const int key = wanted >= 0 ? wanted : testNoteKey_.load(std::memory_order_acquire);
+  const int velocity = sounds ? testNoteVelocity_ : 100;
   stopTestNote();
-  if (testNoteOn_.load(std::memory_order_acquire)) soundTestNote(key, testNoteVelocity_);
+  if (testNoteOn_.load(std::memory_order_acquire)) soundTestNote(key, velocity);
 }
 
 bool MasterpieceProcessor::applyVoicingStep(MidiTargetKind kind) {
@@ -8970,6 +8981,12 @@ void MasterpieceProcessor::hearEdits(const OrganEdits& edits, Id stopInHand) {
   std::map<Id, double> faster;
   for (const auto& [id, t] : trims) faster[id] += t.decay;
   for (const auto& [id, t] : editTrims_) faster[id] -= t.decay;
+  // A pipe is tuned as it starts.
+  const auto ratioIn = [](const std::unordered_map<Id, EditTrim>& all, Id id) {
+    const auto it = all.find(id);
+    return it != all.end() ? it->second.ratio : 1.0;
+  };
+  const bool retuned = std::any_of(faster.begin(), faster.end(), [&](const auto& one) { return ratioIn(trims, one.first) != ratioIn(editTrims_, one.first); });
   {
     const AudioLock audio(*this);
     editTrims_.swap(trims);
@@ -8989,6 +9006,7 @@ void MasterpieceProcessor::hearEdits(const OrganEdits& edits, Id stopInHand) {
   }
   if (!changed.empty() && extension_ != nullptr) extension_->hear(changed);
   voicingChanged();
+  if (retuned) restartTestNote();
 }
 
 void MasterpieceProcessor::takeLook(const OrganModel& look, const OrganEdits& edits) {

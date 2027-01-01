@@ -58,6 +58,12 @@ struct RecipeField {
   juce::String unit;
 };
 
+// One pipe of a recipe, for a picture of its sound.
+struct PipeTone {
+  double hz = 0.0;  // 0: there is no such pipe
+  std::vector<float> harmonicsDb;
+};
+
 // What a rank starts from to stand among an organ's own stops.
 struct RecipeGround {
   double gainDb = 0.0;
@@ -101,6 +107,7 @@ public:
   // ---- for the organ editor ----
   virtual std::vector<ReadyPanel> readyPanels() const { return {}; }
   virtual std::vector<RecipeField> fields() const { return {}; }
+  virtual PipeTone toneOf(const Recipe&, int /*key*/) const { return {}; }
   // Listens to the samples of the open organ's stops in that division.
   virtual RecipeGround groundIn(const MasterpieceProcessor&, Id /*division*/) const { return {}; }
   // Listens to these recorded ranks of the open organ; or to all its stops but

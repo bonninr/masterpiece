@@ -394,6 +394,10 @@ struct RenderedArt::Shop {
     }
     const juce::Image::BitmapData text(letters, juce::Image::BitmapData::readOnly);
     const Ink ring = inkOf(o.ring), ink = inkOf(o.ink);
+    // Seen from the front a stem says little: a knob pushed in lies in the
+    // shade, a drawn one in the light.
+    const bool stem = o.master.rfind("ivory", 0) == 0 || o.master.rfind("ringed", 0) == 0;
+    const float lit = stem && state == "off" ? 0.55f : 1.0f;
     Picture out{w, h, std::vector<Pixel>(m->light.px.size())};
     for (int y = 0; y < h; ++y)
       for (int x = 0; x < w; ++x) {
@@ -403,7 +407,7 @@ struct RenderedArt::Shop {
           const float colour = k.r * ringC + k.g * (1.0f - t * (1.0f - inkC)) + rest;
           // Ink is dull: little of the face's shine shows on it, so a name
           // stays dark across a reflection.
-          return dark * (1.0f - 0.85f * t * k.g) + colour * (light - dark);
+          return lit * (dark * (1.0f - 0.85f * t * k.g) + colour * (light - dark));
         };
         out.at(x, y) = {mix(l.r, d.r, ring.r, ink.r), mix(l.g, d.g, ring.g, ink.g), mix(l.b, d.b, ring.b, ink.b), l.a};
       }
@@ -432,7 +436,7 @@ struct RenderedArt::Shop {
   // together changes: new art never meets the pictures of the old.
   static juce::int64 artVersion() {
     static const juce::int64 v = [] {
-      juce::String all("4");
+      juce::String all("5");
       for (int i = 0; i < MasterArt::namedResourceListSize; ++i) {
         int size = 0;
         const char* data = MasterArt::getNamedResource(MasterArt::namedResourceList[i], size);

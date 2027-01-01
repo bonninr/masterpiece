@@ -56,6 +56,7 @@ void EditSession::refresh() {
   works_.clear();
   stopOfSwitch_.clear();
   knobSwitch_.clear();
+  parts_.clear();
   for (const auto& [page, p] : look_->displayPages) {
     for (size_t i = 0; i < p.instances.size(); ++i) pictureAt_[p.instances[i].instanceId] = {page, i};
     for (size_t i = 0; i < p.texts.size(); ++i) textAt_[p.texts[i].textInstanceId] = {page, i};
@@ -312,8 +313,10 @@ Live::Keys EditSession::keysOf(Id division) const {
   return {division};
 }
 
-std::vector<EditSession::Part> EditSession::parts(Id stop) const {
-  std::vector<Part> out;
+const std::vector<EditSession::Part>& EditSession::parts(Id stop) const {
+  const auto [at, fresh] = parts_.try_emplace(stop);
+  auto& out = at->second;
+  if (!fresh) return out;
   const auto it = look_->stops.find(stop);
   if (it == look_->stops.end()) return out;
   OrganEdits with = now_;
@@ -749,26 +752,34 @@ bool EditSession::keys(Id stop, size_t part, const std::string& what, const std:
   }, merge);
 }
 
-bool EditSession::sound(Id stop, size_t part, const std::string& what, const std::function<void(OrganEdits::Rank&)>& f, const std::string& merge) {
-  if (look_->stops.count(stop) == 0) return false;
+OrganEdits::Rank* EditSession::rankIn(OrganEdits& e, Id stop, size_t part) const {
+  if (look_->stops.count(stop) == 0) return nullptr;
+  auto& s = ranksIn(e, stop);
+  if (part >= s.ranks.size()) return nullptr;
+  auto& r = s.ranks[part].rank;
+  int users = 0;
+  if (r.added)
+    for (const auto& [n, other] : e.stops) users += static_cast<int>(std::count_if(other.ranks.begin(), other.ranks.end(), [&](const E::StopRank& o) { return o.rank == r; }));
+  if (users != 1) {
+    E::Rank rank = r.added ? e.ranks[r.n] : copyOfRank(r.n);
+    const int n = e.take();
+    e.ranks[n] = std::move(rank);
+    r = EditRef::own(n);
+  }
+  return &e.ranks[r.n];
+}
+
+bool EditSession::sound(const Ranks& ranks, const std::string& what, const std::function<void(OrganEdits::Rank&)>& f, const std::string& merge) {
   return change(what, [&](OrganEdits& e) {
-    auto& s = ranksIn(e, stop);
-    if (part >= s.ranks.size()) return;
-    auto& r = s.ranks[part].rank;
-    int users = 0;
-    if (r.added)
-      for (const auto& [n, other] : e.stops) users += static_cast<int>(std::count_if(other.ranks.begin(), other.ranks.end(), [&](const E::StopRank& o) { return o.rank == r; }));
-    if (users != 1) {
-      E::Rank rank = r.added ? e.ranks[r.n] : copyOfRank(r.n);
-      const int n = e.take();
-      e.ranks[n] = std::move(rank);
-      r = EditRef::own(n);
+    for (const auto& [stop, part] : ranks) {
+      auto* rank = rankIn(e, stop, part);
+      if (rank == nullptr) continue;
+      // One without recordings, with what it is made from to change.
+      const auto had = rank->source == 0 ? base_->ranks.find(rank->rank) : base_->ranks.end();
+      if (had != base_->ranks.end() && rank->recipe.empty()) rank->recipe = had->second.recipe;
+      f(*rank);
+      if (had != base_->ranks.end() && rank->recipe == had->second.recipe) rank->recipe.clear();
     }
-    auto& rank = e.ranks[r.n];
-    // One without recordings, with what it is made from to change.
-    if (const auto had = base_->ranks.find(rank.rank); rank.recipe.empty() && rank.source == 0 && had != base_->ranks.end()) rank.recipe = had->second.recipe;
-    f(rank);
-    if (const auto had = base_->ranks.find(rank.rank); rank.source == 0 && had != base_->ranks.end() && rank.recipe == had->second.recipe) rank.recipe.clear();
   }, merge);
 }
 

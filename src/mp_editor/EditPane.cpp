@@ -1,6 +1,7 @@
 #include "EditPane.h"
 
 #include "Editor.h"
+#include "Harmonics.h"
 
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "../mp_ui/Console.h"
@@ -13,6 +14,12 @@ namespace mp::editor {
 namespace {
 
 juce::String str(const std::string& s) { return juce::String::fromUTF8(s.c_str(), static_cast<int>(s.size())); }
+
+// Some of its pipes have no recordings.
+bool isSynthetic(const EditSession& s, Id stop) {
+  const auto& parts = s.parts(stop);
+  return std::any_of(parts.begin(), parts.end(), [](const auto& p) { return !p.made.recipe.empty(); });
+}
 
 // The divisions with a name, and `also`, in the organ's own order.
 std::vector<Id> divisionsOf(const OrganModel& organ, Id also = 0) {
@@ -103,6 +110,7 @@ void EditPane::refresh() {
   redo_.setEnabled(free && s->canRedo());
   save_.setEnabled(free && s->changed());
   add_.setEnabled(free);
+  play_.setColour(juce::TextButton::buttonOnColourId, mp::ui::chosenColour());
   play_.setToggleState(editor_.isPlaying(), juce::dontSendNotification);
   if (isUpdatePending()) return;
   if (shape() != shape_) triggerAsyncUpdate();
@@ -145,15 +153,14 @@ juce::String EditPane::shape() const {
   if (s == nullptr) return {};
   juce::String out;
   const auto& marked = editor_.marked();
-  out << editor_.page() << "/" << editor_.layout() << "/" << editor_.console().pageCount() << (choosing_ ? "p" : "");
+  out << editor_.page() << "/" << editor_.layout() << "/" << editor_.console().pageCount() << (choosing_ ? "p" : "") << (sounding_ ? "s" : "");
   for (const auto& t : marked) {
     out << " " << static_cast<int>(t.kind) << ":" << t.id;
-    if (t.kind != Thing::Kind::Picture) continue;
-    out << (editor_.artOf(t.id) ? "a" : "");
-    if (const Id stop = marked.size() == 1 ? s->stopOf(t.id) : 0; stop != 0) {
-      out << (sounding_ ? "s" : "") << "r";
-      for (const auto& p : s->parts(stop)) out << (p.made.recipe.empty() ? "r" : "m");
-    }
+    if (t.kind == Thing::Kind::Picture) out << (editor_.artOf(t.id) ? "a" : "");
+  }
+  for (const Id stop : editor_.stopsInHand()) {
+    out << "/";
+    for (const auto& p : s->parts(stop)) out << (p.made.recipe.empty() ? "r" : "m");
   }
   return out;
 }
@@ -168,13 +175,10 @@ void EditPane::handleAsyncUpdate() {
   const auto things = editor_.alike(marked);
   const bool wasChoosing = choosing_;
   if (things.empty()) choosing_ = false;
-  const Id made = marked.size() == 1 && marked[0].kind == Thing::Kind::Picture ? s->stopOf(marked[0].id) : 0;
-  if (sounding_) {
-    const auto parts = s->parts(made);
-    sounding_ = made != 0 && std::any_of(parts.begin(), parts.end(), [](const auto& p) { return !p.made.recipe.empty(); });
-  }
+  const auto stops = editor_.stopsInHand();
+  sounding_ = sounding_ && std::any_of(stops.begin(), stops.end(), [&](Id stop) { return isSynthetic(*s, stop); });
   if (choosing_) pictureForm(*s, things);
-  else if (sounding_) soundForm(*s, made);
+  else if (sounding_) soundForm(*s, stops);
   else if (marked.empty()) pageForm(*s);
   else if (marked.size() == 1) thingForm(*s, marked[0]);
   else severalForm(*s);
@@ -285,6 +289,14 @@ juce::String noteName(int note) { return juce::MidiMessage::getMidiNoteName(std:
 
 }  // namespace
 
+void EditPane::listenRow() {
+  const auto tip = TRANS("Sounds the selected stops alone, on this key or the one you play.");
+  form_.number({TRANS("Key"), 0, 127, [this] { return std::optional<int>(editor_.listenKey()); }, [this](int v) { editor_.setListenKey(v); }, tip, noteName, noteOf},
+               {TRANS("Test note"), [this] { editor_.listen(!editor_.isListening()); }, [this] { return editor_.canListen(); }, tip, [this] { return editor_.isListening(); }});
+}
+
+Form::Button EditPane::soundButton(std::function<void()> press) { return {TRANS("Sound"), std::move(press), {}, TRANS("The kind of pipes and their voicing.")}; }
+
 Form::Button EditPane::matchButton() {
   return {TRANS("Match"), [this] { editor_.match(); }, {}, TRANS("Gives these pipes the loudness and the reverb of the stops beside them.")};
 }
@@ -298,7 +310,7 @@ void EditPane::rankRows(Id stop) {
     form_.buttons({other});
     return;
   }
-  if (!editor_.session()->isLoaded(stop)) form_.note(TRANS("Save the organ to hear this stop."));
+  if (!editor_.session()->isLoaded(stop)) form_.note(TRANS("Save the organ to play this stop."));
   auto* own = editor_.processor().extension();
   const auto part = [this, stop](size_t i) {
     const auto all = editor_.session()->parts(stop);
@@ -309,19 +321,17 @@ void EditPane::rankRows(Id stop) {
     form_.named([part, i] { const auto p = part(i); return str(p.name) + (p.source.name.empty() ? juce::String() : " (" + str(p.source.name) + ")"); },
                 parts.size() > 1 ? std::function<void()>([this, stop, i] { editor_.edit([&](EditSession& e) { e.dropPart(stop, i); }); }) : nullptr, TRANS("Delete"));
     if (own != nullptr && !parts[i].made.recipe.empty())
-      form_.buttons({{TRANS("Sound"), [this, i, count = parts.size()] {
-                        showSound();
-                        soundOf_ = count > 1 ? static_cast<int>(i) : -1;
-                      }, {}, TRANS("The kind of pipes and their voicing.")}});
+      form_.buttons({soundButton([this, i, count = parts.size()] {
+        showSound();
+        soundOf_ = count > 1 ? static_cast<int>(i) : -1;
+      })});
     form_.slider(TRANS("Level"), -40.0, 20.0, 0.5, 0.0, " dB", [part, i] { return part(i).made.gain.value_or(0.0); },
                  [this, stop, i, merge](double v) {
                    editor_.edit([&](EditSession& e) { e.sound(stop, i, "Level", [&](OrganEdits::Rank& r) { r.gain = v != 0.0 ? std::optional<double>(v) : std::nullopt; }, "level" + merge); });
                  },
                  [this] { if (auto* s = editor_.session()) s->settle(); });
     // It can end sooner than it was recorded.
-    Id heard = idOf(EditKind::Rank, parts[i].rank);
-    if (editor_.processor().organModel().ranks.count(heard) == 0) heard = parts[i].source.name.empty() ? parts[i].made.rank : 0;
-    if (const double church = editor_.churchOf(heard), whole = std::round(10.0 * church) / 10.0; whole >= 0.6)
+    if (const double church = editor_.churchOf(editor_.loadedRank(parts[i])), whole = std::round(10.0 * church) / 10.0; whole >= 0.6)
       form_.slider(TRANS("Release"), 0.3, whole, 0.1, whole, " s",
                    [part, i, church, whole] {
                      const double faster = part(i).made.releaseDecay.value_or(0.0);
@@ -364,60 +374,78 @@ void EditPane::rankRows(Id stop) {
   if (editor_.canMatch()) form_.buttons({matchButton()});
 }
 
-void EditPane::soundForm(EditSession& s, Id stop) {
-  std::vector<size_t> made;
-  const auto parts = s.parts(stop);
-  for (size_t i = 0; i < parts.size(); ++i)
-    if (!parts[i].made.recipe.empty()) made.push_back(i);
-  if (soundOf_ >= 0 && std::find(made.begin(), made.end(), static_cast<size_t>(soundOf_)) == made.end()) soundOf_ = -1;
-  form_.title([this, stop] {
+void EditPane::soundForm(EditSession& s, const std::vector<Id>& stops) {
+  // The ranks without recordings.
+  EditSession::Ranks made;
+  for (const Id stop : stops) {
+    const auto& parts = s.parts(stop);
+    for (size_t i = 0; i < parts.size(); ++i)
+      if (!parts[i].made.recipe.empty()) made.emplace_back(stop, i);
+  }
+  const Id only = stops.size() == 1 ? stops.front() : 0;
+  const auto at = [only](int rank) { return std::pair(only, static_cast<size_t>(rank)); };
+  if (soundOf_ >= 0 && std::find(made.begin(), made.end(), at(soundOf_)) == made.end()) soundOf_ = -1;
+  form_.title([this, only, count = stops.size()] {
     const auto look = editor_.session()->look();
-    const auto it = look->stops.find(stop);
-    return it != look->stops.end() ? str(it->second.name) : juce::String();
+    const auto it = look->stops.find(only);
+    return it != look->stops.end() ? str(it->second.name) : TRANS("%1 selected").replace("%1", juce::String(count));
   }, TRANS("Sound"));
   form_.buttons({{TRANS("Back"), [this] { showSound(false); }, {}, {}}});
-  if (made.size() > 1)
+  if (only != 0 && made.size() > 1)
     form_.choice(TRANS("Rank"),
-                 [this, stop, made] {
+                 [this, made] {
                    Form::Choices all{{1, TRANS("All")}};
-                   const auto now = editor_.session()->parts(stop);
-                   for (size_t i = 0; i < made.size(); ++i) all.emplace_back(static_cast<int>(i) + 2, made[i] < now.size() ? str(now[made[i]].name) : juce::String());
+                   const auto& now = editor_.session()->parts(made.front().first);
+                   for (size_t i = 0; i < made.size(); ++i) all.emplace_back(static_cast<int>(i) + 2, made[i].second < now.size() ? str(now[made[i].second].name) : juce::String());
                    return all;
                  },
-                 [this, made] { return soundOf_ < 0 ? 1 : static_cast<int>(std::find(made.begin(), made.end(), static_cast<size_t>(soundOf_)) - made.begin()) + 2; },
+                 [this, made, at] { return soundOf_ < 0 ? 1 : static_cast<int>(std::find(made.begin(), made.end(), at(soundOf_)) - made.begin()) + 2; },
                  [this, made](int i) {
-                   soundOf_ = i < 2 ? -1 : static_cast<int>(made[static_cast<size_t>(i - 2)]);
+                   soundOf_ = i < 2 ? -1 : static_cast<int>(made[static_cast<size_t>(i - 2)].second);
                    refresh();
                  });
-  const auto which = [this, made] { return soundOf_ >= 0 ? std::vector<size_t>{static_cast<size_t>(soundOf_)} : made; };
+  const auto which = [this, made, at] { return soundOf_ >= 0 ? EditSession::Ranks{at(soundOf_)} : made; };
+  const auto part = [this](const std::pair<Id, size_t>& one) -> const EditSession::Part* {
+    const auto& all = editor_.session()->parts(one.first);
+    return one.second < all.size() ? &all[one.second] : nullptr;
+  };
   // What the first of them says, and whether the others say the same.
-  const auto value = [this, stop, which](const std::string& key, const std::string& otherwise) {
-    const auto all = editor_.session()->parts(stop);
+  const auto value = [part, which](const std::string& key, const std::string& otherwise) {
     std::pair<std::string, bool> out{otherwise, true};
     bool first = true;
-    for (const size_t i : which()) {
-      if (i >= all.size()) continue;
-      const auto* v = recipeValue(all[i].made.recipe, key);
-      const std::string one = v != nullptr ? *v : otherwise;
-      if (std::exchange(first, false)) out.first = one;
-      else out.second = out.second && one == out.first;
+    for (const auto& one : which()) {
+      const auto* p = part(one);
+      if (p == nullptr) continue;
+      const auto* v = recipeValue(p->made.recipe, key);
+      const std::string says = v != nullptr ? *v : otherwise;
+      if (std::exchange(first, false)) out.first = says;
+      else out.second = out.second && says == out.first;
     }
     return out;
   };
-  const auto put = [this, stop, which](const RecipeField& f, const std::string& v, bool neutral, const std::string& merge) {
+  const auto put = [this, which](const RecipeField& f, const std::string& v, bool neutral, const std::string& merge) {
     editor_.edit([&](EditSession& e) {
-      e.together([&] {
-        for (const size_t i : which())
-          e.sound(stop, i, f.key, [&](OrganEdits::Rank& r) {
-            std::erase_if(r.recipe, [&](const auto& one) { return str(one.first).equalsIgnoreCase(str(f.key)); });
-            if (!neutral) r.recipe[f.key] = v;
-          });
+      e.sound(which(), f.key, [&](OrganEdits::Rank& r) {
+        std::erase_if(r.recipe, [&](const auto& one) { return str(one.first).equalsIgnoreCase(str(f.key)); });
+        if (!neutral) r.recipe[f.key] = v;
       }, merge);
     });
   };
   const auto settle = [this] { if (auto* e = editor_.session()) e->settle(); };
+  const auto* own = editor_.processor().extension();
+  listenRow();
+  auto picture = std::make_unique<Harmonics>();
+  picture->setName("Harmonics");
+  auto* shown = picture.get();
+  form_.add(std::move(picture), 136, [this, own, shown, which, part] {
+    const auto ranks = which();
+    const auto* p = ranks.empty() ? nullptr : part(ranks.front());
+    auto tone = p != nullptr ? own->toneOf(p->made.recipe, editor_.listenKey() + p->shift) : PipeTone();
+    const juce::String title = tone.hz > 0.0 ? TRANS("Harmonics of %1").replace("%1", noteName(editor_.listenKey())) + ", " + juce::String(tone.hz, 1) + " Hz" : juce::String();
+    shown->show(std::move(tone), title);
+  });
   form_.heading(TRANS("Pipes"));
-  const auto fields = editor_.processor().extension()->fields();
+  const auto fields = own->fields();
   for (const auto& f : fields) {
     if (f.kind == RecipeField::Kind::Choice) {
       form_.choice(f.name,
@@ -446,7 +474,10 @@ void EditPane::soundForm(EditSession& s, Id stop) {
                    },
                    f.tip);
     } else if (f.kind == RecipeField::Kind::Text) {
-      form_.text(f.name, [f, value] { return str(value(f.key, "").first); }, [f, put](const juce::String& t) { put(f, t.trim().toStdString(), t.trim().isEmpty(), {}); });
+      form_.text(f.name, [f, value] {
+                   const auto [now, same] = value(f.key, "");
+                   return same ? str(now) : juce::String();
+                 }, [f, put](const juce::String& t) { put(f, t.trim().toStdString(), t.trim().isEmpty(), {}); });
     } else {
       form_.slider(f.name, f.lowest, f.highest, f.step, f.neutral, f.unit,
                    [f, value] { return str(value(f.key, juce::String(f.neutral).toStdString()).first).getDoubleValue(); },
@@ -636,6 +667,7 @@ void EditPane::thingForm(EditSession& s, Thing thing) {
                    return it == l->stops.end() ? 0 : static_cast<int>(std::find(ids.begin(), ids.end(), it->second.divisionId) - ids.begin()) + 1;
                  },
                  [this, ids, stop](int i) { editor_.edit([&](EditSession& e) { e.toDivision(stop, ids[static_cast<size_t>(i - 1)]); }); });
+    listenRow();
     rankRows(stop);
   } else if (const Id sw = s.switchOf(thing.id); thing.kind == Thing::Kind::Picture && sw != 0) {
     form_.text(TRANS("Name"),
@@ -664,8 +696,7 @@ void EditPane::severalForm(EditSession& s) {
   const auto& things = editor_.marked();
   const int count = static_cast<int>(things.size());
   form_.title([count] { return TRANS("%1 selected").replace("%1", juce::String(count)); }, {});
-  std::vector<Id> stops;
-  for (const Id knob : editor_.markedStops()) stops.push_back(s.stopOf(knob));
+  const auto stops = editor_.stopsInHand();
   if (!stops.empty()) {
     const auto ids = divisionsOf(*s.look());
     const auto look = [this] { return editor_.session()->look(); };
@@ -694,7 +725,34 @@ void EditPane::severalForm(EditSession& s) {
                      });
                    });
                  });
-    form_.buttons({{TRANS("Choose stop"), [this] { choose(Chooser::What::Other); }, {}, TRANS("Replaces the name and the pipes with those of another stop.")}});
+    listenRow();
+    const auto ranks = [this, stops] {
+      EditSession::Ranks all;
+      for (const Id stop : stops)
+        for (size_t i = 0; i < editor_.session()->parts(stop).size(); ++i) all.emplace_back(stop, i);
+      return all;
+    };
+    if (!ranks().empty()) {
+      const auto level = [this, ranks] {
+        const auto all = ranks();
+        return all.empty() ? 0.0 : editor_.session()->parts(all.front().first)[all.front().second].made.gain.value_or(0.0);
+      };
+      form_.slider(TRANS("Level"), -40.0, 20.0, 0.5, 0.0, " dB", level,
+                   [this, ranks, level](double v) {
+                     const double by = v - level();
+                     editor_.edit([&](EditSession& e) {
+                       e.sound(ranks(), "Level", [&](OrganEdits::Rank& r) {
+                         const double to = std::clamp(r.gain.value_or(0.0) + by, -40.0, 20.0);
+                         r.gain = to != 0.0 ? std::optional<double>(to) : std::nullopt;
+                       }, "levels");
+                     });
+                   },
+                   [this] { if (auto* e = editor_.session()) e->settle(); }, TRANS("Changes the level of all of them by the same amount."));
+    }
+    std::vector<Form::Button> row{{TRANS("Choose stop"), [this] { choose(Chooser::What::Other); }, {}, TRANS("Replaces the name and the pipes with those of another stop.")}};
+    if (editor_.processor().extension() != nullptr && std::any_of(stops.begin(), stops.end(), [&](Id stop) { return isSynthetic(s, stop); }))
+      row.insert(row.begin(), soundButton([this] { showSound(); }));
+    form_.buttons(std::move(row));
     if (editor_.canMatch()) form_.buttons({matchButton()});
   }
   pictureRow(editor_.alike(things));

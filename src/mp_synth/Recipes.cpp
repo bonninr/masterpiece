@@ -101,7 +101,7 @@ std::vector<RecipeField> recipeFields() {
   }
   {
     RecipeField f{"Footage", Kind::Choice, TRANS("Footage"), {}, {}, 0, 0, 1, 0, {}};
-    for (const char* feet : {"32", "16", "10-2/3", "8", "5-1/3", "4", "2-2/3", "2", "1-3/5", "1-1/3", "1", "2/3", "1/2"})
+    for (const char* feet : {"64", "32", "21-1/3", "16", "12-4/5", "10-2/3", "8", "6-2/5", "5-1/3", "4", "3-1/5", "2-2/3", "2", "1-3/5", "1-1/3", "1-1/7", "1", "8/9", "4/5", "2/3", "1/2", "1/3", "1/4"})
       f.choices.push_back({feet, juce::String(feet) + "'", {}});
     out.push_back(std::move(f));
   }

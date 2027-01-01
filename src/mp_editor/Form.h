@@ -36,6 +36,7 @@ public:
     std::function<void()> press;
     std::function<bool()> enabled;  // unset: always
     Text tip;
+    std::function<bool()> on = {};  // lit while it is
   };
   using Choices = std::vector<std::pair<int, Text>>;  // numbers from 1; 0 is a heading
   // A small picture to press.
@@ -56,6 +57,8 @@ public:
   void text(const Text& name, std::function<Text()> get, std::function<void(const Text&)> set, int lines = 1);
   // Up to two in a row.
   void numbers(std::vector<Number> row);
+  // One, with a button at its end.
+  void number(Number n, Button b);
   void choice(const Text& name, std::function<Choices()> list, std::function<int()> get, std::function<void(int)> set, const Text& tip = {});
   void toggles(const Text& name, std::vector<Toggle> row);
   // `done`: once the slider is let go, or its number typed.
@@ -67,8 +70,8 @@ public:
   void picture(const Text& name, std::function<juce::Image()> image, std::function<void()> press, const Text& tip = {});
   // Side by side, in as many lines as they take.
   void thumbs(std::vector<Thumb> all);
-  // A component of the caller's, over the whole width.
-  void add(std::unique_ptr<juce::Component> own, int height);
+  // A component of the caller's, over the whole width; `read` after a change.
+  void add(std::unique_ptr<juce::Component> own, int height, std::function<void()> read = {});
 
   void refresh();
   int heightFor(int width);
@@ -88,6 +91,8 @@ private:
     bool rule = false, wraps = false, buttons = false, thumbs = false, end = false;
   };
   Row& row(const Text& name);
+  void addNumber(Row& r, Number n);
+  void addButton(Row& r, Button b);
   juce::Label& label(std::unique_ptr<juce::Label>& at, const Text& text, float size, float alpha);
   int lay(int width, bool place);
 

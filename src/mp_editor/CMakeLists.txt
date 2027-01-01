@@ -9,6 +9,7 @@ add_library(mp_editor STATIC
   EditSession.cpp EditSession.h
   Editor.cpp Editor.h
   Form.cpp Form.h
+  Harmonics.h
   InstallEditor.h
   Layouts.cpp Layouts.h
   Library.cpp Library.h

@@ -32,6 +32,27 @@ struct EditorFolder {
   }
 };
 
+// What was played: how loud, and how much of it at a pitch.
+struct Heard {
+  float peak = 0.0f;
+  std::vector<float> left;
+  void take(const juce::AudioBuffer<float>& block) {
+    peak = std::max(peak, block.getMagnitude(0, block.getNumSamples()));
+    left.insert(left.end(), block.getReadPointer(0), block.getReadPointer(0) + block.getNumSamples());
+  }
+  double at(double hz) const {
+    double re = 0.0, im = 0.0, w = 0.0;
+    for (size_t i = 0; i < left.size(); ++i) {
+      const double window = 0.5 - 0.5 * std::cos(2.0 * 3.141592653589793 * static_cast<double>(i) / static_cast<double>(left.size()));
+      const double a = 2.0 * 3.141592653589793 * hz * static_cast<double>(i) / 48000.0;
+      re += left[i] * window * std::cos(a);
+      im += left[i] * window * std::sin(a);
+      w += window;
+    }
+    return 2.0 * std::sqrt(re * re + im * im) / w;
+  }
+};
+
 struct ConsoleOrgan {
   const char* name = "Edit test";
   int id = 9201, package = 920;

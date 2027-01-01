@@ -3106,6 +3106,11 @@ public:
     testNoteOn_.store(on, std::memory_order_release);
     testNoteRestart_.store(true, std::memory_order_release);
   }
+  // Sounds it at this key, whether or not it sounds at another or at the same.
+  void playTestNote(int key) {
+    testNoteWanted_.store(key, std::memory_order_release);
+    testNoteRestart_.store(true, std::memory_order_release);
+  }
   // The key the test note sounds at, or -1.
   int testNoteKey() const { return testNoteKey_.load(std::memory_order_acquire); }
   // The last key pressed, on any keyboard, from MIDI or the screen, and a
@@ -4645,7 +4650,7 @@ private:
   std::atomic<int> pendingVoicingStep_{0};
   std::atomic<uint32_t> voicingSteps_{0};
   std::atomic<bool> testNoteOn_{false}, testNoteRestart_{false};
-  std::atomic<int> testNoteKey_{-1};
+  std::atomic<int> testNoteKey_{-1}, testNoteWanted_{-1};
   std::atomic<int> lastKey_{-1};
   std::atomic<uint32_t> keysPressed_{0};
   void keyPressed(int midiNote) {
