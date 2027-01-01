@@ -1,0 +1,4 @@
+# src/mp_ui/InstallWindow.cpp
+"Encrypted package" = "Zašifrovaný balíček"
+"Its organ definition is encrypted for another program. Masterpiece cannot open this organ." = "Jeho definice varhan je zašifrována pro jiný program. Masterpiece tyto varhany nemůže otevřít."
+"%1 of its %2 samples are encrypted for another program. Masterpiece cannot play them." = "%1 z jeho %2 vzorků je zašifrováno pro jiný program. Masterpiece je nemůže přehrát."

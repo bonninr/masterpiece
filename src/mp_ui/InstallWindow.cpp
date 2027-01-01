@@ -187,6 +187,17 @@ InstallPanel::~InstallPanel() {
 
 // ---------------------------------------------------------------- reading
 
+juce::String InstallPanel::lockedText(const LockedFiles& f) {
+  juce::StringArray lines;
+  if (f.lockedDefinitions > 0 && f.lockedDefinitions == f.definitions)
+    lines.add(TRANS("Its organ definition is encrypted for another program. Masterpiece cannot open this organ."));
+  if (f.lockedSamples > 0)
+    lines.add(TRANS("%1 of its %2 samples are encrypted for another program. Masterpiece cannot play them.")
+                  .replace("%1", juce::String(f.lockedSamples))
+                  .replace("%2", juce::String(f.samples)));
+  return lines.joinIntoString("\n\n");
+}
+
 void InstallPanel::analyse() {
   setBusy(true, TRANS("Reading the package..."));
   auto alive = alive_;
@@ -235,7 +246,11 @@ void InstallPanel::analyse() {
       }
     }
     auto components = std::make_shared<std::vector<InstallComponent>>();
-    if (ok) *components = packageComponents(*archive, small.getFullPathName().toStdString());
+    LockedFiles locked;
+    if (ok) {
+      *components = packageComponents(*archive, small.getFullPathName().toStdString());
+      locked = lockedFiles(*archive, small.getFullPathName().toStdString());
+    }
     auto installed = std::make_shared<std::vector<InstallComponent>>(installedComponents(organsRoot));
     auto elsewhere = std::make_shared<std::vector<std::pair<std::string, InstallComponent>>>();
     for (const auto& lib : others)
@@ -282,6 +297,14 @@ void InstallPanel::analyse() {
       safe->showRows();
       safe->status_.setText(safe->rows_.empty() ? TRANS("This package holds no organ to install.") : juce::String(),
                             juce::dontSendNotification);
+      // Locked for the program the set was made for: said before anything is
+      // written. Installed, the organ would not open or make no sound.
+      if (const juce::String text = lockedText(locked); text.isNotEmpty()) {
+        safe->status_.setColour(juce::Label::textColourId, kWarn);
+        safe->status_.setText(text.upToFirstOccurrenceOf("\n", false, false), juce::dontSendNotification);
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, TRANS("Encrypted package"), text,
+                                               {}, safe.getComponent());
+      }
     });
   });
 }

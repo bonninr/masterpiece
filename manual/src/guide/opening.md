@@ -120,6 +120,7 @@ When the `.organ` file sits in another folder, the **Organ folder** row names th
 - A line under the list gives the size of the install and the room on the drive: **Installs N component(s), \<size\>**.
 - **Sample storage** sets how the installed samples are stored: **Keep as shipped**, the default, or **Lossless WavPack**, every sample re-encoded bit for bit in less space. Each sample is encoded beside the original, decoded back and checked before it replaces the original: the same audio bit for bit, the same length, loops and markers. A sample already in WavPack, a sample in another format than 16- or 24-bit PCM, and a sample that fails the check stay as shipped. A converted sample keeps its file name, so the organ definition stays as it is. **Storing the samples with WavPack...** shows the progress. **Cancel** stops the conversion: the organ stays installed, and each sample is either as shipped or fully converted. At the end, **Install report** gives the size of the samples before and after, the time taken, and each sample kept as shipped with the reason. Other programs that read the same organs folder need WavPack support for converted samples.
 - At the end: **Installed: \<organ\>. It is listed in Open, under Installed.**, with a button that opens it. **Install another package...** closes the window and asks for the next package, for several organs or packages in a row.
+- The alert **Encrypted package** comes before the install starts. It names an encrypted organ definition and counts the encrypted samples. **Install** stays available.
 - A package that brings no definition Masterpiece opens, such as an encrypted `.hbx` or sample packages for another organ: **Installed: \<package\>. No organ definition Masterpiece opens came with it.**
 - A package that is not an organ's: **This package cannot be installed: \<reason\>**, or **This package holds no organ to install.**
 
@@ -329,6 +330,7 @@ Files with the extensions `.hbw` and `.hbx` are encrypted for another program. M
 
 | Situation | Result |
 |---|---|
+| A package to install holds encrypted files | The alert **Encrypted package** gives the count before the install starts. |
 | Some samples are encrypted | Before a sample is read, a dialog titled **Encrypted samples in this organ** gives the count and names the ranks. **Load the rest** loads the other samples, and the status line shows **N encrypted**. **Stop the load** opens the console without sound, so the encrypted ranks can be left out in **Organ settings > Stops, ranks and perspectives**. With no answer in 10 seconds, the rest loads. |
 | Every sample is encrypted | A dialog titled **This organ's samples are encrypted** says that the console loads and the organ makes no sound. |
 | An archive entry is password-protected | Counted in the archive report, and not unpacked. A password-protected archive as a whole is refused. |

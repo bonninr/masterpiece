@@ -437,3 +437,57 @@ public:
   }
 };
 static InstallDottedNamesTest g_installDottedNames;
+
+// What a package holds locked for another program is counted before anything
+// is installed, and the Install window says it in an alert.
+class InstallEncryptedPackageTest final : public mp::test::Test {
+public:
+  InstallEncryptedPackageTest() : Test("functional.install.encrypted-package", Category::Functional) {}
+  void run() override {
+    const fs::path dir = fs::temp_directory_path() / "mp-install-encrypted";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string in = "OrganInstallationPackages\\000555\\", odf = "OrganDefinitions\\";
+    const std::string mark("\xff\xff\xff\xffHPWF", 8);
+    std::string small;
+    const auto locked = [&](const std::string& name, const Files& files) {
+      mp::OrganArchive a;
+      MP_CHECK(openPackage(dir, name, rar4(files), a, small), name + " opens");
+      return mp::lockedFiles(a, small);
+    };
+
+    const auto all = locked("All.rar", {{in + "a.hbw", pattern(1, 4000)},
+                                        {in + "b.hbw", pattern(2, 4000)},
+                                        {in + "console.bmp", pattern(3, 400)},
+                                        {odf + "Trial.Organ.Hauptwerk.hbx", mark + pattern(4, 900)}});
+    MP_CHECK(all.samples == 2 && all.lockedSamples == 2 && all.definitions == 1 && all.lockedDefinitions == 1,
+             "every sample and the definition are locked");
+    MP_CHECK(!fs::exists(fs::path(small) / "OrganInstallationPackages" / "000555" / "a.hbw") &&
+                 fs::exists(fs::path(small) / "OrganInstallationPackages" / "000555" / "console.bmp"),
+             "reading the package unpacks no locked sample");
+    const auto named = locked("Named.rar", {{in + "a.hbw", pattern(1, 4000)},
+                                            {odf + "Paid.Organ_Hauptwerk_xml", mark + pattern(4, 900)}});
+    MP_CHECK(named.definitions == 1 && named.lockedDefinitions == 1, "a definition is known by the lock's mark too");
+    const auto part = locked("Part.rar", {{in + "a.wav", pattern(1, 4000)},
+                                          {in + "b.hbw", pattern(2, 4000)},
+                                          {in + "c.hbw", pattern(5, 4000)},
+                                          {odf + "Demo.Organ_Hauptwerk_xml", organXml({1, 555}, 1)}});
+    MP_CHECK(part.samples == 3 && part.lockedSamples == 2 && part.definitions == 1 && part.lockedDefinitions == 0,
+             "two samples of three, and a definition that opens");
+    const auto open = locked("Open.rar", {{in + "a.wav", pattern(1, 4000)},
+                                          {odf + "Free.Organ_Hauptwerk_xml", organXml({1, 555}, 1)}});
+    MP_CHECK(open.samples == 1 && open.lockedSamples == 0 && open.lockedDefinitions == 0, "nothing locked");
+#ifdef MP_TEST_HAS_AUDIO
+    using Panel = mp::ui::InstallPanel;
+    const auto alert = Panel::lockedText(all);
+    MP_CHECK(alert.contains("cannot open this organ") && alert.contains("2 of its 2 samples"),
+             "the alert names both: " + alert.toStdString());
+    MP_CHECK(Panel::lockedText(part).startsWith("2 of its 3 samples") && !Panel::lockedText(part).contains("open this organ"),
+             "an organ that opens is not said to be closed: " + Panel::lockedText(part).toStdString());
+    MP_CHECK(Panel::lockedText(open).isEmpty(), "and a package with nothing locked raises no alert");
+#endif
+    fs::remove_all(dir, ec);
+  }
+};
+static InstallEncryptedPackageTest g_installEncryptedPackage;

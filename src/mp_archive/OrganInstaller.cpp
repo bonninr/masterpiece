@@ -336,6 +336,28 @@ std::vector<InstallComponent> packageComponents(const OrganArchive& archive, con
   return out;
 }
 
+LockedFiles lockedFiles(const OrganArchive& archive, const std::string& smallFilesDir) {
+  LockedFiles n;
+  for (const auto& e : archive.entries()) {
+    const std::string name = lower(e.path);
+    if (isSampleFile(name)) {
+      ++n.samples;
+      if (endsWith(name, ".hbw")) ++n.lockedSamples;
+      continue;
+    }
+    const bool hbx = endsWith(name, ".hbx");
+    if (!hbx && !isHauptwerkDefinition(name) && !endsWith(name, ".organ")) continue;
+    ++n.definitions;
+    char start[8] = {};
+    if (!hbx) {
+      const fs::path unpacked = mp::pathOf(smallFilesDir) / mp::pathOf(OrganArchive::placedPath(e.path));
+      std::ifstream(unpacked, std::ios::binary).read(start, sizeof start);
+    }
+    if (hbx || std::memcmp(start, "\xff\xff\xff\xffHPWF", sizeof start) == 0) ++n.lockedDefinitions;
+  }
+  return n;
+}
+
 std::vector<InstallComponent> installedComponents(const std::string& rootUtf8) {
   std::vector<InstallComponent> out;
   const fs::path root = mp::pathOf(rootUtf8);

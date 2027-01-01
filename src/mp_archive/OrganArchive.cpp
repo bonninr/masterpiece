@@ -90,12 +90,6 @@ std::string lower(std::string s) {
 bool endsWith(const std::string& s, const std::string& tail) {
   return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
-bool isAudio(const std::string& path) {
-  const std::string p = lower(path);
-  for (const char* ext : {".wav", ".wv", ".flac", ".aif", ".aiff", ".ogg"})
-    if (endsWith(p, ext)) return true;
-  return false;
-}
 
 // The image editors' own files a set ships beside its pictures: the organ
 // never reads them. Ashton keeps its stops' Photoshop sources in
@@ -1025,6 +1019,13 @@ std::string definitionTitle(const std::string& path) {
   return name.substr(0, name.rfind('.'));
 }
 
+bool isSampleFile(const std::string& path) {
+  const std::string p = lower(path);
+  for (const char* ext : {".wav", ".wv", ".flac", ".aif", ".aiff", ".ogg", ".hbw"})
+    if (endsWith(p, ext)) return true;
+  return false;
+}
+
 bool isOrganArchive(const std::string& path) {
   const std::string p = lower(path);
   // Hauptwerk's newer packages end in "_Hauptwerk_rar", with no dot before
@@ -1818,9 +1819,9 @@ bool OrganArchive::inspect(std::string& error) {
 }
 
 // A file unpacked with the definitions: everything that is neither a sample,
-// an image editor's source nor locked.
+// an image editor's source nor behind a password.
 static bool isSmallFile(const std::string& rel, bool encrypted) {
-  return !isAudio(rel) && !isEditorSource(rel) && !encrypted;
+  return !isSampleFile(rel) && !isEditorSource(rel) && !encrypted;
 }
 
 // Where a small file goes. A Hauptwerk definition belongs in

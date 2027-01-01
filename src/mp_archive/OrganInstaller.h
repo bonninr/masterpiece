@@ -58,6 +58,15 @@ struct InstallComponent {
 std::vector<InstallComponent> packageComponents(const OrganArchive& archive,
                                                 const std::string& smallFilesDir);
 
+// What a package holds locked for the program it was made for: samples named
+// .hbw, organ definitions named .hbx or with the lock's mark in front of their
+// text. Counted, never decoded.
+struct LockedFiles {
+  int samples = 0, lockedSamples = 0;
+  int definitions = 0, lockedDefinitions = 0;
+};
+LockedFiles lockedFiles(const OrganArchive& archive, const std::string& smallFilesDir);
+
 // The components installed in an organs folder, or in any folder laid out
 // like one (a Hauptwerk library).
 std::vector<InstallComponent> installedComponents(const std::string& root);
