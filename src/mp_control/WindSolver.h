@@ -254,9 +254,9 @@ private:
   void settleControlValves(const std::unordered_set<Id>& engagedSwitches);
   // The working pressures solved for directly: where every compartment's
   // inflow equals its outflow. Milliseconds, against seconds for integrating
-  // up to the same point. False when it does not converge, and settle() then
-  // integrates as before.
-  bool solveSteady(const std::unordered_set<Id>* engagedSwitches);
+  // up to the same point. False when it does not converge after that many
+  // sweeps, with the pressures as they were.
+  bool solveSteady(const std::unordered_set<Id>* engagedSwitches, int mostSweeps);
   // Work out how finely this particular organ has to be integrated.
   void chooseStep();
 

@@ -1622,6 +1622,7 @@ public:
     MP_CHECK(wind.lastSettleSweeps() > 0 && wind.lastSettleSteps() == 0,
              "solved, not integrated: " + std::to_string(wind.lastSettleSteps()) + " steps, " +
                  std::to_string(ms) + " ms");
+    MP_CHECK(wind.lastSettleSweeps() <= 100, "in a few sweeps: " + std::to_string(wind.lastSettleSweeps()));
     // The four chambers sit together where the supply balances the leak:
     // 3e-4 sqrt((4.3 - p)/3.7) = 8.5e-4 sqrt(p/3.7).
     const double ratio = (8.5 / 3.0) * (8.5 / 3.0);
