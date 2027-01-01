@@ -25,7 +25,7 @@ fi
 one() {
   n=$1; s=$2; d=$3; shift 3; h=$(mktemp -d); mkdir -p "$h/t"; t0=$SECONDS
   (cd tests && HOME=$h TMPDIR=$h/t MP_FUZZ_SECONDS=$s MP_FUZZ_SEED=$d ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1 \
-    TSAN_OPTIONS="halt_on_error=0 second_deadlock_stack=1 history_size=4" timeout $((s > 0 ? s + 900 : 2700)) xvfb-run -a setarch "$(uname -m)" -R "$T" "$@") > "$OUT/$n.txt" 2>&1
+    TSAN_OPTIONS="halt_on_error=0 second_deadlock_stack=1 history_size=4 memory_limit_mb=6000" timeout $((s > 0 ? s + 900 : 2700)) xvfb-run -a setarch "$(uname -m)" -R "$T" "$@") > "$OUT/$n.txt" 2>&1
   e=$?; rm -rf "$h"
   echo "$n: exit $e, $((SECONDS-t0)) s, $(grep -aE ' run, ' "$OUT/$n.txt" | tail -1 | tr -s ' '), address $(grep -ac 'ERROR: AddressSanitizer' "$OUT/$n.txt"), undefined $(grep -ac 'runtime error' "$OUT/$n.txt"), thread $(grep -ac 'WARNING: ThreadSanitizer' "$OUT/$n.txt")"
 }
@@ -35,8 +35,11 @@ if [ "$step" = suite ]; then
 elif [ "$step" = loading ]; then
   for g in functional.load functional.samples functional.cache functional.ui; do echo "$g 0 1 --no-perf --only $g"; done | xargs -P 4 -L 1 bash -c 'one "$@"' _
 else
-  for g in play loading settings windows cache; do echo "$g-$seed 300 $seed --only functional.fuzz.$g"; done | xargs -P 1 -L 1 bash -c 'one "$@"' _
+  (while sleep 10; do free -m | awk -v t=$SECONDS '/^Mem/{if($7<4000) print "memory left: " $7 " MB at " t " s"}'; done) &
+  watch=$!
+  for g in ${TESTS:-play loading settings windows cache}; do echo "$g-$seed 300 $seed --only functional.fuzz.$g"; done | xargs -P 1 -L 1 bash -c 'one "$@"' _
 fi
+[ -n "$watch" ] && kill $watch 2>/dev/null
 echo "=== failed tests"; grep -ahA2 '^\[FAIL' "$OUT"/*.txt | cut -c1-400 | head -60
 echo "=== reports"; grep -ahE 'runtime error|SUMMARY: ' "$OUT"/*.txt | sed 's/^==[0-9]*==//' | sort | uniq -c | sort -rn | cut -c1-300 | head -60
 grep -aqE 'runtime error|SUMMARY: |^\[FAIL' "$OUT"/*.txt && exit 1; exit 0
