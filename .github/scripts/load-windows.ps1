@@ -1,5 +1,6 @@
 # load-windows.ps1 -Rounds <n>: the first and the later load of one organ, with the published program and the new one in turn
-param([int]$Rounds = 3)
+# -Later: only later loads, on one cache that both programs read, once the disk has nothing left to write
+param([int]$Rounds = 3, [switch]$Later)
 $ErrorActionPreference = 'Stop'
 $organ = 'D:\organ\LoadBench.organ'
 $data = Join-Path $env:APPDATA 'Masterpiece'
@@ -13,6 +14,23 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+public class Watch {
+  readonly string path; volatile bool over; readonly System.Threading.Thread thread; readonly System.Diagnostics.Stopwatch t = System.Diagnostics.Stopwatch.StartNew();
+  public readonly System.Collections.Generic.List<string> Lines = new System.Collections.Generic.List<string>();
+  public Watch(string log) { path = log; thread = new System.Threading.Thread(Run); thread.IsBackground = true; thread.Start(); }
+  void Run() {
+    long at = 0; string rest = "";
+    for (;;) {
+      bool last = over;
+      try { using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+        if (f.Length > at) { f.Seek(at, SeekOrigin.Begin); var b = new byte[f.Length - at]; int n = f.Read(b, 0, b.Length); at += n; double ms = t.Elapsed.TotalMilliseconds;
+          var parts = (rest + System.Text.Encoding.UTF8.GetString(b, 0, n)).Split('\n'); rest = parts[parts.Length - 1];
+          for (int i = 0; i + 1 < parts.Length; ++i) Lines.Add(string.Format("{0,8:0} ms  {1}", ms, parts[i].TrimEnd())); } } } catch (IOException) {}
+      if (last) return; System.Threading.Thread.Sleep(1);
+    }
+  }
+  public void Stop() { over = true; thread.Join(); }
+}
 public static class Files {
   [DllImport("ntdll.dll")] static extern int NtSetSystemInformation(int what, ref int info, int length);
   [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
@@ -44,12 +62,14 @@ function Shot($name) {
 $table = New-Object System.Collections.ArrayList
 function Load($which, $kind, $round, $more) {
   $name = "$kind-$round-$which"; $log = "$out\$name.log"
+  $w = New-Object Watch $log
   $p = Start-Process -FilePath $exe[$which] -ArgumentList (@('--odf', $organ, '--registration', 'plenum', '--play-midi', 'none.mid', '--log', $log) + $more) -PassThru
   $null = $p.Handle; $peak = 0; $end = (Get-Date).AddMinutes(8)
   while (-not $p.WaitForExit(50)) {
     try { $p.Refresh(); $peak = [Math]::Max($peak, $p.PeakWorkingSet64) } catch {}
     if ((Get-Date) -gt $end) { Shot $name; $p.Kill(); Write-Output "${name}: stopped after 8 minutes"; Get-Content $log | Select-Object -Last 20; return }
   }
+  $w.Stop(); [IO.File]::WriteAllLines("$out\$name.times.txt", $w.Lines)
   $text = Get-Content $log
   $ms = 0; foreach ($l in $text) { if ($l -match 'load: TOTAL\s+([0-9.]+) ms') { $ms = [double]$Matches[1] } }
   $cache = ($text | Select-String -Pattern '^cache: (read|saved|not written|creating)' | Select-Object -Last 1).Line
@@ -73,6 +93,26 @@ Get-CimInstance Win32_Processor | ForEach-Object { "$($_.Name), $($_.NumberOfLog
 $s = Get-MpComputerStatus -ErrorAction SilentlyContinue; $pref = Get-MpPreference -ErrorAction SilentlyContinue
 "virus scanner: real-time $($s.RealTimeProtectionEnabled), left out: $($pref.ExclusionPath -join ', ')"
 "files in memory: $([int][Files]::Read('D:\organ\LoadBench', 0)) MB/s, again $([int][Files]::Read('D:\organ\LoadBench', 0)) MB/s"
+function Middles {
+  '', 'Middle of each kind:'
+  $table | Group-Object Kind | ForEach-Object {
+    $m = @{}; foreach ($v in 'old', 'new') { $x = @($_.Group | Where-Object Which -eq $v | Sort-Object Ms); if ($x.Count) { $m[$v] = $x[[int][Math]::Floor(($x.Count - 1) / 2)] } }
+    if ($m.old -and $m.new) { '{0,-16} published {1,7:n0} ms, new {2,7:n0} ms, {3:n2}x   processor {4,6:n1} -> {5,6:n1} s   peak {6,6:n0} -> {7,6:n0} MB' -f $_.Name, $m.old.Ms, $m.new.Ms, ($m.old.Ms / $m.new.Ms), $m.old.Cpu, $m.new.Cpu, $m.old.Peak, $m.new.Peak }
+  }
+}
+if ($Later) {
+  function Quiet { foreach ($d in 'C', 'D') { Write-VolumeCache -DriveLetter $d }; Start-Sleep 3 }  # everything written is on the disk
+  foreach ($mode in 'plain', 'adaptive') {
+    $more = if ($mode -eq 'adaptive') { @('--compress-samples', 'adaptive') } else { @() }
+    Fresh; & $warm; Load 'new' "$mode-first" 1 $more; "disk quiet after $([int](Measure-Command { Quiet }).TotalSeconds) s"
+    foreach ($r in 1..$Rounds) {
+      $order = if ($r % 2) { 'old', 'new' } else { 'new', 'old' }
+      foreach ($v in $order) { Load $v "quiet-$mode" $r $more }
+    }
+    foreach ($v in 'old', 'new') { '', "the lines of $v, $mode, with their times:"; Get-Content "$out\quiet-$mode-$Rounds-$v.times.txt" }
+  }
+  Middles; exit 0
+}
 foreach ($r in 1..$Rounds) {
   $order = if ($r % 2) { 'old', 'new' } else { 'new', 'old' }
   foreach ($v in $order) {
@@ -100,8 +140,4 @@ try {
   }
 } catch { "virus scanner: $_" }
 Shot 'last'
-'', 'Middle of each kind:'
-$table | Group-Object Kind | ForEach-Object {
-  $m = @{}; foreach ($v in 'old', 'new') { $x = @($_.Group | Where-Object Which -eq $v | Sort-Object Ms); if ($x.Count) { $m[$v] = $x[[int][Math]::Floor(($x.Count - 1) / 2)] } }
-  if ($m.old -and $m.new) { '{0,-16} published {1,7:n0} ms, new {2,7:n0} ms, {3:n2}x   processor {4,6:n1} -> {5,6:n1} s   peak {6,6:n0} -> {7,6:n0} MB' -f $_.Name, $m.old.Ms, $m.new.Ms, ($m.old.Ms / $m.new.Ms), $m.old.Cpu, $m.new.Cpu, $m.old.Peak, $m.new.Peak }
-}
+Middles

@@ -37,7 +37,9 @@ jobs:
           du -sm /d/organ
       - name: Loads
         shell: pwsh
-        run: ./.github/scripts/load-windows.ps1 -Rounds (Get-Content .github/scripts/load-windows.run)[2]
+        run: |
+          $say = Get-Content .github/scripts/load-windows.run
+          ./.github/scripts/load-windows.ps1 -Rounds $say[2] -Later:($say[3] -eq 'later')
       - uses: actions/upload-artifact@v4
         if: always()
         with:
