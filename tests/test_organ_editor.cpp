@@ -519,7 +519,9 @@ public:
   void run() override {
     using mp::editor::Catalogue;
     EditorFolder folder("mp-editor-installed");
-    const auto odf = writeConsoleOrgan(folder.dir.getChildFile("One"));
+    ConsoleOrgan one;
+    one.tellsPitches = true;
+    const auto odf = writeConsoleOrgan(folder.dir.getChildFile("One"), one);
     const auto other = writeConsoleOrgan(folder.dir.getChildFile("Two"), {"Other set", 9202, 921, 3});
     const auto bare = writeConsoleOrgan(folder.dir.getChildFile("Three"), {"Without samples", 9203, 922, 2});
     MP_CHECK(folder.dir.getChildFile("Three").getChildFile("OrganInstallationPackages").deleteRecursively(), "one has lost its samples");
@@ -575,6 +577,11 @@ public:
     const Heard above = hear(p, made, 702, 74);
     MP_CHECK(above.at(fifth) > 0.5 * high.at(last) && above.at(fifth) > 10.0 * above.at(last), "seven keys further it plays that pipe, seven semitones higher");
     MP_CHECK(hear(p, made, 702, 90).peak < 1e-5f, "more than an octave further nothing");
+    auto engine = p.engineSwitch();
+    engine.playAtOriginalOrganPitch = true;
+    p.setEngineSwitch(engine);
+    const Heard asItWas = hear(p, made, 702, 74);
+    MP_CHECK(asItWas.at(fifth) > 0.5 * high.at(last) && asItWas.at(fifth) > 10.0 * asItWas.at(last), "the same at the pitches the organ had");
   }
 };
 static EditorInstalledOrgansTest g_installed;

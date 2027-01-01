@@ -66,6 +66,8 @@ struct ConsoleOrgan {
   // The Flute's knob paired with its stop by name alone, no wire between them,
   // and drawn once more on page 2 as picture 40: as on Friesach's console.
   bool pairedByName = false;
+  // Each pipe states the pitch it had in the organ, from an A of 440 Hz.
+  bool tellsPitches = false;
 };
 
 // Pedal 801, Great 802, Swell 803, on keyboards 701 to 703. Stops 901 to 904
@@ -140,7 +142,8 @@ inline juce::File writeConsoleOrgan(const juce::File& root, const ConsoleOrgan& 
     for (int key = 36; key < 36 + keys; ++key) {
       const int id = (r + 1) * 1000 + key;
       pipes << row("Pipe_SoundEngine01", {{"PipeID", id}, {"RankID", 201 + r}, {"NormalMIDINoteNumber", key},
-                                          {"Pitch_Tempered_RankBasePitch64ftHarmonicNum", harmonicOf[r]}});
+                                          {"Pitch_Tempered_RankBasePitch64ftHarmonicNum", harmonicOf[r]},
+                                          {"Pitch_OriginalOrgan_PitchHz", o.tellsPitches ? 440.0 * std::exp2((key - 69) / 12.0) * harmonicOf[r] / 8.0 : 0.0}});
       layers << row("Pipe_SoundEngine01_Layer", {{"LayerID", id}, {"PipeID", id}});
       attacks << row("Pipe_SoundEngine01_AttackSample", {{"UniqueID", id}, {"LayerID", id}, {"SampleID", 101 + r}});
       releases << row("Pipe_SoundEngine01_ReleaseSample", {{"UniqueID", id}, {"LayerID", id}, {"SampleID", 111 + r}});

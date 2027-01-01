@@ -1413,6 +1413,8 @@ private:
       p.midiNote = note;
       p.borrowedFromPipeId = like.pipeId;
       p.baseTuningDeviationCents += fromItsA(note) - fromItsA(like.midiNote);
+      if (const auto& here = scaleHere())
+        p.originalOrganPitchHz *= std::exp2((100.0 * (note - like.midiNote) + (*here)[static_cast<size_t>(note % 12)] - (*here)[static_cast<size_t>(like.midiNote % 12)]) / 1200.0);
       onGround(p, u, ground);
       rank.pipes.push_back(std::move(p));
     };
