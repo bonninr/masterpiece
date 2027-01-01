@@ -44,6 +44,8 @@ Masterpiece/
   Standard noises/             generated stand-ins for a set's standard noises
   jOrgan/<name>-<hash>/        jOrgan organs: samples as WAV files, skin pictures, unpacked sfArk files
   consoles/                    console profiles, and active.txt naming the one in use
+  editor/organs/               the stops of each installed organ, for the organ editor
+  editor/draft/                pictures of an organ that is being edited and not saved yet
   Organs/                      packages copied into the app (Android)
   Linked/                      packages read where they are (Android)
 ```
@@ -147,6 +149,12 @@ The console images of an archive that supplies packages to an organ kept elsewhe
 
 Created for organs with **Keep a portable copy of this organ**. `Portable/<organ>/` holds a copy of everything under the organ's root except the audio files (the definition, the console pictures and masks) and a `stamp.txt`; `Portable/index.txt` maps each original definition to its copy, one `original<TAB>copy` per line. When the original is missing, the program opens the copy and plays from the organ's cache. Deleting the folder removes the option until the next complete load.
 
+### `editor/`
+
+`editor/organs/` holds one list for each installed organ: its stops with their divisions and ranks, as the [organ editor](organ-editor.md) read them from the definition. A list is read again when the definition has another size or another time. `editor/draft/` holds the library pictures of an organ before its first save, and starts empty with each editing session. Both are safe to delete while the editor is closed.
+
+The organs the editor saves are in the organs folder, `GrandOrgue/<name>/`. They are organs like any other, and the settings of each are in the files of the table above.
+
 ### `Standard noises/`
 
 Generated 16-bit stereo WAV files that stand in for a set's standard key, stop and blower noises when the set does not ship them. They are created when needed and are safe to delete.
@@ -227,6 +235,7 @@ The privacy policy is at [masterpieceorgan.com/privacy.html](https://masterpiece
 | `cache/` files | The next load rebuilds the cache. |
 | `backups/` | The settings saved before imports and copies are gone. |
 | `Standard noises/` | Regenerated when needed. |
+| `editor/` | The organ editor reads the installed organs again. |
 | `Packaged/<id>/` | Unpacked again at the next open; needs the original archives. |
 | `Artwork/<id>/` | Unpacked again at the next load; needs the archives. |
 | `Portable/` | An organ kept playable without its files needs a complete load again. |

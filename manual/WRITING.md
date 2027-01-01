@@ -110,6 +110,9 @@ with the Nancy demo (a Hauptwerk-format demo set) unless noted:
 | `tuning-panel.png` | Organ > Temperament and tuning... |
 | `swell-faders.png` | View > Expression pedals |
 | `keyboard.png` | View > Keyboard, the on-screen keyboard |
+| `synthetic-stops.png`, `synthetic-stops-page.jpg` | Organ > Synthetic stops, and the console page of a panel |
+| `organ-editor.jpg` | Edit mode: a selected knob, the lines that hold it and the pane with its fields |
+| `organ-editor-new.jpg` | A new organ of a ready kind, with a stop's Sound page open and the test note on |
 
 `tests/test_manual_shots.cpp` captures the windows, the tabs, the wizard steps,
 the console and the stop list: `MP_SHOTS=<folder> MP_SHOTS_ODF=<definition>
