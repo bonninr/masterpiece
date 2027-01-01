@@ -1263,8 +1263,7 @@ public:
     MP_CHECK(mp::dataFolder() != player && !mp::dataFolder().isAChildOf(player),
              "the suite keeps its settings in " + mp::dataFolder().getFullPathName().toStdString());
     const auto suiteFile = mp::dataFolder().getChildFile("settings.mpglobal");
-    const bool suiteHad = suiteFile.existsAsFile();
-    const juce::String suiteBefore = suiteHad ? suiteFile.loadFileAsString() : juce::String();
+    MP_CHECK(!suiteFile.existsAsFile(), "and every test starts with none");
     {
       mp::MasterpieceProcessor p;
       MP_CHECK(p.globalSettingsFile() == suiteFile,
@@ -1275,11 +1274,6 @@ public:
       MP_CHECK(suiteFile.loadFileAsString().contains("limiter 1 -7.0"),
                "the setting is saved in the suite's own file");
     }
-    // The limiter stays out of the tests after this one.
-    if (suiteHad)
-      suiteFile.replaceWithText(suiteBefore);
-    else
-      suiteFile.deleteFile();
     MP_CHECK(playerFile.existsAsFile() == had && (!had || playerFile.loadFileAsString() == before),
              "the player's settings.mpglobal is as it was");
   }
@@ -1309,12 +1303,16 @@ int main(int argc, char** argv) {
     }
   }
 #ifdef MP_TEST_HAS_AUDIO
-  // The suite's settings, emptied for each run, and its sample cache, both
-  // apart from the player's: what a test saves never reaches the player.
+  // The suite's settings, emptied for each test, and its sample cache, both
+  // apart from the player's: what a test saves reaches neither the player nor
+  // the next test. The played keys hidden by the menu bar's test stayed hidden
+  // in a later one that looks at them.
   const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-tests-data");
-  data.deleteRecursively();
-  data.createDirectory();
-  mp::setDataFolder(data);
+  mp::test::setBeforeEach([data] {
+    data.deleteRecursively();
+    data.createDirectory();
+    mp::setDataFolder(data);
+  });
   const auto cache = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-tests-cache");
   cache.createDirectory();
   mp::MasterpieceProcessor::setCacheDirectoryForTests(cache);
