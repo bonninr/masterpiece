@@ -116,7 +116,7 @@ The details that matter when changing the path:
 - The memory budget is the memory limit (95% of the computer's memory by default) less the voice pool; a load that reaches it stops and reports `outOfMemory`. A load also keeps 200 MB of the system's free memory on a computer, and a sample cache larger than the memory free is passed over in favour of the sample files.
 - `SampleLibrary::loadAll` decodes on a pool of threads (by default twice the core count, clamped to 4 to 32) because decoding is bound by input and output. Samples held in archives are read by one producer thread per archive, front to back, into a bounded queue (512 MB) that the decoder threads drain.
 - The result is published as a new immutable generation behind one atomic pointer. Old generations are freed by `retireOldGenerations()` on the message thread with audio stopped.
-- The sample cache is written on a thread of its own after publishing, unless the player chose to save before the organ plays. A load that was cancelled, stopped at the memory limit or had failed files is never cached.
+- The sample cache is written on a thread of its own. When the first 64 samples come in faster than a hard disk gives them, `startBeside` starts that thread during the load, and each loader hands it the samples it finishes. Otherwise it starts after publishing. The load waits for it unless the player chose to save during silences. A load that was cancelled, stopped at the memory limit or had failed files is never cached: `endBeside` removes what was written.
 
 ### From a key press to a voice
 

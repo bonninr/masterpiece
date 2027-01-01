@@ -414,8 +414,8 @@ The cache settings are on the **General** tab of the settings window, the same f
 
 | Option | What it does |
 |---|---|
-| **Before playing** | The load writes the cache before the organ can be played. The first load of an organ takes longer, and nothing competes with the sound. The loading dialog shows **Creating the sample cache** with the bytes written, the rate and the time left. The button **Skip cache** opens the organ at once and stops the write; the next load reads the samples again. |
-| **During silences** | The organ plays at once. The write runs on its own thread at the system's lowest scheduling class and waits while the organ is being played. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
+| **Before playing** | The organ opens with its cache complete, and nothing competes with the sound. On a fast disk Masterpiece writes the cache while the samples load. On a slower disk, and for an organ under 512 MB, it writes the cache after them. The loading dialog shows **Creating the sample cache** for the part still to write, with the bytes written, the rate and the time left. The button **Skip cache** opens the organ at once and stops the write; the next load reads the samples again. |
+| **During silences** | The organ plays at once. On a fast disk part of the cache is there by then. The rest runs on its own thread at the system's lowest scheduling class and waits while the organ is being played. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
 
 **Default:** **Before playing**. **Takes effect:** at the next load. Stored as `cachewhileplaying` in `settings.mpglobal`.
 
@@ -649,7 +649,7 @@ The loading dialog names each phase and shows its progress.
 | **Finding the samples** | The previous organ's audio is released, then the samples the pipework plays are listed and looked for on disk and in the cache. |
 | **Loading samples from the cache** | A valid cache is read in one pass, with a progress bar. |
 | **Loading samples** | The long phase, with a count of samples and an estimate of the time left. |
-| **Creating the sample cache** | The cache is written, when **Before playing** is chosen and no valid cache existed. The button reads **Skip cache** during this phase; it stops the write, and the organ opens without its cache. |
+| **Creating the sample cache** | Masterpiece writes what the cache still lacks, when **Before playing** is chosen and no valid cache existed. The button reads **Skip cache** during this phase; it stops the write, and the organ opens without its cache. |
 | **Preparing to play** | The audio graph, MIDI map and combinations. |
 | **Building the console** | The console artwork is decoded. |
 
