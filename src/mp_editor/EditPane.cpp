@@ -134,9 +134,14 @@ void EditPane::choose(Chooser::What what) {
 
 void EditPane::chose() {
   if (chooser_ == nullptr) return;
-  // It may be the one that asks.
+  // It may be the one that asks: it goes with the next message. The pane keeps
+  // it until then, as a message left at the end of the program would outlive the
+  // screen.
   chooser_->setVisible(false);
-  juce::MessageManager::callAsync([gone = std::shared_ptr<Chooser>(std::move(chooser_))] {});
+  gone_.push_back(std::move(chooser_));
+  juce::MessageManager::callAsync([self = juce::Component::SafePointer<EditPane>(this)] {
+    if (self != nullptr) self->gone_.clear();
+  });
   scroll_.setVisible(true);
   rebuild();
 }

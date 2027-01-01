@@ -11,6 +11,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <memory>
+#include <vector>
 
 namespace mp::editor {
 
@@ -70,6 +71,7 @@ private:
   Form form_;
   mp::ui::ScrollHost scroll_{form_, 100, [this] { return form_.heightFor(form_.getWidth()); }};
   std::unique_ptr<Chooser> chooser_;
+  std::vector<std::unique_ptr<Chooser>> gone_;  // done with, until the next message
   Chooser::Memory memory_;
   bool focusName_ = false, choosing_ = false, sounding_ = false, turned_ = false;
   int soundOf_ = -1;  // the rank of the only stop; -1: all there are

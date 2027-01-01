@@ -395,6 +395,27 @@ public:
 };
 static EditorPictureTest g_pictures;
 
+// A list done with waits for the next message. At the end of the program none
+// comes: the list goes with the window, while there is still a screen.
+class EditorListGoesTest final : public mp::test::Test {
+public:
+  EditorListGoesTest() : Test("functional.editor.list-goes", Category::Functional) {}
+  void run() override {
+    juce::Component::SafePointer<juce::Component> list;
+    {
+      Window w("mp-editor-list");
+      w.click(190, 125);
+      MP_CHECK(w.editor->added(23), "the list of stops opens");
+      auto& pane = w.editor->paneForTest();
+      list = pane.chooser();
+      pane.chose();
+      MP_CHECK(pane.chooser() == nullptr && list != nullptr && !list->isVisible(), "closed, and kept for the one that asked");
+    }
+    MP_CHECK(list == nullptr, "gone with the window");
+  }
+};
+static EditorListGoesTest g_listGoes;
+
 // Panels, stops and ranks from the list beside the console, and the sound of
 // what the program makes by itself.
 class EditorPanelsTest final : public mp::test::Test {
