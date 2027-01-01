@@ -967,13 +967,19 @@ struct SampleLibrary::LoadRoom {
   bool codes = false;  // the samples are compressed next: their plain counts only pass through
 
   explicit LoadRoom(bool compress = false) : codes(compress) { registerSampleFormats(formats); }
-  void next() {
+  // Before a file of so many channels.
+  void next(int channels) {
     constexpr size_t kMost = 8 * 1024 * 1024;
     const auto trim = [](auto& v) {
       if (v.capacity() * sizeof(v[0]) > kMost) std::decay_t<decltype(v)>().swap(v);
     };
+    // Two JUCE buffers that changed places keep their channels in a list of 32
+    // places, one of them for its end. A file of more channels, as a damaged
+    // header claims, gets new ones.
     for (auto* b : {&frames, &made})
-      if (static_cast<size_t>(b->getNumChannels()) * static_cast<size_t>(b->getNumSamples()) * sizeof(float) > kMost) b->setSize(0, 0);
+      if (channels > 31 ||
+          static_cast<size_t>(b->getNumChannels()) * static_cast<size_t>(b->getNumSamples()) * sizeof(float) > kMost)
+        b->setSize(0, 0);
     trim(code.values);
     trim(code.coded);
     trim(code.counts);
@@ -1095,7 +1101,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, LoadRoom& room, Sa
       (storage == SampleStorage::Int24 ||
        (storage == SampleStorage::Int20 && reader.bitsPerSample == 16));
 
-  room.next();
+  room.next(fileChannels);
   juce::AudioBuffer<float>& scratch = room.frames;
   const PlainWav wav = factsOnly ? PlainWav{} : plainWav(reader);
   if (!wholeCounts && !factsOnly) {

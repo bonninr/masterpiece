@@ -322,8 +322,8 @@ struct Folder {
     MP_CHECK(root.getChildFile(file).replaceWithData(bytes.data(), bytes.size()), "a file is written");
     name(id, file);
   }
-  mp::SampleLoadReport load(mp::SampleLibrary& lib, mp::LoadProgress* progress = nullptr) {
-    lib.setLoadThreads(4);
+  mp::SampleLoadReport load(mp::SampleLibrary& lib, mp::LoadProgress* progress = nullptr, int threads = 4) {
+    lib.setLoadThreads(threads);
     lib.setCacheDir(cache.getFullPathName().toStdString());
     lib.setCacheIdentity("Quick-1", "definition 01|100");
     return lib.loadAll(model, root.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest, progress);
@@ -612,6 +612,49 @@ public:
   }
 };
 static CacheBesideTest g_cacheBeside;
+
+// Files of more channels than an organ's samples have, as a damaged header
+// claims, among ordinary ones: each loads as it does alone, whatever its
+// thread read before it.
+class ManyChannelsTest final : public mp::test::Test {
+public:
+  ManyChannelsTest() : Test("functional.samples.many-channels", Category::Functional) {}
+
+  void run() override {
+    Folder f("mp_many_channels");
+    int id = 0;
+    for (const int channels : {31, 32, 33, 40, 64, 200})
+      for (const int bits : {16, 24}) {
+        // The stereo files take the most memory. By size on the disk the two
+        // kinds mix, so one of many channels follows a stereo one in any order.
+        Wav w;
+        w.bits = bits;
+        w.frames = 6000;
+        f.add(++id, w.file(static_cast<uint32_t>(id)));
+        w.channels = channels;
+        w.frames = 9000 / channels;
+        f.add(++id, w.file(static_cast<uint32_t>(id)));
+      }
+    using L = mp::SampleLibrary;
+    const auto form = [](L& l) {
+      l.setCacheMode(L::CacheMode::Off);
+      l.setLoadSampleRate(44100.0);
+    };
+    L all;
+    form(all);
+    MP_CHECK(f.load(all, nullptr, 1).loaded == id, "every file loads");
+    const auto samples = f.model.samples;
+    for (const auto& [one, ref] : samples) {
+      L alone;
+      form(alone);
+      f.model.samples = {{one, ref}};
+      f.load(alone, nullptr, 1);
+      const auto* const buf = alone.provider()(one);
+      MP_CHECK(buf != nullptr && sameSample(buf, all.provider()(one)), "sample " + std::to_string(one) + " loads as it does alone");
+    }
+  }
+};
+static ManyChannelsTest g_manyChannels;
 
 }  // namespace
 
