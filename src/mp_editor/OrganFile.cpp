@@ -23,7 +23,8 @@ std::unique_ptr<EditSession> openSession(MasterpieceProcessor& p, std::function<
   const OrganModel& model = p.organModel();
   Live live;
   live.box = std::move(box);
-  live.knobOf = [&p](Id sw) { return p.playerSwitchFor(sw); };
+  live.knobOf = [&p](Id stop) { return p.stopKnobFor(stop); };
+  live.original = [&p](Id sw) { return p.keepSwitchFor(sw); };
   // The wires are followed once, and again when the organ has been loaded
   // again.
   struct Wires {

@@ -253,6 +253,43 @@ public:
 };
 static EditorRanksTest g_ranks;
 
+// A set that pairs its knobs with its stops by name, and draws them again on
+// another page.
+class EditorPairedTest final : public mp::test::Test {
+public:
+  EditorPairedTest() : Test("functional.editor.paired-knobs", Category::Functional) {}
+  void run() override {
+    EditorFolder folder("mp-editor-paired");
+    ConsoleOrgan set;
+    set.pairedByName = true;
+    const auto odf = writeConsoleOrgan(folder.dir, set);
+    mp::MasterpieceProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
+    const auto draw = [&p](bool on) {
+      p.setSwitchEngaged(1104, on);
+      play(p, 8);
+      return p.stopEngaged(904);
+    };
+    MP_CHECK(draw(true) && !draw(false), "the knob draws the stop of its name");
+    Session s(p);
+    MP_CHECK(s->stopOf(34) == 904 && s->stopOf(40) == 904 && s->knobsOf(904).size() == 2, "the editor knows it, and its copy on page 2");
+    MP_CHECK(s->stopOf(33) == 903 && s->knobsOf(903).size() == 1, "and the knobs with wires");
+    MP_CHECK(s->renameStop(904, "Gedackt 8"), "the stop gets another name");
+    mp::editor::christen(*s.s, "Paired");
+    const auto file = mp::editor::freeFileFor(folder.dir.getChildFile("Organs"), "Paired");
+    MP_CHECK(mp::editor::writeOrgan(*s.s, file).wasOk() && p.loadOrgan(file, 0, false).ok, "saved and opened");
+    MP_CHECK(p.organModel().stops.at(904).name == "Gedackt 8" && draw(true) && !draw(false), "its knob draws it under the new name too");
+    Session again(p);
+    MP_CHECK(again->stopOf(34) == 904 && again->stopOf(40) == 904, "and the editor knows them still");
+    again->remove({knob(34)});
+    MP_CHECK(again->look()->stops.count(904) == 1 && again->stopOf(40) == 904, "one knob deleted, the stop stays with the other");
+    again->remove({knob(40)});
+    MP_CHECK(again->look()->stops.count(904) == 0, "and goes with the last");
+  }
+};
+static EditorPairedTest g_paired;
+
 // Ranks without recordings, which the program sounds by itself, among the
 // recorded ones.
 class EditorRecipesTest final : public mp::test::Test {

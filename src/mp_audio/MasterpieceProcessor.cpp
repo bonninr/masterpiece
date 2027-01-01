@@ -15670,15 +15670,22 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s;
   };
+  // By the names the set gives them: an organ file may rename either.
+  const auto nameInSet = [this](const auto& all, const auto& base, Id id) -> const std::string& {
+    if (model_.edited != nullptr)
+      if (const auto it = (model_.edited->base.*base).find(id); it != (model_.edited->base.*base).end()) return it->second.name;
+    return all.at(id).name;
+  };
+  const auto stopName = [&](Id id) -> const std::string& { return nameInSet(model_.stops, &OrganModel::stops, id); };
   std::unordered_map<std::string, Id> knobByName;
   for (const auto& [id, sw] : model_.switches) {
-    if (sw.dispInstanceId == 0 || !sw.clickable || sw.name.empty()) continue;
+    if (sw.dispInstanceId == 0 || !sw.clickable || nameInSet(model_.switches, &OrganModel::switches, id).empty()) continue;
     // A knob the program adds stands for its own stop, whatever the organ's are
     // called.
     if (sw.programProvided) continue;
     // First wins: the console page is listed before the shadow copies, and
     // either lights the same stop anyway.
-    knobByName.emplace(tidy(sw.name), id);
+    knobByName.emplace(tidy(nameInSet(model_.switches, &OrganModel::switches, id)), id);
   }
 
   // A knob wired into the nodes of several stops of one division, none of
@@ -15707,7 +15714,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
           theirs = false;
         const auto [from, to] = stopsOfNode.equal_range(node);
         for (auto it = from; it != to && theirs; ++it) {
-          const auto named = knobByName.find(tidy(it->second->name));
+          const auto named = knobByName.find(tidy(stopName(it->second->stopId)));
           if (named != knobByName.end() && named->second != knob) theirs = false;
         }
         if (!theirs) break;
@@ -15767,7 +15774,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     if (stop.controllingSwitchId == 0 || organsOwn(stop.controllingSwitchId)) continue;
     const Id ps = playerSwitchFor(stop.controllingSwitchId);
     if (isKnob(ps)) continue;                 // the wiring already found one
-    const auto it = knobByName.find(tidy(stop.name));
+    const auto it = knobByName.find(tidy(stopName(stopId)));
     if (it != knobByName.end()) stopKnob_[stopId] = it->second;
   }
   // Drawn switch -> stops, for the console click path. The wiring carries a
@@ -15809,17 +15816,17 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     for (const auto& [stopId, stop] : model_.stops)
       if (const auto gate = onlyOnCondition.find(stop.controllingSwitchId);
           gate != onlyOnCondition.end() && gate->second)
-        takes[{playerSwitchFor(stop.controllingSwitchId), stop.name}].insert(stop.controllingSwitchId);
+        takes[{playerSwitchFor(stop.controllingSwitchId), stopName(stopId)}].insert(stop.controllingSwitchId);
     for (const auto& [stopId, stop] : model_.stops) {
       if (stop.controllingSwitchId == 0) continue;
       standsFor(stop.controllingSwitchId, stopId);
       const Id player = playerSwitchFor(stop.controllingSwitchId);
       const auto gate = onlyOnCondition.find(stop.controllingSwitchId);
-      const auto twins = takes.find({player, stop.name});
+      const auto twins = takes.find({player, stopName(stopId)});
       standsFor(player, stopId,
                 gate == onlyOnCondition.end() || !gate->second ||
                     (twins != takes.end() && twins->second.size() > 1 && isKnob(player) &&
-                     knobByName.count(tidy(stop.name)) != 0 && knobByName.at(tidy(stop.name)) == player));
+                     knobByName.count(tidy(stopName(stopId))) != 0 && knobByName.at(tidy(stopName(stopId))) == player));
       const auto knob = stopKnob_.find(stopId);
       if (knob != stopKnob_.end()) standsFor(knob->second, stopId);
     }

@@ -63,6 +63,9 @@ struct ConsoleOrgan {
   // How long its releases take to fall 60 dB; 0: they end in a fifth of a
   // second, with no church behind them.
   double church = 0.0;
+  // The Flute's knob paired with its stop by name alone, no wire between them,
+  // and drawn once more on page 2 as picture 40: as on Friesach's console.
+  bool pairedByName = false;
 };
 
 // Pedal 801, Great 802, Swell 803, on keyboards 701 to 703. Stops 901 to 904
@@ -148,7 +151,7 @@ inline juce::File writeConsoleOrgan(const juce::File& root, const ConsoleOrgan& 
                                      {"FiltParamWhenClsd_MinHFAttnDb", 20}, {"FiltParamWhenClsd_ExtraAttnAtMaxFreqDb", 10},
                                      {"FiltParamWhenClsd_MaxFreqHz", 20000}});
     }
-    stops << row("Stop", {{"StopID", 901 + r}, {"Name", names[r]}, {"DivisionID", divisionOf[r]}, {"ControllingSwitchID", 1101 + r}});
+    stops << row("Stop", {{"StopID", 901 + r}, {"Name", names[r]}, {"DivisionID", divisionOf[r]}, {"ControllingSwitchID", r == 3 && o.pairedByName ? 1501 : 1101 + r}});
     stopRanks << row("StopRank", {{"StopID", 901 + r}, {"RankID", 201 + r}, {"MIDINoteNumOfFirstMappedDivisionInputNode", 36},
                                   {"NumberOfMappedDivisionInputNodes", keys}});
   }
@@ -212,7 +215,7 @@ inline juce::File writeConsoleOrgan(const juce::File& root, const ConsoleOrgan& 
   };
   for (int s = 0; s < 4; ++s) {
     put(31 + s, 1, 11, 2, 50 + 110 * s, 100);
-    knob(1101 + s, names[s], 31 + s, true);
+    knob(1101 + s, s == 3 && o.pairedByName ? "04. Flute 8" : names[s], 31 + s, true);
     if (s < 3)
       write(51 + s, names[s], 31 + s, -15, 55);
     else
@@ -227,6 +230,16 @@ inline juce::File writeConsoleOrgan(const juce::File& root, const ConsoleOrgan& 
   put(38, 1, 11, 2, 380, 300);
   knob(1402, "Great 1", 38, false);
   put(39, 1, 13, 2, 600, 400);
+  if (o.pairedByName) {
+    put(40, 2, 11, 2, 50, 100);
+    knob(2104, "__04. Flute 8", 40, true);
+    switches << row("Switch", {{"SwitchID", 1501}, {"Name", "DelayedStop: 4"}, {"Latching", "Y"}, {"Clickable", "N"}});
+    juce::String links;
+    for (const auto& [from, to] : {std::pair{1104, 2104}, std::pair{2104, 1104}})
+      links << row("SwitchLinkage", {{"SourceSwitchID", from}, {"DestSwitchID", to}, {"SourceSwitchLinkIfEngaged", "Y"}, {"EngageLinkActionCode", 1},
+                                     {"DisengageLinkActionCode", 2}});
+    list("SwitchLinkage", links);
+  }
   list("Switch", switches);
   list("DisplayPage", row("DisplayPage", {{"PageID", 1}, {"Name", "Console"}}) + row("DisplayPage", {{"PageID", 2}, {"Name", "Jamb"}}));
   list("ImageSet", sets);

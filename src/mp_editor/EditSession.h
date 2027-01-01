@@ -37,8 +37,10 @@ struct Box {
 struct Live {
   // Where a thing is on the page on show; nothing for one that is not on it.
   std::function<std::optional<Box>(Thing)> box;
-  // The switch whose knob on the console draws this stop's switch.
-  std::function<Id(Id)> knobOf;
+  // The switch of the drawstop a player pulls for this stop.
+  std::function<Id(Id stop)> knobOf;
+  // The one switch that stands for a control and its copies on other pages.
+  std::function<Id(Id sw)> original;
   // The ranks a stop reaches through the wires to the pallets.
   std::function<std::vector<StopRankEntry>(Id stop)> ranksOf;
   // The divisions that are played from keys, the pedal first.
@@ -274,6 +276,8 @@ private:
   std::unordered_map<Id, std::pair<Id, size_t>> pictureAt_, textAt_;  // the page, and the place on it
   std::unordered_map<Id, Works> works_;
   std::unordered_map<Id, Id> stopOfSwitch_, knobSwitch_;  // by the knob's switch; by the stop
+  std::unordered_map<Id, std::vector<Id>> copies_;        // the drawn switches of one control
+  Id original(Id sw) const { return live_.original ? live_.original(sw) : sw; }
   mutable std::unordered_map<Id, std::vector<Part>> parts_;
 };
 

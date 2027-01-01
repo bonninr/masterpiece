@@ -56,12 +56,14 @@ void EditSession::refresh() {
   works_.clear();
   stopOfSwitch_.clear();
   knobSwitch_.clear();
+  copies_.clear();
   parts_.clear();
   for (const auto& [page, p] : look_->displayPages) {
     for (size_t i = 0; i < p.instances.size(); ++i) pictureAt_[p.instances[i].instanceId] = {page, i};
     for (size_t i = 0; i < p.texts.size(); ++i) textAt_[p.texts[i].textInstanceId] = {page, i};
   }
   for (const auto& [id, sw] : look_->switches) {
+    if (sw.dispInstanceId != 0 || !sw.otherDrawings.empty()) copies_[original(id)].push_back(id);
     if (sw.dispInstanceId != 0) {
       auto& w = works_[sw.dispInstanceId];
       w.switchId = id;
@@ -81,7 +83,8 @@ void EditSession::refresh() {
   }
   for (const auto& [id, stop] : look_->stops) {
     if (stop.controllingSwitchId == 0) continue;
-    const Id knob = !isEditId(stop.controllingSwitchId) && live_.knobOf ? live_.knobOf(stop.controllingSwitchId) : stop.controllingSwitchId;
+    const Id knob = original(!isEditId(stop.controllingSwitchId) && live_.knobOf ? live_.knobOf(id) : stop.controllingSwitchId);
+    if (knob == 0) continue;
     knobSwitch_[id] = knob;
     const auto [at, fresh] = stopOfSwitch_.emplace(knob, id);
     if (!fresh) at->second = std::min(at->second, id);
@@ -207,7 +210,7 @@ Id EditSession::controlOf(Id instance) const {
 
 Id EditSession::stopOf(Id instance) const {
   const Id sw = switchOf(instance);
-  const auto it = stopOfSwitch_.find(sw);
+  const auto it = stopOfSwitch_.find(original(sw));
   return sw != 0 && it != stopOfSwitch_.end() ? it->second : 0;
 }
 
@@ -220,11 +223,14 @@ std::vector<Id> EditSession::knobsOf(Id stop) const {
   std::vector<Id> out;
   const auto knob = knobSwitch_.find(stop);
   if (knob == knobSwitch_.end()) return out;
-  const auto sw = look_->switches.find(knob->second);
-  if (sw == look_->switches.end()) return out;
-  if (pictureAt_.count(sw->second.dispInstanceId) != 0) out.push_back(sw->second.dispInstanceId);
-  for (const auto& d : sw->second.otherDrawings)
-    if (pictureAt_.count(d.instanceId) != 0) out.push_back(d.instanceId);
+  const auto copies = copies_.find(knob->second);
+  if (copies == copies_.end()) return out;
+  for (const Id id : copies->second) {
+    const auto& sw = look_->switches.at(id);
+    if (pictureAt_.count(sw.dispInstanceId) != 0) out.push_back(sw.dispInstanceId);
+    for (const auto& d : sw.otherDrawings)
+      if (pictureAt_.count(d.instanceId) != 0) out.push_back(d.instanceId);
+  }
   return out;
 }
 

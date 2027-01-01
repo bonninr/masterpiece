@@ -723,6 +723,12 @@ public:
   // or on a set that pairs them by name (Friesach) the knob of the same name.
   // 0 for a stop with no controlling switch.
   Id stopKnobFor(Id stopId) const;
+  // The one switch that stands for a control and all its copies here.
+  Id keepSwitchFor(Id switchId) const {
+    const Id id = midiSwitchFor(switchId);
+    const auto it = switchTogether_.find(id);
+    return it == switchTogether_.end() ? id : it->second;
+  }
 
   // --- controls kept on (#1832) -----------------------------------------
   // A control the player wants in for good, such as a Barker machine, a
@@ -4848,12 +4854,6 @@ private:
   std::unordered_set<Id> keptSwitches_;
   bool keptSwitch(Id switchId) const { return !keptSwitches_.empty() && keptSwitches_.count(switchId) != 0; }
   void followKeptOn();
-  // The one switch that stands for a control and all its copies here.
-  Id keepSwitchFor(Id switchId) const {
-    const Id id = midiSwitchFor(switchId);
-    const auto it = switchTogether_.find(id);
-    return it == switchTogether_.end() ? id : it->second;
-  }
   // Whether this organ remembers anything at all; most do not, and they never
   // pay for a write.
   bool hasRememberedState_ = false;
