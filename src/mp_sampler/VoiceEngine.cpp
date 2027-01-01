@@ -2761,9 +2761,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // Folded in once rather than applied per tap. For Float32 this is 1.0f and
   // the multiply below is the one the gain needed anyway.
   // A release sample sounds at its own level, which is 1 unless a GrandOrgue
-  // release technique lowered it (Voice::releaseLevel).
-  const float storeScale =
-      storageScale(buf) * (v.phase == VoicePhase::Release && v.releaseIsSample ? v.releaseLevel : 1.0f);
+  // release technique lowered it (Voice::releaseLevel). The part read from
+  // the disk is in real units and takes that level alone.
+  const float releaseLevel = v.phase == VoicePhase::Release && v.releaseIsSample ? v.releaseLevel : 1.0f;
+  const float storeScale = storageScale(buf) * releaseLevel;
 
   // What a coded sample's windows decode (DecodeScratch::groupReads): the
   // frames before the block its loop's reads start in are played once.
@@ -2843,7 +2844,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         } else if (st != nullptr && f - st->base >= 0 && f - st->base < filled) {
           const size_t idx = st->place(f - st->base) +
                              static_cast<size_t>(std::min(c, st->channels - 1));
-          x = idx < st->ring.size() ? st->ring[idx] : 0.0f;
+          x = idx < st->ring.size() ? st->ring[idx] * releaseLevel : 0.0f;
         } else {
           continue;  // not read yet: no judgement from it
         }
@@ -3339,9 +3340,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             if (n >= kMinSimdRun) {
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
-              // The ring is in real units: the level goes on as it is, with
-              // no storage scale, as the per-frame path does for it.
-              const float env = v.gain * wind.ampMul * v.releaseGain;
+              // The ring is in real units: no storage scale, as the
+              // per-frame path does for it.
+              const float env = v.gain * wind.ampMul * releaseLevel;
               v.cursor = base + simd::renderRun(isa_, ring, st.channels, v.cursor - base,
                                                 windRatio, env, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);
@@ -3354,7 +3355,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
               float envs[kTremChunk];
-              fillLevels(v.gain * wind.ampMul, i, n, 1.0f, envs);
+              fillLevels(v.gain * wind.ampMul, i, n, releaseLevel, envs);
               v.cursor = base + simd::renderRunSweep(isa_, ring, st.channels, v.cursor - base, stepAt(i),
                                                      sweepGrow, envs, out, numChannels, i, n, 0, taps);
               simdFramesHere += static_cast<uint64_t>(n);
@@ -3407,7 +3408,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         const int want = std::min(numFrames - i, kTremChunk);
         const float level = v.gain * wind.ampMul;
         // The ring is in real units; the resident sample in storage counts.
-        const float scale = st != nullptr ? 1.0f : storeScale;
+        const float scale = st != nullptr ? releaseLevel : storeScale;
         double p = v.cursor;
         float gain = fading ? v.releaseGain : 1.0f;
         bool ends = false;
@@ -3615,14 +3616,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         // enough to pass a render comparison, loud enough to be a click.
         const auto tap = [&](int64_t f, int srcCh) -> float {
           if (f < resident) return raw(f, srcCh) * storeScale;
-          if (ringSt == nullptr) return streamedSample(voiceIndex, buf, f, srcCh);
+          if (ringSt == nullptr) return streamedSample(voiceIndex, buf, f, srcCh) * releaseLevel;
           if (f < ringLo || f >= ringHi) {
             // Past a run cut short: looked at again once a frame.
             if (!(ringShort && ringAt == i && f >= ringHi)) gatherRing(f, i);
             if (f < ringLo || f >= ringHi) return ringShortfall(f);
           }
           return ringRun[static_cast<size_t>(f - ringLo) * static_cast<size_t>(bufChannels) +
-                         static_cast<size_t>(srcCh)];
+                         static_cast<size_t>(srcCh)] * releaseLevel;
         };
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
