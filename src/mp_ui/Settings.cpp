@@ -328,13 +328,17 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(releaseShort_);
   releaseShort_.addItem(TRANS("Recorded"), 1);
   releaseShort_.addItem(TRANS("Scaled"), 2);
-  releaseShort_.setSelectedId(proc_.releaseShortNoteGain() ? 2 : 1, juce::dontSendNotification);
+  releaseShort_.addItem(TRANS("Scaled and faded"), 3);
+  releaseShort_.setSelectedId(static_cast<int>(proc_.shortNoteRelease()) + 1, juce::dontSendNotification);
   releaseShort_.setTooltip(TRANS("A note let go during its attack has not reached the level its "
                                  "release was recorded from. Scaled, the release starts lower, up "
                                  "to the recorded level at the end of the attack."));
-  releaseShort_.setTooltip(releaseShort_.getTooltip() + "\n\n" + TRANS("Recorded: at the recorded level. Scaled: to the time the note was held."));
+  releaseShort_.setTooltip(releaseShort_.getTooltip() + "\n\n" + TRANS("Recorded: at the recorded level. Scaled: to the time the note was held.") +
+                           "\n\n" +
+                           TRANS("Scaled and faded: it dies away sooner too, for so short a note had no time to fill "
+                                 "the room."));
   releaseShort_.onChange = [this] {
-    proc_.setReleaseShortNoteGain(releaseShort_.getSelectedId() == 2);
+    proc_.setShortNoteRelease(static_cast<MasterpieceProcessor::ShortNoteRelease>(releaseShort_.getSelectedId() - 1));
     proc_.markSettingsDirty();
   };
   // The crossfade into a release (#1411): a definition that gives none, or
@@ -792,7 +796,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(quickSleep_);
   quickSleep_.setToggleState(proc_.quickSleep(), juce::dontSendNotification);
   quickSleep_.setTooltip(TRANS("Render threads with no work left sleep at once and wake on a signal. Gives far more "
-                               "voices on some Macs. The performance check tries it."));
+                               "voices on some Macs, where the performance check tries it."));
   quickSleep_.onClick = [this] { proc_.setQuickSleep(quickSleep_.getToggleState()); };
   if (MasterpieceProcessor::fullClockSupported())
     addAndMakeVisible(fullClock_);
@@ -999,7 +1003,7 @@ void EnginePanel::capture() {
   openReleaseMs_ = proc_.releaseMaxMs();
   openCutoff_ = proc_.releaseCutoffDb();
   openTail_ = proc_.releaseTailMs();
-  openShort_ = proc_.releaseShortNoteGain();
+  openShort_ = proc_.shortNoteRelease();
   openXfade_ = proc_.releaseCrossfadeMinMs();
   openCurve_ = proc_.releaseCrossfadeCurve();
   openSparse_ = proc_.sparseEvery();
@@ -1122,8 +1126,8 @@ void EnginePanel::revert() {
                                juce::dontSendNotification);
   proc_.setReleaseTailMs(openTail_);
   releaseTail_.setMs(openTail_);
-  proc_.setReleaseShortNoteGain(openShort_);
-  releaseShort_.setSelectedId(openShort_ ? 2 : 1, juce::dontSendNotification);
+  proc_.setShortNoteRelease(openShort_);
+  releaseShort_.setSelectedId(static_cast<int>(openShort_) + 1, juce::dontSendNotification);
   proc_.setReleaseCrossfade(openXfade_, openCurve_);
   {
     static const int kMs[] = {0, 10, 25, 50, 100, 200};
@@ -4296,7 +4300,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   addChildComponent(tremulants_);
   tremulants_.setTooltip(TRANS("The rate of each tremulant Masterpiece makes itself, saved with the organ"));
   tremulants_.onClick = [this] {
-    popUp(std::make_unique<TremulantRatePanel>(proc_), tremulants_.getScreenBounds());
+    popUp(std::make_unique<TremulantRatePanel>(proc_), tremulants_.getScreenBounds(), &proc_);
   };
 
   addAndMakeVisible(scopeLabel_);
@@ -4464,7 +4468,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
                                           self->loadCurrentIntoSliders();
                                           self->updateStatus();
                                         }),
-          rankEq_.getScreenBounds());
+          rankEq_.getScreenBounds(), &proc_);
   };
   addAndMakeVisible(pipeEq_);
   pipeEq_.setTooltip(TRANS("A parametric EQ of the chosen pipe's own"));
@@ -4472,7 +4476,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
     VoicingTarget t = target();
     if (t.ranks.empty()) return;
     if (t.scope == VoicingScope::Rank) t.scope = VoicingScope::Pipe, t.note = static_cast<int>(note_.getValue());
-    popUp(std::make_unique<PipeEqPanel>(proc_, t), pipeEq_.getScreenBounds());
+    popUp(std::make_unique<PipeEqPanel>(proc_, t), pipeEq_.getScreenBounds(), &proc_);
   };
   deskField_.onChange = [this] {
     setDeskRange();
@@ -5271,7 +5275,7 @@ private:
                                             r->bright.setValue(pv.brightnessDb, juce::dontSendNotification);
                                             r->bass.setValue(pv.bassDb, juce::dontSendNotification);
                                           }),
-            r->eq.getScreenBounds());
+            r->eq.getScreenBounds(), &proc_);
     };
     addAndMakeVisible(r->eq);
     addAndMakeVisible(r->name);
@@ -5663,13 +5667,31 @@ private:
     juce::Component::SafePointer<OutputEqPanel> self(this);
     prompt_->enterModalState(true, juce::ModalCallbackFunction::create([self](int result) {
       if (self == nullptr) return;
-      if (result == 1 && self->prompt_ != nullptr) {
-        const auto name = self->prompt_->getTextEditorContents("name").trim().toStdString();
-        if (self->proc_.saveEqProfile(name, self->shown())) self->proc_.setBusEqProfile(self->busId(), name);
-        self->showValues();
-      }
+      const bool save = result == 1 && self->prompt_ != nullptr;
+      const auto name = save ? self->prompt_->getTextEditorContents("name").trim().toStdString() : std::string();
       self->prompt_.reset();
+      if (save) self->saveProfileAs(name, false);
     }));
+  }
+  void saveProfileAs(const std::string& name, bool replace) {
+    // Another profile of that name is the EQ of other outputs, on every organ.
+    const auto names = proc_.eqProfileNames();
+    if (!replace && name != proc_.busEqProfile(busId()) &&
+        std::find(names.begin(), names.end(), name) != names.end()) {
+      juce::AlertWindow::showOkCancelBox(
+          juce::MessageBoxIconType::QuestionIcon, TRANS("Save as profile"),
+          TRANS("There is a profile %1 already. Replace its EQ with this one? It changes on every output that "
+                "follows it.")
+              .replace("%1", juce::String(name)),
+          TRANS("Replace"), TRANS("Cancel"), this,
+          juce::ModalCallbackFunction::create(
+              [self = juce::Component::SafePointer<OutputEqPanel>(this), name](int result) {
+                if (result == 1 && self != nullptr) self->saveProfileAs(name, true);
+              }));
+      return;
+    }
+    if (proc_.saveEqProfile(name, shown())) proc_.setBusEqProfile(busId(), name);
+    showValues();
   }
   void apply() {
     proc_.setBusEq(busId(), shown());

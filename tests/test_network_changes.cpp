@@ -9,6 +9,7 @@
 #include "../src/mp_api/OscTransport.h"
 #include "../src/mp_api/SysexCodec.h"
 #include "../src/mp_api/SysexTransport.h"
+#include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_ui/Ui.h"
 
 #include <algorithm>
@@ -300,6 +301,87 @@ public:
   }
 };
 PressLeftTest g_pressLeft;
+
+// The closed settings lock holds over the network what it holds in the
+// program's own windows, and leaves playing free.
+class LockOverNetworkTest final : public mp::test::Test {
+public:
+  LockOverNetworkTest() : Test("functional.api.changes.lock-holds-the-setup", Category::Functional) {}
+  void run() override {
+    const juce::ScopedJuceInitialiser_GUI gui;
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-network-lock");
+    folder.deleteRecursively();
+    folder.createDirectory();
+    const auto previous = mp::dataFolder();
+    mp::setDataFolder(folder);
+    locked();
+    mp::setDataFolder(previous);
+    folder.deleteRecursively();
+  }
+
+private:
+  void locked() {
+    const FivePages set;
+    mp::test::Hands h(set.organ.odf);
+    ControlModel m(h.proc);
+    ConsolePages pages(h.proc);
+    Error e = Error::None;
+    pages.list(e);
+    auto& lock = h.proc.settingsLock();
+    const auto change = [&m](Type type, int value) { return m.set(type, 0, value); };
+    const std::vector<std::pair<Type, int>> setup{{Type::Rank, -60},      {Type::Pipe, -30}, {Type::Brightness, 10},
+                                                  {Type::Bass, 10},       {Type::Pan, 20},   {Type::Width, 50}};
+    const std::vector<std::pair<ProgramProp, int>> properties{
+        {ProgramProp::EqOn, 1},   {ProgramProp::Polyphony, 2048},  {ProgramProp::RealtimeThreads, 1},
+        {ProgramProp::RoomOn, 0}, {ProgramProp::RoomWet, 40},      {ProgramProp::SparseLoading, 1},
+        {ProgramProp::AttackDb, 0}, {ProgramProp::AttackMs, 20}};
+    const auto learns = [&] {
+      juce::String name;
+      const bool byNumber = m.learn(Type::Switch, 0) == Error::None;
+      h.proc.cancelLearn();
+      const bool byFinger = pages.learnAt(0, 0, {20, 30}, name) == Error::None;
+      h.proc.cancelLearn();
+      return std::make_pair(byNumber, byFinger);
+    };
+    const auto expect = [&](Error wanted, const std::string& when) {
+      for (const auto& [type, value] : setup) {
+        const Error got = change(type, value);
+        MP_CHECK(got == wanted, "type " + std::to_string(static_cast<int>(type)) + when + ": " + std::to_string(static_cast<int>(got)));
+      }
+      for (const auto& [prop, value] : properties) {
+        const Error got = m.setProgram(prop, value);
+        MP_CHECK(got == wanted, "property " + std::to_string(static_cast<int>(prop)) + when + ": " + std::to_string(static_cast<int>(got)));
+      }
+    };
+    expect(Error::None, " with no lock");
+    MP_CHECK(learns() == std::make_pair(true, true), "a button can be learned");
+
+    lock.set("1234");
+    lock.close();
+    MP_CHECK(lock.closed(), "the lock is closed");
+    const float gain = h.proc.voicing().live().rank(201).gainDb;
+    expect(Error::NotAllowed, " with the lock closed");
+    MP_CHECK(h.proc.voicing().live().rank(201).gainDb == gain, "the voicing stays");
+    MP_CHECK(learns() == std::make_pair(false, false), "nothing is learned");
+    // Playing.
+    MP_CHECK(change(Type::Switch, 1) == Error::None && change(Type::Note, 1) == Error::None, "stops and keys are free");
+    MP_CHECK(change(Type::Note, 0) == Error::None && change(Type::General, 1) == Error::None, "so are pistons");
+    MP_CHECK(m.setProgram(ProgramProp::Transpose, 1) == Error::None &&
+                 m.setProgram(ProgramProp::MasterGain, -60) == Error::None &&
+                 m.setProgram(ProgramProp::Temperament, 0) == Error::None,
+             "and the volume, the transposer and the temperament");
+    MP_CHECK(m.setProgram(ProgramProp::Setter, 1) == Error::None && m.setProgram(ProgramProp::Setter, 0) == Error::None,
+             "Set is free while the lock leaves the combinations out");
+    lock.open("1234");
+    lock.coverCombinations(true);
+    lock.close();
+    MP_CHECK(m.setProgram(ProgramProp::Setter, 1) == Error::NotAllowed && !h.proc.captureMode(), "and held once it covers them");
+    lock.open("1234");
+    expect(Error::None, " with the lock open again");
+    lock.remove();
+  }
+};
+LockOverNetworkTest g_lockOverNetwork;
 
 }  // namespace
 

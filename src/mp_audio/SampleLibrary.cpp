@@ -4419,8 +4419,8 @@ struct SampleLibrary::Fill {
   int64_t leave(uint32_t slot) {
     SampleBuffer& buf = *slots[slot].buf;
     const int64_t size = buf.residentBytes();
-    buf.comingBytes = size;
-    buf.comingCoded = buf.coded != nullptr;
+    buf.arrival.bytes.store(size, std::memory_order_relaxed);
+    buf.arrival.coded.store(buf.coded != nullptr, std::memory_order_relaxed);
     buf.arrival.here.store(false);
     return size;
   }
@@ -5252,11 +5252,12 @@ bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t coun
         SampleBuffer& buf = *e.buf;
         if (e.tail.streams) attachTail(buf, e.tail.path, e.tail.totalFrames, e.tail.srcRate, e.tail.dstRate, heldMono(e.id));
         buf.coming = static_cast<uint32_t>(fill->slots.size());
-        buf.comingBytes = static_cast<int64_t>(e.bytes);
-        buf.comingCoded = e.width == 4 || e.width == 5;
+        const auto bytes = static_cast<int64_t>(e.bytes);
+        buf.arrival.bytes.store(bytes, std::memory_order_relaxed);
+        buf.arrival.coded.store(e.width == 4 || e.width == 5, std::memory_order_relaxed);
         buf.arrival.here.store(false, std::memory_order_relaxed);
-        fill->bytesTotal += buf.comingBytes;
-        fill->slots.push_back({e.id, e.at, buf.comingBytes, e.buf});
+        fill->bytesTotal += bytes;
+        fill->slots.push_back({e.id, e.at, bytes, e.buf});
         out.emplace(e.id, std::move(e.buf));
         return true;
       }))
@@ -5387,8 +5388,10 @@ bool SampleLibrary::openFromFiles(Store& out, const std::vector<Id>& wanted,
     Found& f = found[i];
     if (f.buf == nullptr) continue;
     f.buf->coming = static_cast<uint32_t>(fill->slots.size());
-    f.buf->comingBytes = f.bytes;
-    f.buf->comingCoded = codeSamples_ && storage_ != SampleStorage::Float32 && f.buf->numChannels <= kSplitRiceMaxChannels;
+    f.buf->arrival.bytes.store(f.bytes, std::memory_order_relaxed);
+    f.buf->arrival.coded.store(codeSamples_ && storage_ != SampleStorage::Float32 &&
+                                   f.buf->numChannels <= kSplitRiceMaxChannels,
+                               std::memory_order_relaxed);
     f.buf->emptyRelease = f.buf->releaseHoldsNothing() ? 1 : 0;
     f.buf->arrival.here.store(false, std::memory_order_relaxed);
     fill->bytesTotal += f.bytes;
@@ -6026,7 +6029,7 @@ size_t SampleLibrary::codedCount() const {
   size_t n = 0;
   for (const auto& [id, buf] : *store) {
     (void)id;
-    if (buf->here() ? buf->coded != nullptr : buf->comingCoded) ++n;
+    if (buf->here() ? buf->coded != nullptr : buf->arrival.coded.load(std::memory_order_relaxed)) ++n;
   }
   return n;
 }

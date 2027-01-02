@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id);
 // The views of one section alone, its buttons large: a phone beside the music
 // desk works the pistons or the sequencer (#784).
 const SOLO = ["combinations", "sequencer"];
+const NOT_ALLOWED = "Not allowed: changes are off, the token is wrong (Access, below), or the settings are locked";
 const state = { session: -1, divisions: [], switches: [], controls: [], generals: [], divisionals: [],
   eqpresets: [], temperaments: [], organs: [], program: {}, el: { switch: [], control: [], general: [], divisional: [] },
   all: { switch: [], control: [], rank: [] } };
@@ -29,7 +30,7 @@ async function send(method, path, body, said = {}) {
   const r = await fetch(url(path), { method, headers: headers(), body: body ? JSON.stringify(body) : "{}" });
   if (!r.ok) {
     const e = (await r.json().catch(() => ({}))).error || r.status;
-    flash(said[e] || (e === "not-allowed" ? "Changes are not allowed, or the token is wrong (Access, below)" : `Refused: ${e}`));
+    flash(said[e] || (e === "not-allowed" ? NOT_ALLOWED : `Refused: ${e}`));
   }
 }
 const setValue = (type, i, value) => send("PUT", `${type}/${i}/value`, { value });
@@ -88,7 +89,7 @@ async function sent(method, path, body) {
   const r = await fetch(url(path), { method, headers: headers(), body: body ? JSON.stringify(body) : "{}" });
   if (r.ok) return r.json().catch(() => ({}));
   const e = (await r.json().catch(() => ({}))).error || r.status;
-  flash(e === "not-allowed" ? "Changes are not allowed, or the token is wrong (Access, below)" : `Refused: ${e}`);
+  flash(e === "not-allowed" ? NOT_ALLOWED : `Refused: ${e}`);
   return null;
 }
 // A button that opens the menu on a long press with a finger, or a

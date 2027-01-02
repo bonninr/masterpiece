@@ -205,6 +205,32 @@ public:
 };
 DefaultsFromOpenOrganTest g_defaultsFromOpenOrgan;
 
+// How a note let go early ends is the organ's choice, and off at first.
+class ShortNoteReleaseKeptTest final : public mp::test::Test {
+public:
+  ShortNoteReleaseKeptTest() : Test("functional.settings.short-note-release", Category::Functional) {}
+  void run() override {
+    using Kind = mp::MasterpieceProcessor::ShortNoteRelease;
+    SmallOrgan organ("mp-short-release", 1, 7192);
+    Kind before = Kind::Recorded;
+    for (const Kind next : {Kind::Scaled, Kind::Faded, Kind::Recorded}) {
+      mp::MasterpieceProcessor p;
+      p.prepareToPlay(48000.0, 256);
+      MP_CHECK(p.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+      MP_CHECK(p.shortNoteRelease() == before, "with the choice made before: " + std::to_string(static_cast<int>(before)));
+      p.setShortNoteRelease(next);
+      p.markSettingsDirty();
+      MP_CHECK(p.saveSettingsIfDirty(), "another one is saved");
+      const auto text = p.settingsFileFor(organ.odf).loadFileAsString();
+      MP_CHECK(next == Kind::Recorded ? !text.contains("releaseshortgain")
+                                      : text.contains("\nreleaseshortgain " + juce::String(static_cast<int>(next))),
+               "in the organ's file");
+      before = next;
+    }
+  }
+};
+ShortNoteReleaseKeptTest g_shortNoteReleaseKept;
+
 #ifdef MP_TEST_HAS_API
 // The room turned on and its wet share, set over the network: kept with the
 // organ, as on the Reverb page.

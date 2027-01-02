@@ -245,12 +245,12 @@ public:
     MP_CHECK(mp::ui::kLiveOnTop ? dialog->isAlwaysOnTop()
                                 : !dialog->isAlwaysOnTop() && dialog->getAssociatedComponent() == console,
              "it stays above the console");
-    mp::ui::closeModelessDialogs(true);
+    mp::ui::closeModelessDialogs(true, nullptr);
     MP_CHECK(dialog == nullptr && closed == Closed::ByLoad, "a load closes it and says so");
     MP_CHECK(!mp::ui::closingForLoad(), "for that moment alone");
 
     dialog = open(false);
-    mp::ui::closeModelessDialogs();
+    mp::ui::closeModelessDialogs(false, nullptr);
     MP_CHECK(dialog == nullptr && closed == Closed::ByPlayer, "the padlock closes it without a load");
 
     // A sound driver's own panel is an ordinary window: this one steps down.

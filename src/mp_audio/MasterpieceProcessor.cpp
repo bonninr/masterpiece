@@ -4320,7 +4320,8 @@ juce::String MasterpieceProcessor::settingsBody() const {
   text << "releaselength " << samples_.releaseMaxMs() << "\n";
   text << "shortreleases " << (samples_.shortReleases() ? 1 : 0) << "\n";
   text << "releasecutoff " << releaseCutoffDb_ << "\n";
-  if (releaseShortGain_) text << "releaseshortgain 1\n";
+  if (shortNoteRelease_ != ShortNoteRelease::Recorded)
+    text << "releaseshortgain " << static_cast<int>(shortNoteRelease_) << "\n";
   if (releaseTailMs() > 0) text << "releasetail " << releaseTailMs() << "\n";
   if (releaseXfadeMinMs_ > 0) text << "releasexfademin " << releaseXfadeMinMs_ << "\n";
   if (releaseCurve_ > 0) text << "releasecurve " << releaseCurve_ << "\n";
@@ -4506,7 +4507,8 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
   else if (key == "releasecutoff") setReleaseCutoffDb(val.getIntValue());
   else if (key == "releasexfademin") setReleaseCrossfade(val.getIntValue(), releaseCurve_);
   else if (key == "releasecurve") setReleaseCrossfade(releaseXfadeMinMs_, val.getIntValue());
-  else if (key == "releaseshortgain") setReleaseShortNoteGain(val.getIntValue() != 0);
+  else if (key == "releaseshortgain")
+    setShortNoteRelease(static_cast<ShortNoteRelease>(juce::jlimit(0, 2, val.getIntValue())));
   else if (key == "releasetail") setReleaseTailMs(val.getIntValue());
   else if (key == "reverb") {
     // "reverb <enabled> <mix> <path...>"
@@ -6624,8 +6626,15 @@ void MasterpieceProcessor::rememberDialogFolder(const juce::String& kind, const 
 void MasterpieceProcessor::getStateInformation(juce::MemoryBlock& destData) {
   juce::XmlElement state("MasterpieceState");
   state.setAttribute("version", 1);
-  if (loadedOdf_.getFullPathName().isNotEmpty()) state.setAttribute("organ", loadedOdf_.getFullPathName());
-  hostParams_->saveState(state);
+  juce::File organ;
+  bool awaited = false;
+  {
+    const std::lock_guard<std::mutex> lk(organNameLock_);
+    awaited = projectOdf_ != juce::File();
+    organ = awaited ? projectOdf_ : loadedOdf_;
+  }
+  if (organ.getFullPathName().isNotEmpty()) state.setAttribute("organ", organ.getFullPathName());
+  hostParams_->saveState(state, organ, awaited);
   copyXmlToBinary(state, destData);
 }
 
@@ -6634,13 +6643,21 @@ void MasterpieceProcessor::setStateInformation(const void* data, int sizeInBytes
   if (state == nullptr || !state->hasTagName("MasterpieceState")) return;
   const juce::File organ(state->getStringAttribute("organ"));
   hostParams_->restoreState(*state, organ);
-  if (organ.getFullPathName().isEmpty() || organ == loadedOdf_) return;
+  if (organ.getFullPathName().isEmpty()) return;
+  {
+    const std::lock_guard<std::mutex> lk(organNameLock_);
+    const bool here = organ == loadedOdf_ && !organLoading();
+    projectOdf_ = here ? juce::File() : organ;
+    if (here) return;
+  }
   // Hosts call this from any thread; the load starts on the message thread.
   std::weak_ptr<std::atomic<bool>> alive = alive_;
   juce::MessageManager::callAsync([this, alive, organ] {
     const auto token = alive.lock();
     if (token == nullptr || !token->load()) return;
     if (editorLoader && editorLoader(organ)) return;
+    // A load a window began, closed since, gives way: one at a time.
+    if (!stopLoad(60000)) return;
     juce::Logger::writeToLog("state: the project's organ " + organ.getFullPathName() + " loads");
     if (loadOrgan(organ).ok) openSwellBoxes();
   });
@@ -11010,7 +11027,6 @@ MasterpieceProcessor::LiveReading MasterpieceProcessor::liveReading() const {
   r.phases.attack = phaseAttack_.load(std::memory_order_relaxed);
   r.phases.loop = phaseLoop_.load(std::memory_order_relaxed);
   r.phases.release = phaseRelease_.load(std::memory_order_relaxed);
-  r.renderThreads = voices_.renderThreads();
   const double rate = getSampleRate();
   r.blockSeconds = rate > 0.0 ? getBlockSize() / rate : 0.0;
   return r;
@@ -11841,15 +11857,13 @@ bool MasterpieceProcessor::fillCrescendoSteps() {
 
 // With Set on, the first and the last frame are stored into also when the
 // sequencer stands on them already, as their digit stores (#692).
-bool MasterpieceProcessor::stepperFirst() {
-  if (!captureMode() && player_.frame() == 1 && player_.frameRecalled()) return false;
-  return stepperGoto(1);
-}
+// Both recall their frame again when it is the one shown: a cancel or a stop
+// drawn by hand may have come since.
+bool MasterpieceProcessor::stepperFirst() { return stepperGoto(1); }
 
 bool MasterpieceProcessor::stepperLast() {
   const int last = player_.lastUsedFrame();
-  if (last < 1 || (!captureMode() && player_.frame() == last && player_.frameRecalled())) return false;
-  return stepperGoto(last);
+  return last >= 1 && stepperGoto(last);
 }
 
 bool MasterpieceProcessor::stepperJump(int frames) {
@@ -12318,8 +12332,7 @@ LcdState MasterpieceProcessor::lcdState() const {
     const bool samples = phase == LoadProgress::Phase::LoadingSamples || phase == LoadProgress::Phase::ReadingCache;
     s.notice = samples && total > 0 ? "Loading " + std::to_string(juce::jlimit(0, 100, done * 100 / total)) + "%"
                                     : std::string("Loading...");
-    const std::lock_guard<std::mutex> lk(loadingNameLock_);
-    s.noticeDetail = loadingName_;
+    s.noticeDetail = loadingName();
   }
   return s;
 }
@@ -13018,6 +13031,7 @@ bool MasterpieceProcessor::switchCombinationSet(const std::string& name) {
   const bool ok = readCombinations(organs, players);
   {
     const AudioLock audio(*this);
+    players.replaces(player_);
     std::swap(combinations_, organs);
     std::swap(player_, players);
   }
@@ -14205,7 +14219,7 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
   // the package's own folder or a folder in it, or be a folder above them:
   // three levels up and two down are looked at. The other packages still
   // missing are looked for there too.
-  if (packageAsker)
+  if (const auto ask = packageAsker.now())
     for (Id package : missing) {
       if (package == 1 || here(package) || playedWithout.count(package) != 0) continue;
       const auto named = model_.packages.find(package);
@@ -14213,8 +14227,8 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
       // in the folder that holds the organ's.
       const juce::File start = lastPicked.isDirectory() ? lastPicked : beside;
       const std::string chosen =
-          packageAsker(dirName(package), named != model_.packages.end() ? named->second.name : std::string(),
-                       start.getFullPathName().toStdString());
+          ask(dirName(package), named != model_.packages.end() ? named->second.name : std::string(),
+              start.getFullPathName().toStdString());
       if (chosen.empty()) {
         // Played without, unless the load was cancelled while asking.
         if (!loadProgress().isCancelled()) {
@@ -15300,7 +15314,7 @@ void MasterpieceProcessor::leaveNoOrgan() {
   // the next load read its settings from a file that does not exist, and
   // the next save wrote that over the real one -- the stops left out came
   // back after a cancelled load (#129).
-  loadedOdf_ = juce::File();
+  setLoadedOdf({});
   // Nor does the last organ's MIDI map belong to anything: the console's own
   // buttons stay, as at a start with no organ.
   consoleMidiRead_.store(false, std::memory_order_release);
@@ -15317,6 +15331,7 @@ struct MasterpieceProcessor::Loading {
   const bool readyBefore;
   // The organ before: this load has not come to touch it.
   bool organStays;
+  bool done = false;  // it brought an organ
   // The engine stands aside from the moment it does, and while what a load
   // that threw has left half built is cleared away.
   std::optional<EngineSuspension> still;
@@ -15332,6 +15347,12 @@ struct MasterpieceProcessor::Loading {
   }
   ~Loading() {
     still.reset();
+    // The organ loaded is the project's from now on. One that could not be
+    // read, its disk away, leaves the project the organ it names.
+    if (done) {
+      const std::lock_guard<std::mutex> lk(p.organNameLock_);
+      p.projectOdf_ = juce::File();
+    }
     p.organReady_.store(organStays ? readyBefore : samples && p.loadedOdf_ != juce::File(),
                         std::memory_order_release);
     p.organLoads_.fetch_add(1, std::memory_order_acq_rel);
@@ -15372,7 +15393,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrgan(
     return r;
   };
   try {
-    return loadOrganUnguarded(odfFile, maxFramesPerSample, graphicsOnly, loading);
+    auto r = loadOrganUnguarded(odfFile, maxFramesPerSample, graphicsOnly, loading);
+    loading.done = r.ok;
+    return r;
   } catch (const std::bad_alloc&) {
     return failed("out of memory: the system refused memory while loading this organ");
   } catch (const std::exception& e) {
@@ -15386,7 +15409,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     const juce::File& odfFile, int64_t maxFramesPerSample, bool graphicsOnly, Loading& loading) {
   {
     // The displays show which organ is loading (#1656).
-    const std::lock_guard<std::mutex> lk(loadingNameLock_);
+    const std::lock_guard<std::mutex> lk(organNameLock_);
     loadingName_ = organTitle(odfFile).toStdString();
   }
   LoadResult result;
@@ -15679,7 +15702,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // A console-only load joins no packages: the images come from where the
   // last whole load found them.
   if (graphicsOnly) findConsoleImages(organRootDir_, root.getFullPathName().toStdString(), {});
-  loadedOdf_ = effectiveOdf;
+  setLoadedOdf(effectiveOdf);
   readPlayedPipes();
   favourites_.organs.markUsed(loadedOdf_.getFullPathName().toStdString(), juce::Time::currentTimeMillis() / 1000);
 
@@ -16624,9 +16647,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
                        warnings.end());
       samples_.setArchive(packaged, marked.prefix);
     }
-    if (model_.hasLicensedSamples && !licenceConfirmed_ && licenceAsker) {
+    if (const auto ask = licenceAsker.now(); ask && model_.hasLicensedSamples && !licenceConfirmed_) {
       result.licenceAsked = true;
-      if (licenceAsker(model_.organName, licencePublisher())) {
+      if (ask(model_.organName, licencePublisher())) {
         licenceConfirmed_ = true;
         markSettingsDirty();
         juce::Logger::writeToLog("licence: the player confirmed a licence for this organ");
@@ -16678,9 +16701,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
         juce::Logger::writeToLog("load: " + juce::String(share.encrypted) + " of " + juce::String(share.wanted) +
                                  " samples are encrypted and do not play; ranks: " + names);
       }
-      if (share.encrypted > encryptedAccepted_ && share.encrypted < share.wanted && encryptedAsker) {
+      if (const auto ask = encryptedAsker.now();
+          ask && share.encrypted > encryptedAccepted_ && share.encrypted < share.wanted) {
         result.encryptedAsked = true;
-        if (encryptedAsker(model_.organName, share.encrypted, share.wanted, share.ranks)) {
+        if (ask(model_.organName, share.encrypted, share.wanted, share.ranks)) {
           encryptedAccepted_ = share.encrypted;
           markSettingsDirty();
         } else {
@@ -17659,7 +17683,12 @@ void MasterpieceProcessor::serviceMidiRequests() {
   }
   if (learnedCount_ != litLearned_) {
     litLearned_ = learnedCount_;
-    lightLearnedPad(lastLearned_);
+    if (!lightLearnedPad(lastLearned_)) {
+      // Without a lamp of its own, the button itself is told where its stop is.
+      const AudioLock audio(*this);
+      if (echoedLit(lastLearned_)) echoLamp(lastLearned_.source, true);
+      sendGathered();
+    }
   }
   if (const int left = powerNotArmedSeconds_.exchange(0, std::memory_order_acq_rel); left > 0) {
     juce::Logger::writeToLog("midi: quit/power-off button ignored, armed in " + juce::String(left) + " s");
@@ -17707,7 +17736,7 @@ void MasterpieceProcessor::serviceMidiRequests() {
 juce::String MasterpieceProcessor::takePowerNotice() { return std::exchange(powerNotice_, {}); }
 
 bool MasterpieceProcessor::stopLoad(int timeoutMs) {
-  const auto running = [this] { return organLoading() || openingPackage_.load(std::memory_order_acquire); };
+  const auto running = [this] { return loadUnderWay(); };
   if (!running()) return true;
   cancelLoad();
   const auto until = juce::Time::getMillisecondCounter() + static_cast<juce::uint32>(timeoutMs);

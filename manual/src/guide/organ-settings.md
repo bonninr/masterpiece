@@ -363,7 +363,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `releases` | `0` all, `1` longest, `2` shortest, `3` none | **Releases** |
 | `releaselength` | Milliseconds, `0` for whole | **Release length** |
 | `releasecutoff` | dB, `0` for never | **Tail cutoff** |
-| `releaseshortgain` | `1` while scaled | **Short note release** |
+| `releaseshortgain` | `1` scaled, `2` scaled and faded | **Short note release** |
 | `releasebuffer` | The release buffer in seconds, two decimals: `0.00` for automatic, `0.25`, `0.50`, `1.00`, `2.00` | **Release buffer** |
 | `reverb` | `<on> <wet> <path>` | The **Reverb** page |
 | `rate` | Hz, `0` as recorded | **Sample rate** |

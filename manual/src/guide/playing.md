@@ -363,6 +363,7 @@ for the pistons of a piece: one press, no looking.
 - **--** goes back before frame 000 and leaves the stops as they are. **>** then
   recalls frame 000.
 - **\|<** goes to frame 000, **>\|** to the last frame that holds anything.
+  Pressed there again, they recall it again.
   **-10** and **+10** move by ten frames and stop at frames 000 and 998.
 - The digits **0** to **9** pick among the ten frames the current one belongs
   to, by the last figure of the number: from frame 012, **5** goes to frame 015
@@ -428,7 +429,7 @@ the set in use changes.
 |---|---|
 | **Set in use** | Chooses the set. The set being left is saved first. The default set is listed as **(default)**. The choice is kept for the organ. |
 | **Save as...** | Asks for a name (**A name for this registration set:**), writes a copy of the live registrations under it and switches to it. Masterpiece asks first when a set has that name already. |
-| **Delete** | Deletes the set in use and returns to the default set. The default set cannot be deleted. |
+| **Delete** | Deletes the set in use, after a question, and returns to the default set. The default set cannot be deleted. |
 
 A set holds the organ's own pistons that were captured, the player's generals,
 divisionals, reversibles and frames, and the counts of generals,

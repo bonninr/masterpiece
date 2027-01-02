@@ -715,7 +715,7 @@ void ManualDialog::show(MasterpieceProcessor& p, Id keyboardId, Tab tab) {
   o.escapeKeyTriggersCloseButton = true;
   o.useNativeTitleBar = true;
   o.resizable = true;
-  launchDialog(o);
+  launchDialog(o, true, &p);
 }
 
 } // namespace mp::ui

@@ -1,10 +1,10 @@
 // The performance check (#1422) against a model computer: the chord grows
 // until a block comes late, then everything is let go at once; a computer that
 // plays every key gets the chord struck sooner and sooner; each option
-// is measured turned the other way, the options that helped together, and
-// a chord that comes late held again with its stops drawn one at a time; and
-// the player's settings and registration come back at the end, cancelled or
-// not.
+// is measured turned the other way, twice, the options that helped together,
+// and a chord that comes late held again with its stops drawn one at a time;
+// and the player's settings and registration come back at the end, cancelled
+// or not.
 #include "MpTest.h"
 
 #ifdef MP_TEST_HAS_AUDIO
@@ -15,6 +15,7 @@
 #include <thread>
 
 #include <algorithm>
+#include <map>
 #include <string>
 
 namespace {
@@ -24,7 +25,6 @@ using mp::PerfSetup;
 
 // A computer that keeps up with `capacity` voices; each key sounds 10.
 struct ModelRig final : PerformanceCheck::Rig {
-  int prefetchCost = 60;
   PerfSetup player{true, false, true, false};
   PerfSetup now = player;
   bool saved = false, full = false, restored = false;
@@ -46,23 +46,16 @@ struct ModelRig final : PerformanceCheck::Rig {
 
   int capacity() const {
     int c = power;
-    if (now.realtime) c += 60;       // helps
-    if (now.bypassEffects) c += 40;  // helps
-    if (!now.faster) c -= 80;        // hurts
-    if (now.quickSleep) c += 60;     // helps
-    if (now.sharing == 1) c += 30;   // helps
-    if (now.sharing == 2) c += 100;  // helps more
-    if (now.prefetch > 0) c -= prefetchCost;  // hurts
-    // Render threads (#1684): the most at 8, fewer past it.
-    if (now.threads > 0) c += now.threads <= 8 ? now.threads * 15 : 120 - (now.threads - 8) * 10;
-    // A computer that speeds up from the `boostFrom`th setup on: the
-    // spread between two runs of the same settings.
-    if (boostFrom > 0 && applies >= boostFrom) c += 120;
+    if (now.realtime) c += 60;            // helps
+    if (now.quickSleep) c += 60;          // helps
+    if (!now.everyProcessor) c -= fewer;  // hurts
+    // What the computer does of its own during the nth run, from 1.
+    if (const auto it = swing.find(applies); it != swing.end()) c += it->second;
     return c;
   }
-  int procs = 0, threadsNowValue = 0, boostFrom = 0, applies = 0;
-  int logicalProcessors() const override { return procs; }
-  int threadsNow() const override { return now.threads > 0 ? now.threads : threadsNowValue; }
+  int fewer = 80, applies = 0;
+  std::map<int, int> swing;
+  int threadsNow() const override { return 15; }
   PerfSetup save() override {
     saved = true;
     return player;
@@ -122,7 +115,7 @@ public:
   PerformanceCheckTest() : Test("unit.engine.performance-check", mp::test::Category::Functional) {}
   void run() override {
     using O = PerformanceCheck::Option;
-    const std::vector<O> all{O::Faster, O::Realtime, O::EveryProcessor, O::BypassEffects};
+    const std::vector<O> all{O::Realtime, O::EveryProcessor};
     {
       ModelRig rig;
       PerformanceCheck c(rig);
@@ -134,18 +127,20 @@ public:
       MP_CHECK(rig.restored && rig.now == rig.player && rig.held == 0,
                "the player's settings back and every key up");
       const auto& runs = c.runs();
-      MP_CHECK(runs.size() == 6, "your settings, four options, your settings again: " + std::to_string(runs.size()));
-      MP_CHECK(runs[0].option == O::None && runs[0].late, "your settings first, stopped by a late block");
+      MP_CHECK(runs.size() == 6, "your settings and two options, twice: " + std::to_string(runs.size()));
+      MP_CHECK(runs[0].option == O::None && !runs[0].again && runs[0].late && runs[0].threadsUsed == 15,
+               "your settings first, stopped by a late block");
       MP_CHECK(runs[0].voices <= 200 && runs[0].voices >= 150,
                "the voices held in time below the capacity of 200: " + std::to_string(runs[0].voices));
-      MP_CHECK(runs[1].voices < runs[0].voices, "the faster engine off holds fewer: " + std::to_string(runs[1].voices));
-      MP_CHECK(runs[2].voices > runs[0].voices, "real-time threads hold more: " + std::to_string(runs[2].voices));
-      MP_CHECK(runs[4].option == O::BypassEffects && runs[4].voices > runs[0].voices,
-               "bypassing the effects measured, and it holds more");
-      MP_CHECK(c.best() == &runs[2] && !c.best()->setup.bypassEffects,
-               "the best: real-time threads; bypassing the effects changes the sound and is never picked");
-      MP_CHECK(runs[5].option == O::Again && runs[5].setup == rig.player && runs[5].voices == runs[0].voices,
-               "your settings measured again at the end, as at the start");
+      MP_CHECK(runs[1].option == O::Realtime && runs[1].voices > runs[0].voices,
+               "real-time threads hold more: " + std::to_string(runs[1].voices));
+      MP_CHECK(runs[2].option == O::EveryProcessor && runs[2].voices < runs[0].voices,
+               "a processor fewer holds fewer: " + std::to_string(runs[2].voices));
+      for (size_t i = 0; i < 3; ++i)
+        MP_CHECK(runs[i + 3].again && runs[i + 3].option == runs[i].option && runs[i + 3].setup == runs[i].setup &&
+                     runs[i + 3].voices == runs[i].voices,
+                 "the second round, run " + std::to_string(i) + ": as the first");
+      MP_CHECK(c.best()->option == O::Realtime && c.best()->setup.realtime, "the best: real-time threads");
       MP_CHECK(rig.late > 0 && rig.longestLateHeld <= 10, "a late block lets every key go by the end of the chord's first 0.2 s");
     }
     {
@@ -202,11 +197,24 @@ public:
       ModelRig rig;
       PerformanceCheck c(rig);
       int64_t t = 0;
-      c.start(t, {O::Faster, O::EveryProcessor});
+      c.start(t, {O::EveryProcessor});
       runToEnd(c, rig, t);
-      MP_CHECK(c.runs().size() == 4 && c.runs()[3].option == O::Again,
-               "no combination run when no two options helped; your settings again at the end");
+      MP_CHECK(c.runs().size() == 4, "two setups, twice, and no combination");
       MP_CHECK(c.best() == &c.runs()[0], "your settings stay the best");
+    }
+    {
+      // Two that helped, together: that setup twice too, and the best.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Realtime, O::QuickSleep});
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() == 8 && runs[6].option == O::Best && !runs[6].again && runs[7].option == O::Best && runs[7].again,
+               "three setups, then both together, each twice: " + std::to_string(runs.size()));
+      MP_CHECK(c.best()->option == O::Best && c.best()->setup.realtime && c.best()->setup.quickSleep,
+               "the best: both together");
+      MP_CHECK(rig.now == rig.player, "the player's settings back");
     }
     {
       // Quick sleep of the render threads: measured, picked, applied by the
@@ -217,7 +225,7 @@ public:
       c.start(t, {O::QuickSleep});
       runToEnd(c, rig, t);
       const auto& runs = c.runs();
-      MP_CHECK(runs.size() == 3 && runs[1].option == O::QuickSleep && runs[1].setup.quickSleep,
+      MP_CHECK(runs.size() == 4 && runs[1].option == O::QuickSleep && runs[1].setup.quickSleep,
                "quick sleep measured on: " + std::to_string(runs.size()));
       MP_CHECK(runs[1].voices > runs[0].voices && c.best() == &runs[1], "quick sleep measured best");
       MP_CHECK(!rig.now.quickSleep, "the player's quick sleep back off");
@@ -311,7 +319,7 @@ public:
       ModelRig rig;
       PerformanceCheck c(rig);
       int64_t t = 0;
-      c.start(t, {O::Realtime, O::Faster, O::EveryProcessor});
+      c.start(t, all);
       for (int i = 0; i < 100000 && c.running() && c.runs().size() < 2; ++i) {
         t += 20;
         rig.block();
@@ -323,31 +331,16 @@ public:
                "the best so far: real-time threads");
     }
     {
-      // Both ways of sharing help: the combination takes the better one.
-      ModelRig rig;
-      PerformanceCheck c(rig);
-      int64_t t = 0;
-      c.start(t, {O::FixedShares, O::Chunks32, O::Prefetch});
-      runToEnd(c, rig, t);
-      const auto& runs = c.runs();
-      MP_CHECK(runs.size() == 5, "your settings, three options, again; no combination of one: " + std::to_string(runs.size()));
-      MP_CHECK(runs[1].setup.sharing == 1 && runs[2].setup.sharing == 2 && runs[3].setup.prefetch > 0,
-               "fixed shares, chunks of 32, prefetch, each alone");
-      MP_CHECK(runs[3].voices < runs[0].voices, "prefetch holds fewer here: " + std::to_string(runs[3].voices));
-      MP_CHECK(c.best() == &runs[2], "the best: chunks of 32, " + std::to_string(runs[2].voices) + " voices");
-      MP_CHECK(describeSetup(runs[2].setup).find("chunks of 32") != std::string::npos, "described: " + describeSetup(runs[2].setup));
-    }
-    {
       // Later runs start at half the first run's chord; one that cannot hold
       // even that starts over from one key, and still measures what it holds.
       ModelRig rig;
-      rig.prefetchCost = 160;  // 40 voices: below the 80 of the starting chord
+      rig.fewer = 160;  // 40 voices: below the 80 of the starting chord
       PerformanceCheck c(rig);
       int64_t t = 0;
-      c.start(t, {O::Prefetch});
+      c.start(t, {O::EveryProcessor});
       runToEnd(c, rig, t);
       const auto& runs = c.runs();
-      MP_CHECK(runs.size() >= 2 && runs[1].option == O::Prefetch, "your settings, then prefetch");
+      MP_CHECK(runs.size() >= 2 && runs[1].option == O::EveryProcessor, "your settings, then a processor fewer");
       if (runs.size() >= 2) {
         MP_CHECK(runs[0].keys >= 16, "the first run grows to the computer's chord: " + std::to_string(runs[0].keys));
         MP_CHECK(runs[1].voices > 0 && runs[1].voices <= 40,
@@ -355,72 +348,56 @@ public:
       }
     }
     {
-      // The series of render thread counts (#1684): up to the processors,
-      // the count in use left out.
-      using V = std::vector<int>;
-      MP_CHECK(PerformanceCheck::threadSeries(16, 0) == V({2, 4, 8, 12, 16}), "16 processors: 2 4 8 12 16");
-      MP_CHECK(PerformanceCheck::threadSeries(24, 8) == V({2, 4, 12, 16, 24}), "24 processors, 8 in use");
-      MP_CHECK(PerformanceCheck::threadSeries(6, 6) == V({2, 4}), "6 processors, all in use");
-      MP_CHECK(PerformanceCheck::threadSeries(1, 1).empty() && PerformanceCheck::threadSeries(0, 0).empty(),
-               "one processor or unknown: no series");
-    }
-    {
-      // A run for each count in place of "Every logical processor"; the
-      // best count joins the combination.
-      using V = std::vector<int>;
+      // Two runs of the player's own settings far apart: a gain that only one
+      // of them shows is the computer's own variation, and the player's own
+      // stays, at the voices it played both times.
       ModelRig rig;
-      rig.procs = 16;
-      rig.threadsNowValue = 15;
-      PerformanceCheck c(rig);
-      int64_t t = 0;
-      c.start(t, {O::EveryProcessor, O::Threads, O::Realtime});
-      runToEnd(c, rig, t);
-      const auto& runs = c.runs();
-      MP_CHECK(runs.size() == 9, "yours, 5 counts, real-time, both together, yours again: " + std::to_string(runs.size()));
-      if (runs.size() == 9) {
-        MP_CHECK(runs[0].threadsUsed == 15, "your runs used 15 threads: " + std::to_string(runs[0].threadsUsed));
-        const V counts{runs[1].setup.threads, runs[2].setup.threads, runs[3].setup.threads, runs[4].setup.threads,
-                       runs[5].setup.threads};
-        MP_CHECK(counts == V({2, 4, 8, 12, 16}), "the counts measured in order");
-        bool none = true;
-        for (const auto& r : runs) none = none && r.option != O::EveryProcessor;
-        MP_CHECK(none, "no run of every logical processor beside the series");
-        MP_CHECK(runs[3].voices > runs[1].voices && runs[3].voices > runs[5].voices,
-                 "8 threads hold the most: " + std::to_string(runs[3].voices));
-        MP_CHECK(runs[7].option == O::Best && runs[7].setup.threads == 8 && runs[7].setup.realtime,
-                 "the combination: 8 threads and real-time");
-        MP_CHECK(c.best() == &runs[7], "the combination the best");
-        MP_CHECK(describeSetup(runs[7].setup).find("render threads 8") != std::string::npos,
-                 "described: " + describeSetup(runs[7].setup));
-      }
-      MP_CHECK(rig.now == rig.player, "the player's settings back");
-    }
-    {
-      // Unknown processors: no series, every logical processor measured.
-      ModelRig rig;
-      PerformanceCheck c(rig);
-      int64_t t = 0;
-      c.start(t, {O::EveryProcessor, O::Threads});
-      runToEnd(c, rig, t);
-      const auto& runs = c.runs();
-      MP_CHECK(runs.size() >= 2 && runs[1].option == O::EveryProcessor && describeSetup(rig.player).find("render threads") == std::string::npos,
-               "every logical processor, and the setup in the words of before");
-    }
-    {
-      // Two runs of the player's own settings far apart: a gain inside that
-      // spread is the computer's own variation, and the player's own stays.
-      ModelRig rig;
-      rig.boostFrom = 3;  // the third setup on: your settings again
+      rig.swing = {{3, 120}};  // the third run: your settings again
       PerformanceCheck c(rig);
       int64_t t = 0;
       c.start(t, {O::Realtime});
       runToEnd(c, rig, t);
       const auto& runs = c.runs();
-      MP_CHECK(runs.size() == 3 && runs[2].option == O::Again, "yours, real-time, yours again");
+      MP_CHECK(runs.size() == 4 && runs[2].option == O::None && runs[2].again, "yours, real-time, and both again");
       MP_CHECK(c.spreadPercent() > 30, "the two runs of yours far apart: " + std::to_string(c.spreadPercent()));
-      MP_CHECK(runs.size() == 3 && runs[1].voices > runs[0].voices * 105 / 100,
-               "real-time beats the first run by more than 5%");
-      MP_CHECK(c.best() == &runs[0], "inside the spread: your settings stay");
+      MP_CHECK(c.own(false) == &runs[0] && c.own(true) == &runs[2], "and both are there for the report");
+      MP_CHECK(runs[1].voices > runs[0].voices * 105 / 100, "real-time beats the first run by more than 5%");
+      MP_CHECK(c.best() == &runs[0], "your settings stay");
+    }
+    {
+      // An option that did well once and not again: chance, and not applied.
+      ModelRig rig;
+      rig.fewer = 0;           // a processor fewer changes nothing
+      rig.swing = {{2, 120}};  // its first run
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::EveryProcessor});
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() == 4 && runs[1].voices > runs[0].voices * 130 / 100 && runs[3].voices == runs[0].voices,
+               "better by a third once, the same the second time");
+      MP_CHECK(c.best()->option == O::None, "your settings stay");
+    }
+    {
+      // A computer that slows down through the check: both rounds of an
+      // option stand beside one of the player's, and the gain shows.
+      ModelRig rig;
+      rig.swing = {{3, -60}, {4, -60}};
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Realtime});
+      runToEnd(c, rig, t);
+      MP_CHECK(c.runs().size() == 4 && c.best()->option == O::None,
+               "a gain no larger than the slowing down is not taken");
+      ModelRig less;
+      less.stops = 10;
+      less.swing = {{3, -20}, {4, -35}};
+      PerformanceCheck d(less);
+      t = 0;
+      d.start(t, {O::Realtime});
+      runToEnd(d, less, t);
+      MP_CHECK(d.runs().size() == 4 && d.best() == &d.runs()[3] && d.runs()[3].voices < d.runs()[1].voices,
+               "a larger one is, at the voices of its slower run: " + std::to_string(d.best()->voices));
     }
     {
       ModelRig rig;

@@ -50,7 +50,13 @@ public:
     addChildComponent(settings_);
     settings_.setVisible(owner_.settings_ != nullptr);
     settings_.setTooltip(TRANS("Choose what to load before the organ loads"));
-    settings_.onClick = [this] { owner_.openSlot(slot_, true); };
+    settings_.onClick = [this] {
+      // The row can be gone by the time the code is typed.
+      const auto open = [safe = juce::Component::SafePointer<OpenPanel>(&owner_), slot = slot_] {
+        if (safe != nullptr) safe->openSlot(slot, true);
+      };
+      if (!settingsHeld(owner_.proc_, open)) open();
+    };
     addAndMakeVisible(rename_);
     rename_.onClick = [this] { owner_.rename(slot_); };
     addAndMakeVisible(remove_);
@@ -479,7 +485,7 @@ void OpenPanel::show(MasterpieceProcessor& p, std::function<void(const juce::Fil
   o.escapeKeyTriggersCloseButton = true;
   o.useNativeTitleBar = true;
   o.resizable = true;
-  launchDialog(o);
+  launchDialog(o, true, &p);
 }
 
 }  // namespace mp::ui

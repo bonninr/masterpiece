@@ -1,4 +1,5 @@
 #include "test_core.h"
+#include "TestPackage.h"
 
 #ifdef MP_TEST_HAS_AUDIO
 #endif
@@ -2127,19 +2128,22 @@ public:
     const std::string sized = vint(static_cast<uint32_t>(body.size())) + body;
     return T::le(T::crc32(sized), 4) + sized;
   }
-  static std::string rar5(const std::vector<File>& files, bool solid) {
+  // `main`, `each` and `last`: more flags for the archive, its files and its
+  // end, as a volume has them.
+  static std::string rar5(const std::vector<File>& files, bool solid, uint32_t main = 0, uint32_t each = 0,
+                          uint32_t last = 0) {
     std::string b("Rar!\x1a\x07\x01\x00", 8);
-    b += block(vint(1) + vint(0) + vint(solid ? 4 : 0));
+    b += block(vint(1) + vint(0) + vint((solid ? 4 : 0) | main));
     for (const auto& f : files) {
       // Type, flags (data follows), data size, file flags (checksum given),
       // size, attributes, checksum, method (stored; an empty file of a solid
       // archive is marked compressed), system (Unix), name.
-      b += block(vint(2) + vint(2) + vint(static_cast<uint32_t>(f.data.size())) + vint(4) + vint(f.size) + vint(0100644) +
+      b += block(vint(2) + vint(2 | each) + vint(static_cast<uint32_t>(f.data.size())) + vint(4) + vint(f.size) + vint(0100644) +
                  T::le(f.crc, 4) + vint(solid && f.data.empty() ? 3 << 7 : 0) + vint(1) +
                  vint(static_cast<uint32_t>(f.name.size())) + f.name);
       b += f.data;
     }
-    return b + block(vint(5) + vint(0) + vint(0));
+    return b + block(vint(5) + vint(0) + vint(last));
   }
   void run() override {
     namespace fs = std::filesystem;
@@ -2212,6 +2216,54 @@ public:
   }
 };
 static StoredRar5Test g_storedRar5;
+
+// A single file marked as the first volume of a set: whole, it opens; with a
+// file that goes on, or an end that names another volume, it is refused.
+class LoneVolumeTest final : public mp::test::Test {
+public:
+  LoneVolumeTest() : Test("functional.archive.lone-volume", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    using Five = StoredRar5Test;
+    const fs::path dir = fs::temp_directory_path() / "mp-lone-volume";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string definition = "OrganDefinitions/Tiny.Organ_Hauptwerk_xml";
+    const std::string sample = "OrganInstallationPackages/000123/pipe1.wav";
+    const std::string xml = "<Hauptwerk>tiny</Hauptwerk>\n", tone = SolidRar4Test::pattern(3, 90000);
+    for (const bool five : {false, true}) {
+      const std::string label = five ? "RAR 5: " : "RAR 4: ";
+      const auto pack = [&](uint32_t main, uint32_t each, uint32_t last) {
+        return five ? Five::rar5({Five::file(definition, xml), Five::file(sample, tone)}, false, main, each, last)
+                    : mp::test::rar4({{definition, xml}, {sample, tone}}, false, main, each, last);
+      };
+      const auto opens = [&](const std::string& name, const std::string& bytes) {
+        const fs::path rar = dir / ((five ? "five-" : "four-") + name + ".rar");
+        std::ofstream(rar, std::ios::binary) << bytes;
+        mp::OrganArchive a;
+        std::string error;
+        if (!a.discover(rar.string(), error) || !a.inspect(error) || !a.index(error)) return error;
+        return std::string(a.find(definition) != nullptr && a.find(sample) != nullptr ? "(opened)" : "(a file is missing)");
+      };
+      // The first volume of a set; in RAR 4 a flag of its own says first.
+      const uint32_t first = five ? 0x1 : 0x0101, later = five ? 0x3 : 0x0001;
+      const uint32_t goesOn = five ? 0x10 : 0x0002, began = five ? 0x08 : 0x0001;
+      MP_CHECK(opens("whole", pack(first, 0, 0)) == "(opened)", label + "whole, it opens: " + opens("whole", pack(first, 0, 0)));
+      const auto refused = [&](const std::string& name, const std::string& bytes) {
+        return opens(name, bytes).find("other volumes are not beside it") != std::string::npos;
+      };
+      MP_CHECK(refused("goes-on", pack(first, goesOn, 0)), label + "a file goes on in the next volume");
+      MP_CHECK(refused("began", pack(first, began, 0)), label + "a file began in the one before");
+      MP_CHECK(refused("more", pack(first, 0, 1)), label + "its end names a further volume");
+      MP_CHECK(refused("later", pack(later, 0, 0)), label + "a later volume is never whole");
+      const std::string cut = pack(first, 0, 0);
+      MP_CHECK(refused("cut", cut.substr(0, cut.size() - 40000)), label + "a download cut short");
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static LoneVolumeTest g_loneVolume;
 
 // A checksum error from libarchive on a RAR 4 archive that is not solid sends
 // the archive to unarr, once: libarchive's own RAR 4 decoding fails some

@@ -1681,7 +1681,7 @@ void ScorePanel::chooseManuals() {
   for (const Id kb : proc_.playableKeyboards())
     keyboards.emplace_back(kb, juce::String::fromUTF8(proc_.keyboardName(kb).c_str()));
   auto dialog = std::make_unique<ManualsDialog>(juce::Component::SafePointer<ScorePanel>(this), staves_, keyboards, -1);
-  popUp(std::move(dialog), manuals_.getScreenBounds());
+  popUp(std::move(dialog), manuals_.getScreenBounds(), &proc_);
 }
 
 // --- manual changes (#1273) ------------------------------------------------
@@ -2554,7 +2554,7 @@ void ScorePanel::openMark(int index, bool fresh) {
     editor = std::make_unique<MarkPlaceEditor>(safe, index);
   auto area = markBounds(index).toNearestInt();
   if (area.isEmpty()) area = getLocalBounds().withSizeKeepingCentre(1, 1);
-  popUp(std::move(editor), localAreaToGlobal(area));
+  popUp(std::move(editor), localAreaToGlobal(area), &proc_);
 }
 
 void ScorePanel::addMarkMenu(const std::string& note, juce::Rectangle<int> screenArea) {

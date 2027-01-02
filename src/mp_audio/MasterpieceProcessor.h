@@ -136,6 +136,7 @@ public:
 
   MasterpieceProcessor();
   ~MasterpieceProcessor() override {
+    if (closeWindows && juce::MessageManager::existsAndIsCurrentThread()) closeWindows();
     // A load on another thread reads and writes this object to the end: it
     // stops before anything here goes.
     stopLoad(15000);
@@ -298,6 +299,11 @@ public:
   void setStateInformation(const void* data, int sizeInBytes) override;
   // Set by the plugin's editor. False when the editor is gone.
   std::function<bool(const juce::File&)> editorLoader;
+  // Set by it too: the plugin's window open now, null with none; and what
+  // closes the windows it opened, a settings window or a question. They can
+  // outlast it, and they read this processor.
+  std::function<juce::AudioProcessorEditor*()> openWindow;
+  std::function<void()> closeWindows;
 
   // Organ loading. `loadOrgan` is synchronous: the headless renderer and the
   // tests call it directly, and the application calls it on its own loading
@@ -330,19 +336,39 @@ public:
     bool encryptedAsked = false;
     bool encryptedRefused = false;
   };
+  // A question of the loading thread's: the window sets it and takes it back
+  // on its own, also in the middle of a load. What now() gives is asked to
+  // the end.
+  template <typename F>
+  class Asker {
+  public:
+    Asker& operator=(std::function<F> ask) {
+      const std::lock_guard<std::mutex> lk(lock_);
+      ask_ = std::move(ask);
+      return *this;
+    }
+    std::function<F> now() const {
+      const std::lock_guard<std::mutex> lk(lock_);
+      return ask_;
+    }
+
+  private:
+    mutable std::mutex lock_;
+    std::function<F> ask_;
+  };
   // Asked on the loading thread once the definition is read and before a
   // sample is, when the set needs a licence not yet confirmed: whether the
   // player holds it. Blocks until answered. Unset -- the renderer, the tests
   // -- the licensed samples are left out, as before (#164: asking after the
   // load and then loading again read the organ twice).
-  std::function<bool(const std::string& organ, const std::string& publisher)> licenceAsker;
+  Asker<bool(const std::string& organ, const std::string& publisher)> licenceAsker;
   // Asked on the loading thread before a sample is read, when some of the
   // samples this load would read are encrypted and the others are not
   // (#1775): whether to load the others. No ends the load as Cancel does. A
   // yes is saved with the organ, and the question comes back only when more
   // encrypted samples join the load. Unset -- the renderer, the tests --
   // the others load, as before.
-  std::function<bool(const std::string& organ, int encrypted, int wanted, const std::vector<std::string>& ranks)>
+  Asker<bool(const std::string& organ, int encrypted, int wanted, const std::vector<std::string>& ranks)>
       encryptedAsker;
   // Asked on the loading thread for a package a composite plays that is not
   // in the organ's folder, the folders in it or beside it (#289, #522): the
@@ -351,8 +377,7 @@ public:
   // last picked for this organ, or the one that holds the organ's. Returns the
   // path, or nothing to play without it. Blocks until answered. Unset -- the
   // renderer, the tests -- nothing is asked.
-  std::function<std::string(const std::string& package, const std::string& name, const std::string& start)>
-      packageAsker;
+  Asker<std::string(const std::string& package, const std::string& name, const std::string& start)> packageAsker;
   // `graphicsOnly` builds the whole model and console and reads not one byte
   // of audio: the artwork, the jamb, the drawn manuals and the switch network
   // all come from the ODF, and only `loadAll` touches the sample tree. It is
@@ -398,7 +423,11 @@ public:
   // Called on the message thread before showing the archive dialog, so a
   // Cancel click cannot be cleared later by the worker starting up, and the
   // end of the program waits for that worker (stopLoad).
-  void beginPackageLoad() {
+  void beginPackageLoad(const juce::File& package = {}) {
+    {
+      const std::lock_guard<std::mutex> lk(organNameLock_);
+      loadingName_ = package.getFileName().toStdString();
+    }
     openingPackage_.store(true, std::memory_order_release);
     loadProgress_.cancelled.store(false, std::memory_order_release);
     loadProgress_.beginPhase(LoadProgress::Phase::OpeningArchive);
@@ -432,6 +461,19 @@ public:
   // True while loadOrgan() runs, on whatever thread; the model is the
   // loader's then. organLoads() moves on each time one ends.
   bool organLoading() const { return organLoading_.load(std::memory_order_acquire); }
+  // The same, or a package is being opened for one.
+  bool loadUnderWay() const { return organLoading() || openingPackage_.load(std::memory_order_acquire); }
+  // The organ a load under way reads, or the last one read.
+  std::string loadingName() const {
+    const std::lock_guard<std::mutex> lk(organNameLock_);
+    return loadingName_;
+  }
+  // The organ the host's project names and no load has brought yet: it is on
+  // its way, or its disk is away.
+  juce::File awaitedOrgan() const {
+    const std::lock_guard<std::mutex> lk(organNameLock_);
+    return projectOdf_;
+  }
   int organLoads() const { return organLoads_.load(std::memory_order_acquire); }
   // Called on the message thread just before loadOrgan() is handed to a
   // thread of its own: the load counts as running from here, so no window
@@ -462,7 +504,6 @@ public:
     std::array<int64_t, kLoadBuckets> blocks{};  // so far, while on
     std::vector<int64_t> workerBusyNs;            // so far, while on
     VoiceEngine::PhaseCount phases;
-    int renderThreads = 1;
     double blockSeconds = 0.0;
   };
   LiveReading liveReading() const;
@@ -2399,7 +2440,10 @@ public:
     return samples_.residentBytes(shape, mono);
   }
   // The organ file loaded now, for loading it again.
-  const juce::File& loadedOrganFile() const { return loadedOdf_; }
+  juce::File loadedOrganFile() const {
+    const std::lock_guard<std::mutex> lk(organNameLock_);
+    return loadedOdf_;
+  }
   // Whether a player can reach this stop: it has a drawstop on the console,
   // or the organ draws no console at all and the stop list is the console.
   // Sets keep machinery in stops nobody draws -- key-action noises, coupler
@@ -2950,12 +2994,13 @@ public:
   // The tab the player last chose for the organ loaded, by its name: a page,
   // a panel or the score. Opened again on the next load (#1271).
   juce::String lastTab() const {
-    const auto it = lastTabs_.find(loadedOdf_.getFullPathName().toStdString());
+    const auto it = lastTabs_.find(loadedOrganFile().getFullPathName().toStdString());
     return it == lastTabs_.end() ? juce::String() : juce::String::fromUTF8(it->second.c_str());
   }
   void setLastTab(const juce::String& name) {
-    if (loadedOdf_.getFullPathName().isEmpty()) return;
-    auto& kept = lastTabs_[loadedOdf_.getFullPathName().toStdString()];
+    const auto organ = loadedOrganFile().getFullPathName().toStdString();
+    if (organ.empty()) return;
+    auto& kept = lastTabs_[organ];
     if (kept == name.toStdString()) return;
     kept = name.toStdString();
     writeGlobalFile();
@@ -2963,12 +3008,13 @@ public:
   // The organ's pages the player took off the tab strip, by name (#1293):
   // the View menu still lists them, and choosing one puts its tab back.
   bool tabHidden(const juce::String& name) const {
-    const auto it = hiddenTabs_.find(loadedOdf_.getFullPathName().toStdString());
+    const auto it = hiddenTabs_.find(loadedOrganFile().getFullPathName().toStdString());
     return it != hiddenTabs_.end() && it->second.count(name.toStdString()) != 0;
   }
   void setTabHidden(const juce::String& name, bool hidden) {
-    if (loadedOdf_.getFullPathName().isEmpty()) return;
-    auto& set = hiddenTabs_[loadedOdf_.getFullPathName().toStdString()];
+    const auto organ = loadedOrganFile().getFullPathName().toStdString();
+    if (organ.empty()) return;
+    auto& set = hiddenTabs_[organ];
     const bool changed = hidden ? set.insert(name.toStdString()).second : set.erase(name.toStdString()) != 0;
     if (changed) writeGlobalFile();
   }
@@ -3620,12 +3666,15 @@ public:
   void setReleasePhaseAlign(bool on) { voices_.setReleasePhaseAlign(on); }
   // GrandOrgue's release techniques (VoiceEngine): each off unless switched on.
   void setReleaseAlignTable(bool on) { voices_.setReleaseAlignTable(on); }
-  void setReleaseShortNoteGain(bool on) {
-    releaseShortGain_ = on;
-    voices_.setReleaseShortNoteGain(on);
+  // A note let go early: its release as recorded, scaled to the time the note
+  // was held, or faded as well, the room not yet full.
+  enum class ShortNoteRelease { Recorded, Scaled, Faded };
+  void setShortNoteRelease(ShortNoteRelease r) {
+    shortNoteRelease_ = r;
+    voices_.setReleaseShortNoteGain(r != ShortNoteRelease::Recorded);
+    voices_.setReleaseStaccatoFade(r == ShortNoteRelease::Faded);
   }
-  bool releaseShortNoteGain() const { return releaseShortGain_; }
-  void setReleaseStaccatoFade(bool on) { voices_.setReleaseStaccatoFade(on); }
+  ShortNoteRelease shortNoteRelease() const { return shortNoteRelease_; }
   // Release tail length (#1747): each release fades out over this many
   // milliseconds while the organ plays, 50 to 5000 (#1783); 0 plays it to its end.
   static constexpr int kReleaseTailMinMs = 50, kReleaseTailMaxMs = 5000;
@@ -4837,9 +4886,17 @@ private:
   // the audio thread: 0 nothing, kind * 10 + seconds left while held (kind 1
   // quit, 2 power off), 100 + kind once it fired.
   std::atomic<int> powerShown_{0};
-  // The organ a load under way reads, for the displays.
-  mutable std::mutex loadingNameLock_;
+  // The organ a load under way reads, for the displays; the one the host's
+  // project names and no load has brought yet, for a project saved meanwhile.
+  // loadedOdf_ is set under this lock too: a host saves from any thread, and a
+  // window made in the middle of a load asks for it.
+  mutable std::mutex organNameLock_;
   std::string loadingName_;
+  juce::File projectOdf_;
+  void setLoadedOdf(const juce::File& odf) {
+    const std::lock_guard<std::mutex> lk(organNameLock_);
+    loadedOdf_ = odf;
+  }
   std::atomic<bool> powerTooShort_{false};
   juce::String powerNotice_;  // message thread only
   void powerButton(MidiTargetKind kind, bool pressed, bool hasRelease);
@@ -5302,7 +5359,7 @@ private:
   int releaseCutoffDb_ = -90;
   int releaseXfadeMinMs_ = 0;
   int releaseCurve_ = 0;
-  bool releaseShortGain_ = false;
+  ShortNoteRelease shortNoteRelease_ = ShortNoteRelease::Recorded;
   // MASTERPIECE_BLOCKLOG=<file>: every block's stages timed, with its note-ons,
   // note-offs and voices, kept in memory made at start and written to the
   // file when the program closes. For finding what a late block spent its

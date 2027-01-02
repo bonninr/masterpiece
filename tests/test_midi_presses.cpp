@@ -291,8 +291,7 @@ public:
 };
 ClosedContactTest g_closedContact;
 
-// A key learned for a stop is a button: pressed too softly to count, it plays
-// no note either.
+// A key learned for a stop is a button at any velocity, and plays no note.
 class SoftPressOfLearnedKeyTest final : public mp::test::Test {
 public:
   SoftPressOfLearnedKeyTest() : Test("functional.midi.press.soft-learned-key", Category::Functional) {}
@@ -307,11 +306,19 @@ public:
     h.proc.midiMap().bind(b);
     h.host({noteOn(1, 40, 20)});
     h.run(4);
-    MP_CHECK(h.voices() == 0, "a soft press of a learned key plays no note");
+    MP_CHECK(h.proc.switchEngaged(kTab) && h.voices() == 0, "a soft press of a learned key works its stop, and no note");
     h.host({noteOff(1, 40)});
     h.host({noteOn(1, 40, 100)});
     h.run(4);
-    MP_CHECK(h.proc.switchEngaged(kTab) && h.voices() == 0, "a full one works its stop, and no note");
+    MP_CHECK(!h.proc.switchEngaged(kTab) && h.voices() == 0, "a full one too");
+    h.host({noteOff(1, 40)});
+    // A window of its own keeps its middle.
+    b.lowValue = 1;
+    h.proc.midiMap().unbindTarget(b.targetKind, b.targetId);
+    h.proc.midiMap().bind(b);
+    h.host({noteOn(1, 40, 20)});
+    h.run(4);
+    MP_CHECK(!h.proc.switchEngaged(kTab), "given values of its own, a soft press is none");
     h.host({noteOff(1, 40)});
     h.host({noteOn(1, 41, 20)});
     h.run(4);
@@ -320,6 +327,42 @@ public:
   }
 };
 SoftPressOfLearnedKeyTest g_softPressOfLearnedKey;
+
+// A button learned for a stop that is on lights as it is learned, and one for
+// a stop that is in stays dark.
+class LearnedLampTest final : public mp::test::Test {
+public:
+  LearnedLampTest() : Test("functional.midi.press.learned-lamp", Category::Functional) {}
+  void run() override {
+    SmallOrgan organ("mp-press-lamp", 2);
+    Hands h(organ.odf);
+    h.proc.setMidiFeedbackEnabled(true);
+    h.proc.setSwitchEngaged(1102, false);
+    int lit = 0;
+    h.proc.outgoingProbe = [&lit](const juce::MidiBuffer& b) {
+      for (const auto m : b)
+        if (m.getMessage().isNoteOn() && m.getMessage().getNoteNumber() >= 100) ++lit;
+    };
+    h.run(4);
+    const auto learn = [&](mp::Id stop, int button) {
+      lit = 0;
+      h.proc.beginLearn(MidiTargetKind::Switch, stop);
+      h.host({noteOn(1, button, 100)});
+      h.host({noteOff(1, button)});
+      h.proc.serviceMidiRequests();
+      MP_CHECK(!h.proc.midiMap().learning(), "the button is learned");
+      h.run(2);
+      return lit;
+    };
+    MP_CHECK(h.proc.switchEngaged(1101) && learn(1101, 100) == 1, "a stop that is on lights its button, once: " + std::to_string(lit));
+    MP_CHECK(!h.proc.switchEngaged(1102) && learn(1102, 101) == 0, "one that is in leaves it dark");
+    lit = 0;
+    h.proc.setMidiFeedbackEnabled(false);
+    h.run(2);
+    MP_CHECK(learn(1101, 102) == 0, "and none is told with the lamps off");
+  }
+};
+LearnedLampTest g_learnedLamp;
 
 }  // namespace
 

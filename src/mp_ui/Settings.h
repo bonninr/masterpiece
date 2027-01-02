@@ -143,7 +143,7 @@ private:
   int openReleaseMs_ = 0;
   int openSparse_ = 1;
   int openCutoff_ = 0, openTail_ = 0, openXfade_ = 0, openCurve_ = 0;
-  bool openShort_ = false;
+  MasterpieceProcessor::ShortNoteRelease openShort_ = MasterpieceProcessor::ShortNoteRelease::Recorded;
   int openPolyphony_ = 0;
   // Set while a profile is writing the individual controls, so their
   // onChange handlers do not bounce the profile straight back to Custom.

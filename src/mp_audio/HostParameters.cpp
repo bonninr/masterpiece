@@ -337,12 +337,16 @@ void HostParameters::bind() {
   }
 
   // Restored values for another organ than the one loaded after them are
-  // dropped: the load failed, or another organ came in meanwhile.
+  // dropped: another organ came in meanwhile. With an organ that could not be
+  // read, its disk away, they stay for the project, and stand aside for the
+  // organ still on the console.
   {
     const juce::ScopedLock lock(pendingLock_);
     if (pending_ && boundFor_ > pending_->loads && pending_->organ != juce::File() &&
-        pending_->organ != proc_.loadedOrganFile())
-      pending_.reset();
+        pending_->organ != proc_.loadedOrganFile()) {
+      if (pending_->organ == proc_.awaitedOrgan()) pending_->aside = true;
+      else pending_.reset();
+    }
   }
   proc_.updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withParameterInfoChanged(true));
 }
@@ -456,7 +460,7 @@ std::optional<float> HostParameters::organValue(const Slot& s) const {
 void HostParameters::readOrgan() {
   {
     const juce::ScopedLock lock(pendingLock_);
-    if (pending_) return;  // the project's values wait for their organ
+    if (pending_ && !pending_->aside) return;  // the project's values wait for their organ
   }
   for (auto& sp : slots_) {
     Slot& s = *sp;
@@ -474,18 +478,18 @@ void HostParameters::readOrgan() {
 
 // ---- the host project -------------------------------------------------------
 
-void HostParameters::saveState(juce::XmlElement& state) const {
+void HostParameters::saveState(juce::XmlElement& state, const juce::File& organ, bool awaited) const {
   auto* x = state.createNewChildElement("HostParameters");
   for (const auto& sp : slots_) {
     const Slot& s = *sp;
-    if (!s.bound || s.kind == Kind::General || s.kind == Kind::Cancel) continue;
+    if (awaited || !s.bound || s.kind == Kind::General || s.kind == Kind::Cancel) continue;
     double v = s.param->getValue();
     if (isLevel(s.kind) && v >= 1.0) v = juce::jmax(1.0, levelOf(s) / 127.0);
     x->setAttribute(s.param->paramID, v);
   }
-  // Values read back for an organ still loading are the project's still.
+  // Values read back for an organ still to come are the project's still.
   const juce::ScopedLock lock(pendingLock_);
-  if (pending_)
+  if (pending_ && (pending_->organ == organ || pending_->organ == juce::File()))
     for (const auto& [slot, v] : pending_->values)
       x->setAttribute(slots_[static_cast<size_t>(slot)]->param->paramID, static_cast<double>(v));
 }

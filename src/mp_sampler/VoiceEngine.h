@@ -210,18 +210,20 @@ struct alignas(64) SampleBuffer {
   // are put in place first, and this is set after (SampleLibrary::Fill).
   struct Arrival {
     std::atomic<bool> here{true};
+    std::atomic<int64_t> bytes{0};   // what its frames will take
+    std::atomic<bool> coded{false};  // and whether they are coded
     Arrival() = default;
-    Arrival(const Arrival& o) : here(o.here.load(std::memory_order_acquire)) {}
+    Arrival(const Arrival& o) { *this = o; }
     Arrival& operator=(const Arrival& o) {
+      bytes.store(o.bytes.load(std::memory_order_relaxed), std::memory_order_relaxed);
+      coded.store(o.coded.load(std::memory_order_relaxed), std::memory_order_relaxed);
       here.store(o.here.load(std::memory_order_acquire), std::memory_order_release);
       return *this;
     }
   };
   Arrival arrival;
   bool here() const { return arrival.here.load(std::memory_order_acquire); }
-  uint32_t coming = 0;       // its place among the samples on their way in
-  int64_t comingBytes = 0;   // what its frames will take
-  bool comingCoded = false;  // and whether they are coded
+  uint32_t coming = 0;  // its place among the samples on their way in
   // releaseHoldsNothing as the file's header answers it, asked while the
   // sample may be on its way in; -1 when read whole.
   int emptyRelease = -1;
@@ -283,7 +285,8 @@ struct alignas(64) SampleBuffer {
   double bytesPerSampleExact() const {
     if (!here())
       return numFrames > 0 && numChannels > 0
-                 ? static_cast<double>(comingBytes) / static_cast<double>(numFrames * numChannels)
+                 ? static_cast<double>(arrival.bytes.load(std::memory_order_relaxed)) /
+                       static_cast<double>(numFrames * numChannels)
                  : 0.0;
     if (coded != nullptr)
       return numFrames > 0 && numChannels > 0
@@ -294,7 +297,7 @@ struct alignas(64) SampleBuffer {
     return wide() ? 3.0 : compact() ? 2.0 : 4.0;
   }
   int64_t residentBytes() const {
-    if (!here()) return comingBytes;
+    if (!here()) return arrival.bytes.load(std::memory_order_relaxed);
     return static_cast<int64_t>(frames.size() * sizeof(float) +
                                 pcm16.size() * sizeof(int16_t) +
                                 pcm24.size() * sizeof(Pcm24) +

@@ -155,7 +155,7 @@ When an organ loads, every subscriber receives an event for program property 1 (
 | 3 | `out-of-range`: no object at that index |
 | 4 | `bad-value`: outside the property's range |
 | 5 | `read-only` |
-| 6 | `not-allowed`: changing is switched off for this transport, or the token is missing |
+| 6 | `not-allowed`: changing is switched off for this transport, the token is missing, or the [settings lock](../guide/general-settings.md#lock) covers it |
 | 7 | `no-organ` |
 | 8 | `stale-session` |
 | 9 | `busy`: an organ is loading |

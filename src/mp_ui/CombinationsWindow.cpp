@@ -423,10 +423,20 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   setDelete_.onClick = [this] {
     const std::string live = proc_.combinationSetName();
     if (live.empty()) return;  // the default set cannot be deleted
-    proc_.switchCombinationSet("");
-    proc_.deleteCombinationSet(live);
-    proc_.saveSettings();
-    refreshSets();
+    juce::AlertWindow::showOkCancelBox(
+        juce::MessageBoxIconType::QuestionIcon, TRANS("Delete set"),
+        TRANS("Delete the set %1 and every registration in it?").replace("%1", juce::String(live)), TRANS("Delete"),
+        TRANS("Cancel"), this,
+        juce::ModalCallbackFunction::create(
+            [safe = SafePointer<CombinationsPanel>(this), live, loads = proc_.organLoads()](int result) {
+              // Another organ may have a set of that name.
+              if (result != 1 || safe == nullptr || safe->proc_.organLoads() != loads) return;
+              auto& proc = safe->proc_;
+              if (proc.combinationSetName() == live) proc.switchCombinationSet("");
+              proc.deleteCombinationSet(live);
+              proc.saveSettings();
+              safe->refreshSets();
+            }));
   };
   // What stores, empties or renames waits for the code while the lock covers
   // the combinations (#1843); recalling them stays free.
@@ -804,6 +814,7 @@ int CombinationsPanel::preferredWidth() const {
 }
 
 void CombinationsPanel::resized() {
+  if (proc_.organLoading()) return;  // laid out again once the load ends (rebuild)
   pistonLook_.percent = scaled(100);
   auto r = getLocalBounds().reduced(kMargin, 0);
   r.removeFromTop(kMargin);
@@ -1146,9 +1157,6 @@ void CombinationsPanel::refreshState() {
                  juce::dontSendNotification);
   stepPrev_.setEnabled(pc.frame() > 1);
   stepNext_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
-  // With Set on, the frame shown takes what is drawn now.
-  const bool storing = proc_.captureMode();
-  stepFirst_.setEnabled(storing || pc.frame() != 1 || !pc.frameRecalled());
   stepOff_.setEnabled(pc.frame() > 0);
   stepBack10_.setEnabled(levels_ ? pc.frame() > perLevel : pc.frame() > 1);
   stepForward10_.setEnabled(levels_ ? (std::max(pc.frame(), 1) - 1) / perLevel * perLevel + perLevel < PlayerCombinations::kMaxFrames
@@ -1167,7 +1175,7 @@ void CombinationsPanel::refreshState() {
     crescendoFill_.setEnabled(pc.crescendoSetCount() == 0);
   }
 
-  stepLast_.setEnabled(last > 0 && (storing || pc.frame() != last || !pc.frameRecalled()));
+  stepLast_.setEnabled(last > 0);
   stepAgain_.setEnabled(pc.frame() >= 1);
   deleteFrame_.setEnabled(pc.frame() >= 1 && last > 0);
   setDelete_.setEnabled(!proc_.combinationSetName().empty());
@@ -1198,9 +1206,10 @@ void CombinationsPanel::saveSetAs(const juce::String& name, bool replace) {
         juce::MessageBoxIconType::QuestionIcon, TRANS("Save as new set"),
         TRANS("%1 already has registrations. Replace them with the ones in use?").replace("%1", juce::String(*there)),
         TRANS("Replace"), TRANS("Cancel"), this,
-        juce::ModalCallbackFunction::create([safe = SafePointer<CombinationsPanel>(this), name](int result) {
-          if (result == 1 && safe != nullptr) safe->saveSetAs(name, true);
-        }));
+        juce::ModalCallbackFunction::create(
+            [safe = SafePointer<CombinationsPanel>(this), name, loads = proc_.organLoads()](int result) {
+              if (result == 1 && safe != nullptr && safe->proc_.organLoads() == loads) safe->saveSetAs(name, true);
+            }));
     return;
   }
   // The player carries on in the new set, rather than having made a backup and
@@ -1682,7 +1691,7 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
 void CombinationsWindow::resized() {
   juce::DocumentWindow::resized();
   const int visible = viewport_.getMaximumVisibleWidth();
-  if (visible > 0) {
+  if (visible > 0 && !proc_.organLoading()) {
     const int w = std::max(visible, panel_->preferredWidth());
     panel_->setSize(w, panel_->preferredHeight(w));
   }

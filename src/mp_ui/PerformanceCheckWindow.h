@@ -37,15 +37,14 @@ public:
   void restore() override;
   double speed() override { return processorSpeed(); }
   std::string heat() override;
-  int logicalProcessors() const override { return MasterpieceProcessor::usableProcessors(); }
   int threadsNow() const override { return proc_.renderThreadCount(); }
   // An organ loaded under the check: its registration and keys forgotten,
   // the settings alone put back.
   void organChanged();
-  // The options this computer offers, the likeliest gain for its system
-  // first, so a check stopped early has measured those. `firstStart`: the
-  // wizard's check, which leaves the effects as they are.
-  static std::vector<PerformanceCheck::Option> available(bool firstStart = false);
+  // The options worth a try on this computer: real-time threads, every
+  // processor, and on a Mac quick sleep, which gives some of them far more
+  // voices and loses elsewhere.
+  static std::vector<PerformanceCheck::Option> available();
 
   // At most this many keys: the drawn keys' queue holds 256 presses and
   // releases between two blocks.

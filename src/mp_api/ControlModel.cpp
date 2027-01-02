@@ -730,6 +730,17 @@ juce::var ControlModel::dump(Type type, Error& error) {
   return v;
 }
 
+// What the settings lock covers in the program's own windows.
+static bool isSetting(Type type) {
+  return type == Type::Rank || type == Type::Pipe || type == Type::Brightness || type == Type::Bass ||
+         type == Type::Pan || type == Type::Width || type == Type::Route;
+}
+static bool isSetting(ProgramProp prop) {
+  return prop == ProgramProp::EqOn || prop == ProgramProp::Polyphony || prop == ProgramProp::RealtimeThreads ||
+         prop == ProgramProp::RoomOn || prop == ProgramProp::RoomWet || prop == ProgramProp::SparseLoading ||
+         prop == ProgramProp::AttackDb || prop == ProgramProp::AttackMs;
+}
+
 Error ControlModel::set(Type type, int index, int& value) {
   Error e;
   if (!ensure(e)) return e;
@@ -748,6 +759,7 @@ Error ControlModel::set(Type type, int index, int& value) {
     return e;
   }
   if (info->access != Access::Set) return Error::ReadOnly;
+  if (isSetting(type) && proc_.settingsLock().closed()) return Error::NotAllowed;
   if (type == Type::Switch) {
     const auto id = static_cast<Id>(switches_[static_cast<size_t>(index)].id);
     if (value == 2) value = proc_.shownSwitchEngaged(id) ? 0 : 1;
@@ -914,6 +926,7 @@ Error ControlModel::learn(Type type, int index) {
   Error e;
   if (!ensure(e)) return e;
   if (index < 0 || index >= count(type)) return Error::OutOfRange;
+  if (proc_.settingsLock().closed()) return Error::NotAllowed;
   switch (type) {
     case Type::Switch: {
       const auto& s = switches_[static_cast<size_t>(index)];
@@ -964,6 +977,9 @@ Error ControlModel::setProgram(ProgramProp prop, int value) {
   const ProgramPropInfo& info = kProgram[i];
   if (!info.writable) return Error::ReadOnly;
   if (value < info.min || value > info.max) return Error::BadValue;
+  const auto& lock = proc_.settingsLock();
+  if (isSetting(prop) && lock.closed()) return Error::NotAllowed;
+  if (prop == ProgramProp::Setter && value == 1 && lock.combinationsClosed()) return Error::NotAllowed;
   switch (prop) {
     case ProgramProp::MasterGain: {
       const float db = static_cast<float>(value) / 10.0f;

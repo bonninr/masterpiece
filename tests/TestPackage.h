@@ -19,8 +19,10 @@ namespace mp::test {
 // The files of a package: each one's path in it, and what it holds.
 using Files = std::vector<std::pair<std::string, std::string>>;
 
-// A RAR 4 archive, as a package is laid out.
-inline std::string rar4(const Files& files, bool solid = false) {
+// A RAR 4 archive, as a package is laid out. `main`, `each` and `last`: more
+// flags for its main header, its files and its end, as a volume has them.
+inline std::string rar4(const Files& files, bool solid = false, uint32_t main = 0, uint32_t each = 0,
+                        uint32_t last = 0) {
   const auto crc32 = [](const std::string& d) {
     uint32_t c = 0xFFFFFFFFu;
     for (unsigned char b : d) {
@@ -36,15 +38,15 @@ inline std::string rar4(const Files& files, bool solid = false) {
   };
   const auto header = [&](const std::string& body) { return le(crc32(body) & 0xffff, 2) + body; };
   std::string b("Rar!\x1a\x07\x00", 7);
-  b += header(std::string("\x73", 1) + le(solid ? 8 : 0, 2) + le(13, 2) + std::string(6, '\0'));
+  b += header(std::string("\x73", 1) + le((solid ? 8 : 0) | main, 2) + le(13, 2) + std::string(6, '\0'));
   for (const auto& [name, data] : files) {
-    b += header(std::string("\x74", 1) + le(0x8000, 2) + le(32 + static_cast<uint32_t>(name.size()), 2) +
+    b += header(std::string("\x74", 1) + le(0x8000 | each, 2) + le(32 + static_cast<uint32_t>(name.size()), 2) +
                 le(static_cast<uint32_t>(data.size()), 4) + le(static_cast<uint32_t>(data.size()), 4) +
                 std::string("\x02", 1) + le(crc32(data), 4) + le(0x5A2E0000u, 4) +
                 std::string("\x14\x30", 2) + le(static_cast<uint32_t>(name.size()), 2) + le(0x20, 4) + name);
     b += data;
   }
-  return b + header(std::string("\x7b", 1) + le(0x4000, 2) + le(7, 2));
+  return b + header(std::string("\x7b", 1) + le(0x4000 | last, 2) + le(7, 2));
 }
 
 inline std::string pattern(int k, int n) {

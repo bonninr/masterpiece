@@ -293,23 +293,23 @@ and stop gates the organ's Tutti draws, and strikes a chord again and again,
 one key larger each time, until an audio block comes late. A computer that
 plays every key gets the chord struck sooner each time, so more releases sound
 at once. It measures the player's settings first, then each engine option
-turned the other way, then the best combination. A run that comes late with a
-small chord draws the stops one at a time. The whole check takes at most ten
-minutes. Turn the volume down first: the check plays the organ aloud.
+turned the other way, all of them a second time, and then the options that
+helped, together. A run that comes late with a small chord draws the stops one
+at a time. The whole check takes at most ten minutes. Turn the volume down
+first: the check plays the organ aloud.
 
 | Control | What it does |
 |---|---|
 | **Start**, **Stop** | Starts the check; stops it, every key up and the player's settings and registration back. |
-| **Apply the best settings** | Sets the options of the best run, when it plays at least 5 % more voices than the player's own settings. It also sets the polyphony limit to the measured voices. The status reads **Applied: \<setup\>, polyphony \<N\>**. |
+| **Apply the best settings** | Sets the options of the best setup, when both its runs play more voices than both runs of the player's own settings, and at least 5 % more. It also sets the polyphony limit to the measured voices: of two runs, the fewer. The status reads **Applied: \<setup\>, polyphony \<N\>**. |
 | **Copy report** | Copies the report: the build, the operating system, the processor, the voice limit, the polyphony limit, prefetch, the sound realism, the pipe wind flow and unevenness when set, how the organ is loaded, and one line per run with its voices, chord and stops. |
 
 The window reads **Load an organ first.** with no organ loaded. At the end it
 reads **Done. Your settings are back; the best can be applied.** or **Done.
-Your settings are the best measured.** The options tried are the faster audio
-engine, real-time render threads, rendering on every logical processor, quick
-sleep, the sharing of the render threads, prefetch, and all effects bypassed;
-an option the computer lacks is left out. For a silent measurement on a
-generated organ, see [Automatic setup](general-settings.md#automatic-setup).
+Your settings are the best measured.** The options tried are real-time render
+threads, rendering on every logical processor, and on a Mac quick sleep; an
+option the computer lacks is left out. For a silent measurement on a generated
+organ, see [Automatic setup](general-settings.md#automatic-setup).
 
 ### Virtual displays
 

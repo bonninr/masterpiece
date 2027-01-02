@@ -832,7 +832,7 @@ void launch(MasterpieceProcessor& p, InstallPanel::Mode mode, const juce::File& 
   o.escapeKeyTriggersCloseButton = true;
   o.useNativeTitleBar = true;
   o.resizable = true;
-  launchDialog(o);
+  launchDialog(o, true, &p);
 }
 }  // namespace
 

@@ -408,8 +408,10 @@ struct MidiBinding {
   // window, so a console that sends 64 for a press still registers. For a
   // switch the window is its off value and its on value (#922), and a button
   // that sends the higher value for off is read the other way round, as
-  // GrandOrgue's on/off events do.
+  // GrandOrgue's on/off events do. A key with no window of its own is pressed
+  // at any velocity.
   bool isOn(int raw) const {
+    if (source.kind == MidiSourceKind::Note && lowValue == 0 && highValue == 127) return raw > 0;
     const int lo = std::min(lowValue, highValue);
     const int hi = std::max(lowValue, highValue);
     const bool high = raw > lo + (hi - lo) / 2;

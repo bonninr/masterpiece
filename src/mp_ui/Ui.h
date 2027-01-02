@@ -478,17 +478,24 @@ public:
 private:
   // `playable`: the organ plays already and the rest of its samples come in.
   // The window then stands beside the console and takes no click from it.
-  void showLoadingDialog(const juce::File& file);
+  void showLoadingDialog(const juce::String& name);
+  // The window a load ends in: the one that began it or, that one closed
+  // since, the plugin's window opened in the middle of it. Null for none.
+  static MasterpieceEditor* loadEndsIn(const juce::Component::SafePointer<MasterpieceEditor>& began,
+                                       const MasterpieceProcessor& proc,
+                                       const std::weak_ptr<std::atomic<bool>>& alive);
   // The message-thread half of a load, run once the loader thread is done.
   void finishLoad(const juce::File& odf, bool graphicsOnly,
                   const MasterpieceProcessor::LoadResult& result);
   // Its last part: the tabs, the panels, the manuals and the view.
   void takeInOrgan();
+  void makeCombinations();
   // Non-owning: the dialog window owns itself once launched async, and this
   // is how it gets closed when the load ends. A close from the system
   // (Alt+F4) deletes it sooner, and this then reads null.
   juce::Component::SafePointer<juce::DialogWindow> loadWindow_;
   bool loading_ = false;
+  bool joinsLoad_ = false;  // opened in the middle of a load: its window comes with the first tick
   // Run once the load in progress has finished: a first load reads the
   // organ without its audio, then asks for Organ settings, then loads.
   std::function<void()> afterLoad_;
@@ -616,7 +623,7 @@ public:
     finishLoad(proc_.loadedOrganFile(), graphicsOnly, loaded);
   }
   // The window a load shows, as it opens; and the one there is now.
-  void showLoadingForTest() { showLoadingDialog(proc_.loadedOrganFile()); }
+  void showLoadingForTest() { showLoadingDialog(proc_.loadedOrganFile().getFileName()); }
   juce::TextButton& cancelFillForTest() { return cancelFill_; }
   juce::DialogWindow* loadWindowForTest() const { return loadWindow_.getComponent(); }
   MainView viewForTest() const { return view_; }
@@ -633,7 +640,7 @@ public:
   // Load the organ that is loaded now again, with whatever its settings say.
   void reloadOrgan();
   // The organ open in the processor, in a window made after it was loaded: a
-  // plugin's window opened again.
+  // plugin's window opened again. One still loading: the load, then the organ.
   void showOpenOrgan();
   // File > Import and Export, Organ > Copy settings (SettingsBackup.cpp): the
   // organ's settings or all of them to one file and back, and parts of another
@@ -714,6 +721,7 @@ private:
   void watchFullScreenMouse();
 
   MasterpieceProcessor& proc_;
+  const bool openedInLoad_;  // the parts below may have been made with no organ
   TopBar top_;
   UpdateNotice updateNotice_{proc_};
   // Over the console of an organ whose load ended without its sound (#1844).

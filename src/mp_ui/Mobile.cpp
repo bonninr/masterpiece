@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_audio/DataFolder.h"
@@ -563,14 +564,48 @@ void fitToScreen(juce::DocumentWindow& window) {
   else window.setBounds(screenArea());
 }
 
-void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area) {
+namespace {
+// Whose window it is: a host can hold several plug-ins in one program.
+const juce::Identifier kOwner{"mpOwner"};
+void setOwner(juce::Component& window, const void* owner) {
+  window.getProperties().set(kOwner, static_cast<juce::int64>(reinterpret_cast<std::intptr_t>(owner)));
+}
+const void* ownerOf(const juce::Component& window) {
+  return reinterpret_cast<const void*>(
+      static_cast<std::intptr_t>(static_cast<juce::int64>(window.getProperties()[kOwner])));
+}
+
+// What a call-out shows. JUCE deletes a call-out some time after it closes;
+// the panel in this can go at once (closeCallOutsOf).
+class CallOutPanel final : public juce::Component {
+public:
+  explicit CallOutPanel(std::unique_ptr<juce::Component> panel) : panel_(std::move(panel)) {
+    addAndMakeVisible(*panel_);
+    setSize(panel_->getWidth(), panel_->getHeight());
+  }
+  void empty() { panel_.reset(); }
+  void resized() override {
+    if (panel_ != nullptr) panel_->setBounds(getLocalBounds());
+  }
+  void childBoundsChanged(juce::Component* c) override {
+    if (c == panel_.get()) setSize(c->getWidth(), c->getHeight());
+  }
+
+private:
+  std::unique_ptr<juce::Component> panel_;
+};
+}  // namespace
+
+void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area, const void* owner) {
   auto screen = screenArea();
   if (!kMobile)
     if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(area))
       screen = d->userBounds.getLargestIntegerWithin();
   // JUCE draws a border around the panel, with the arrow in it.
   constexpr int kBorder = 20;
-  juce::CallOutBox::launchAsynchronously(fitted(std::move(panel), screen.reduced(kBorder)), area, nullptr);
+  setOwner(juce::CallOutBox::launchAsynchronously(
+               std::make_unique<CallOutPanel>(fitted(std::move(panel), screen.reduced(kBorder))), area, nullptr),
+           owner);
 }
 
 void setPanelHost(juce::Component* host) { hostPointer() = host; }
@@ -878,7 +913,7 @@ juce::Rectangle<int> keptOnScreen(juce::Rectangle<int> place, const juce::Array<
   return place.constrainedWithin(room);
 }
 
-juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal) {
+juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal, const void* owner) {
   if (kMobile) {
     options.useNativeTitleBar = false;
     options.resizable = false;
@@ -894,6 +929,7 @@ juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, boo
   // put it and then jumped (#637).
   auto* dialog = kMobile ? options.launchAsync() : options.create();
   if (dialog == nullptr) return dialog;
+  setOwner(*dialog, owner);
   if (auto* host = panelHost(); kMobile && host != nullptr) {
     hostIn(*host, *dialog);
     dialog->setVisible(true);
@@ -979,20 +1015,46 @@ void saveCalloutExtra(const juce::String& kind, juce::Point<int> extra) {
 
 namespace {
 bool closingForLoadNow = false;
-}
 
-bool closingForLoad() { return closingForLoadNow; }
-
-void closeModelessDialogs(bool forLoad) {
-  const juce::ScopedValueSetter<bool> why(closingForLoadNow, forLoad);
+template <typename Which>
+void deleteWindows(Which which) {
   auto& desktop = juce::Desktop::getInstance();
   juce::Array<juce::Component::SafePointer<juce::Component>> open;
   for (int i = desktop.getNumComponents(); --i >= 0;)
-    if (auto* c = desktop.getComponent(i); c != nullptr && c->getProperties()[kModeless])
-      open.add(c);
+    if (auto* c = desktop.getComponent(i); c != nullptr && which(*c)) open.add(c);
   // Deleted after the list is made: each one leaves the desktop's list.
   for (auto& c : open)
-    if (auto* dialog = c.getComponent()) delete dialog;
+    if (auto* window = c.getComponent()) delete window;
+}
+}  // namespace
+
+bool closingForLoad() { return closingForLoadNow; }
+
+void closeModelessDialogs(bool forLoad, const void* owner) {
+  const juce::ScopedValueSetter<bool> why(closingForLoadNow, forLoad);
+  deleteWindows([owner](juce::Component& c) {
+    return static_cast<bool>(c.getProperties()[kModeless]) && (ownerOf(c) == owner || ownerOf(c) == nullptr);
+  });
+}
+
+void closeCallOutsOf(const void* owner) {
+  auto& desktop = juce::Desktop::getInstance();
+  for (int i = desktop.getNumComponents(); --i >= 0;) {
+    auto* box = dynamic_cast<juce::CallOutBox*>(desktop.getComponent(i));
+    if (box == nullptr || ownerOf(*box) != owner) continue;
+    for (auto* c : box->getChildren())
+      if (auto* held = dynamic_cast<CallOutPanel*>(c)) held->empty();
+    box->exitModalState(0);
+    box->setVisible(false);
+  }
+}
+
+void closeWindowsOf(const void* owner) {
+  const juce::ScopedValueSetter<bool> why(closingForLoadNow, true);
+  closeCallOutsOf(owner);
+  deleteWindows([owner](juce::Component& c) {
+    return dynamic_cast<juce::DialogWindow*>(&c) != nullptr && ownerOf(c) == owner;
+  });
 }
 
 bool closeFrontWindow(juce::Component* mainWindow) {

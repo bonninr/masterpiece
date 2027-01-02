@@ -144,6 +144,9 @@ public:
   // Another for the same organ with nothing stored, the player's choices for
   // it kept: a combination set is read into it beside the one in use.
   PlayerCombinations emptyTwin() const;
+  // That one in the place of `before`, with the audio held: a flash under way
+  // keeps what was lit before it, no longer true here.
+  void replaces(const PlayerCombinations& before) { litMoves_ = before.litMoves_ + 1; }
   const std::vector<Element>& elements() const { return elements_; }
   const std::vector<Division>& divisions() const { return divisions_; }
 

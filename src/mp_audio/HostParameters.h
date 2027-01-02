@@ -68,8 +68,10 @@ public:
   }
 
   // The values the host project keeps, and back: the registration and the
-  // levels, by slot id. Read back before the organ is in, they wait for it.
-  void saveState(juce::XmlElement& state) const;
+  // levels, by slot id. Read back before the organ is in, they wait for it,
+  // and with `organ`, the project's, still `awaited` they alone are kept: the
+  // console shows another one, or none.
+  void saveState(juce::XmlElement& state, const juce::File& organ, bool awaited) const;
   void restoreState(const juce::XmlElement& state, const juce::File& organ);
 
   // Message thread. What the timer does: names the slots after a new organ,
@@ -115,6 +117,7 @@ private:
     juce::File organ;
     int loads = 0;                // organLoads() when they were read
     std::map<int, float> values;  // slot -> value
+    bool aside = false;           // its organ could not be read
   };
   std::optional<Pending> pending_;
   juce::CriticalSection pendingLock_;  // restoreState comes from any thread

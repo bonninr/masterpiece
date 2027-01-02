@@ -283,7 +283,7 @@ void MasterpieceEditor::adoptRestoredSettings(bool loadedOrganTouched, bool glob
     return;
   }
   // A settings window open beside the console shows what was set before.
-  closeModelessDialogs(true);
+  closeModelessDialogs(true, &proc_);
   proc_.loadGlobalDefaults();
   proc_.releaseSaves();
 }

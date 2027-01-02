@@ -34,7 +34,7 @@ public:
   static void show(MasterpieceProcessor& proc, Id switchId, const juce::String& name, juce::Rectangle<int> area) {
     auto ranks = ranksOfSwitch(proc.organModel(), switchId);
     if (ranks.empty()) return;
-    popUp(std::make_unique<StopVoicing>(proc, std::move(ranks), name), area);
+    popUp(std::make_unique<StopVoicing>(proc, std::move(ranks), name), area, &proc);
   }
 
   juce::Slider& level() { return level_; }

@@ -52,7 +52,7 @@ public:
     MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
     const bool autoWas = proc.autoVoiceLimit();
     proc.setAutoVoiceLimit(true);
-    const bool fasterWas = proc.fasterEngine();
+    const bool everyWas = proc.everyProcessor(), quickWas = proc.quickSleep();
     MP_CHECK(!proc.stopEngaged(901), "the stop is in before the check");
     // A small limit of the player's: the check measures past it.
     const int polyphonyWas = proc.polyphonyLimit();
@@ -72,7 +72,7 @@ public:
     t.levelMs = 100;
     mp::PerformanceCheck check(rig, t);
     int64_t now = 0;
-    check.start(now, {mp::PerformanceCheck::Option::Faster, mp::PerformanceCheck::Option::BypassEffects});
+    check.start(now, {mp::PerformanceCheck::Option::EveryProcessor, mp::PerformanceCheck::Option::QuickSleep});
     MP_CHECK(rig.keyCount() == 61, "the chord can reach the manual's 61 keys: " + std::to_string(rig.keyCount()));
     MP_CHECK(proc.stopEngaged(901), "the full organ: the stop drawn");
     MP_CHECK(!proc.autoVoiceLimit(), "the voice limit that follows the computer off while it measures");
@@ -86,15 +86,22 @@ public:
       block();
       check.tick(now);
       most = std::max(most, proc.soundingVoices());
-      if (proc.fasterEngine() != fasterWas) sawOther = true;
+      if (proc.everyProcessor() != everyWas) sawOther = true;
     }
     MP_CHECK(check.done() && !check.running(), "the check ends");
-    MP_CHECK(check.runs().size() >= 3, "your settings and two options measured: " + std::to_string(check.runs().size()));
+    MP_CHECK(check.runs().size() >= 6, "your settings and two options, twice: " + std::to_string(check.runs().size()));
     MP_CHECK(most > 0, "the chord sounded the organ: " + std::to_string(most) + " voices");
-    MP_CHECK(sawOther, "the faster engine turned the other way for its run");
+    MP_CHECK(sawOther, "every logical processor turned the other way for its run");
     MP_CHECK(!proc.stopEngaged(901), "the registration back: the stop in again");
     MP_CHECK(proc.autoVoiceLimit(), "the voice limit that follows the computer on again");
-    MP_CHECK(proc.fasterEngine() == fasterWas && !proc.engineSwitch().simpleWavOnly, "the player's settings back");
+    MP_CHECK(proc.everyProcessor() == everyWas && proc.quickSleep() == quickWas, "the player's settings back");
+    // What the program itself tries on this computer.
+    for (const auto o : mp::ui::ProcessorPerfRig::available())
+      MP_CHECK(o == mp::PerformanceCheck::Option::EveryProcessor ||
+                   (o == mp::PerformanceCheck::Option::Realtime && mp::MasterpieceProcessor::realtimeThreadsSupported()) ||
+                   (o == mp::PerformanceCheck::Option::QuickSleep &&
+                    (juce::SystemStats::getOperatingSystemType() & juce::SystemStats::MacOSX) != 0),
+               "real-time threads, every processor, and quick sleep on a Mac");
     MP_CHECK(!proc.polyphonyLifted() && proc.voicePool() == 128 && proc.voicePoolSize() == 128,
              "the player's limit back, the pool built again at it: " + std::to_string(proc.voicePoolSize()));
     // Apply: the voices the computer reached, as the polyphony limit.
@@ -114,7 +121,7 @@ public:
     for (int i = 0; i < 2000 && proc.soundingVoices() > 0; ++i) block();
     MP_CHECK(proc.soundingVoices() == 0, "every key up: silence after the releases");
     const auto report = mp::ui::perfCheckReport(proc, check);
-    MP_CHECK(report.contains("Your settings") && report.contains("Bypass all effects on") &&
+    MP_CHECK(report.contains("Your settings again") && report.contains(quickWas ? "Quick sleep off" : "Quick sleep on") &&
                  report.contains("Voice limit") && report.contains("Build: ") &&
                  report.contains("Operating system: ") && report.contains("CPU: ") &&
                  report.contains("logical processors") && report.contains("Loading: ") && report.contains("-bit") &&

@@ -27,6 +27,7 @@
 "A named EQ for the speaker on this pair, the same on every organ. Each change to the EQ changes the profile, on every pair that follows it." = "Pojmenovaný ekvalizér pro reproduktor na tomto páru, stejný na všech varhanách. Každá změna ekvalizéru mění profil, na každém páru, který ho sleduje."
 "Keep this EQ as a profile, by name, for this pair and any other" = "Uchovat tento ekvalizér jako profil pod jménem, pro tento pár i každý jiný"
 "Delete the profile; the pairs that follow it keep its EQ as their own" = "Smazat profil; páry, které ho sledují, si ponechají jeho ekvalizér jako vlastní"
+"There is a profile %1 already. Replace its EQ with this one? It changes on every output that follows it." = "Profil %1 už existuje. Nahradit jeho ekvalizér tímto? Změní se na každém výstupu, který ho sleduje."
 "No profile" = "Žádný profil"
 "Save as profile" = "Uložit jako profil"
 "A name for this EQ, such as the speaker's." = "Jméno tohoto ekvalizéru, například jméno reproduktoru."

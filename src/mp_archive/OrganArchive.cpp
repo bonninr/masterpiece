@@ -318,10 +318,11 @@ struct Rar4Header {
 // libraries walk a set only from its first volume; this reads any volume on
 // its own. False for anything it does not follow: a header whose CRC is
 // wrong, a password on the headers, a cut file. `brokenAt`, if given, is set
-// to where a header could not be read or its CRC was wrong.
+// to where a header could not be read or its CRC was wrong; `another` to
+// whether the end says that a further volume follows.
 static bool walkRar4(const std::string& path, const std::atomic<bool>* stop,
                      const std::function<bool(const Rar4Header&)>& file,
-                     int64_t* brokenAt = nullptr) {
+                     int64_t* brokenAt = nullptr, bool* another = nullptr) {
   std::FILE* in = openPackage(path);
   if (in == nullptr) return false;
   struct Closer {
@@ -377,6 +378,7 @@ static bool walkRar4(const std::string& path, const std::atomic<bool>* stop,
       data = f.pack;
       if (!file(f)) return true;
     } else if (type == 0x7b) {
+      if (another != nullptr) *another = (flags & 0x0001) != 0;
       return true;
     } else if (flags & 0x8000) {
       if (hsize < 11) return false;
@@ -1055,6 +1057,47 @@ uint64_t readVint(const std::vector<unsigned char>& b, size_t& i) {
     if ((c & 0x80) == 0) break;
   }
   return v;
+}
+
+// Whether the first volume of a set is all there is of it: some packers mark
+// a single file as a volume. No file in it goes on in another volume, and its
+// end says that none follows.
+bool standsAlone(const std::string& path, ArchiveKind::Format format) {
+  if (format == ArchiveKind::Format::Rar4) {
+    bool whole = true, another = false;
+    const bool walked = walkRar4(path, nullptr, [&whole](const Rar4Header& f) {
+      whole = (f.flags & 0x0003) == 0;  // from the volume before, into the next
+      return whole;
+    }, nullptr, &another);
+    return walked && whole && !another;
+  }
+  std::FILE* in = openPackage(path);
+  if (in == nullptr) return false;
+  const int64_t end = rarVolumeEnd(path);
+  std::vector<unsigned char> b;
+  bool alone = false;
+  // RAR 5: each header's checksum, size, type and flags, then its data.
+  for (int64_t pos = 8; pos < end;) {
+    b.resize(32);
+    if (!seekTo(in, pos, SEEK_SET)) break;
+    b.resize(std::fread(b.data(), 1, b.size(), in));
+    size_t i = 4;
+    const uint64_t size = readVint(b, i);
+    const size_t start = i;
+    const uint64_t type = readVint(b, i), flags = readVint(b, i);
+    if (i >= b.size() || size == 0 || size > (uint64_t{1} << 21)) break;
+    if (flags & 1) readVint(b, i);
+    const uint64_t data = (flags & 2) ? readVint(b, i) : 0;
+    if (type == 5) {
+      alone = (readVint(b, i) & 1) == 0;
+      break;
+    }
+    if ((type == 2 || type == 3) && (flags & 0x18) != 0) break;
+    if (data > static_cast<uint64_t>(end)) break;
+    pos += static_cast<int64_t>(start + size + data);
+  }
+  std::fclose(in);
+  return alone;
 }
 
 std::string gigabytes(int64_t bytes) {
@@ -1815,6 +1858,10 @@ bool OrganArchive::inspect(std::string& error) {
     }
     if (kind.format == ArchiveKind::Format::Rar4 && kind.solid)
       report_.back() += "; read with the solid RAR 4 reader";
+    if (kind.multiVolume && group.size() == 1 && kind.firstVolume && standsAlone(group.front(), kind.format)) {
+      report_.back() += "; a volume that is whole";
+      continue;
+    }
     if (kind.multiVolume && group.size() == 1) {
       error = "\"" + name + "\" is one volume of a multi-volume set (its header says so), "
               "but the other volumes are not beside it. Put every volume of the set in the "

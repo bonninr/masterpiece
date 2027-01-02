@@ -58,7 +58,7 @@ Open **File > Open organ...** in the plugin window. The window lists the organs 
 
 When an organ has several definitions beside it (perspectives, or full and light versions), **File > Other versions of this organ** switches between them.
 
-While an organ loads, the load dialog is on screen and the plugin outputs silence. MIDI notes that reach the plugin during the load are dropped, because they were played on the organ being replaced.
+While an organ loads, the load dialog is on screen and the plugin outputs silence. MIDI notes that reach the plugin during the load are dropped, because they were played on the organ being replaced. You can close the plugin window meanwhile: the load goes on, and the window shows it when you open it again.
 
 A host project reopens the organ that its instance played; see [What the plugin saves in the host's project](#what-the-plugin-saves-in-the-hosts-project). An instance in a new track starts with no organ and never reopens the last organ used elsewhere.
 
@@ -70,7 +70,7 @@ The plugin has no first-load settings step. The standalone program opens **Organ
 
 ## What the plugin saves in the host's project
 
-The state that the plugin hands to the host holds the full path of the definition file of the organ the instance has loaded, and the value of each [host parameter](#host-parameters) that reaches something on it: the stops drawn, the swell shoes, the levels, the pan and tuning of the ranks, the transposer and the reverb. An instance with no organ stores no path.
+The state that the plugin hands to the host holds the full path of the definition file of the organ the instance has loaded, and the value of each [host parameter](#host-parameters) that reaches something on it: the stops drawn, the swell shoes, the levels, the pan and tuning of the ranks, the transposer and the reverb. An instance with no organ stores no path. A project saved while its organ still loads, or while the organ's disk is away, keeps the path it had.
 
 When the project opens, the host hands the state back and the instance loads that organ again:
 

@@ -280,6 +280,7 @@ Error ConsolePages::learnAt(int page, int layout, juce::Point<int> at, juce::Str
   if (v == nullptr) return error;
   const Id id = v->console->switchAt(at + v->art.getPosition());
   if (id == 0) return Error::OutOfRange;
+  if (proc_.settingsLock().closed()) return Error::NotAllowed;
   const auto& model = proc_.organModel();
   const auto it = model.switches.find(id);
   // A drawstop toggles, a piston fires while held, as the console's menu.

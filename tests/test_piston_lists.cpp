@@ -201,12 +201,16 @@ public:
     p.stepperGoto(2);
     p.stepperGoto(3);
     MP_CHECK(holds(1, true, false), "the first frame is stored");
-    MP_CHECK(!p.stepperFirst(), "with Set off, First on the first frame does nothing");
+    p.pressGeneralCancel();
+    MP_CHECK(p.stepperFirst() && p.stopEngaged(901) && !p.stopEngaged(902),
+             "with Set off, First on the first frame recalls it after a cancel");
     p.setCaptureMode(true);
     draw(false, true);
     MP_CHECK(p.stepperFirst() && holds(1, false, true), "with Set on it stores what is drawn now");
 
-    MP_CHECK(holds(3, true, false) && !p.stepperLast(), "Last on the last frame, with Set off");
+    MP_CHECK(holds(3, true, false), "the last frame is stored");
+    p.pressGeneralCancel();
+    MP_CHECK(p.stepperLast() && p.stopEngaged(901) && !p.stopEngaged(902), "Last on it, with Set off, recalls it too");
     p.setCaptureMode(true);
     draw(false, true);
     MP_CHECK(p.stepperLast() && holds(3, false, true), "and with Set on");

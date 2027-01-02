@@ -137,6 +137,14 @@ private:
     {
       mp::ui::OpenPanel open(proc, [](const juce::File&) {}, [] {});
       held("Uninstall", open, TRANS("Uninstall organ..."));
+      // A row's own way to an organ's settings.
+      const auto favourites = proc.favourites().organs;
+      proc.favourites().organs.set(1, {"Small", organ.odf.getFullPathName().toStdString()});
+      int opened = 0;
+      mp::ui::OpenPanel rows(proc, [](const juce::File&) {}, [] {}, [&opened](const juce::File&) { ++opened; });
+      held("A row's Settings", rows, TRANS("Settings"));
+      MP_CHECK(opened == 0, "and opens nothing");
+      proc.favourites().organs = favourites;
       mp::ui::RecorderPanel recorder(proc);
       held("The recorder's MIDI", recorder, TRANS("MIDI..."));
     }

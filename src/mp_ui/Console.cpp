@@ -170,8 +170,10 @@ void ConsoleView::freeze() {
   // The model is about to be replaced: the controls that named its stops
   // would say the wrong thing.
   controls_.clear();
-  // Painted now, while the model is still the one these items came from.
-  frozen_ = getWidth() > 0 && getHeight() > 0
+  // Painted now, while the model is still the one these items came from. A
+  // console with nothing on it has nothing to keep: its one line names an
+  // organ that is going.
+  frozen_ = hasArtwork_ && getWidth() > 0 && getHeight() > 0
                 ? createComponentSnapshot(getLocalBounds(), false)
                 : juce::Image(juce::Image::RGB, 1, 1, true);
   forgetPictures();
@@ -179,7 +181,7 @@ void ConsoleView::freeze() {
 
 void ConsoleView::rebuild() {
   forgetPictures();
-  layOutPage();
+  if (!proc_.organLoading()) layOutPage();  // the pages are the loader's until the load ends
 }
 
 void ConsoleView::forgetPictures() {

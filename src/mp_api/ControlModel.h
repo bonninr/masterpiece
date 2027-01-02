@@ -48,6 +48,9 @@ public:
   // under way instead, whatever object it is for.
   Error learn(Type type, int index);
   Error cancelLearn();
+  // While the settings lock is closed, what it covers in the program's own
+  // windows is refused as NotAllowed: voicing, routes, learning and the
+  // settings among the program's properties. Playing stays free.
   // Every value of a type in index order.
   juce::var dump(Type type, Error& error);
   // The program object, every property with its value.

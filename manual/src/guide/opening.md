@@ -72,7 +72,7 @@ On phones and tablets the list is `*.rar` and `*.orgue`, and any other file is i
 
 Masterpiece does not accept files dropped on its window.
 
-The plugins have no startup reopen and store no organ in the host's project state.
+The plugins have no startup reopen: a host's project names its organ and opens it. See [What the plugin saves in the host's project](plugins.md#what-the-plugin-saves-in-the-hosts-project).
 
 ## Organs installed in folders
 
@@ -176,6 +176,7 @@ Copies saved by a browser or a download manager, such as `Name (1).rar` or `Name
 | Solid RAR 4 set split into volumes | Refused with the message that Masterpiece cannot read it directly yet. Extract it with an archiver and open the definition file inside (`OrganDefinitions/*.Organ_Hauptwerk_xml`). |
 | Password-protected archive | Refused. Extract it with the password and open the definition file inside. |
 | A volume of a set with the others missing | Refused with a message that names what is missing. |
+| A single file marked as a volume, with every file whole in it | Opened. |
 
 Masterpiece reads RAR archives and `.orgue` packages. It does not read other archive formats as packages: a 7-Zip or ZIP file chosen in the open dialog is refused with a message that names its format and asks for the organ definition inside it once extracted.
 

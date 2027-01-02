@@ -803,7 +803,9 @@ public:
 
     MP_CHECK(proc.stepperFirst() && pc.frame() == 1 && proc.stopEngaged(901),
              "first goes to frame 1 and recalls it");
-    MP_CHECK(!proc.stepperFirst(), "and stays there");
+    proc.pressGeneralCancel();
+    MP_CHECK(!proc.stopEngaged(901) && proc.stepperFirst() && pc.frame() == 1 && proc.stopEngaged(901),
+             "and recalls it again after a cancel");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 11, "ten on from 1 is 11");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 21, "and 21");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 31 && proc.stopEngaged(901),
@@ -933,7 +935,7 @@ public:
     MP_CHECK(proc.stepperJump(-10) == false, "the first level has none before it");
     MP_CHECK(proc.stepperFirst() && pc.frameRecalled() && proc.lcdState().combination == "L1 G1",
              "First recalls its first general");
-    MP_CHECK(!proc.stepperFirst(), "and has nothing to do there");
+    MP_CHECK(proc.stepperFirst() && pc.frame() == 1 && proc.lcdState().combination == "L1 G1", "and again there");
     proc.setLevelSize(40);
     MP_CHECK(proc.levelSize() == mp::MasterpieceProcessor::kMaxLevelSize, "at most ten generals to a level");
 

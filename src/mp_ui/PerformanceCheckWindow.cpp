@@ -70,35 +70,15 @@ std::vector<Id> stopGateSwitches(const OrganModel& model, const std::set<Id>& ca
   return out;
 }
 
-std::vector<PerformanceCheck::Option> ProcessorPerfRig::available(bool firstStart) {
+std::vector<PerformanceCheck::Option> ProcessorPerfRig::available() {
   using O = PerformanceCheck::Option;
-  // The order of the gains measured on each system (#1422): real-time
-  // threads first everywhere; quick sleep next on a Mac, where it gives far
-  // more voices on some machines, and last elsewhere, where it mostly loses.
- #if JUCE_MAC || JUCE_IOS
-  const O order[] = {O::Realtime, O::QuickSleep, O::Chunks32, O::FixedShares, O::Prefetch,
-                     O::Faster, O::EveryProcessor, O::Threads, O::BypassEffects};
- #elif JUCE_WINDOWS
-  // Fixed shares won 11 of the 20 Windows and Linux cells, most of them on
-  // Windows; prefetch 4/4 gave Windows up to 7%.
-  const O order[] = {O::Realtime, O::FixedShares, O::Prefetch, O::Chunks32,
-                     O::Faster, O::EveryProcessor, O::Threads, O::QuickSleep, O::BypassEffects};
- #else
-  const O order[] = {O::Realtime, O::Chunks32, O::FixedShares, O::Prefetch,
-                     O::Faster, O::EveryProcessor, O::Threads, O::QuickSleep, O::BypassEffects};
- #endif
-  const bool many = MasterpieceProcessor::usableProcessors() > 1;
   std::vector<O> out;
-  for (const O o : order) {
-    if (o == O::Faster && simd::detect() == simd::Isa::None) continue;
-    if (o == O::Realtime && !MasterpieceProcessor::realtimeThreadsSupported()) continue;
-    if ((o == O::EveryProcessor || o == O::Threads || o == O::QuickSleep || o == O::FixedShares ||
-         o == O::Chunks32) && !many)
-      continue;
-    // Bypassing the effects changes the sound: the player's choice alone.
-    if (o == O::BypassEffects && firstStart) continue;
-    out.push_back(o);
-  }
+  if (MasterpieceProcessor::realtimeThreadsSupported()) out.push_back(O::Realtime);
+  if (MasterpieceProcessor::usableProcessors() < 2) return out;
+ #if JUCE_MAC || JUCE_IOS
+  out.push_back(O::QuickSleep);
+ #endif
+  out.push_back(O::EveryProcessor);
   return out;
 }
 
@@ -328,19 +308,17 @@ juce::String optionLabel(const PerformanceCheck::Run& r, const PerfSetup& player
   const auto onOff = [](bool on) { return juce::String(on ? "on" : "off"); };
   switch (r.option) {
     case O::None: return juce::String("Your settings");
-    case O::Faster: return juce::String("Faster engine") + " " + onOff(!player.faster);
     case O::Realtime: return juce::String("Real-time render threads") + " " + onOff(!player.realtime);
     case O::EveryProcessor: return juce::String("Every logical processor") + " " + onOff(!player.everyProcessor);
-    case O::BypassEffects: return juce::String("Bypass all effects") + " " + onOff(!player.bypassEffects);
     case O::QuickSleep: return juce::String("Quick sleep") + " " + onOff(!player.quickSleep);
-    case O::FixedShares: return juce::String(player.sharing == 1 ? "Chunks of 16" : "Fixed shares");
-    case O::Chunks32: return juce::String(player.sharing == 2 ? "Chunks of 16" : "Chunks of 32");
-    case O::Prefetch: return juce::String("Prefetch") + " " + onOff(player.prefetch == 0);
-    case O::Threads: return juce::String("Render threads") + " " + juce::String(r.setup.threads);
     case O::Best: return juce::String("Best combination");
-    case O::Again: return juce::String("Your settings again");
   }
   return {};
+}
+
+// A line of the table: its setup, and the second run of it as such.
+juce::String runLabel(const PerformanceCheck::Run& r, const PerfSetup& player) {
+  return optionLabel(r, player) + (r.again ? " again" : "");
 }
 
 juce::String endedBy(const PerformanceCheck::Run& r) {
@@ -431,7 +409,7 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
   out << juce::String("Loading") << ": " << loadingSummary(p) << "\n\n";
   const auto& player = c.playerSetup();
   int width = 10;
-  for (const auto& r : c.runs()) width = std::max(width, optionLabel(r, player).length() + 2);
+  for (const auto& r : c.runs()) width = std::max(width, runLabel(r, player).length() + 2);
   // Speed: each run's processor speed against the first run's.
   const double first = c.runs().empty() ? 0.0 : c.runs().front().speed;
   bool heat = false;
@@ -444,7 +422,7 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
     const juce::String speed = first > 0.0 && r.speed > 0.0
                                    ? juce::String(juce::roundToInt(100.0 * r.speed / first)) + "%"
                                    : juce::String("-");
-    out << padRight(optionLabel(r, player), width) << padLeft(juce::String(r.voices), 8)
+    out << padRight(runLabel(r, player), width) << padLeft(juce::String(r.voices), 8)
         << padLeft(juce::String(r.keys), 6)
         << padLeft(r.stops > 0 ? juce::String(r.stops) : juce::String("all"), 7) << padLeft(speed, 7)
         << (heat ? padLeft(juce::String::fromUTF8(r.heat.c_str()), 10) : juce::String()) << "  " << endedBy(r)
@@ -455,7 +433,7 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
         << juce::String("voices") << "\n";
     out << juce::String(describeSetup(best->setup)) << "\n";
   }
-  // The render threads your settings used, for the series of counts (#1684).
+  // The render threads your settings used (#1684).
   if (!c.runs().empty() && c.runs().front().threadsUsed > 0)
     out << juce::String("Render threads") << ": " << c.runs().front().threadsUsed
         << (c.playerSetup().threads > 0 ? juce::String() : juce::String(" (automatic)")) << "\n";
@@ -464,10 +442,8 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
   if (const int spread = c.spreadPercent(); spread > PerformanceCheck::kGainPercent)
     out << juce::String("Your settings measured %1 and %2 voices, %3% apart. A setup counts as better above that "
                         "spread.")
-               .replace("%1", juce::String(c.runs().front().voices))
-               .replace("%2", juce::String(c.runs().back().option == PerformanceCheck::Option::Again
-                                               ? c.runs().back().voices
-                                               : c.runs().front().voices))
+               .replace("%1", juce::String(c.own(false)->voices))
+               .replace("%2", juce::String(c.own(true)->voices))
                .replace("%3", juce::String(spread))
         << "\n";
   if (c.cancelled()) out << juce::String("Stopped before the end.") << "\n";
@@ -925,7 +901,7 @@ void BenchCheck::measure() {
   check_ = std::make_unique<PerformanceCheck>(*rig_);
   measureStartMs_ = runStartMs_ = nowMs();
   runMs_.clear();
-  check_->start(measureStartMs_, ProcessorPerfRig::available(true));
+  check_->start(measureStartMs_, ProcessorPerfRig::available());
   phase_ = Phase::Measuring;
   startTimer(20);
 }

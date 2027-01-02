@@ -198,8 +198,8 @@ juce::Rectangle<int> screenArea();
 juce::Rectangle<int> screenBounds();
 
 // Opens a panel in a box that points at `area`, in screen coordinates. A panel
-// too big for the screen scrolls in it.
-void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area);
+// too big for the screen scrolls in it. `owner`, as launchDialog's.
+void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area, const void* owner);
 
 #if JUCE_IOS
 // The window scene's bounds now and its safe part, from UIKit (IosAccess.mm).
@@ -341,7 +341,11 @@ constexpr bool kLiveOnTop = true;
 // above the program's other windows, as the Combinations window does, and is
 // deleted when it closes (#1091). On Linux the desktop keeps it over the main
 // window. Phones and tablets show every dialog the same way.
-juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal = true);
+//
+// `owner` is the processor the dialog shows. A dialog can outlive a plug-in's
+// window, and it goes with the plug-in (closeWindowsOf).
+juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal = true,
+                                 const void* owner = nullptr);
 // A window of the program opens where the player last left it, and at that
 // size when it is resizable; the place is written down as it hides or goes
 // (#1723). `kind` names the window, the same in every language.
@@ -350,11 +354,17 @@ void keepWindowPlace(juce::ResizableWindow& window, const juce::String& kind);
 // between openings (#1723).
 juce::Point<int> savedCalloutExtra(const juce::String& kind);
 void saveCalloutExtra(const juce::String& kind, juce::Point<int> extra);
-// Closes every dialog opened with `modal` false. They show the organ that is
-// loaded, so a load closes them first (`forLoad`).
-void closeModelessDialogs(bool forLoad = false);
-// While a load closes them: a window that would ask, as it closes, to load
-// the organ again asks nothing. The load answers it.
+// Closes the dialogs of `owner` opened with `modal` false, and those of
+// nobody. They show the organ that is loaded, so a load closes them first
+// (`forLoad`).
+void closeModelessDialogs(bool forLoad, const void* owner);
+// Closes the panels of `owner` opened through popUp, at once: they write to
+// the window they point at as they close, a note's text for one.
+void closeCallOutsOf(const void* owner);
+// Closes those and every dialog of `owner`, which goes next.
+void closeWindowsOf(const void* owner);
+// While either closes them for a load or for good: a window that would ask,
+// as it closes, to load the organ again asks nothing.
 bool closingForLoad();
 // The size a resizable dialog opens at: the size it was last left at, never
 // smaller than its own, and no larger than `screen` when that is not empty.

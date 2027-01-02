@@ -602,8 +602,6 @@ PlayerCombinations PlayerCombinations::emptyTwin() const {
   twin.emptyCancels_ = emptyCancels_;
   twin.leaveBassAndMelody_ = leaveBassAndMelody_;
   twin.keepLit_ = keepLit_;
-  // A flash under way keeps what was lit before it: no longer true here.
-  twin.litMoves_ = litMoves_ + 1;
   return twin;
 }
 

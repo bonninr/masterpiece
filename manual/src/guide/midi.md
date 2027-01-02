@@ -313,7 +313,7 @@ The profiles are files in the `consoles` folder of the data folder, one per prof
 
 | Message | Number | Counts as a press when | Release |
 |---|---|---|---|
-| Note | 0 to 127; for a shoe also **Any note** | Velocity 64 or more; for a piston any velocity above 0 | Note off, or note on with velocity 63 or less |
+| Note | 0 to 127; for a shoe also **Any note** | Any velocity above 0 | Note off, or note on with velocity 0 |
 | Controller | 0 to 127 | Value 64 or more; for a piston any value above 0 | Value 63 or less |
 | Controller, one value | 0 to 127, with the value for on and the value for off | The **On at** value, and no other | The **Off at** value; every other value is for another object |
 | Controller, one bit | 0 to 127, with the bit, 0 for the lowest | The switch follows its bit on every message | |

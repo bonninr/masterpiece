@@ -1764,7 +1764,7 @@ void MidiEventDialog::show(MasterpieceProcessor& p, MidiTargetKind kind, Id id,
   o.escapeKeyTriggersCloseButton = true;
   o.useNativeTitleBar = true;
   o.resizable = true;
-  launchDialog(o);
+  launchDialog(o, true, &p);
 }
 
 namespace {
@@ -1929,7 +1929,7 @@ void MidiEventDialog::showLearnOnOff(MasterpieceProcessor& p, Id switchId) {
   o.escapeKeyTriggersCloseButton = true;
   o.useNativeTitleBar = true;
   o.resizable = false;
-  launchDialog(o);
+  launchDialog(o, true, &p);
 }
 
 std::unique_ptr<juce::Component> MidiEventDialog::makeContent(MasterpieceProcessor& p, MidiTargetKind kind,
