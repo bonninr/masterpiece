@@ -1,0 +1,3 @@
+"Select or deselect the %1 ranks of this division and position" = "De %1 pijpenrijen van dit werk en deze positie selecteren of deselecteren"
+"Select whole stop" = "Heel register selecteren"
+"Deselect whole stop" = "Heel register deselecteren"

@@ -1,0 +1,1 @@
+"Output level. The last lamp lights when the sound goes over full scale and is cut, which is heard as a rattle: lower the volume, or turn on the output limiter." = "Livello di uscita. L'ultima spia si accende quando il suono supera il fondo scala e viene tagliato, il che si sente come un tintinnio: abbassare il volume o attivare il limitatore di uscita."

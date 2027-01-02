@@ -1,0 +1,8 @@
+"Rank EQ" = "Korektor szeregu"
+"Rank EQ..." = "Korektor szeregu..."
+"EQ..." = "EQ..."
+"The rank's EQ, on every pipe of it. Its two shelves are the Bass and the Brightness of the rank." = "Korektor szeregu, na każdej jego piszczałce. Jego dwa filtry półkowe to Bas i Jasność szeregu."
+"The division's EQ, which each of its ranks hears before its own" = "Korektor manuału, który każdy jego szereg słyszy przed własnym"
+"A bass shelf and a brightness shelf at 0 dB, as the EQ comes" = "Półka basowa i półka wysokich tonów na 0 dB, tak jak przychodzi korektor"
+"The parametric EQ of each rank chosen. Its two shelves are the Bass and the Brightness beside the level." = "Korektor parametryczny każdego wybranego szeregu. Jego dwa filtry półkowe to Bas i Jasność obok poziomu."
+"The division's whole EQ. Its two shelves are the Brightness and the Bass of this row." = "Cały korektor manuału. Jego dwa filtry półkowe to Jasność i Bas tego wiersza."

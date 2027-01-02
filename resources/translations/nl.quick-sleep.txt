@@ -1,0 +1,2 @@
+"Quick sleep" = "Snel slapen"
+"Render threads with no work left sleep at once and wake on a signal. Gives far more voices on some Macs. The performance check tries it." = "Renderthreads zonder werk gaan meteen slapen en worden op een signaal gewekt. Geeft op sommige Macs veel meer stemmen. De prestatietest probeert het."

@@ -1,0 +1,6 @@
+"Tremulant rate..." = "Szybkość tremola..."
+"Tremulant rate" = "Szybkość tremola"
+"How fast the tremulant beats while it is drawn: heard at once, on the notes sounding too" = "Jak szybko pulsuje włączone tremolo: słychać od razu, także na brzmiących nutach"
+"Back to the rate the organ's definition states" = "Powrót do szybkości podanej w definicji organów"
+"Original rate: %1 Hz" = "Pierwotna szybkość: %1 Hz"
+"The rate of each tremulant Masterpiece makes itself, saved with the organ" = "Szybkość każdego tremola tworzonego przez Masterpiece, zapisana z organami"

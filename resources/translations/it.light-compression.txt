@@ -1,0 +1,2 @@
+"Adaptive compression" = "Compressione adattiva"
+"Medium compression" = "Compressione media"

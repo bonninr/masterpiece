@@ -1,0 +1,1 @@
+"projected memory %1 GB, available %2 GB" = "erwarteter Speicher %1 GB, verfügbar %2 GB"

@@ -1,0 +1,8 @@
+"5 beats a minute slower" = "5 tellen per minuut langzamer"
+"1 beat a minute slower" = "1 tel per minuut langzamer"
+"1 beat a minute faster" = "1 tel per minuut sneller"
+"5 beats a minute faster" = "5 tellen per minuut sneller"
+"Output" = "Uitgang"
+"Main" = "Hoofd"
+"Outputs %1-%2" = "Uitgangen %1-%2"
+"The pair the click plays on. Headphones on another pair let the player hear it while the organ plays on the speakers. A pair the device does not have plays on the main pair." = "Het paar waarop de klik speelt. Een koptelefoon op een ander paar laat de speler hem horen terwijl het orgel over de luidsprekers speelt. Een paar dat het apparaat niet heeft, speelt op het hoofdpaar."

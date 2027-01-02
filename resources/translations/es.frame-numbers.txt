@@ -1,0 +1,2 @@
+"Learn frame numbers" = "Aprender números de paso"
+"Programs choose the frame" = "Los programas eligen el paso"

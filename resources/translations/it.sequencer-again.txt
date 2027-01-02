@@ -1,0 +1,2 @@
+"Again" = "Ancora"
+"The current frame again: its registration back after a change by hand" = "Il passo attuale di nuovo: la sua registrazione dopo un cambio a mano"

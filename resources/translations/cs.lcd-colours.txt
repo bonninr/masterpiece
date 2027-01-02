@@ -1,0 +1,7 @@
+"White" = "Bílá"
+"Red" = "Červená"
+"Green" = "Zelená"
+"Yellow" = "Žlutá"
+"Blue" = "Modrá"
+"Magenta" = "Purpurová"
+"Cyan" = "Azurová"

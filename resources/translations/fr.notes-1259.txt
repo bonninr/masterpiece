@@ -1,0 +1,7 @@
+"Other versions of this organ" = "Autres versions de cet orgue"
+"Install another package..." = "Installer un autre paquet..."
+"Levels from 1" = "Niveaux dès 1"
+"Levels from 0" = "Niveaux dès 0"
+"%1 a level" = "%1 par niveau"
+"Fewer generals in each level" = "Moins de généraux par niveau"
+"More generals in each level" = "Plus de généraux par niveau"

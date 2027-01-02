@@ -1,0 +1,1 @@
+"Hide this tab" = "Masquer cet onglet"

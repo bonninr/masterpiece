@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- APC mini: green, red and yellow pads (2, 4 and 6 blink); nine linear faders. -->
+<controller name="APC mini" type="matrix">
+  <port match="apc mini"/>
+  <grid rows="10" columns="9"/>
+  <pads kind="note" channel="1" row="0" column="0" rows="8" columns="8" first="56" rowStep="-8" columnStep="1" shape="square"/>
+  <pads kind="note" channel="1" row="8" column="0" rows="1" columns="8" first="64" rowStep="0" columnStep="1" shape="round" labels="▲|▼|◀|▶|Volume|Pan|Send|Device"/>
+  <pads kind="note" channel="1" row="0" column="8" rows="8" columns="1" first="82" rowStep="1" columnStep="0" shape="round" labels="Clip Stop|Solo|Rec Arm|Mute|Select|||Stop All"/>
+  <pad kind="note" channel="1" row="8" column="8" number="98" shape="round" label="Shift"/>
+  <lamp on="1" off="0"/>
+  <colour name="Green" value="1"/>
+  <colour name="Red" value="3"/>
+  <colour name="Yellow" value="5"/>
+  <palette>
+    #000000 #2ee03c #2ee03c #ff3b2f #ff3b2f #ffc21a #ffc21a #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+  </palette>
+  <!-- Nine linear faders under the pads, controllers 48 to 56. They need no setup and show no value. -->
+  <faders feedback="no" setup="" release="">
+    <fader shape="fader" row="9" column="0" length="1" kind="cc" channel="1" number="48"/>
+    <fader shape="fader" row="9" column="1" length="1" kind="cc" channel="1" number="49"/>
+    <fader shape="fader" row="9" column="2" length="1" kind="cc" channel="1" number="50"/>
+    <fader shape="fader" row="9" column="3" length="1" kind="cc" channel="1" number="51"/>
+    <fader shape="fader" row="9" column="4" length="1" kind="cc" channel="1" number="52"/>
+    <fader shape="fader" row="9" column="5" length="1" kind="cc" channel="1" number="53"/>
+    <fader shape="fader" row="9" column="6" length="1" kind="cc" channel="1" number="54"/>
+    <fader shape="fader" row="9" column="7" length="1" kind="cc" channel="1" number="55"/>
+    <fader shape="fader" row="9" column="8" length="1" kind="cc" channel="1" number="56"/>
+  </faders>
+</controller>

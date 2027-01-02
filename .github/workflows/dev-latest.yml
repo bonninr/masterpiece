@@ -1,0 +1,153 @@
+name: dev-latest
+
+# The newest build of dev, at addresses that never change: each successful
+# build of dev replaces the files of the prerelease "0.12.0-dev"; each name
+# carries the build's short commit (#1728), e.g.
+#   https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-1a2b3c4-windows-setup.exe
+# Testers download without signing in, and the links outlive the build's
+# three-day artifacts. A build of dev is profile-guided and waits for the
+# rest of a series of merges first (build.yml), so the release carries the
+# last merge of each series.
+#
+# A prerelease is never the latest release: the site's downloads and the
+# program's update check, which read releases/latest, stay on the tagged
+# release.
+#
+# A workflow_run workflow runs as it stands on the default branch, so this
+# file has to be on main as well as on dev.
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+    branches: [dev]
+  # By hand, for a dev build that finished without starting this.
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The build run of dev to publish
+        required: true
+
+# One update at a time, the newest winning.
+concurrency:
+  group: dev-latest
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    # A push to dev only: a pull request's build is never published.
+    # A build whose only failed jobs are the Intel Mac's or the Flatpak's
+    # publishes too: macOS runners are scarce, the Flatpak takes up to its
+    # 3-hour limit, and neither is needed for a dev build.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled') &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: 0.12.0-dev
+      BUILD_RUN: ${{ inputs.run || github.event.workflow_run.id }}
+    steps:
+      - name: Every job but the Intel Mac's green
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ env.BUILD_RUN }}
+        run: |
+          bad=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN/jobs?per_page=100" --paginate             --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .name' |
+            grep -v -e 'macos-x86_64' -e '^flatpak$' -e '^preview$' || true)
+          if [ -n "$bad" ]; then echo "not published, failed: $bad"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.gate.outputs.ok == 'true'
+        with:
+          run-id: ${{ env.BUILD_RUN }}
+          github-token: ${{ github.token }}
+          path: artifacts
+
+      # As release.yml packages a release, with the tag where the version goes.
+      - name: Package
+        if: steps.gate.outputs.ok == 'true'
+        run: |
+          mkdir -p dist
+          for d in artifacts/*/; do
+            name=$(basename "$d")
+            case "$name" in
+              # Not for players: the Play bundle installs on no phone, and the
+              # simulator screenshots are CI's own record.
+              play-bundle|ios-simulator-screenshots) continue ;;
+              masterpiece-windows-setup|*-deb|*-flatpak|masterpiece-macos-*|masterpiece-plugins-macos-*|masterpiece-android|masterpiece-ios)
+                test "$(ls "$d" | wc -l)" = 1 || { echo "$name: expected one file, found:"; ls "$d"; exit 1; }
+                f=$(ls "$d")
+                # The .debs carry their version in their file name; the link
+                # has to stay the same, so the name is the artifact's.
+                case "$f" in *.deb) f="${name%-deb}.deb" ;; esac
+                cp "$d/$(ls "$d")" "dist/$f"
+                continue ;;
+            esac
+            case "$name" in
+              masterpiece-windows|masterpiece-plugins-windows) (cd "$d" && zip -qr "../../dist/${name}.zip" .) ;;
+              # An artifact comes back without its file modes, so the
+              # program is made executable again before it is packed.
+              *) find "$d" -type f -name Masterpiece -exec chmod +x {} +
+                 tar -czf "dist/${name}.tar.gz" -C "$d" . ;;
+            esac
+          done
+
+      - name: Publish
+        if: steps.gate.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN: ${{ github.event.workflow_run.html_url }}
+        run: |
+          # Started by hand: the commit and the link from the build run itself.
+          if [ -z "$SHA" ]; then
+            SHA=$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" --jq .head_sha)
+            RUN=$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" --jq .html_url)
+          fi
+          short=${SHA:0:7}
+          # Each build's files carry its commit, so copies kept side by side
+          # tell themselves apart (#1728); the site finds the current names.
+          for b in $(ls dist); do mv "dist/$b" "dist/masterpiece-$TAG-$short-${b#masterpiece-}"; done
+          ls -lh dist
+          notes="The newest build of dev, the work toward 0.12.0: commit $short, built by $RUN. Replaced after each series of merges into dev. A test build, ahead of the latest release."
+          # The changes since the latest release, newest first: the title of each
+          # pull request merged into dev, so the list grows with every build.
+          # Housekeeping (README, manual, version, merges of main) left out.
+          last=$(gh release view --json tagName --jq .tagName)
+          changes=$(gh api "repos/$GH_REPO/compare/$last...$SHA" --paginate --jq '.commits[].commit.message | split("\n")[0]' |
+            grep -E '\(#[0-9]+\)$' | grep -vE '^(README|Manual|Main into|Version |Release |Dev prerelease)' | tac | sed 's/^/- /') || true
+          [ -n "$changes" ] && notes="$notes
+
+          ## Changes since $last
+
+          $changes"
+          # The tag follows dev; a tag outside v* starts no release.
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$SHA" -F force=true ||
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA"
+          # The Flatpak's line, written by flatpak-dev.yml, stays with its file.
+          flatpak=$(gh release view "$TAG" --json body --jq .body 2>/dev/null | grep '^Flatpak: ' || true)
+          [ -n "$flatpak" ] && notes="$notes
+
+          $flatpak"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "0.12.0-dev build $short" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create "$TAG" dist/* --title "0.12.0-dev build $short" --notes "$notes" \
+              --prerelease --latest=false --verify-tag
+          fi
+          # A file the new build no longer makes goes, so nothing stale is offered.
+          keep=$(ls dist)
+          for a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+            # The Flatpak comes from flatpak-dev.yml at its own pace: kept.
+            case "$a" in *.flatpak) continue ;; esac
+            echo "$keep" | grep -qx "$a" || gh release delete-asset "$TAG" "$a" -y
+          done

@@ -1,0 +1,3 @@
+"Pipe wind flow" = "Průtok vzduchu píšťal"
+"The air every pipe draws from the wind, as a share of the organ's own figures. A set loaded with fewer perspectives than it was recorded with draws less air: its producer's figure here brings the wind's movement back. Saved for this organ." = "Vzduch, který každá píšťala odebírá z větru, jako podíl vlastních hodnot varhan. Sada načtená s menším počtem perspektiv, než bylo nahráno, spotřebuje méně vzduchu: hodnota jejího výrobce zde vrací větru jeho pohyb. Uloženo pro tyto varhany."
+"Back to 100%, the organ's own figures." = "Zpět na 100 %, vlastní hodnoty varhan."

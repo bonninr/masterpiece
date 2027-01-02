@@ -1,0 +1,2 @@
+"Adaptive compression" = "Adaptieve compressie"
+"Medium compression" = "Gemiddelde compressie"

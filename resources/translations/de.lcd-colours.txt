@@ -1,0 +1,7 @@
+"White" = "Weiß"
+"Red" = "Rot"
+"Green" = "Grün"
+"Yellow" = "Gelb"
+"Blue" = "Blau"
+"Magenta" = "Magenta"
+"Cyan" = "Cyan"

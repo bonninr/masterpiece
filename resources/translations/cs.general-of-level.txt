@@ -1,0 +1,2 @@
+"Learn level %1" = "Učit úroveň %1"
+"Clear level %1" = "Smazat úroveň %1"

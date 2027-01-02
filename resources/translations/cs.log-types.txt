@@ -1,0 +1,7 @@
+"Log audio blocks: late ones and the slowest, once a second" = "Zaznamenávat zvukové bloky: zpožděné a nejpomalejší, jednou za sekundu"
+"Log render threads, once a second" = "Zaznamenávat vlákna vykreslování, jednou za sekundu"
+"Log voices: sounding, the most at once, the pool, once a second" = "Zaznamenávat hlasy: znějící, nejvíce najednou, zásobu, jednou za sekundu"
+"Log compression, once a second" = "Zaznamenávat kompresi, jednou za sekundu"
+"Log disk streaming: reads and underruns, once a second" = "Zaznamenávat čtení z disku: čtení a výpadky, jednou za sekundu"
+"Log memory: the samples resident, once a second" = "Zaznamenávat paměť: vzorky v paměti, jednou za sekundu"
+"Off by default. Until Masterpiece is closed; in Copy the report too." = "Ve výchozím stavu vypnuto. Do zavření Masterpiece; také v Kopírovat hlášení."

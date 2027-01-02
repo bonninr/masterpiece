@@ -1,0 +1,4 @@
+"A MIDI device" = "Ein MIDI-Gerät"
+"Keyboard channels" = "Kanäle der Klaviaturen"
+"Not now" = "Nicht jetzt"
+"MIDI keyboards" = "MIDI-Klaviaturen"

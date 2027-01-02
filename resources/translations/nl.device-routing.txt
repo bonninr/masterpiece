@@ -1,0 +1,3 @@
+"%1 (not connected)" = "%1 (niet verbonden)"
+"The MIDI device this keyboard comes from. Any device: every device sending on the channel plays it." = "Het MIDI-apparaat waarvan dit klavier speelt. Elk apparaat: elk apparaat dat op het kanaal zendt, bespeelt het."
+"No MIDI device plays it" = "Geen MIDI-apparaat bespeelt het"

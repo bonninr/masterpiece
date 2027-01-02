@@ -1,0 +1,8 @@
+"5 beats a minute slower" = "5 pulsos por minuto más lento"
+"1 beat a minute slower" = "1 pulso por minuto más lento"
+"1 beat a minute faster" = "1 pulso por minuto más rápido"
+"5 beats a minute faster" = "5 pulsos por minuto más rápido"
+"Output" = "Salida"
+"Main" = "Principal"
+"Outputs %1-%2" = "Salidas %1-%2"
+"The pair the click plays on. Headphones on another pair let the player hear it while the organ plays on the speakers. A pair the device does not have plays on the main pair." = "El par en que suena el clic. Unos auriculares en otro par dejan oírlo al intérprete mientras el órgano suena por los altavoces. Un par que el dispositivo no tiene suena en el par principal."

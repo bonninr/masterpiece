@@ -1,0 +1,4 @@
+"Own level" = "Livello proprio"
+"While on, the divisionals have a level of their own, moved by their own - and +; the generals' level leaves it alone" = "Se attivo, le combinazioni di manuale hanno un livello proprio, cambiato dai loro - e +. Il livello delle generali non lo cambia"
+"The divisionals' level before" = "Il livello precedente delle combinazioni di manuale"
+"The divisionals' next level" = "Il livello successivo delle combinazioni di manuale"

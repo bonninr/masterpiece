@@ -1,0 +1,4 @@
+"Push button" = "Bouton-poussoir"
+"For a momentary button or a tab that springs back. One press draws the stop and the next press cancels it. Kept for the next stops learned." = "Pour un bouton-poussoir ou un domino à rappel. Un appui tire le jeu et l'appui suivant le repousse. Conservé pour les jeux appris ensuite."
+"Press the button on the console and let it go. Each press then switches this stop, in place of the messages it had." = "Appuyez sur le bouton de la console puis relâchez-le. Chaque appui commute alors ce jeu, à la place des messages qu'il avait."
+"Now let it go..." = "Relâchez maintenant..."

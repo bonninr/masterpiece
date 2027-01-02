@@ -1,0 +1,5 @@
+"Pipe EQ" = "EQ piszczałki"
+"Pipe EQ..." = "EQ piszczałki..."
+"The pipe's own EQ, on its attack, sustain and release" = "Własny EQ piszczałki, na ataku, wybrzmieniu i zwolnieniu"
+"Two bands at 0 dB, as the pipe's EQ comes" = "Dwa pasma na 0 dB, jak przychodzi EQ piszczałki"
+"A parametric EQ of the chosen pipe's own" = "Parametryczny EQ wybranej piszczałki"

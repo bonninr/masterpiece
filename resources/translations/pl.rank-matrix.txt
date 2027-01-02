@@ -1,0 +1,3 @@
+"Select or deselect the %1 ranks of this division and position" = "Zaznacz lub odznacz %1 szeregów tej sekcji i pozycji"
+"Select whole stop" = "Zaznacz cały głos"
+"Deselect whole stop" = "Odznacz cały głos"

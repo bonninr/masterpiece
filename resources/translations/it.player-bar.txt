@@ -1,0 +1,8 @@
+"Player bar" = "Barra dell'organista"
+"While Set is on, pressing a digit or a piston stores what is drawn instead of recalling it" = "Con Set attivo, premere una cifra o un pistoncino salva la registrazione inserita invece di richiamarla"
+"The frame before" = "Il passo precedente"
+"The next frame" = "Il passo successivo"
+"Record a take of what is played; press again to stop. A take not yet saved is saved in the recordings folder first" = "Registra ciò che si suona; premere di nuovo per fermare. Una ripresa non ancora salvata viene prima salvata nella cartella delle registrazioni"
+"The crescendo pedal's step, 0 when the pedal is closed" = "Il passo del pedale del crescendo, 0 a pedale chiuso"
+"Close the player bar" = "Chiudi la barra dell’organista"
+"Open the player bar" = "Apri la barra dell’organista"

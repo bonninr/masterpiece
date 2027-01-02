@@ -1,0 +1,6 @@
+"Copy to ranks..." = "Copiar a hileras..."
+"Copy to ranks" = "Copiar a hileras"
+"Copy to" = "Copiar a"
+"Every other rank" = "Todas las demás hileras"
+"Choose one rank to copy from." = "Elija una hilera de la que copiar."
+"Gives the rank shown, with each of its pipes, to the ranks you choose" = "Pasa la hilera mostrada, con cada uno de sus tubos, a las hileras que elija"

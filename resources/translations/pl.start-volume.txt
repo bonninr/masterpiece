@@ -1,0 +1,2 @@
+"Starting volume" = "Głośność początkowa"
+"The master volume each time the program starts, and the most a new organ starts at. An organ with a volume of its own loads at that." = "Głośność główna przy każdym uruchomieniu programu i najwyższa, z jaką zaczyna nowe organy. Organy z własną głośnością wczytują się z nią."

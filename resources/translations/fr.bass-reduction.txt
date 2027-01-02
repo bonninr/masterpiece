@@ -1,0 +1,1 @@
+"Bass reduction" = "Réduction des basses"

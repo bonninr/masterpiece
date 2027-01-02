@@ -1,0 +1,4 @@
+"Own level" = "Eigen niveau"
+"While on, the divisionals have a level of their own, moved by their own - and +; the generals' level leaves it alone" = "Indien aan hebben de werkcombinaties een eigen niveau, dat hun eigen - en + wijzigen. Het niveau van de generaals verandert het niet"
+"The divisionals' level before" = "Het vorige niveau van de werkcombinaties"
+"The divisionals' next level" = "Het volgende niveau van de werkcombinaties"

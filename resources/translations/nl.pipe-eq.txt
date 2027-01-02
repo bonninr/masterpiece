@@ -1,0 +1,5 @@
+"Pipe EQ" = "Pijp-EQ"
+"Pipe EQ..." = "Pijp-EQ..."
+"The pipe's own EQ, on its attack, sustain and release" = "De eigen EQ van de pijp, op aanzet, toon en uitklank"
+"Two bands at 0 dB, as the pipe's EQ comes" = "Twee banden op 0 dB, zoals de pijp-EQ komt"
+"A parametric EQ of the chosen pipe's own" = "Een parametrische EQ van de gekozen pijp"

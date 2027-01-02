@@ -1,0 +1,118 @@
+name: release
+
+# Tagging vX.Y.Z builds every supported target and publishes the binaries.
+#
+# The build matrix is not repeated here: this calls build.yml, so a release is
+# produced by exactly the steps that verify an ordinary push.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish'
+        required: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    # The Android release key; a called workflow sees no secrets otherwise.
+    secrets: inherit
+    # build.yml's preview job writes (contents: write), and its caches job
+    # removes replaced caches (actions: write). A called workflow may
+    # ask for no more than its caller grants, even for a job a tag skips:
+    # without this the release never starts (v0.10.0, startup_failure).
+    permissions:
+      contents: write
+      actions: write
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      # One archive per target, every published file carrying the version in
+      # its name, so a player can tell from the file alone which build they
+      # have. That was the whole complaint: a download you cannot identify.
+      - name: Package
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          mkdir -p dist
+          for d in artifacts/*/; do
+            name=$(basename "$d")
+            # The Play bundle is uploaded to Google Play by hand, never
+            # published here: a phone cannot install it.
+            case "$name" in play-bundle) continue ;; esac
+            # Already a finished package, published under its own name: the
+            # macOS zips (packed on the Mac, since a .app loses its executable
+            # bit as loose files), the Windows setup program, the .debs and
+            # the Flatpak bundle.
+            # Named jobs rather than "one file inside", which would also catch
+            # a loose-file artifact that happened to hold a single binary and
+            # publish that instead of the archive people are linked to.
+            case "$name" in
+              masterpiece-windows-setup|*-deb|*-flatpak|masterpiece-macos-*|masterpiece-plugins-macos-*|masterpiece-android|masterpiece-ios)
+                f=$(ls "$d")
+                test "$(ls "$d" | wc -l)" = 1 || { echo "$name: expected one file, found:"; ls "$d"; exit 1; }
+                cp "$d/$f" "dist/$f"
+                continue ;;
+            esac
+            case "$name" in
+              masterpiece-windows|masterpiece-plugins-windows) ext=zip ;;
+              *)                   ext=tar.gz ;;
+            esac
+            if [ "$ext" = zip ]; then
+              (cd "$d" && zip -qr "../../dist/${name}.zip" .)
+            else
+              # An artifact comes back without its file modes, so the
+              # program is made executable again before it is packed.
+              find "$d" -type f -name Masterpiece -exec chmod +x {} +
+              tar -czf "dist/${name}.tar.gz" -C "$d" .
+            fi
+          done
+          # Put the version into every name. Nothing is published unversioned:
+          # releases up to 0.4.1 also carried a second, unversioned copy for
+          # the sake of releases/latest/download/<name>, and those stay where
+          # they are -- but the README badges now link to a tagged file, so
+          # there is nothing left pointing at a name with no version in it.
+          ver="${tag#v}"
+          for b in $(ls dist); do
+            case "$b" in
+              masterpiece-"${ver}"-*) ;;
+              masterpiece-*) mv "dist/$b" "dist/masterpiece-${ver}-${b#masterpiece-}" ;;
+            esac
+          done
+          ls -lh dist
+          # A name without the version in it is the fault this guards against.
+          for b in $(ls dist); do
+            case "$b" in
+              masterpiece-"${ver}"-*) ;;
+              *) echo "unversioned asset: $b"; exit 1 ;;
+            esac
+          done
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          gh release create "$tag" dist/* \
+            --title "Masterpiece $tag" \
+            --generate-notes \
+            --verify-tag || gh release upload "$tag" dist/* --clobber
+
+      # The site's download links and /download/<platform> addresses point at
+      # the latest release's files; publishing the site again moves them on.
+      # A release this token creates starts no workflow by itself.
+      - name: Publish the site again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main

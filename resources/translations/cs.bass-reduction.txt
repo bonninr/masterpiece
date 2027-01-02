@@ -1,0 +1,1 @@
+"Bass reduction" = "Omezení basů"

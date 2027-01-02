@@ -1,0 +1,2 @@
+"Again" = "Znovu"
+"The current frame again: its registration back after a change by hand" = "Aktuální krok znovu: jeho registrace po ruční změně"

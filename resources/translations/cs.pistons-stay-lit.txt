@@ -1,0 +1,2 @@
+"Pistons stay lit until another is pressed" = "Pistony svítí, dokud není stisknut jiný"
+"A piston stays lit until another piston or a cancel is pressed, whatever stops and couplers are moved by hand meanwhile." = "Piston svítí, dokud není stisknut jiný piston nebo vypínač, ať se mezitím ručně přesunou jakékoli rejstříky a spojky."

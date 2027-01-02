@@ -1,0 +1,7 @@
+"Search headphones" = "Hledat sluchátka"
+"Type part of a name, in any order (\"600 senn\"): the preset list then holds the headphones it finds, each with the correction that makes it sound neutral. Return opens the list." = "Napište část názvu, v libovolném pořadí (\"600 senn\"): seznam předvoleb pak obsahuje nalezená sluchátka, každá s korekcí, se kterou znějí neutrálně. Enter otevře seznam."
+"Speakers" = "Reproduktory"
+"Headphone corrections" = "Korekce sluchátek"
+"No headphones match %1" = "Žádná sluchátka neodpovídají %1"
+"%1 more: type more of the name" = "Dalších %1: napište více z názvu"
+"Headphone corrections: AutoEq, github.com/jaakkopasanen/AutoEq, Copyright (c) 2018-2022 Jaakko Pasanen, MIT licence" = "Korekce sluchátek: AutoEq, github.com/jaakkopasanen/AutoEq, Copyright (c) 2018-2022 Jaakko Pasanen, licence MIT"

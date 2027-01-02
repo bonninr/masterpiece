@@ -1,0 +1,5 @@
+"Choose one rank, or every rank of a stop, a division, a windchest, a perspective or the whole organ at once" = "Kies één rij, of alle rijen van een register, een werk, een windlade, een perspectief of het hele orgel tegelijk"
+"All ranks" = "Alle pijpenrijen"
+"Whole organ" = "Hele orgel"
+"By perspective" = "Per perspectief"
+"The longest these ranks sound after the key is let go. The shorter of this and the organ's own Release tail counts. Max leaves the organ's." = "Hoe lang deze rijen hoogstens klinken nadat de toets is losgelaten. De kortste van deze en de uitklank van het orgel telt. Max laat die van het orgel."

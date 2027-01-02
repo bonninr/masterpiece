@@ -1,0 +1,4 @@
+"Own level" = "Eigene Ebene"
+"While on, the divisionals have a level of their own, moved by their own - and +; the generals' level leaves it alone" = "Eingeschaltet haben die Werksetzer eine eigene Ebene, die ihre eigenen Tasten - und + wechseln. Die Ebene der Generalkombinationen ändert sie nicht"
+"The divisionals' level before" = "Die vorige Ebene der Werksetzer"
+"The divisionals' next level" = "Die nächste Ebene der Werksetzer"

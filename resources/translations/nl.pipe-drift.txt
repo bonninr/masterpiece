@@ -1,0 +1,2 @@
+"Pipe drift" = "Pijpdrift"
+"Each pipe's pitch wanders slowly while it sounds, by up to this much, every pipe on its own. Heard on the notes started while it is on; off, it costs nothing." = "De toonhoogte van elke pijp dwaalt langzaam terwijl hij klinkt, tot deze waarde, elke pijp op zichzelf. Hoorbaar bij noten die worden aangeslagen terwijl het aan staat; uit kost het niets."

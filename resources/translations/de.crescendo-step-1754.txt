@@ -1,0 +1,1 @@
+"Temperament, pitch and transposer for this organ. The small figure is the crescendo pedal's step, 0 when the pedal is closed." = "Temperierung, Stimmton und Transponierung für diese Orgel. Die kleine Zahl ist die Stufe des Crescendotritts, 0 bei geschlossenem Tritt."

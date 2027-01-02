@@ -1,0 +1,3 @@
+"Select or deselect the %1 ranks of this division and position" = "Die %1 Reihen dieses Werks und dieser Position wählen oder abwählen"
+"Select whole stop" = "Ganzes Register wählen"
+"Deselect whole stop" = "Ganzes Register abwählen"

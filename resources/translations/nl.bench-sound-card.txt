@@ -1,0 +1,3 @@
+"Through the sound card" = "Via de geluidskaart"
+"Plays the generated organ through the sound card at zero volume, so the check includes the card and its driver. Turn it off when another program uses the card." = "Speelt het gegenereerde orgel via de geluidskaart op volume nul, zodat de test de kaart en het stuurprogramma meeneemt. Zet het uit wanneer een ander programma de kaart gebruikt."
+"The sound card changed during the check. The best settings measured before stay applied." = "De geluidskaart is tijdens de test veranderd. De beste eerder gemeten instellingen blijven toegepast."

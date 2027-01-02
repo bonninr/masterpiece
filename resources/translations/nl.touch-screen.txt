@@ -1,0 +1,3 @@
+"Touch" = "Aanraken"
+"Touch screen" = "Aanraakscherm"
+"For a touch screen: press and hold opens the menu" = "Voor een aanraakscherm: ingedrukt houden opent het menu"

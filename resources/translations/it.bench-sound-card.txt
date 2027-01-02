@@ -1,0 +1,3 @@
+"Through the sound card" = "Attraverso la scheda audio"
+"Plays the generated organ through the sound card at zero volume, so the check includes the card and its driver. Turn it off when another program uses the card." = "Suona l'organo generato attraverso la scheda audio a volume zero, così la prova include la scheda e il suo driver. Disattivalo quando un altro programma usa la scheda."
+"The sound card changed during the check. The best settings measured before stay applied." = "La scheda audio è cambiata durante la prova. Restano applicate le migliori impostazioni misurate prima."

@@ -1,0 +1,2 @@
+"Ignore velocity on newly mapped manuals" = "Ignorovat dynamiku u nově přiřazených manuálů"
+"For every organ: a manual mapped from now on plays every key at the same strength. Off for velocity-sensitive keyboards. Manuals already mapped keep their own setting, in their MIDI window." = "Pro všechny varhany: manuál přiřazený od nynějška hraje každou klávesou stejnou silou. Vypněte pro klaviatury citlivé na dynamiku. Již přiřazené manuály si ponechají vlastní nastavení ve svém okně MIDI."

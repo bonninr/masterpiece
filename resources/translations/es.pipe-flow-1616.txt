@@ -1,0 +1,3 @@
+"Pipe wind flow" = "Caudal de aire de los tubos"
+"The air every pipe draws from the wind, as a share of the organ's own figures. A set loaded with fewer perspectives than it was recorded with draws less air: its producer's figure here brings the wind's movement back. Saved for this organ." = "El aire que cada tubo toma del viento, como parte de los valores propios del órgano. Un conjunto cargado con menos perspectivas que las grabadas consume menos aire: el valor de su productor aquí le devuelve al viento su movimiento. Se guarda para este órgano."
+"Back to 100%, the organ's own figures." = "Volver al 100 %, los valores propios del órgano."

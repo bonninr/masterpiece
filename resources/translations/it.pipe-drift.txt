@@ -1,0 +1,2 @@
+"Pipe drift" = "Deriva delle canne"
+"Each pipe's pitch wanders slowly while it sounds, by up to this much, every pipe on its own. Heard on the notes started while it is on; off, it costs nothing." = "L'intonazione di ogni canna si sposta lentamente mentre suona, fino a questo valore, ogni canna per conto suo. Si sente sulle note suonate mentre è attiva; spenta, non costa nulla."

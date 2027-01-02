@@ -1,0 +1,6 @@
+"Learn %1" = "%1 zuweisen"
+"%1 already works these controls:" = "%1 bedient bereits diese Elemente:"
+"Keep both: one press works all of them. Move here: only %1 answers it." = "Beide behalten: ein Druck bedient alle. Hierher verschieben: nur %1 reagiert darauf."
+"Keep both" = "Beide behalten"
+"Move here" = "Hierher verschieben"
+"this control" = "dieses Element"

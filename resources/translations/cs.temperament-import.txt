@@ -1,0 +1,4 @@
+"A temperament from a Scala .scl file, a Hauptwerk temperament file, or a Hauptwerk package that holds temperaments" = "Ladění ze souboru Scala .scl, ze souboru ladění Hauptwerk nebo z balíčku Hauptwerk s laděními"
+"A temperament" = "Ladění"
+"Hauptwerk: %1" = "Hauptwerk: %1"
+"From file..." = "Ze souboru..."

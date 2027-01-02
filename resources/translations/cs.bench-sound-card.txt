@@ -1,0 +1,3 @@
+"Through the sound card" = "Přes zvukovou kartu"
+"Plays the generated organ through the sound card at zero volume, so the check includes the card and its driver. Turn it off when another program uses the card." = "Přehrává generované varhany přes zvukovou kartu s nulovou hlasitostí, takže test zahrnuje kartu a její ovladač. Vypněte to, když kartu používá jiný program."
+"The sound card changed during the check. The best settings measured before stay applied." = "Zvuková karta se během testu změnila. Nejlepší dříve naměřená nastavení zůstávají použita."

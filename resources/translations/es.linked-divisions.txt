@@ -1,0 +1,3 @@
+"Right-click to link this division's divisionals with another division's" = "Clic derecho para enlazar las combinaciones divisionales de esta división con las de otra"
+"Its divisionals recall, store and cancel those of %1 with the same number" = "Sus combinaciones divisionales recuperan, guardan y anulan las de %1 con el mismo número"
+"Link divisionals with" = "Enlazar divisionales con"

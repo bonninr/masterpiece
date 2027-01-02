@@ -1,0 +1,6 @@
+"Learn %1" = "Aprender %1"
+"%1 already works these controls:" = "%1 ya maneja estos controles:"
+"Keep both: one press works all of them. Move here: only %1 answers it." = "Mantener ambos: una pulsación los maneja todos. Mover aquí: solo %1 responde."
+"Keep both" = "Mantener ambos"
+"Move here" = "Mover aquí"
+"this control" = "este control"

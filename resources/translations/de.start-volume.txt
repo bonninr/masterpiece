@@ -1,0 +1,2 @@
+"Starting volume" = "Startlautstärke"
+"The master volume each time the program starts, and the most a new organ starts at. An organ with a volume of its own loads at that." = "Die Gesamtlautstärke bei jedem Start des Programms und die höchste, mit der eine neue Orgel beginnt. Eine Orgel mit eigener Lautstärke lädt mit dieser."

@@ -1,0 +1,5 @@
+"Bind render threads to processors" = "Vázat vykreslovací vlákna na procesory"
+"Keeps each render thread on a processor of its own: one on each core first, the fastest cores first. Can help an older computer. Off: the system places the threads, on any core, efficiency cores included." = "Drží každé vykreslovací vlákno na vlastním procesoru: nejprve jedno na každém jádře, nejrychlejší jádra první. Může pomoci staršímu počítači. Vypnuto: vlákna rozmisťuje systém, na libovolná jádra včetně úsporných."
+"Render threads" = "Vykreslovací vlákna"
+"How many threads render the organ, the audio thread included. Automatic follows Render on every logical processor." = "Kolik vláken vykresluje varhany, včetně zvukového vlákna. Automaticky se řídí volbou Vykreslovat na všech logických procesorech."
+"Automatic: %1" = "Automaticky: %1"

@@ -1,0 +1,2 @@
+"Pipe drift" = "Dryf piszczałek"
+"Each pipe's pitch wanders slowly while it sounds, by up to this much, every pipe on its own. Heard on the notes started while it is on; off, it costs nothing." = "Wysokość każdej piszczałki powoli się zmienia, gdy brzmi, najwyżej o tę wartość, każda piszczałka osobno. Słychać na dźwiękach zagranych po włączeniu; wyłączone nic nie kosztuje."

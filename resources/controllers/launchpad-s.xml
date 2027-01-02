@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Launchpad S. Same messages as the first Launchpad, brighter lights. -->
+<controller name="Launchpad S" type="matrix">
+  <port match="launchpad s"/>
+  <grid rows="9" columns="9"/>
+  <pads kind="cc" channel="1" row="0" column="0" rows="1" columns="8" first="104" rowStep="0" columnStep="1" shape="round" labels="▲|▼|◀|▶|Session|User 1|User 2|Mixer"/>
+  <pads kind="note" channel="1" row="1" column="0" rows="8" columns="8" first="0" rowStep="16" columnStep="1" shape="square"/>
+  <pads kind="note" channel="1" row="1" column="8" rows="8" columns="1" first="8" rowStep="16" columnStep="0" shape="round" labels="Vol|Pan|Snd A|Snd B|Stop|Trk On|Solo|Arm"/>
+  <lamp on="60" off="12"/>
+  <colour name="Red" value="15"/>
+  <colour name="Orange" value="47"/>
+  <colour name="Amber" value="63"/>
+  <colour name="Yellow" value="62"/>
+  <colour name="Green" value="60"/>
+  <colour name="Dim red" value="13"/>
+  <colour name="Dim amber" value="29"/>
+  <colour name="Dim green" value="28"/>
+  <palette>
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #6e0000 #b40000 #ff0000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #006e00 #6e6e00 #b46e00 #ff6e00
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #00b400 #6eb400 #b4b400 #ffb400
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #00ff00 #6eff00 #b4ff00 #ffff00
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+    #000000 #000000 #000000 #000000 #000000 #000000 #000000 #000000
+  </palette>
+  <setup>B0 00 00 B0 00 01</setup>
+  <release>B0 00 00</release>
+</controller>

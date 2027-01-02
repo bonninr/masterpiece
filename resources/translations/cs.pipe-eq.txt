@@ -1,0 +1,5 @@
+"Pipe EQ" = "EQ píšťaly"
+"Pipe EQ..." = "EQ píšťaly..."
+"The pipe's own EQ, on its attack, sustain and release" = "Vlastní EQ píšťaly, na nasazení, výdrži i doznění"
+"Two bands at 0 dB, as the pipe's EQ comes" = "Dvě pásma na 0 dB, jak EQ píšťaly přichází"
+"A parametric EQ of the chosen pipe's own" = "Parametrický EQ vybrané píšťaly"

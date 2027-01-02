@@ -1,0 +1,3 @@
+"Touch" = "Touch"
+"Touch screen" = "Touchscreen"
+"For a touch screen: press and hold opens the menu" = "Für einen Touchscreen: Gedrückthalten öffnet das Menü"

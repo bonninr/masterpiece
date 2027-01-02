@@ -1,0 +1,7 @@
+"Controllers" = "Ovladače"
+"Lights on" = "Světla na"
+"Set up device" = "Připravit zařízení"
+"Puts the device in the mode where the program lights its pads, now and at every organ load" = "Přepne zařízení do režimu, ve kterém program rozsvěcí jeho pady, nyní a při každém načtení varhan"
+"Every output" = "Každý výstup"
+"Stops" = "Rejstříky"
+"This file is not a device profile: %1" = "Tento soubor není profil zařízení: %1"

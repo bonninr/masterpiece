@@ -1,0 +1,1 @@
+"Compression in memory" = "Kompression im Speicher"

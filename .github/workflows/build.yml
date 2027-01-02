@@ -1,0 +1,1248 @@
+name: build
+
+# Six targets, all of them things a player might actually run this on:
+# Windows, Linux x86-64, a Raspberry Pi in either 64-bit (the default since
+# 2022) or 32-bit form, and macOS on both Apple silicon and Intel. The two
+# Macs are built natively and shipped separately, as GrandOrgue does, rather
+# than as one universal binary.
+#
+# On a public repository the standard runners cost nothing, so this no longer
+# has to be shaped around a minute allowance; it is still kept from doing
+# obviously wasted work, because a queue is a cost of its own.
+on:
+  # Main and dev only: a branch with a pull request is built for the pull
+  # request, and building it for the push as well doubled every run, its
+  # artifacts and its caches until the account's Actions storage was full.
+  # Tags are built by release.yml. A build of dev is published as the rolling
+  # prerelease by dev-latest.yml. A branch named preview/<name> is a test
+  # build for players: it is built on each push and published as the
+  # prerelease 0.12.0-<name> by the preview job at the end.
+  push:
+    branches: [main, dev, 'release/**', 'preview/**']
+    paths-ignore:
+      - 'README.md'
+      - 'COPYING'
+      - 'LICENCE'
+      - '.gitignore'
+      - 'screenshots/**'
+      # The project page builds nothing; pages.yml publishes it.
+      - 'site/**'
+      - 'manual/**'
+      - 'ATTRIBUTION.md'
+      - '.github/pages-downloads.py'
+      - '.github/workflows/pages.yml'
+  # "labeled" too: the label "pgo" builds the pull request profile-guided
+  # (see PGO below). Any other label builds nothing.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore:
+      - 'README.md'
+      - 'COPYING'
+      - 'LICENCE'
+      - '.gitignore'
+      - 'screenshots/**'
+      - 'site/**'
+      - 'manual/**'
+      - 'ATTRIBUTION.md'
+      - '.github/pages-downloads.py'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+    inputs:
+      pgo:
+        description: Profile-guided
+        type: boolean
+        default: false
+  # release.yml calls this rather than repeating the matrix, so a tagged
+  # release is built by exactly the same steps as an ordinary push.
+  workflow_call:
+    inputs:
+      pgo:
+        description: Profile-guided
+        type: boolean
+        default: false
+
+# Profile-guided builds take twice as long and play no more voices: with the
+# profile a voice took 11 % longer on Windows and 5 % longer on a Raspberry Pi 5.
+# They run when asked for: a run started by hand with the box ticked, and a pull
+# request labelled "pgo". The build job is then built instrumented, trained and
+# built again with the profile. A push to dev waits a while first (see targets),
+# so of several merges made together only the last is built.
+env:
+  # The compiler cache keeps nothing built with a precompiled header (all the
+  # tests) unless it may trust the header's own macros and file times.
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+  PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') }}
+
+# Pushing twice in a minute should not pay for two builds of the older commit.
+# A label run has a group of its own, so labelling a pull request does not
+# cancel the build already running for it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && format('-{0}', github.event.label.name) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  # The targets of the build and plugins jobs. A pull request leaves out the
+  # entries marked "pr": false. The account runs only a few macOS jobs at
+  # once, and a run had six of them (the two Macs, their two plugin builds and
+  # the two iOS jobs): with several pull requests pushed together, macOS jobs
+  # waited over an hour for a runner while every other job had finished. A
+  # pull request keeps the Apple-silicon Mac and both iOS jobs; main and the
+  # releases build every target.
+  #
+  # A matrix's own include list cannot drop an entry by event, and a job's
+  # if cannot read the matrix, hence a job to write the lists.
+  targets:
+    if: github.event.action != 'labeled' || github.event.label.name == 'pgo'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.lists.outputs.build }}
+      plugins: ${{ steps.lists.outputs.plugins }}
+    steps:
+      # Merges into dev come in series. Each push cancels the run before it
+      # (the concurrency group above), so waiting here lets the merges of a
+      # series cancel one another before any runner is taken: only the last
+      # merge is built and published.
+      - name: Wait for the rest of a series of merges
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        run: sleep 60
+
+      - id: lists
+        env:
+          PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          # 22.04 rather than latest: a binary needs the glibc it was built
+          # against or newer, and 24.04's (2.39) is newer than Debian 12 and
+          # Raspberry Pi OS (2.36) have. Built here, the packages run on both.
+          #
+          # The Pi, both ways round. arm64 is what a current Raspberry Pi OS
+          # install actually is; armhf stays for older 32-bit installs.
+          #
+          # Both Macs, each naming the oldest macOS it runs on. Left to the
+          # toolchain, the Apple-silicon build took the build machine's own
+          # macOS (14) and would not open on an M1 still on Big Sur, Monterey
+          # or Ventura. 11.0 is the first macOS on Apple silicon; 10.15 is the
+          # first with std::filesystem.
+          #
+          # Both are built on an Apple-silicon runner. The Intel runners are
+          # few, and a job waited a quarter of an hour or more for one on
+          # every run, a release included. The Intel build is compiled for
+          # x86_64 here and its tests and its launch run under Rosetta, which
+          # is also how a good share of its players run it.
+          build='[
+            {"os": "ubuntu-22.04", "preset": "ci-linux", "artifact": "masterpiece-linux-x86_64"},
+            {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-windows"},
+            {"os": "ubuntu-22.04", "preset": "ci-linux-arm64", "artifact": "masterpiece-linux-arm64",
+             "arm": true, "pr": false, "debarch": "arm64", "triple": "aarch64-linux-gnu"},
+            {"os": "ubuntu-22.04", "preset": "ci-linux-arm", "artifact": "masterpiece-linux-armhf",
+             "arm": true, "pr": false, "debarch": "armhf", "triple": "arm-linux-gnueabihf"},
+            {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-macos-arm64",
+             "mac": true, "macarch": "arm64", "pr": false,
+             "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"},
+            {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-macos-x86_64",
+             "mac": true, "macarch": "x86_64", "pr": false,
+             "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64"}
+          ]'
+          plugins='[
+            {"os": "ubuntu-22.04", "preset": "ci-linux", "artifact": "masterpiece-plugins-linux-x86_64"},
+            {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-plugins-windows"}
+          ]'
+          keep='if env.PR == "true" then map(select(.pr != false)) else . end | map(del(.pr))'
+          echo "build=$(jq -c "$keep" <<<"$build")" >> "$GITHUB_OUTPUT"
+          echo "plugins=$(jq -c "$keep" <<<"$plugins")" >> "$GITHUB_OUTPUT"
+          jq -r "$keep | .[].artifact" <<<"$build"
+          jq -r "$keep | .[].artifact" <<<"$plugins"
+
+  build:
+    needs: targets
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.targets.outputs.build) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # JUCE is recompiled from scratch otherwise, and it is the bulk of every
+      # job. Keyed on the compiler and preset so a toolchain change does not
+      # silently reuse objects built by a different one.
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          # The architecture too, now that both Macs build on one runner.
+          # Pull requests build without link-time optimisation (see Configure),
+          # and its objects differ from main's, so they keep a key of their own.
+          key: ${{ matrix.preset }}-${{ matrix.os }}${{ matrix.macarch && format('-{0}', matrix.macarch) || '' }}${{ github.event_name == 'pull_request' && '-nolto' || '' }}
+          # Room for one whole build. At 500M the Windows build (about 600M)
+          # pushed its own objects out as it went: 361 cleanups and 47% hits
+          # on a main run restored from the run before it.
+          max-size: ${{ runner.os == 'Windows' && '1500M' || '1000M' }}
+          # What the build did not touch is dropped before the save, so the
+          # cache holds this build and nothing older, and stays its size.
+          evict-old-files: job
+          # Saved from main and dev, so a dev build starts from the one before
+          # it. Pull requests save none: every run saving its own filled the
+          # 10 GB cache allowance in a day. The job "caches" below removes the
+          # copies each save replaces.
+          save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
+
+      # Verovio (the score panel's engraver) in a compiler cache of its own,
+      # kept until its tag or its build file changes: the cache above is full
+      # with JUCE and the program, and Verovio is as large again.
+      - name: Verovio compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache-verovio
+          key: verovio-${{ matrix.preset }}-${{ matrix.os }}${{ matrix.macarch && format('-{0}', matrix.macarch) || '' }}-${{ hashFiles('cmake/MpVerovio.cmake', 'cmake/MpVerovioStubs.cpp') }}
+
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux' && !matrix.arm
+        run: |
+          bash cmake/ci-apt-mirror.sh
+          sudo apt-get install -y cmake ninja-build pkg-config \
+            libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxcomposite-dev libfreetype6-dev \
+            libfontconfig1-dev libglu1-mesa-dev mesa-common-dev libxi-dev \
+            libjack-jackd2-dev python3-yaml fonts-dejavu-core xvfb
+
+      # The control protocol's code and API description are generated from
+      # protocol/control.yaml and committed; a change to one without the
+      # others fails here.
+      - name: Control protocol is current
+        if: runner.os == 'Linux' && !matrix.arm
+        run: python3 tools/gen-protocol.py --check
+
+      # In a script rather than inline, so the setup this job depends on can be
+      # rehearsed off the runner. These two jobs produce a binary that cannot
+      # be run here to check, which makes being able to reproduce them locally
+      # worth more than it is for the native ones.
+      - name: Dependencies (Linux -> ARM cross-build)
+        if: runner.os == 'Linux' && matrix.arm
+        # Invoked through bash rather than directly: the repository is worked
+        # on from Windows, where the executable bit is not reliably carried.
+        run: bash cmake/ci-arm-multiarch.sh ${{ matrix.debarch }} ${{ matrix.triple }}
+
+      - name: Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja
+          # For the Intel build's tests and launch; already there on most
+          # images, and a no-op then.
+          if [ "${{ matrix.macarch }}" = "x86_64" ]; then
+            softwareupdate --install-rosetta --agree-to-license || true
+          fi
+
+      - name: Dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ninja --no-progress -y
+
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      # The program and the test suite. The plugins build in the plugins job
+      # below, on a runner of their own, so their link-time optimised links
+      # no longer wait in line behind the program's.
+      # Link-time optimisation on main and in releases; pull requests build
+      # without it, which takes most of the link time out of every run.
+      # The ARM presets leave the test suite out; a profile-guided ARM build
+      # adds it back, for the training to run under emulation.
+      # A profile trained this week is kept in the cache and used again by
+      # the dev builds and pull requests after it: they build once, with no
+      # instrumented build and no training. GCC and Clang only: an MSVC
+      # profile belongs to the exact link it was made for. A tagged release
+      # always trains its own.
+      - name: Profile kept from this week
+        id: pgo-kept
+        if: env.PGO == 'true' && runner.os != 'Windows' && !startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - name: Restore the kept profile
+        id: pgo-cache
+        if: steps.pgo-kept.outputs.week != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: build/${{ matrix.preset }}/pgo
+          key: pgo-${{ matrix.preset }}-${{ steps.pgo-kept.outputs.week }}
+      - name: Training needed
+        if: env.PGO == 'true'
+        shell: bash
+        run: echo "PGO_TRAIN=${{ steps.pgo-cache.outputs.cache-hit == 'true' && 'false' || 'true' }}" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: >
+          cmake --preset ${{ matrix.preset }}
+          -DMP_BUILD_PLUGIN=OFF
+          -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}
+          -DMP_PGO=${{ env.PGO == 'true' && (env.PGO_TRAIN == 'true' && 'GENERATE' || 'USE') || '' }}
+          ${{ env.PGO == 'true' && env.PGO_TRAIN == 'true' && matrix.arm && '-DMP_BUILD_TESTS=ON' || '' }}
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"
+          ${{ matrix.cmake_extra }}
+
+      # Profile-guided (PGO above), this first build is instrumented, the
+      # training runs it, and the build after the training uses what it
+      # recorded.
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      # The cross-built ARM binaries train under emulation, on this runner,
+      # and their packages are tested in emulated containers further down.
+      - name: Emulation
+        if: runner.os == 'Linux' && matrix.arm
+        uses: docker/setup-qemu-action@v3
+
+      # The test suite exercises the engine in every shape of work, and
+      # --train-profile plays an organ through the program itself, which is
+      # the only training that reaches the program on MSVC. Under emulation
+      # the suite runs without its perf group, which would take most of an
+      # hour there. The suite's own verdict is the run after the second
+      # build; here it only trains.
+      - name: Profile training
+        if: env.PGO == 'true' && env.PGO_TRAIN == 'true'
+        shell: bash
+        # An instrumented MSVC program that cannot find the profiling runtime
+        # waits on a message box; the time limit ends the job in that case.
+        # The training is one session of real playing (src/mp_audio/
+        # ProfileSession.h): a generated organ played as an organist plays
+        # it, in the settings players use, about four minutes of music.
+        timeout-minutes: ${{ matrix.arm && 60 || 30 }}
+        env:
+          LLVM_PROFILE_FILE: ${{ github.workspace }}/build/${{ matrix.preset }}/pgo/%p-%m.profraw
+        run: |
+          B=build/${{ matrix.preset }}
+          start=$SECONDS
+          apps=$B/apps/MasterpieceApp/MasterpieceApp_artefacts/Release
+          if [ -n "${{ matrix.arm }}" ]; then
+            # Under emulation, through the test program (GCC keeps one profile
+            # per object file, so the libraries it trains are the program's),
+            # on the small organ.
+            TESTS=$(find $B/tests -type f -name mp_tests | head -1)
+            test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
+            case "${{ matrix.debarch }}" in
+              arm64) export LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib:/usr/lib/aarch64-linux-gnu ;;
+              armhf) export LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf ;;
+            esac
+            MP_TRAIN_SMALL=1 "$TESTS" --only train.session
+          else
+            # The program itself: MSVC keeps one profile per program file, so
+            # only the program's own run reaches it.
+            case "${{ runner.os }}" in
+              Windows) "$apps/Masterpiece.exe" --train-profile ;;
+              macOS)   "$apps/Masterpiece.app/Contents/MacOS/Masterpiece" --train-profile ;;
+              Linux)   xvfb-run -a "$apps/Masterpiece" --train-profile ;;
+            esac
+          fi
+          echo "training: $((SECONDS - start)) s"
+          if [ "${{ runner.os }}" = macOS ]; then
+            xcrun llvm-profdata merge -output=$B/pgo/default.profdata $B/pgo/*.profraw
+          fi
+          case "${{ runner.os }}" in
+            Linux)   echo "$(find $B/pgo -name '*.gcda' | wc -l) profile files" ;;
+            Windows) find $B -name '*.pgc' ;;
+            macOS)   ls -l $B/pgo/default.profdata ;;
+          esac
+
+      - name: Keep the profile for this week
+        if: env.PGO_TRAIN == 'true' && steps.pgo-kept.outputs.week != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build/${{ matrix.preset }}/pgo
+          key: pgo-${{ matrix.preset }}-${{ steps.pgo-kept.outputs.week }}
+
+      - name: Build (profile-guided)
+        if: env.PGO == 'true' && env.PGO_TRAIN == 'true'
+        shell: bash
+        run: |
+          cmake --preset ${{ matrix.preset }} -DMP_PGO=USE
+          cmake --build --preset ${{ matrix.preset }}
+
+      # The suite needs no sample library and runs in about a second, so every
+      # target that can execute its own build runs it. The cross-built ARM jobs
+      # cannot, and are covered by the package tests in their own containers.
+      - name: Tests
+        if: '!matrix.arm'
+        shell: bash
+        run: |
+          TESTS=$(find build/${{ matrix.preset }}/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)
+          test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
+          # The Mac's temporary folder is one for every process of a program,
+          # and the tests write theirs there: one process on the Mac.
+          if [ "${{ runner.os }}" = macOS ]; then "$TESTS" --no-perf; exit; fi
+          parts=3
+          # A screen for each process on Linux: the tests of windows end at
+          # once without one.
+          if [ "${{ runner.os }}" = Linux ]; then
+            for i in $(seq $parts); do Xvfb ":9$i" -screen 0 1280x1024x24 > /dev/null 2>&1 & done
+            sleep 2
+          fi
+          for i in $(seq $parts); do
+            d="$RUNNER_TEMP/tests-$i"
+            mkdir -p "$d"
+            if [ "${{ runner.os }}" = Windows ]; then d=$(cygpath -w "$d"); fi
+            if [ "${{ runner.os }}" = Linux ]; then export DISPLAY=":9$i"; fi
+            TMP="$d" TEMP="$d" TMPDIR="$d" "$TESTS" --no-perf --part "$i/$parts" > "tests-$i.log" 2>&1 &
+            pids[i]=$!
+          done
+          bad=0
+          for i in $(seq $parts); do
+            code=0
+            wait "${pids[i]}" || code=$?
+            echo "::group::Part $i of $parts, exit code $code"
+            cat "tests-$i.log"
+            echo "::endgroup::"
+            [ "$code" = 0 ] || bad=1
+          done
+          grep -h -A1 '^\[FAIL\]' tests-*.log || true
+          grep -h ' run, ' tests-*.log
+          exit $bad
+
+      # A cross-built binary cannot run here, so confirm its machine type
+      # instead -- and confirm it is the RIGHT machine type, because a
+      # toolchain that silently fell back to the host compiler would otherwise
+      # produce a green x86 build labelled as the Pi one.
+      - name: Check ARM output
+        if: matrix.arm
+        run: |
+          APP=$(find build/${{ matrix.preset }}/apps/MasterpieceApp -name Masterpiece -type f | head -1)
+          test -n "$APP" || { echo "no binary was produced"; exit 1; }
+          file "$APP"
+          file "$APP" | grep -q "${{ matrix.debarch == 'arm64' && 'ARM aarch64' || 'ARM, EABI' }}"
+
+      - name: Launch check (Linux)
+        if: runner.os == 'Linux' && !matrix.arm
+        run: |
+          sudo apt-get install -y xvfb
+          # Located rather than spelled out: JUCE puts artefacts under a
+          # per-configuration subdirectory, so the path carries a Release/
+          # that is easy to leave out and gives "no such file" when you do.
+          APP=$(find build/${{ matrix.preset }}/apps/MasterpieceApp -name Masterpiece -type f | head -1)
+          test -n "$APP" || { echo "no binary was produced"; exit 1; }
+          chmod +x "$APP"
+          set +e
+          timeout --signal=TERM 20s xvfb-run -a -s "-screen 0 1280x800x24" "$APP"
+          code=$?
+          set -e
+          # 124 is the timeout firing, which means it was still running.
+          test "$code" -eq 124
+
+      - name: Launch check (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = "build/${{ matrix.preset }}/apps/MasterpieceApp/MasterpieceApp_artefacts/Release/Masterpiece.exe"
+          if (-not (Test-Path $app)) { throw "not built: $app" }
+          $p = Start-Process -FilePath $app -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "exited early with $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+
+      # Same check the other native targets get, plus the machine type: two
+      # Mac jobs differing only in the runner would otherwise be impossible to
+      # tell apart from their artefacts.
+      - name: Launch check (macOS)
+        if: matrix.mac
+        run: |
+          APP=build/${{ matrix.preset }}/apps/MasterpieceApp/MasterpieceApp_artefacts/Release/Masterpiece.app
+          BIN="$APP/Contents/MacOS/Masterpiece"
+          test -x "$BIN" || { echo "no binary was produced"; exit 1; }
+          file "$BIN"
+          file "$BIN" | grep -q "${{ matrix.macarch }}"
+          # The explanation macOS shows when the control API answers a device
+          # on the local network.
+          plutil -p "$APP/Contents/Info.plist" | grep NSLocalNetworkUsageDescription || { echo "no local network usage description"; exit 1; }
+          # The oldest macOS the app opens on, as the binary says it: it must
+          # be the one the job names, never the build machine's own.
+          want=$(echo "${{ matrix.cmake_extra }}" | sed -n 's/.*DEPLOYMENT_TARGET=\([0-9.]*\).*/\1/p')
+          got=$(otool -l "$BIN" | awk '/LC_BUILD_VERSION/{f=1} f && /minos/{print $2; exit}')
+          echo "oldest macOS: $got (wanted $want)"
+          [ -z "$want" ] || [ "$got" = "$want" ] || { echo "the binary asks for macOS $got"; exit 1; }
+          # The "Bluetooth MIDI" button ends an app without this key (#563).
+          plutil -p "$APP/Contents/Info.plist" | grep NSBluetoothAlwaysUsageDescription || { echo "no Bluetooth usage description"; exit 1; }
+          "$BIN" &
+          pid=$!
+          sleep 15
+          kill -0 "$pid" || { echo "exited early"; exit 1; }
+          kill "$pid"
+
+      # Packed on the Mac itself: uploading a .app as loose files loses the
+      # executable bit, and an app bundle that cannot be executed is not an
+      # app. ditto is the tool that keeps a bundle intact through a zip.
+      - name: Package (macOS)
+        if: matrix.mac
+        run: |
+          stage=$(mktemp -d)/Masterpiece
+          mkdir -p "$stage"
+          cp -R build/${{ matrix.preset }}/apps/MasterpieceApp/MasterpieceApp_artefacts/Release/Masterpiece.app "$stage/"
+          mkdir -p dist
+          ditto -c -k --keepParent "$stage" "dist/${{ matrix.artifact }}.zip"
+          ls -lh dist
+
+      # ---- Installers -------------------------------------------------------
+      # The setup program and the .deb are built by CPack from the same install
+      # rules (cmake/Packaging.cmake), then installed on this runner exactly as a
+      # player would install them, and checked: installed where expected,
+      # nothing extra packed, the installed program starts, and it uninstalls
+      # clean. A package that is only built is a package nobody has tried.
+
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # makensis ships with the runner image; install it if it ever stops.
+          $nsis = "${env:ProgramFiles(x86)}\NSIS"
+          if (-not (Test-Path "$nsis\makensis.exe")) { choco install nsis --no-progress -y }
+          $env:PATH = "$nsis;$env:PATH"
+          # By full path: on this runner a bare "cpack" is Chocolatey's.
+          $cpack = Join-Path (Split-Path (Get-Command cmake).Source) "cpack.exe"
+          Push-Location "build/${{ matrix.preset }}"
+          & $cpack -G NSIS
+          if ($LASTEXITCODE -ne 0) { Get-Content _CPack_Packages/*/NSIS/NSISOutput.log -EA SilentlyContinue | Select-Object -Last 40; throw "cpack failed" }
+          Pop-Location
+          $setup = "build/${{ matrix.preset }}/masterpiece-windows-setup.exe"
+          if (-not (Test-Path $setup)) { throw "no installer was produced" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $setup dist/
+          Get-Item dist/masterpiece-windows-setup.exe | Format-Table Name, Length
+
+      - name: Installer test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "Masterpiece"
+          $key  = 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Masterpiece'
+          # Every place the shortcut may legitimately be: for all users or
+          # just this one, and in a folder of its own or directly under
+          # Programs -- a silent install has no page to choose a folder on.
+          $menus = @()
+          foreach ($root in "$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
+                            "$env:APPDATA\Microsoft\Windows\Start Menu\Programs") {
+            $menus += $root
+            $menus += "$root\Masterpiece"
+          }
+          $i = Start-Process dist/masterpiece-windows-setup.exe -ArgumentList "/S", "/D=$dest" -PassThru -Wait
+          if ($i.ExitCode -ne 0) { throw "silent install exited $($i.ExitCode)" }
+
+          $files = Get-ChildItem $dest -Recurse -File | ForEach-Object { $_.FullName.Substring($dest.Length + 1) } | Sort-Object
+          $files | ForEach-Object { Write-Host "  installed: $_" }
+          $expected = @("bin\Masterpiece.exe", "Uninstall.exe")
+          if (Compare-Object $files $expected) { throw "installed files differ from: $($expected -join ', ')" }
+          if (-not (Test-Path $key)) { throw "not registered for Add/Remove Programs" }
+          $shortcuts = $menus | Where-Object { Test-Path "$_\Masterpiece.lnk" }
+          if (-not $shortcuts) { throw "no Start menu shortcut in either menu" }
+          $shortcuts | ForEach-Object { Write-Host "  shortcut: $_" }
+
+          # An update is told no folder: it goes to the one chosen before.
+          Remove-Item "$dest\bin\Masterpiece.exe"
+          $i = Start-Process dist/masterpiece-windows-setup.exe -ArgumentList "/S" -PassThru -Wait
+          if ($i.ExitCode -ne 0) { throw "silent update exited $($i.ExitCode)" }
+          if (-not (Test-Path "$dest\bin\Masterpiece.exe")) { throw "the update went to another folder" }
+          foreach ($root in $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+            if (Test-Path "$root\Masterpiece\bin\Masterpiece.exe") { throw "the update left a second copy in $root" }
+          }
+          Write-Host "  updated in place: $dest"
+
+          $p = Start-Process (Join-Path $dest "bin\Masterpiece.exe") -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "installed program exited early with $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep -Seconds 2
+
+          $u = Start-Process (Join-Path $dest "Uninstall.exe") -ArgumentList "/S" -PassThru -Wait
+          # The uninstaller copies itself away and returns before it is done.
+          for ($n = 0; $n -lt 60 -and ((Test-Path "$dest\bin\Masterpiece.exe") -or (Test-Path $key)); $n++) { Start-Sleep -Seconds 1 }
+          Start-Sleep -Seconds 3
+          if (Test-Path "$dest\bin\Masterpiece.exe") { throw "uninstall left the program behind" }
+          if (Test-Path $key) { throw "uninstall left the registry entry behind" }
+          $left = $menus | Where-Object { Test-Path "$_\Masterpiece.lnk" }
+          if ($left) { throw "uninstall left the Start menu shortcut behind: $left" }
+          Write-Host "install, launch and uninstall all clean"
+
+      - name: Package (Linux .deb)
+        if: runner.os == 'Linux'
+        run: |
+          (cd build/${{ matrix.preset }} && cpack -G DEB)
+          DEB=$(ls build/${{ matrix.preset }}/masterpiece-linux-*.deb)
+          mkdir -p dist && cp "$DEB" dist/
+          dpkg-deb --info "$DEB"
+          dpkg-deb --contents "$DEB"
+          # The binary inside must be the target's, not the build machine's.
+          tmp=$(mktemp -d) && dpkg-deb -x "$DEB" "$tmp"
+          file "$tmp/usr/bin/masterpiece"
+          test -x "$tmp/usr/bin/masterpiece"
+          test -f "$tmp/usr/share/applications/masterpiece.desktop"
+          test -f "$tmp/usr/share/icons/hicolor/256x256/apps/masterpiece.png"
+
+      # The ARM packages are installed in an emulated container of their own
+      # architecture, which is the only honest test of their dependency list.
+      - name: Package test (Linux .deb)
+        if: runner.os == 'Linux'
+        run: |
+          DEB=$(basename dist/masterpiece-linux-*.deb)
+          case "${{ matrix.debarch }}" in
+            arm64) platform=linux/arm64 ;;
+            armhf) platform=linux/arm/v7 ;;
+            *)     platform=linux/amd64 ;;
+          esac
+          # Both library namings: Debian 12 before the t64 renames, Ubuntu 24.04 after.
+          for image in debian:12 ubuntu:24.04; do
+            echo "== $image ($platform)"
+            docker run --rm --platform "$platform" -v "$PWD/dist:/pkg" "$image" bash -ec "
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq /pkg/$DEB >/dev/null
+              test -x /usr/bin/masterpiece
+              if ldd /usr/bin/masterpiece | grep 'not found'; then exit 1; fi
+              apt-get remove -y -qq masterpiece >/dev/null
+              test ! -e /usr/bin/masterpiece
+              echo 'installs, resolves every library, removes clean'
+            "
+          done
+
+      # A native package can also be started once installed. Only here: the
+      # emulated ARM containers would take many minutes to draw a window.
+      - name: Package launch check (Linux .deb)
+        if: runner.os == 'Linux' && !matrix.arm
+        run: |
+          DEB=$(basename dist/masterpiece-linux-*.deb)
+          docker run --rm -v "$PWD/dist:/pkg" ubuntu:24.04 bash -ec "
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq /pkg/$DEB xvfb xauth >/dev/null
+            set +e
+            timeout --signal=TERM 20s xvfb-run -a -s '-screen 0 1280x800x24' masterpiece
+            code=\$?
+            set -e
+            echo \"exit \$code\"
+            test \"\$code\" -eq 124
+          "
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: masterpiece-windows-setup
+          path: dist/masterpiece-windows-setup.exe
+          if-no-files-found: error
+          # A CI build is worth keeping only until someone has looked at it.
+          # The default is 90 days, and at a few hundred megabytes a run that
+          # fills the account's storage on its own.
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: ${{ matrix.artifact }}-deb
+          path: dist/masterpiece-linux-*.deb
+          if-no-files-found: error
+          # A CI build is worth keeping only until someone has looked at it.
+          # The default is 90 days, and at a few hundred megabytes a run that
+          # fills the account's storage on its own.
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mac
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}.zip
+          if-no-files-found: error
+          # A CI build is worth keeping only until someone has looked at it.
+          # The default is 90 days, and at a few hundred megabytes a run that
+          # fills the account's storage on its own.
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+      # The Mac plugins in the same job as the Mac program: macOS runners are
+      # few, and a dev push with a job each for the program and the plugins of
+      # both Macs waited for runners until it was cancelled. A build folder of
+      # its own, with the plugins job's settings.
+      - name: Plugins (macOS)
+        if: matrix.mac
+        run: |
+          cmake --preset ${{ matrix.preset }} -B build/mac-plugins             -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}             -DMP_BUILD_STANDALONE=OFF -DMP_BUILD_TESTS=OFF -DMP_BUILD_VALIDATOR=OFF -DMP_BUILD_PLUGHOST=ON             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache             "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"             ${{ matrix.cmake_extra }}
+          cmake --build build/mac-plugins --config Release
+          out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          stage=dist/plugins/Masterpiece-plugins
+          mkdir -p "$stage"
+          for b in AU/Masterpiece.component VST3/Masterpiece.vst3; do
+            test -d "$out/$b" || { echo "not built: $b"; exit 1; }
+            file "$out/$b/Contents/MacOS/Masterpiece" | grep -q "${{ matrix.macarch }}"
+            cp -R "$out/$b" "$stage/"
+          done
+          ditto -c -k --keepParent "$stage" "dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip"
+
+      # Each plugin in a headless host, loaded as a DAW loads it: layouts,
+      # playing with the Test Sound organ, state, unloads (tools/plughost).
+      # The Audio Unit is found once installed; auval checks it there too.
+      - name: Plugin host (macOS)
+        if: matrix.mac
+        run: |
+          out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          host=build/mac-plugins/tools/plughost/mp_plughost_artefacts/Release/mp_plughost
+          au=~/Library/Audio/Plug-Ins/Components
+          mkdir -p $au && cp -R "$out/AU/Masterpiece.component" $au/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          $host "$out/VST3/Masterpiece.vst3" --test-sound --buses 2
+          $host $au/Masterpiece.component --test-sound --buses 2
+          if command -v auval > /dev/null; then auval -v aumu Msp1 Mspc; fi
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mac
+        with:
+          name: masterpiece-plugins-macos-${{ matrix.macarch }}
+          path: dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+      # The Windows zip and the Linux tarballs as one folder, the way the Mac
+      # zip is. The plugins have packages of their own (the plugins job).
+      - name: Package (Windows and Linux)
+        if: '!matrix.mac'
+        shell: bash
+        run: |
+          apps=build/${{ matrix.preset }}/apps
+          stage=dist/portable/Masterpiece
+          mkdir -p "$stage"
+          for f in Masterpiece.exe Masterpiece; do
+            src=$apps/MasterpieceApp/MasterpieceApp_artefacts/Release/$f
+            if [ -f "$src" ]; then cp "$src" "$stage/"; fi
+          done
+          find dist/portable -maxdepth 3 | sort
+          ls "$stage"/Masterpiece* > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        if: '!matrix.mac'
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/portable/
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+  # The plugins, in jobs and packages of their own: VST3 and LV2 on Windows and
+  # Linux, VST3 and the Audio Unit on both Macs. Built beside the program on
+  # one runner, their link-time optimised links queued behind the program's
+  # and made the desktop jobs the slowest of every run. The Raspberry Pi
+  # builds have no plugins.
+  #
+  # Each restores the compiler cache of the desktop job for its platform and
+  # saves none: the organ libraries compile the same for both, and a cache of
+  # their own per job would not fit in the repository's cache allowance.
+  # Every save of a compiler cache has a name of its own, and GitHub keeps the
+  # older ones until the 10 GB allowance is full. This keeps the newest of each
+  # kind on this branch.
+  caches:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Remove replaced compiler caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key ccache-ci- --limit 100 --json id,key,createdAt \
+            | jq -r 'group_by(.key | sub("-[0-9]{4}-[0-9]{2}-[0-9]{2}T.*$"; ""))[]
+                     | sort_by(.createdAt) | reverse | .[1:][] | "\(.id) \(.key)"' \
+            | while read -r id key; do
+                echo "removing $key"
+                gh cache delete "$id"
+              done
+
+  plugins:
+    needs: targets
+    # Not profile-guided, so the "pgo" label has nothing new for it to build.
+    # Pull requests leave the plugins to dev and main: fewer runners a push.
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.targets.outputs.plugins) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          # The desktop job's key, so this job starts from its cache.
+          key: ${{ matrix.preset }}-${{ matrix.os }}${{ matrix.macarch && format('-{0}', matrix.macarch) || '' }}${{ github.event_name == 'pull_request' && '-nolto' || '' }}
+          max-size: ${{ runner.os == 'Windows' && '1500M' || '1000M' }}
+          save: false
+
+      - name: Verovio compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.ccache-verovio
+          key: verovio-${{ matrix.preset }}-${{ matrix.os }}${{ matrix.macarch && format('-{0}', matrix.macarch) || '' }}-${{ hashFiles('cmake/MpVerovio.cmake', 'cmake/MpVerovioStubs.cpp') }}
+
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          bash cmake/ci-apt-mirror.sh
+          sudo apt-get install -y cmake ninja-build pkg-config \
+            libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxcomposite-dev libfreetype6-dev \
+            libfontconfig1-dev libglu1-mesa-dev mesa-common-dev libxi-dev \
+            libjack-jackd2-dev fonts-dejavu-core
+
+      - name: Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ninja --no-progress -y
+
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        run: >
+          cmake --preset ${{ matrix.preset }}
+          -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}
+          -DMP_BUILD_STANDALONE=OFF
+          -DMP_BUILD_TESTS=OFF
+          -DMP_BUILD_VALIDATOR=OFF
+          -DMP_BUILD_PLUGHOST=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"
+          ${{ matrix.cmake_extra }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      # Each bundle is there, holds a binary for the right machine, and on
+      # Linux finds every library it links.
+      - name: Check and package
+        shell: bash
+        run: |
+          out=build/${{ matrix.preset }}/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          stage=dist/portable/Masterpiece-plugins
+          mkdir -p "$stage"
+          if [ "${{ runner.os }}" = macOS ]; then
+            for b in AU/Masterpiece.component VST3/Masterpiece.vst3; do
+              test -d "$out/$b" || { echo "not built: $b"; exit 1; }
+              bin="$out/$b/Contents/MacOS/Masterpiece"
+              file "$bin"
+              file "$bin" | grep -q "${{ matrix.macarch }}"
+              want=$(echo "${{ matrix.cmake_extra }}" | sed -n 's/.*DEPLOYMENT_TARGET=\([0-9.]*\).*/\1/p')
+              got=$(otool -l "$bin" | awk '/LC_BUILD_VERSION/{f=1} f && /minos/{print $2; exit}')
+              echo "oldest macOS: $got (wanted $want)"
+              [ -z "$want" ] || [ "$got" = "$want" ] || { echo "$b asks for macOS $got"; exit 1; }
+              cp -R "$out/$b" "$stage/"
+            done
+            ditto -c -k --keepParent "$stage" "dist/${{ matrix.artifact }}.zip"
+            ls -lh dist
+          else
+            for kind in VST3 LV2; do
+              b="$kind/Masterpiece.$(echo "$kind" | tr 'A-Z' 'a-z')"
+              test -d "$out/$b" || { echo "not built: $b"; exit 1; }
+              mkdir -p "$stage/$kind" && cp -R "$out/$b" "$stage/$kind/"
+            done
+            if [ "${{ runner.os }}" = Linux ]; then
+              for so in $(find "$stage" -name '*.so'); do
+                file "$so"
+                if ldd "$so" | grep 'not found'; then exit 1; fi
+              done
+            fi
+            find "$stage" -maxdepth 3 | sort
+          fi
+
+      # Each plugin in a headless host, loaded as a DAW loads it: layouts,
+      # playing with the Test Sound organ, state, unloads (tools/plughost).
+      - name: Plugin host
+        shell: bash
+        run: |
+          out=build/${{ matrix.preset }}/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          host=build/${{ matrix.preset }}/tools/plughost/mp_plughost_artefacts/Release/mp_plughost
+          for b in VST3/Masterpiece.vst3 LV2/Masterpiece.lv2; do
+            echo "== $b"; "$host" "$out/$b" --test-sound --buses 2
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mac
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}.zip
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+      # A folder, as the Windows zip and the Linux tarballs of the program
+      # are; the release packs it with the plugins folder at its top.
+      - uses: actions/upload-artifact@v4
+        if: '!matrix.mac'
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/portable/
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+  # Linux as a Flatpak (discussion #237): one bundle for every distribution,
+  # run in a sandbox. Built in the freedesktop SDK's own container from
+  # packaging/flatpak; the bundle installs with "flatpak install".
+  # Built for what is merged into dev and main, and for a build started by
+  # hand; not for a pull request, which it only slowed, nor for a preview.
+  # On dev the Flatpak builds in flatpak-dev.yml, at its own pace: the dev
+  # release does not wait for it.
+  flatpak:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo')) && 180 || 90 }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      # packaging/flatpak/build.sh builds profile-guided when it finds this.
+      - name: Profile-guided
+        if: env.PGO == 'true'
+        run: touch .pgo
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak/io.github.bonninr.Masterpiece.yml
+          bundle: masterpiece-linux-x86_64.flatpak
+          # The version in the key starts a new cache when the restored one
+          # holds a runtime Flathub has since updated: updating it in place
+          # fails with "Invalid cross-device link" and the build crashes.
+          cache-key: flatpak-builder-sdk2-${{ hashFiles('packaging/flatpak/*.yml') }}
+          # Uploaded below, under the name the release looks for.
+          upload-artifact: false
+
+      - name: Check the bundle
+        run: |
+          test -s masterpiece-linux-x86_64.flatpak
+          ls -l masterpiece-linux-x86_64.flatpak
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: masterpiece-linux-x86_64-flatpak
+          path: masterpiece-linux-x86_64.flatpak
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+  # iOS: the app for the simulator, unsigned. No release ships it yet, so a
+  # tagged release skips it. Pull requests skip it too while the Apple runners
+  # are the queue's bottleneck; every merge into dev still builds it.
+  ios:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'pull_request' && github.event.action != 'labeled' }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # The newest Xcode on the runner: its simulators carry the newest iOS,
+      # and the tap-through's idb needs a recent one.
+      - name: Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+          xcrun simctl list runtimes | grep -i ios
+          echo "XCODE=$(xcodebuild -version | tr -d ' \n')" >> "$GITHUB_ENV"
+
+      # Configuring for iOS took a quarter of an hour of every run: the
+      # dependencies are fetched, and each of their feature checks is a build
+      # of its own under the Xcode generator. What a configure leaves behind
+      # is kept, so the next one finds its answers. Saved from main only, like
+      # the compiler cache; a pull request restores main's.
+      - name: Configure cache
+        id: configure-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/ios-sim/CMakeCache.txt
+            build/ios-sim/CMakeFiles
+            build/ios-sim/_deps
+          key: ios-sim-configure-${{ env.XCODE }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', '**/CMakeLists.txt') }}
+
+      - name: Configure
+        run: cmake --preset ios-sim
+
+      - name: Save the configure cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.configure-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/ios-sim/CMakeCache.txt
+            build/ios-sim/CMakeFiles
+            build/ios-sim/_deps
+          key: ${{ steps.configure-cache.outputs.cache-primary-key }}
+
+      - name: Build
+        run: >
+          cmake --build build/ios-sim --config Release --target MasterpieceApp --
+          -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO
+
+      - name: Check output
+        run: |
+          APP=$(find build/ios-sim -name Masterpiece.app -type d | head -1)
+          test -n "$APP" || { echo "no Masterpiece.app"; exit 1; }
+          echo "$APP"
+          lipo -info "$APP/Masterpiece"
+          plutil -p "$APP/Info.plist" | grep -E "UIFileSharingEnabled|UIBackgroundModes|LSSupportsOpeningDocumentsInPlace" || true
+          # The Bluetooth MIDI window ends an app without this key (#563).
+          plutil -p "$APP/Info.plist" | grep NSBluetoothAlwaysUsageDescription || { echo "no Bluetooth usage description"; exit 1; }
+          echo "APP=$APP" >> "$GITHUB_ENV"
+
+      # Run it, since nobody here has a Mac to look with. Organs made from
+      # numbers (pure sine pipes, exponential releases), played from a MIDI
+      # file and recorded inside the app, each recording checked against the
+      # numbers; then the UI tapped through by the names on its buttons and a
+      # package opened through the system's document picker. On a large iPad,
+      # an iPad mini and an iPhone. See .github/ios-check/.
+      - name: Tools for the simulator run
+        run: |
+          pip3 install --break-system-packages numpy fb-idb pytesseract pillow ocrmac || pip3 install numpy fb-idb pytesseract pillow ocrmac
+          brew install tesseract
+          brew tap facebook/fb && (brew trust facebook/fb || true) && brew install idb-companion || echo "idb-companion not available"
+
+      - name: Test organs
+        run: |
+          python3 .github/ios-check/make_organ.py organs/check
+          python3 .github/ios-check/make_organ.py organs/heavy --heavy
+          du -sh organs/*/check.orgue
+
+      # A pull request runs the large iPad, which also plays the heavy organ;
+      # main runs all three. Three devices one after another were twenty
+      # minutes of every pull request.
+      - name: Run on each device
+        env:
+          MP_IOS_DEVICES: ${{ github.event_name == 'pull_request' && 'iPad Pro 13' || '' }}
+        run: bash .github/ios-check/run_devices.sh "$APP" organs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-screenshots
+          path: ios-shots/
+          if-no-files-found: warn
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+  # iOS for real iPhones and iPads: arm64, unsigned, packed as an .ipa for
+  # sideloading. Apple runs nothing it has not signed, so the player signs it
+  # with their own Apple ID through AltStore or Sideloadly; nothing here needs
+  # a developer account. Built on release tags too, and published with them.
+  # Skipped on pull requests while the Apple runners are the bottleneck.
+  ios-device:
+    if: github.event_name != 'pull_request' && github.event.action != 'labeled'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      # As in the simulator job: what a configure leaves behind is kept.
+      - name: Xcode version
+        run: echo "XCODE=$(xcodebuild -version | tr -d ' \n')" >> "$GITHUB_ENV"
+
+      - name: Configure cache
+        id: configure-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/ios-sim/CMakeCache.txt
+            build/ios-sim/CMakeFiles
+            build/ios-sim/_deps
+          key: ios-device-configure-${{ env.XCODE }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', '**/CMakeLists.txt') }}
+
+      - name: Configure
+        run: cmake --preset ios-sim
+
+      - name: Save the configure cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.configure-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/ios-sim/CMakeCache.txt
+            build/ios-sim/CMakeFiles
+            build/ios-sim/_deps
+          key: ${{ steps.configure-cache.outputs.cache-primary-key }}
+
+      - name: Build
+        run: >
+          cmake --build build/ios-sim --config Release --target MasterpieceApp --
+          -sdk iphoneos -arch arm64
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      # An .ipa is a ZIP with the app in a Payload folder.
+      - name: Package
+        run: |
+          # Only the device build happens in this job, so there is one app.
+          APP=$(find build/ios-sim -name Masterpiece.app -type d | head -1)
+          test -n "$APP" || { echo "no Masterpiece.app"; exit 1; }
+          echo "$APP"
+          lipo -info "$APP/Masterpiece"
+          # Platform 2 is iOS on a device; the simulator is 7.
+          otool -l "$APP/Masterpiece" | grep -A4 "LC_BUILD_VERSION" | grep -q "platform 2" || { echo "not an iOS device binary"; exit 1; }
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry masterpiece-ios.ipa Payload
+          ls -la masterpiece-ios.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: masterpiece-ios
+          path: masterpiece-ios.ipa
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+  # Android: the APK for phones, tablets and the emulator. Signed with the
+  # release key from the repository's secrets when they are there (a fork's
+  # pull request cannot read them, and gets the debug key); a release tag
+  # will not publish an APK without it. The first step installs JUCE for the
+  # runner itself (see android/README.md), which is what takes the time.
+  android:
+    # Pull requests leave Android to dev and main: fewer runners a push.
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    env:
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      MP_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          bash cmake/ci-apt-mirror.sh
+          sudo apt-get install -y ccache > /dev/null
+
+      # Verovio's objects for both ABIs, kept as in the desktop jobs. Read by
+      # its CMake file from the environment, which Gradle passes on.
+      - name: Verovio compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache-verovio
+          key: verovio-android-${{ hashFiles('cmake/MpVerovio.cmake', 'cmake/MpVerovioStubs.cpp') }}
+
+      - name: Release key
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$MP_ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "MP_ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "signing with the release key"
+          elif [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ]; then
+            echo "a release needs the release key (secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD)"
+            exit 1
+          else
+            echo "no release key here: signing with the debug key"
+          fi
+
+      - name: Build
+        working-directory: android
+        env:
+          MP_VEROVIO_CCACHE_DIR: ${{ github.workspace }}/.ccache-verovio
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Check output
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "no APK"; exit 1; }
+          ls -la "$APK"
+          unzip -l "$APK" | grep -E "lib/(arm64-v8a|x86_64)/libjuce_jni.so"
+
+      # The App Bundle Google Play takes, signed with the same key. Kept as a
+      # CI download for uploading to Play, not published on the release: a
+      # phone cannot install a bundle directly.
+      - name: Play bundle
+        working-directory: android
+        env:
+          MP_VEROVIO_CCACHE_DIR: ${{ github.workspace }}/.ccache-verovio
+        run: |
+          ./gradlew bundleRelease --no-daemon
+          ls -la app/build/outputs/bundle/release/app-release.aab
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: play-bundle
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}0
+
+      # Named for what it is: the release publishes it as it stands.
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk masterpiece-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: masterpiece-android
+          path: masterpiece-android.apk
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+  # A preview branch's builds, at addresses that never change, as dev's are
+  # in dev-latest.yml: preview/audio-routing becomes the prerelease
+  # 0.12.0-audio-routing, its files replaced on each push. Testers download
+  # without signing in. A prerelease is never the latest release, so the
+  # site and the update check stay on the tagged release.
+  preview:
+    needs: [build, plugins, flatpak, android, ios, ios-device]
+    if: >-
+      always() && github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/preview/') &&
+      needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package
+        run: |
+          TAG="0.12.0-${GITHUB_REF_NAME#preview/}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          mkdir -p dist
+          for d in artifacts/*/; do
+            name=$(basename "$d")
+            case "$name" in
+              play-bundle|ios-simulator-screenshots) continue ;;
+              masterpiece-windows-setup|*-deb|*-flatpak|masterpiece-macos-*|masterpiece-plugins-macos-*|masterpiece-android|masterpiece-ios)
+                test "$(ls "$d" | wc -l)" = 1 || { echo "$name: expected one file, found:"; ls "$d"; exit 1; }
+                f=$(ls "$d")
+                case "$f" in *.deb) f="${name%-deb}.deb" ;; esac
+                cp "$d/$(ls "$d")" "dist/$f"
+                continue ;;
+            esac
+            case "$name" in
+              masterpiece-windows|masterpiece-plugins-windows) (cd "$d" && zip -qr "../../dist/${name}.zip" .) ;;
+              *) find "$d" -type f -name Masterpiece -exec chmod +x {} +
+                 tar -czf "dist/${name}.tar.gz" -C "$d" . ;;
+            esac
+          done
+          for b in $(ls dist); do mv "dist/$b" "dist/masterpiece-$TAG-${b#masterpiece-}"; done
+          ls -lh dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          short=${GITHUB_SHA:0:7}
+          notes="A test build of the branch $GITHUB_REF_NAME, ahead of dev: commit $short, built by $RUN. Replaced after each push to the branch."
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true ||
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "$TAG build $short" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create "$TAG" dist/* --title "$TAG build $short" --notes "$notes" \
+              --prerelease --latest=false --verify-tag
+          fi
+          keep=$(ls dist)
+          for a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+            echo "$keep" | grep -qx "$a" || gh release delete-asset "$TAG" "$a" -y
+          done

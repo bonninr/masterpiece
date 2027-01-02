@@ -1,0 +1,8 @@
+"Rank EQ" = "Ekvalizér řady"
+"Rank EQ..." = "Ekvalizér řady..."
+"EQ..." = "EQ..."
+"The rank's EQ, on every pipe of it. Its two shelves are the Bass and the Brightness of the rank." = "Ekvalizér řady, na každé její píšťale. Jeho dva šelfy jsou Bas a Jasnost řady."
+"The division's EQ, which each of its ranks hears before its own" = "Ekvalizér díla, který každá jeho řada slyší před svým vlastním"
+"A bass shelf and a brightness shelf at 0 dB, as the EQ comes" = "Basový a výškový šelf na 0 dB, jak ekvalizér přichází"
+"The parametric EQ of each rank chosen. Its two shelves are the Bass and the Brightness beside the level." = "Parametrický ekvalizér každé zvolené řady. Jeho dva šelfy jsou Bas a Jasnost vedle úrovně."
+"The division's whole EQ. Its two shelves are the Brightness and the Bass of this row." = "Celý ekvalizér díla. Jeho dva šelfy jsou Jasnost a Bas tohoto řádku."

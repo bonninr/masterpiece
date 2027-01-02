@@ -1,0 +1,2 @@
+"Adaptive compression" = "Adaptivní komprese"
+"Medium compression" = "Střední komprese"

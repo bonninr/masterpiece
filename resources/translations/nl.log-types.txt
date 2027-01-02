@@ -1,0 +1,7 @@
+"Log audio blocks: late ones and the slowest, once a second" = "Audioblokken loggen: de late en de traagste, eens per seconde"
+"Log render threads, once a second" = "Renderthreads loggen, eens per seconde"
+"Log voices: sounding, the most at once, the pool, once a second" = "Stemmen loggen: klinkend, de meeste tegelijk, de voorraad, eens per seconde"
+"Log compression, once a second" = "Compressie loggen, eens per seconde"
+"Log disk streaming: reads and underruns, once a second" = "Streamen van schijf loggen: leesacties en tekorten, eens per seconde"
+"Log memory: the samples resident, once a second" = "Geheugen loggen: de geladen samples, eens per seconde"
+"Off by default. Until Masterpiece is closed; in Copy the report too." = "Standaard uit. Tot Masterpiece wordt gesloten; ook in Rapport kopiëren."

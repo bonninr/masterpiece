@@ -1,0 +1,1 @@
+"Temperament, pitch and transposer for this organ. The small figure is the crescendo pedal's step, 0 when the pedal is closed." = "Temperace, ladění a transpozice pro tyto varhany. Malé číslo je stupeň crescendového pedálu, 0 při zavřeném pedálu."

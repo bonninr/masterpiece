@@ -1,0 +1,6 @@
+"Copy to ranks..." = "Naar pijpenrijen kopiëren..."
+"Copy to ranks" = "Naar pijpenrijen kopiëren"
+"Copy to" = "Kopiëren naar"
+"Every other rank" = "Alle andere pijpenrijen"
+"Choose one rank to copy from." = "Kies één pijpenrij om van te kopiëren."
+"Gives the rank shown, with each of its pipes, to the ranks you choose" = "Geeft de getoonde pijpenrij, met elk van haar pijpen, aan de pijpenrijen die u kiest"

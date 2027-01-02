@@ -1,0 +1,7 @@
+"Virtual displays" = "Wirtualne wyświetlacze"
+"Add panel" = "Dodaj panel"
+"Each panel shows the LCD message for its display number." = "Każdy panel pokazuje komunikat LCD dla swojego numeru wyświetlacza."
+"Display number" = "Numer wyświetlacza"
+"Remove this panel" = "Usuń ten panel"
+"Display" = "Wyświetlacz"
+"No message yet" = "Brak komunikatu"

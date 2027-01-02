@@ -1,0 +1,6 @@
+"Learn %1" = "%1 leren"
+"%1 already works these controls:" = "%1 bedient al deze bedieningselementen:"
+"Keep both: one press works all of them. Move here: only %1 answers it." = "Beide houden: één druk bedient ze allemaal. Hierheen verplaatsen: alleen %1 reageert erop."
+"Keep both" = "Beide houden"
+"Move here" = "Hierheen verplaatsen"
+"this control" = "dit element"

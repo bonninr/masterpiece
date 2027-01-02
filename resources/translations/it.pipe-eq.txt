@@ -1,0 +1,5 @@
+"Pipe EQ" = "EQ della canna"
+"Pipe EQ..." = "EQ della canna..."
+"The pipe's own EQ, on its attack, sustain and release" = "L'EQ propria della canna, su attacco, sostegno e rilascio"
+"Two bands at 0 dB, as the pipe's EQ comes" = "Due bande a 0 dB, come arriva l'EQ della canna"
+"A parametric EQ of the chosen pipe's own" = "Un'EQ parametrica propria della canna scelta"

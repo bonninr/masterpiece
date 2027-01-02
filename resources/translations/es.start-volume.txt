@@ -1,0 +1,2 @@
+"Starting volume" = "Volumen inicial"
+"The master volume each time the program starts, and the most a new organ starts at. An organ with a volume of its own loads at that." = "El volumen general cada vez que se inicia el programa, y el máximo con el que empieza un órgano nuevo. Un órgano con volumen propio carga con el suyo."

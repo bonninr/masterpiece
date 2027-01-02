@@ -1,0 +1,4 @@
+"Push button" = "Przycisk"
+"For a momentary button or a tab that springs back. One press draws the stop and the next press cancels it. Kept for the next stops learned." = "Dla przycisku bez blokady lub klapki, która wraca. Jedno naciśnięcie włącza głos, a następne go wyłącza. Obowiązuje też dla kolejnych uczonych głosów."
+"Press the button on the console and let it go. Each press then switches this stop, in place of the messages it had." = "Naciśnij przycisk na kontuarze i puść go. Każde naciśnięcie przełącza potem ten głos, zamiast komunikatów, które miał."
+"Now let it go..." = "Teraz puść..."

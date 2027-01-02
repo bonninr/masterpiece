@@ -1,0 +1,1 @@
+"Panic: silence every note still sounding. Right-click to map it to a piston" = "Paniek: alle nog klinkende noten het zwijgen opleggen. Rechtsklik om het aan een piston toe te wijzen"

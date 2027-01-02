@@ -1,0 +1,7 @@
+"Virtual displays" = "Virtuální displeje"
+"Add panel" = "Přidat panel"
+"Each panel shows the LCD message for its display number." = "Každý panel ukazuje zprávu LCD pro své číslo displeje."
+"Display number" = "Číslo displeje"
+"Remove this panel" = "Odebrat tento panel"
+"Display" = "Displej"
+"No message yet" = "Zatím žádná zpráva"

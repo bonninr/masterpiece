@@ -1,0 +1,6 @@
+"Copy to ranks..." = "Copia nelle file..."
+"Copy to ranks" = "Copia nelle file"
+"Copy to" = "Copia in"
+"Every other rank" = "Tutte le altre file"
+"Choose one rank to copy from." = "Scegli una fila da cui copiare."
+"Gives the rank shown, with each of its pipes, to the ranks you choose" = "Dà la fila mostrata, con ciascuna delle sue canne, alle file scelte"

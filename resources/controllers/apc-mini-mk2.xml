@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- APC mini mk2: RGB pads lit on channel 7 (full brightness), the 128-colour palette; single-colour buttons; nine linear faders. -->
+<controller name="APC mini mk2" type="matrix">
+  <port match="apc mini mk2"/>
+  <grid rows="10" columns="9"/>
+  <pads kind="note" channel="1" row="0" column="0" rows="8" columns="8" first="56" rowStep="-8" columnStep="1" shape="square" lampChannel="7"/>
+  <pads kind="note" channel="1" row="8" column="0" rows="1" columns="8" first="100" rowStep="0" columnStep="1" shape="round" labels="▲|▼|◀|▶|Volume|Pan|Send|Device"/>
+  <pads kind="note" channel="1" row="0" column="8" rows="8" columns="1" first="112" rowStep="1" columnStep="0" shape="round" labels="Clip Stop|Solo|Mute|Rec Arm|Select|Drum|Note|Stop All"/>
+  <pad kind="note" channel="1" row="8" column="8" number="122" shape="round" label="Shift"/>
+  <lamp on="21" off="0"/>
+  <colour name="Red" value="5"/>
+  <colour name="Orange" value="9"/>
+  <colour name="Yellow" value="13"/>
+  <colour name="Lime" value="17"/>
+  <colour name="Green" value="21"/>
+  <colour name="Mint" value="29"/>
+  <colour name="Cyan" value="37"/>
+  <colour name="Blue" value="45"/>
+  <colour name="Violet" value="49"/>
+  <colour name="Magenta" value="53"/>
+  <colour name="Pink" value="57"/>
+  <colour name="White" value="3"/>
+  <colour name="Dim red" value="7"/>
+  <colour name="Dim yellow" value="15"/>
+  <colour name="Dim green" value="23"/>
+  <colour name="Dim blue" value="47"/>
+  <colour name="Dim white" value="1"/>
+  <palette>
+    #000000 #1e1e1e #7f7f7f #ffffff #ff4c4c #ff0000 #590000 #190000
+    #ffbd6c #ff5400 #591d00 #271b00 #ffff4c #ffff00 #595900 #191900
+    #88ff4c #54ff00 #1d5900 #142b00 #4cff4c #00ff00 #005900 #001900
+    #4cff5e #00ff19 #00590d #001902 #4cff88 #00ff55 #00591d #001f12
+    #4cffb7 #00ff99 #005935 #001912 #4cc3ff #00a9ff #004152 #001019
+    #4c88ff #0055ff #001d59 #000819 #4c4cff #0000ff #000059 #000019
+    #874cff #5400ff #190064 #0f0030 #ff4cff #ff00ff #590059 #190019
+    #ff4c87 #ff0054 #59001d #220013 #ff1500 #993500 #795100 #436400
+    #033900 #005735 #00547f #0000ff #00454f #2500cc #7f7f7f #202020
+    #ff0000 #bdff2d #afed06 #64ff09 #108b00 #00ff87 #00a9ff #002aff
+    #3f00ff #7a00ff #b21a7d #402100 #ff4a00 #88e106 #72ff15 #00ff00
+    #3bff26 #59ff71 #38ffcc #5b8aff #3151c6 #877fe9 #d31dff #ff005d
+    #ff7f00 #b9b000 #90ff00 #835d07 #392b00 #144c10 #0d5038 #15152a
+    #16205a #693c1c #a8000a #de513d #d86a1c #ffe126 #9ee12f #67b50f
+    #1e1e30 #dcff6b #80ffbd #9a99ff #8e66ff #404040 #757575 #e0ffff
+    #a00000 #350000 #1ad000 #074200 #b9b000 #3f3100 #b35f00 #4b1502
+  </palette>
+  <!-- Nine linear faders under the pads, controllers 48 to 56. They show no value. -->
+  <faders feedback="no" setup="" release="">
+    <fader shape="fader" row="9" column="0" length="1" kind="cc" channel="1" number="48"/>
+    <fader shape="fader" row="9" column="1" length="1" kind="cc" channel="1" number="49"/>
+    <fader shape="fader" row="9" column="2" length="1" kind="cc" channel="1" number="50"/>
+    <fader shape="fader" row="9" column="3" length="1" kind="cc" channel="1" number="51"/>
+    <fader shape="fader" row="9" column="4" length="1" kind="cc" channel="1" number="52"/>
+    <fader shape="fader" row="9" column="5" length="1" kind="cc" channel="1" number="53"/>
+    <fader shape="fader" row="9" column="6" length="1" kind="cc" channel="1" number="54"/>
+    <fader shape="fader" row="9" column="7" length="1" kind="cc" channel="1" number="55"/>
+    <fader shape="fader" row="9" column="8" length="1" kind="cc" channel="1" number="56"/>
+  </faders>
+</controller>

@@ -1,0 +1,3 @@
+# Fill between, for the pipe faders in Voicing
+"Fill between" = "Vyplnit mezi"
+"Sets every other pipe from the marked ones: on a smooth curve through them, and level beyond the first and the last. A pipe set by itself is marked with a dot; a right-click marks it or takes the mark away." = "Nastaví všechny ostatní píšťaly podle označených: po plynulé křivce, za první a poslední stejně jako ona. Píšťala nastavená samostatně dostane tečku; kliknutí pravým tlačítkem ji označí nebo označení zruší."

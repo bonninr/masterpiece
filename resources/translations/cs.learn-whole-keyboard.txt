@@ -1,0 +1,1 @@
+"Press the first and the last key of the keyboard. The same key pressed twice takes the whole keyboard." = "Stiskněte první a poslední klávesu klaviatury. Stejná klávesa stisknutá dvakrát vezme celou klaviaturu."

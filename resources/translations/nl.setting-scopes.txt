@@ -1,0 +1,5 @@
+"All organs" = "Alle orgels"
+"The same on every organ" = "Op elk orgel hetzelfde"
+"Saved for the organ loaded" = "Opgeslagen voor het geladen orgel"
+"Save for all organs" = "Voor alle orgels opslaan"
+"Saved for the organ loaded; an organ with no mapping of its own here uses it too" = "Opgeslagen voor het geladen orgel; een orgel zonder eigen toewijzing hier gebruikt het ook"

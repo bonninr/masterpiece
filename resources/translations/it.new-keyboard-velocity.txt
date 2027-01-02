@@ -1,0 +1,2 @@
+"Ignore velocity on newly mapped manuals" = "Ignora la velocità sui manuali appena assegnati"
+"For every organ: a manual mapped from now on plays every key at the same strength. Off for velocity-sensitive keyboards. Manuals already mapped keep their own setting, in their MIDI window." = "Per ogni organo: un manuale assegnato da ora in poi suona ogni tasto con la stessa forza. Disattivato per tastiere sensibili alla velocità. I manuali già assegnati mantengono la propria impostazione, nella loro finestra MIDI."
