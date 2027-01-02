@@ -85,13 +85,25 @@ if(NOT contents MATCHES "askForFullScreen")
 
     bool isTied = false;
 
-    // When full screen was last asked for or given back.
-    std::optional<uint32> fullScreenAsked;
+    // On the way to full screen or back: when the window last took a step, and its place before.
+    bool isGoing = false;
+    std::optional<uint32> lastStep;
+    Rectangle<int> boundsBeforeFullScreen;
 
-    // The desktop takes a few steps to get there.
-    bool isFullScreenSettling() const
+    // A step on that way is no move: the other windows stay. The way ends at the old place, or with a
+    // step that comes a second after the last one.
+    bool isFullScreenStep()
     {
-        return fullScreenAsked.has_value() && Time::getMillisecondCounter() - *fullScreenAsked < 1000;
+        if (! isGoing)
+            return false;
+
+        const auto now    = Time::getMillisecondCounter();
+        const auto isBack = physicalBounds == boundsBeforeFullScreen;
+        const auto isStep = isBack || ! lastStep.has_value() || now - *lastStep < 1000;
+
+        lastStep = now;
+        isGoing  = isStep && ! isBack;
+        return isStep;
     }
 
     // Whether a window's list of states, or the desktop's list of what it can do, names full screen.
@@ -110,55 +122,69 @@ if(NOT contents MATCHES "askForFullScreen")
         return std::find (atoms, atoms + prop.numItems, wanted) != atoms + prop.numItems;
     }
 
-    // Asks the desktop for its own full screen, or gives it back. False when it has none.
-    bool askForFullScreen (bool on)
+    // Whether the desktop has full screen of its own for this window.
+    bool isFullScreenOffered() const
     {
         if (windowH == 0 || parentWindow != 0)
             return false;
 
-        const auto tieOthers = [this]
-        {
-            for (int i = 0; i < getNumPeers(); ++i)
-                if (auto* other = dynamic_cast<LinuxComponentPeer*> (getPeer (i)))
-                    if (other != this)
-                        other->updateTransientFor();
-        };
+        auto* symbols = X11Symbols::getInstance();
+        auto* display = XWindowSystem::getInstance()->getDisplay();
+        return namesFullScreen (symbols->xRootWindow (display, symbols->xDefaultScreen (display)), "_NET_SUPPORTED");
+    }
 
-        // The other windows stay in front all the way: tied before, and let go after.
+    // Asks the desktop for its full screen, or gives it back. The desktop sizes the window and puts it
+    // back, and the place it goes back to is noted here alone.
+    void askForFullScreen (bool on, Rectangle<int>& boundsToReturnTo)
+    {
+        // The desktop has ended it already: the window stays where it is now.
+        const auto isOver = ! on && lastStep.has_value() && ! namesFullScreen (windowH, "_NET_WM_STATE");
+
+        if (isOver)
+            boundsToReturnTo = component.getBounds();
+
         if (on)
-            tieOthers();
+        {
+            boundsBeforeFullScreen = physicalBounds;
+        }
+        else
+        {
+            const ScopedValueSetter<bool> scope { inConfigureNotifyHandler, true };
+            component.setBounds (boundsToReturnTo);
+        }
+
+        isGoing = ! isOver;
+        lastStep.reset();
 
         auto* symbols = X11Symbols::getInstance();
         auto* display = XWindowSystem::getInstance()->getDisplay();
-        const auto root = symbols->xRootWindow (display, symbols->xDefaultScreen (display));
-        const auto offered = namesFullScreen (root, "_NET_SUPPORTED");
+        XWindowSystemUtilities::ScopedXLock xLock;
 
-        if (offered)
-        {
-            fullScreenAsked = Time::getMillisecondCounter();
+        XEvent message{};
+        message.xclient.type         = ClientMessage;
+        message.xclient.window       = windowH;
+        message.xclient.format       = 32;
+        message.xclient.message_type = XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE");
+        message.xclient.data.l[0]    = on ? 1 : 0;
+        message.xclient.data.l[1]    = (long) XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_FULLSCREEN");
+        message.xclient.data.l[3]    = 1;
 
-            XWindowSystemUtilities::ScopedXLock xLock;
-            XEvent message{};
-            message.xclient.type         = ClientMessage;
-            message.xclient.window       = windowH;
-            message.xclient.format       = 32;
-            message.xclient.message_type = XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE");
-            message.xclient.data.l[0]    = on ? 1 : 0;
-            message.xclient.data.l[1]    = (long) XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_FULLSCREEN");
-            message.xclient.data.l[3]    = 1;
+        symbols->xSendEvent (display, symbols->xRootWindow (display, symbols->xDefaultScreen (display)), False,
+                             SubstructureRedirectMask | SubstructureNotifyMask, &message);
+    }
 
-            symbols->xSendEvent (display, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &message);
-        }
-
-        if (! on)
-            tieOthers();
-
-        return offered;
+    // The other windows are tied to this one, or let go: each finds out by itself.
+    void updateOtherWindows()
+    {
+        for (int i = 0; i < getNumPeers(); ++i)
+            if (auto* other = dynamic_cast<LinuxComponentPeer*> (getPeer (i)))
+                if (other != this)
+                    other->updateTransientFor();
     }
 ]=] contents "${contents}")
 
   # The steps to full screen and back are no move: the other windows stay.
-  string(REPLACE "${move}" "${move}            || isFullScreenSettling()
+  string(REPLACE "${move}" "${move}            || isFullScreenStep()
 " contents "${contents}")
 
   string(REPLACE "${show}" "${show}        // Full screen may have begun or ended since this window was made.
@@ -170,25 +196,17 @@ if(NOT contents MATCHES "askForFullScreen")
   string(REPLACE "${kiosk}" [=[
     auto* peer = dynamic_cast<LinuxComponentPeer*> (comp->getPeer());
 
-    // Still in the desktop's full screen, or on the way there.
-    const auto isOn = peer != nullptr
-                      && (peer->isFullScreenSettling() || LinuxComponentPeer::namesFullScreen (peer->getWindowHandle(), "_NET_WM_STATE"));
+    // The other windows stay in front all the way: tied before, and let go after.
+    if (enableOrDisable && peer != nullptr)
+        peer->updateOtherWindows();
 
-    if (peer == nullptr || ! peer->askForFullScreen (enableOrDisable))
-    {
-        if (enableOrDisable)
-            comp->setBounds (getDisplays().getDisplayForRect (comp->getScreenBounds())->logicalBounds.getSmallestIntegerContainer());
-    }
-    else if (! enableOrDisable)
-    {
-        // The desktop ended it, and the window stays where it is now.
-        if (! isOn)
-            kioskComponentOriginalBounds = comp->getBounds();
+    if (peer != nullptr && peer->isFullScreenOffered())
+        peer->askForFullScreen (enableOrDisable, kioskComponentOriginalBounds);
+    else if (enableOrDisable)
+        comp->setBounds (getDisplays().getDisplayForRect (comp->getScreenBounds())->logicalBounds.getSmallestIntegerContainer());
 
-        // The desktop puts the window back: the place is noted here and not asked for.
-        const ScopedValueSetter<bool> scope { peer->inConfigureNotifyHandler, true };
-        comp->setBounds (kioskComponentOriginalBounds);
-    }
+    if (! enableOrDisable && peer != nullptr)
+        peer->updateOtherWindows();
 ]=] contents "${contents}")
 
   file(WRITE "${source}" "${contents}")

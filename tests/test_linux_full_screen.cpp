@@ -86,6 +86,20 @@ struct Desk {
     return property(handle(window), atom("_NET_WM_WINDOW_TYPE"), XA_ATOM) == atom("_NET_WM_WINDOW_TYPE_DIALOG");
   }
 
+  // The program's waiting events, for as long as the answer is not there. They
+  // are fetched here too: a test before this one may have ended JUCE and begun
+  // it again with its windows' events outside the message loop.
+  bool comes(const std::function<bool()>& there, int ms = 3000) const {
+    const auto end = juce::Time::getMillisecondCounter() + (juce::uint32)ms;
+    while (!there()) {
+      if (juce::Time::getMillisecondCounter() > end) return false;
+      if (juce::detail::dispatchNextMessageOnSystemQueue(true)) continue;
+      juce::Thread::sleep(2);
+      sync();
+    }
+    return true;
+  }
+
   static ::Window handle(const juce::Component& window) {
     auto* peer = window.getPeer();
     return peer != nullptr ? (::Window) reinterpret_cast<juce::pointer_sized_uint>(peer->getNativeHandle()) : 0;
@@ -114,16 +128,6 @@ private:
   juce::X11Symbols* x = juce::X11Symbols::getInstance();
   ::Display* display;
 };
-
-// The program's waiting events, for as long as the answer is not there.
-bool comes(const std::function<bool()>& there, int ms = 3000) {
-  const auto end = juce::Time::getMillisecondCounter() + (juce::uint32)ms;
-  while (!there()) {
-    if (juce::Time::getMillisecondCounter() > end) return false;
-    if (!juce::detail::dispatchNextMessageOnSystemQueue(true)) juce::Thread::sleep(2);
-  }
-  return true;
-}
 }  // namespace
 
 class LinuxFullScreenTest final : public mp::test::Test {
@@ -183,7 +187,7 @@ public:
     MP_CHECK(free(page) && free(console), "a page in a window of its own is not");
     desk.mark(console, true);
     desk.place(console, screen);
-    MP_CHECK(comes([&] { return console.getBounds() == screen; }), "the console fills the screen");
+    MP_CHECK(desk.comes([&] { return console.getBounds() == screen; }), "the console fills the screen");
     {
       juce::AlertWindow alert("The organ is locked", "Its samples play in Hauptwerk alone.", juce::MessageBoxIconType::InfoIcon);
       alert.setVisible(true);
@@ -199,24 +203,27 @@ public:
     MP_CHECK(desk.placeOf(console) == screen, "and the desktop puts the window back by itself");
     MP_CHECK(free(floating) && free(dialog), "the windows are let go");
     MP_CHECK(tied(settings), "the one tied for good stays so");
-    // The desktop does it in two steps, the second one a move alone.
+    // The desktop does it in two steps, the second one a move alone, and may take its time.
     desk.mark(console, false);
     desk.place(console, before.withPosition(0, 0));
-    MP_CHECK(comes([&] { return console.getBounds() == before.withPosition(0, 0); }), "the size first");
+    MP_CHECK(desk.comes([&] { return console.getBounds() == before.withPosition(0, 0); }), "the size first");
+    juce::Thread::sleep(1050);
     desk.place(console, before);
-    MP_CHECK(comes([&] { return console.getBounds() == before; }), "then the place");
+    MP_CHECK(desk.comes([&] { return console.getBounds() == before; }), "then the place");
     MP_CHECK(desk.placeOf(settings) == settingsAt, "the window beside it has not moved");
+    desk.place(console, before.translated(30, 20));
+    MP_CHECK(desk.comes([&] { return console.getBounds() == before.translated(30, 20); }), "a move after that");
+    MP_CHECK(desk.placeOf(settings) == settingsAt.translated(30, 20), "takes the window along");
 
     // The desktop ends full screen by itself: the window stays where it put it.
     desktop.setKioskModeComponent(&console, false);
     desk.mark(console, true);
     desk.place(console, screen);
-    MP_CHECK(comes([&] { return console.getBounds() == screen; }), "full screen again");
-    juce::Thread::sleep(1050);
+    MP_CHECK(desk.comes([&] { return console.getBounds() == screen; }), "full screen again");
     const juce::Rectangle<int> half(0, 0, 640, 480);
     desk.mark(console, false);
     desk.place(console, half);
-    MP_CHECK(comes([&] { return console.getBounds() == half; }), "the desktop takes it out");
+    MP_CHECK(desk.comes([&] { return console.getBounds() == half; }), "the desktop takes it out");
     desktop.setKioskModeComponent(nullptr, false);
     MP_CHECK(desk.placeOf(console) == half && console.getBounds() == half, "the window stays there");
   }

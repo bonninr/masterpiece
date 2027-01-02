@@ -52,7 +52,7 @@ stop_answers() { shot $1-a; local p; p=$(python3 "$HERE/knob.py" "$O/$WM-$N-$1-a
 scene() { # <name> <title> <menu x> <item x> <item y> <button x> <button y> <file dialog's title>
   local s c r; menu $3 $4 $5; s=$(await "$2" 24); [ -z "$s" ] && { shot $1-none; say "$1 | no such window"; xdotool key Escape Escape; sleep 1; return; }
   sleep 1; r="opens in front: $(over $s $main)"
-  if [ -n "$8" ]; then click $s $6 $7; c=$(await "$8" 40); sleep 1; shot $1-dialog; if [ -n "$c" ]; then r="$r | file dialog in front: $(over $c $s)"; pkill -x zenity; sleep 1; else r="$r | no file dialog"; fi; fi
+  if [ -n "$8" ]; then click $s $6 $7; c=$(await "$8" 40); sleep 1; shot $1-dialog; if [ -n "$c" ]; then r="$r | file dialog in front: $(over $c $s)"; pkill -x zenity; sleep 1; elif pgrep -x zenity > /dev/null; then r="$r | file dialog of the session itself, X windows with the focus: $(prop -root _NET_ACTIVE_WINDOW | sed 's/.*# //')"; pkill -x zenity; sleep 1; r="$r, after it $(prop -root _NET_ACTIVE_WINDOW | sed 's/.*# //')"; else r="$r | no file dialog"; fi; fi
   r="$r | stop answers: $(stop_answers $1) | in front after that: $(over $s $main)"
   say "$1 | $r | $(state $s) for $(prop -id $s WM_TRANSIENT_FOR | grep -o '0x[0-9a-f]*') main $main"; last=$s
 }
@@ -78,14 +78,26 @@ scenes() {
   scene combinations 'Combinations' 83 110 190 0 0 ""; scene recorder '"Recorder' 271 290 69 0 0 ""
   scene open '"Open' 26 60 47 0 0 ""; xdotool key Escape; sleep 1
   key F11; p1=$(box $last 2>/dev/null); say "back in a window | $(box $main) | windows open: $(for w in $(ids _NET_CLIENT_LIST); do prop -id $w WM_NAME | sed 's/.*= //'; done | tr '\n' ' ')"; shot back
-  # The console closed with Settings open beside it: the program ends by itself.
-  click $main 200 18; sleep 1; click $main 215 47; await '"Settings"' 24 > /dev/null; sleep 1; wmctrl -i -c $main; sleep 2; q=$(win 'favourites'); [ -n "$q" ] && { say "the question before the end | in front of the console: $(over $q $main) | $(prop -id $q _NET_WM_WINDOW_TYPE | sed 's/.*TYPE_//')"; shot question; xdotool key Escape; }; for i in $(seq 40); do kill -0 $prog 2>/dev/null || break; sleep 0.25; done
-  if kill -0 $prog 2>/dev/null; then say "closed with Settings open | still running after 10 s"; else wait $prog; say "closed with Settings open | the program ended, exit code $?"; fi
   stop
   # A start in full screen, the organ still loading.
   LD_PRELOAD="$PWD/slow.so" "$P" --odf "$ODF" --fullscreen > "$O/$WM-$N-big.out" 2>&1 & prog=$!; l=$(await '"Loading' 60); for i in 1 2 3 4; do sleep 0.7; shot load$i; done
   m=$(win '"Masterpiece'); n=$(win '"Loading'); say "start in full screen | console $(box $m) $(state $m) | loading window ${n:-none} $([ -n "$n" ] && echo "in front: $(over $n $m)")"
   await "$CONSOLE" 400 > /dev/null; sleep 1; main=$(win "$CONSOLE"); shot loaded; say "loaded | console $(box $main) $(state $main)"; stop
+}
+# Closed while maximised, started again, and once through full screen.
+again() {
+  local i j k; start "$ODF"; wmctrl -i -r $main -b add,maximized_vert,maximized_horz; sleep 1; i="$(box $main) $(state $main)"; stop; cp "$HOME/.config/Masterpiece/window.txt" "$O/$WM-$N-window.txt"
+  start "$ODF"; j="$(box $main) $(state $main)"; key F11; k=$(box $main); key F11; say "maximised, then started again | maximised $i | the new start $j | full $k | after $(box $main) $(state $main)"; stop
+}
+# The console closed with Settings open beside it: the question is answered, and the program ends by itself.
+closing() {
+  local q; start "$ODF"; click $main 200 18; sleep 1; click $main 215 47; await '"Settings"' 24 > /dev/null; sleep 1; wmctrl -i -c $main; sleep 2; q=$(win 'favourites')
+  if [ -n "$q" ]; then
+    say "the question before the end | in front of the console: $(over $q $main) | $(title $q) | focus $(prop -root _NET_ACTIVE_WINDOW | sed 's/.*# //') question $q"; shot question
+    xdotool key Escape; sleep 2; if [ -n "$(win 'favourites')" ]; then say "the question before the end | Escape does not answer it"; click $q 418 177; else say "the question before the end | Escape answers it"; fi
+  fi
+  for i in $(seq 40); do kill -0 $prog 2>/dev/null || break; sleep 0.25; done
+  if kill -0 $prog 2>/dev/null; then say "closed with Settings open | still running after 10 s"; stop; else wait $prog; say "closed with Settings open | the program ended, exit code $?"; fi
 }
 for a in "$@"; do
   N=${a%%=*}; P=${a#*=}; export HOME=$RT/home-$N; mkdir -p "$HOME/.config/Masterpiece/organs"
@@ -95,17 +107,20 @@ for a in "$@"; do
 done
 if [ $WM = wayland ]; then echo "display $DISPLAY"; for i in $(seq 40); do prop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep 0.25; done
 else export DISPLAY=:77; Xvfb $DISPLAY -screen 0 1600x900x24 > /dev/null 2>&1 & xpid=$!; sleep 1.5; export DISPLAY=:77; desktop; fi
-for a in "$@"; do N=${a%%=*}; P=${a#*=}; export HOME=$RT/home-$N; scenes; done
+# The program from before runs the last two scenes alone.
+for a in "$@"; do N=${a%%=*}; P=${a#*=}; export HOME=$RT/home-$N; [ $N = before ] || scenes; again; closing; done
 [ $WM = wayland ] || { kill $wpid $xpid; sleep 1; }
 # Two screens side by side: the console goes to the second one, the page "Right jamb" has a window of its own on the first.
 X=2400
+# GNOME's own X11 window manager ends at once on this display driver: its Wayland session has the two screens.
+[ $WM = mutter ] && exit 0
 [ $WM = wayland ] || { export DISPLAY=:78
 sudo Xorg $DISPLAY -config "$HERE/two-screens.conf" -noreset -novtswitch -sharevts -ac -logfile /tmp/xorg.log > /tmp/xorg.out 2>&1 & sleep 3
 for o in DUMMY0 DUMMY1; do xrandr --addmode $o 1600x900; done; xrandr --output DUMMY0 --mode 1600x900 --pos 0x0 --output DUMMY1 --mode 1600x900 --pos 1600x0; sleep 1
 }
 xrandr | grep -E "Screen| connected"; [ $WM = wayland ] || desktop
 for a in "$@"; do
-  N=${a%%=*}; P=${a#*=}; cp -r "$RT/home-$N" "$RT/two-$N"; export HOME=$RT/two-$N; rm -f "$HOME/.config/Masterpiece/window.txt"
+  N=${a%%=*}; P=${a#*=}; [ $N = before ] && continue; cp -r "$RT/home-$N" "$RT/two-$N"; export HOME=$RT/two-$N; rm -f "$HOME/.config/Masterpiece/window.txt"
   printf '# Masterpiece per-organ settings\npagewindow 1 40 60 900 420 -1 0 0\n' > "$HOME/.config/Masterpiece/organs/Two-Screens-4711.mporgan"
   start "$ODF"; page=$(await 'Right jamb' 40); wmctrl -i -r $main -e 0,1750,60,-1,-1; sleep 1; a1=$(box $main); key F11; f=$(box $main); s=$(state $main); shot two
   say "two screens | window $a1 | full $f $s | the page's window $(box $page) | its stop answers: $(stop_answers two-page page) | the console's: $(stop_answers two-main)"
