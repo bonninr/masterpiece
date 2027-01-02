@@ -1669,6 +1669,16 @@ bool MidiMap::hasChannelBinding(int deviceId, int channel) const {
   return false;
 }
 
+int MidiMap::moveKeyboardBindings(Id from, Id to) {
+  int moved = 0;
+  for (auto& b : keyboardBindings_)
+    if (b.keyboardId == from) {
+      b.keyboardId = to;
+      ++moved;
+    }
+  return moved;
+}
+
 void MidiMap::removeKeyboardBindingsFor(Id keyboardId) {
   keyboardBindings_.erase(
       std::remove_if(keyboardBindings_.begin(), keyboardBindings_.end(),
@@ -2036,36 +2046,50 @@ std::unordered_map<Id, Id> switchesTogether(const OrganModel& model) {
   return together;
 }
 
-int moveSwitchMidiToOwners(MidiMap& map, const std::unordered_map<Id, Id>& owners) {
-  const auto kind = MidiTargetKind::Switch;
+namespace {
+// One target's events, sends and computer keys, added to another's.
+int moveTargetMidi(MidiMap& map, MidiTargetKind kind, Id from, Id to) {
   int moved = 0;
-  for (const auto& [copyId, owner] : owners) {
-    const auto received = map.bindingsFor(kind, copyId);
-    if (!received.empty()) {
-      std::vector<MidiBinding> rows;
-      for (const MidiBinding* b : map.bindingsFor(kind, owner)) rows.push_back(*b);
-      for (const MidiBinding* b : received) rows.push_back(*b);
-      moved += static_cast<int>(received.size());
-      map.unbindTarget(kind, copyId);
-      map.setBindingsFor(kind, owner, rows);
-    }
-    auto sent = map.sendsFor(kind, copyId);
-    if (!sent.empty()) {
-      auto rows = map.sendsFor(kind, owner);
-      moved += static_cast<int>(sent.size());
-      rows.insert(rows.end(), sent.begin(), sent.end());
-      map.setSendsFor(kind, copyId, {});
-      map.setSendsFor(kind, owner, rows);
-    }
-    auto keys = map.shortcutsFor(kind, copyId);
-    if (!keys.empty()) {
-      auto rows = map.shortcutsFor(kind, owner);
-      moved += static_cast<int>(keys.size());
-      rows.insert(rows.end(), keys.begin(), keys.end());
-      map.setShortcutsFor(kind, copyId, {});
-      map.setShortcutsFor(kind, owner, rows);
-    }
+  const auto received = map.bindingsFor(kind, from);
+  if (!received.empty()) {
+    std::vector<MidiBinding> rows;
+    for (const MidiBinding* b : map.bindingsFor(kind, to)) rows.push_back(*b);
+    for (const MidiBinding* b : received) rows.push_back(*b);
+    moved += static_cast<int>(received.size());
+    map.unbindTarget(kind, from);
+    map.setBindingsFor(kind, to, rows);
   }
+  auto sent = map.sendsFor(kind, from);
+  if (!sent.empty()) {
+    auto rows = map.sendsFor(kind, to);
+    moved += static_cast<int>(sent.size());
+    rows.insert(rows.end(), sent.begin(), sent.end());
+    map.setSendsFor(kind, from, {});
+    map.setSendsFor(kind, to, rows);
+  }
+  auto keys = map.shortcutsFor(kind, from);
+  if (!keys.empty()) {
+    auto rows = map.shortcutsFor(kind, to);
+    moved += static_cast<int>(keys.size());
+    rows.insert(rows.end(), keys.begin(), keys.end());
+    map.setShortcutsFor(kind, from, {});
+    map.setShortcutsFor(kind, to, rows);
+  }
+  return moved;
+}
+} // namespace
+
+int moveSwitchMidiToOwners(MidiMap& map, const std::unordered_map<Id, Id>& owners) {
+  int moved = 0;
+  for (const auto& [copyId, owner] : owners) moved += moveTargetMidi(map, MidiTargetKind::Switch, copyId, owner);
+  return moved;
+}
+
+int moveKeyboardMidi(MidiMap& map, Id picture, Id manual) {
+  int moved = map.moveKeyboardBindings(picture, manual) + moveTargetMidi(map, MidiTargetKind::Keyboard, picture, manual);
+  for (int channel = 1; channel <= 16; ++channel)
+    moved += moveTargetMidi(map, MidiTargetKind::RouteKeyboard, routeKeyboardTarget(picture, channel),
+                            routeKeyboardTarget(manual, channel));
   return moved;
 }
 

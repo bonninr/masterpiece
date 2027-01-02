@@ -148,7 +148,7 @@ The noises of keys and stops keep their whole releases. Short releases are held 
 **Default:** off. **Takes effect:** at the next load. The settings file stores `shortreleases 1`.
 
 ### Preload
-**Preload** limits how much of each attack is resident. **Whole samples** holds the file from its start to its end. **First loop** holds each attack from its start to the end of its sustain loop plus a margin of 8,192 frames for the loop crossfade, which is all a held note plays.
+**Preload** limits how much of each attack is resident. **Whole samples** holds the file from its start to its end. **First loop** holds each attack from its start to the end of its sustain loop plus a margin of 8,192 frames for the loop crossfade, which is all a held note plays. Bells, drums and noises play to the end of their file, and **First loop** keeps them whole.
 
 **Default:** **Whole samples**. **Takes effect:** at the next load.
 
@@ -414,8 +414,8 @@ The cache settings are on the **General** tab of the settings window, the same f
 
 | Option | What it does |
 |---|---|
-| **Before playing** | The load writes the cache before the organ can be played. The first load of an organ takes longer, and nothing competes with the sound. The loading dialog shows **Creating the sample cache** with the bytes written, the rate and the time left. The button **Skip cache** opens the organ at once and stops the write; the next load reads the samples again. |
-| **During silences** | The organ plays at once. The write runs on its own thread at the system's lowest scheduling class and waits while the organ is being played. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
+| **Before playing** | The organ opens with its cache complete, and nothing competes with the sound. On a fast disk Masterpiece writes the cache while the samples load. On a slower disk, and for an organ under 512 MB, it writes the cache after them. The loading dialog shows **Creating the sample cache** for the part still to write, with the bytes written, the rate and the time left. The button **Skip cache** opens the organ at once and stops the write; the next load reads the samples again. |
+| **During silences** | The organ plays at once. On a fast disk part of the cache is there by then. The rest runs on its own thread at the system's lowest scheduling class and waits while the organ is being played. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
 
 **Default:** **Before playing**. **Takes effect:** at the next load. Stored as `cachewhileplaying` in `settings.mpglobal`.
 
@@ -429,7 +429,7 @@ The box is off by default. The organ then opens with all its pipes in memory, af
 
 | Option | What it does |
 |---|---|
-| **Load the most used** | The pipes first in the **Load first** order stay in memory, and the others stay on the disk. A key asks for its pipe, which is read and then sounds. Masterpiece keeps some room free for these pipes. When that room is used up, the least used pipes make way during a silence. The status line shows **N % in memory, the rest on disk**. |
+| **Load the most used** | The pipes first in the **Load first** order stay in memory, and the others stay on the disk. A key asks for its pipe, which is read and then sounds. Masterpiece keeps some room free for these pipes. When that room is used up, the least used pipes make way during a silence. An offline render in a DAW waits for each pipe, and the least used ones make way while the music plays. The status line shows **N % in memory, the rest on disk**. |
 | **Stop loading** | The load stops at the limit, and the pipes not loaded stay silent. |
 
 The sample cache always holds the whole organ. **Default:** **Load the most used**. **Takes effect:** at the next load. `settings.mpglobal` holds `whenmemoryfull 0` for **Stop loading**.
@@ -463,7 +463,7 @@ A cache is read only when its stored fingerprint equals the fingerprint of the l
 - The organ's stamp, `loadedStamp`: the definition's path, its size and its modification time. For a GrandOrgue organ the stamp also holds a hash of the converted sample table, so a cache made by an older importer has a different fingerprint. For an organ opened from its kept copy (see below) the stamp is the original's.
 - The resident format, mono, the load rate and **Preload**.
 - **Compression in memory**: a compressed organ's cache holds the samples compressed.
-- The loop selection.
+- The loop selection, and the loops a GrandOrgue definition states.
 - Release streaming, the fixed head, the hold share, **Releases** and **Release length**.
 - **Notes loaded**.
 - Whether the publisher's licence was confirmed for the organ, and how many samples wait for it.
@@ -649,7 +649,7 @@ The loading dialog names each phase and shows its progress.
 | **Finding the samples** | The previous organ's audio is released, then the samples the pipework plays are listed and looked for on disk and in the cache. |
 | **Loading samples from the cache** | A valid cache is read in one pass, with a progress bar. |
 | **Loading samples** | The long phase, with a count of samples and an estimate of the time left. |
-| **Creating the sample cache** | The cache is written, when **Before playing** is chosen and no valid cache existed. The button reads **Skip cache** during this phase; it stops the write, and the organ opens without its cache. |
+| **Creating the sample cache** | Masterpiece writes what the cache still lacks, when **Before playing** is chosen and no valid cache existed. The button reads **Skip cache** during this phase; it stops the write, and the organ opens without its cache. |
 | **Preparing to play** | The audio graph, MIDI map and combinations. |
 | **Building the console** | The console artwork is decoded. |
 

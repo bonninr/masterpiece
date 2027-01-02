@@ -10,6 +10,7 @@
 #include "../src/mp_audio/PatientDevice.h"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -21,6 +22,7 @@ struct Opens {
   int takesMs = 0;
   int calls = 0;
   int closes = 0;
+  int panels = 0;
   std::vector<double> rates;
   std::vector<int> buffers;
   std::vector<int> outputs;
@@ -44,6 +46,8 @@ public:
   void start(juce::AudioIODeviceCallback*) override {}
   void stop() override {}
   bool isPlaying() override { return false; }
+  bool hasControlPanel() const override { return true; }
+  bool showControlPanel() override { return ++opens_.panels > 0; }
   juce::String getLastError() override { return {}; }
   juce::StringArray getOutputChannelNames() override { return {"1", "2", "3", "4"}; }
   juce::StringArray getInputChannelNames() override { return {}; }
@@ -112,6 +116,18 @@ public:
       mp::PatientDevice device(std::make_unique<FakeDevice>("No callbacks", opens), waits, 40);
       MP_CHECK(openAt96k(device) == "Can't start device" && opens.calls == 1 && device.lastAttempts() == 1,
                "a slow failure is reported at once: " + std::to_string(opens.calls));
+    }
+    {
+      // The driver's own panel: the program hears of it before it opens, and
+      // takes its floating windows out of the way.
+      Opens opens;
+      mp::PatientDevice device(std::make_unique<FakeDevice>("Panel", opens), waits);
+      int before = -1;
+      const auto kept = std::exchange(mp::PatientDevice::beforePanel, [&] { before = opens.panels; });
+      const bool shown = device.hasControlPanel() && device.showControlPanel();
+      mp::PatientDevice::beforePanel = kept;
+      MP_CHECK(shown && opens.panels == 1 && before == 0,
+               "the program hears of the driver's panel before it opens: " + std::to_string(before));
     }
     MP_CHECK(mp::PatientDevice::kQuickFailMs < 3000, "JUCE's 3 s callback wait counts as slow");
     const auto defaults = mp::PatientDevice::defaultWaits();

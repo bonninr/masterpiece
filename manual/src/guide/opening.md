@@ -120,6 +120,7 @@ When the `.organ` file sits in another folder, the **Organ folder** row names th
 - A line under the list gives the size of the install and the room on the drive: **Installs N component(s), \<size\>**.
 - **Sample storage** sets how the installed samples are stored: **Keep as shipped**, the default, or **Lossless WavPack**, every sample re-encoded bit for bit in less space. Each sample is encoded beside the original, decoded back and checked before it replaces the original: the same audio bit for bit, the same length, loops and markers. A sample already in WavPack, a sample in another format than 16- or 24-bit PCM, and a sample that fails the check stay as shipped. A converted sample keeps its file name, so the organ definition stays as it is. **Storing the samples with WavPack...** shows the progress. **Cancel** stops the conversion: the organ stays installed, and each sample is either as shipped or fully converted. At the end, **Install report** gives the size of the samples before and after, the time taken, and each sample kept as shipped with the reason. Other programs that read the same organs folder need WavPack support for converted samples.
 - At the end: **Installed: \<organ\>. It is listed in Open, under Installed.**, with a button that opens it. **Install another package...** closes the window and asks for the next package, for several organs or packages in a row.
+- The alert **Encrypted package** comes before the install starts. It names an encrypted organ definition and counts the encrypted samples. **Install** stays available.
 - A package that brings no definition Masterpiece opens, such as an encrypted `.hbx` or sample packages for another organ: **Installed: \<package\>. No organ definition Masterpiece opens came with it.**
 - A package that is not an organ's: **This package cannot be installed: \<reason\>**, or **This package holds no organ to install.**
 
@@ -160,7 +161,7 @@ Open any one file of a set. Masterpiece finds the others in the same folder.
 | One archive | `Name.CompPkg.Hauptwerk.rar` | Read alone. |
 | Numbered parts | `01_Name...rar`, `02_Name...rar`, `03_Name...rar` | Each part is an archive of its own. Parts that start with the same organ word (three letters or more) and carry distinct numbers are joined as one set. |
 | Parts by suffix | `Name_part01.rar`, `Name_part02.rar` | Archives of the same organ in the same folder are joined. |
-| Multi-volume RAR | `Name.part1.rar`, `Name.part2.rar`; `Name_Data.part01.CompPkg_Hauptwerk_rar` with `Name_Organ.CompPkg_Hauptwerk_rar`; or `Name.rar`, `Name.r00`, `Name.r01` | The volumes form one archive. Every volume from the first to the last must be in the folder. A missing volume is named in the error message. |
+| Multi-volume RAR | `Name.part1.rar`, `Name.part2.rar`; `Name_Data.part01.CompPkg_Hauptwerk_rar` with `Name_Organ.CompPkg_Hauptwerk_rar`; `Name.rar`, `Name.r00`, `Name.r01`; or any names that differ in a number alone, such as `1.rar`, `2.rar`, `3.rar` | The volumes form one archive. Every volume from the first to the last must be in the folder. The error message names a missing volume. |
 | Definition in a package of its own | A definitions-only archive beside the archives that hold its samples | Archives beside it whose names share five letters with the organ's and carry a package the definition needs are joined. |
 | GrandOrgue package | `.orgue` | Its `organindex.ini` lists dependencies by package id; a package whose file name contains that id must be in the same folder. |
 
@@ -244,7 +245,7 @@ Sets found in archives are joined to the composite's own archives and read from 
 
 ## GrandOrgue organs
 
-A GrandOrgue organ opens from its `.organ` file in a folder or from an `.orgue` package. The converter translates the organ's manuals, stops, ranks, couplers, tremulants, enclosures and panels into the model the loader reads. Sample and image paths stay relative to the folder of the `.organ` file. Where the two formats differ, the semantics are GrandOrgue's: a manual is a keyboard and a division at once, a pipe's release defaults to the tail of its own attack file found at the file's cue point, and an enclosure lowers the level of its windchest groups with no filter.
+A GrandOrgue organ opens from its `.organ` file in a folder or from an `.orgue` package. The converter translates the organ's manuals, stops, ranks, couplers, tremulants, enclosures and panels into the model the loader reads. Sample and image paths stay relative to the folder of the `.organ` file. Where the two formats differ, the semantics are GrandOrgue's: a manual is a keyboard and a division at once, a pipe's release defaults to the tail of its own attack file found at the file's cue point, loops stated in the definition take the place of the file's own, and an enclosure lowers the level of its windchest groups with no filter.
 
 Every manual of a GrandOrgue organ plays, each on a channel of its own by default. In a package whose `.organ` file lies in a folder below the package's root, the samples are found in the archive.
 
@@ -329,6 +330,7 @@ Files with the extensions `.hbw` and `.hbx` are encrypted for another program. M
 
 | Situation | Result |
 |---|---|
+| A package to install holds encrypted files | The alert **Encrypted package** gives the count before the install starts. |
 | Some samples are encrypted | Before a sample is read, a dialog titled **Encrypted samples in this organ** gives the count and names the ranks. **Load the rest** loads the other samples, and the status line shows **N encrypted**. **Stop the load** opens the console without sound, so the encrypted ranks can be left out in **Organ settings > Stops, ranks and perspectives**. With no answer in 10 seconds, the rest loads. |
 | Every sample is encrypted | A dialog titled **This organ's samples are encrypted** says that the console loads and the organ makes no sound. |
 | An archive entry is password-protected | Counted in the archive report, and not unpacked. A password-protected archive as a whole is refused. |

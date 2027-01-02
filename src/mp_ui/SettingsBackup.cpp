@@ -167,7 +167,8 @@ void MasterpieceEditor::copySettingsFrom() {
         }
         for (const auto& lib : proc_.sampleLibraries())
           for (const auto& f : lib.getChildFile("OrganDefinitions")
-                                   .findChildFiles(juce::File::findFiles, false, "*.Organ_Hauptwerk_xml")) {
+                                   .findChildFiles(juce::File::findFiles, false,
+                                                   "*.Organ_Hauptwerk_xml;*.Organ.Hauptwerk.xml")) {
             std::string name;
             const auto k = juce::String(MasterpieceProcessor::organKeyFor(f, &name));
             known.emplace(k, std::make_pair(juce::String::fromUTF8(name.c_str()), f));
@@ -260,6 +261,8 @@ void MasterpieceEditor::adoptRestoredSettings(bool loadedOrganTouched, bool glob
     reloadOrgan();
     return;
   }
+  // A settings window open beside the console shows what was set before.
+  closeModelessDialogs(true);
   proc_.loadGlobalDefaults();
   proc_.releaseSaves();
 }

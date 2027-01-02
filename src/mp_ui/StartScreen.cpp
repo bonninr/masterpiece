@@ -89,7 +89,7 @@ void StartScreen::show(const juce::File& organ, Reason reason) {
     const auto& bank = proc_.favourites().organs;
     const int slot = bank.slotOf(f.getFullPathName().toStdString());
     const auto given = slot != 0 ? juce::String::fromUTF8(bank.at(slot).name.c_str()) : juce::String();
-    return given.isNotEmpty() ? given : f.getFileNameWithoutExtension();
+    return given.isNotEmpty() ? given : MasterpieceProcessor::organTitle(f);
   };
   name_ = nameOf(organ);
   recent_.clear();

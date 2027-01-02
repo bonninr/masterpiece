@@ -130,33 +130,11 @@ inline bool holds(const Unpacked& u, const Path& path, int n) {
   return path.pos >= static_cast<double>(u.start) && last + 1.0 < static_cast<double>(u.start + u.count);
 }
 
-// The same from a buffer, once for each way it may be held; false for a coded
-// one, unless `unpacked` holds what is read. The caller has made sure that
-// every frame read is there.
-inline bool sumsOf(const SampleBuffer& b, const Unpacked& unpacked, const Path& path, int n, float* out) {
-  if (b.coded != nullptr) {
-    if (!holds(unpacked, path, n)) return false;
-    Path from = path;
-    from.pos -= static_cast<double>(unpacked.start);
-    from.loopLen = 0.0;
-    if (unpacked.wide)
-      sumsOf([p = reinterpret_cast<const Pcm24*>(unpacked.data)](size_t i) { return static_cast<float>(p[i]); },
-             b.numChannels, b.pcmScale, from, n, out);
-    else
-      sumsOf([p = reinterpret_cast<const int16_t*>(unpacked.data)](size_t i) { return p[i]; }, b.numChannels,
-             b.pcmScale, from, n, out);
-    return true;
-  }
-  if (!b.pcm20.empty())
-    sumsOf([p = b.pcm20.data()](size_t i) { return pcm20At(p, i); }, b.numChannels, b.pcmScale, path, n, out);
-  else if (!b.pcm24.empty())
-    sumsOf([p = b.pcm24.data()](size_t i) { return static_cast<float>(p[i]); }, b.numChannels, b.pcmScale, path, n, out);
-  else if (!b.pcm16.empty())
-    sumsOf([p = b.pcm16.data()](size_t i) { return p[i]; }, b.numChannels, b.pcmScale, path, n, out);
-  else
-    sumsOf([p = b.frames.data()](size_t i) { return p[i]; }, b.numChannels, 1.0, path, n, out);
-  return true;
-}
+// The same from a buffer, four reads at a time where it is held in counts of
+// two bytes or of three; false for a coded one, unless `unpacked` holds what
+// is read. The caller has made sure that every frame read is there, and the
+// one after it.
+bool sumsOf(const SampleBuffer& b, const Unpacked& unpacked, const Path& path, int n, float* out);
 
 }  // namespace releasealign
 

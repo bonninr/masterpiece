@@ -5,6 +5,9 @@
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_archive/OrganInstaller.h"
 #include "../src/mp_core/Utf8Path.h"
+#ifdef MP_TEST_HAS_AUDIO
+#include "../src/mp_ui/InstallWindow.h"
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -380,3 +383,113 @@ public:
   }
 };
 static OrganInstallerTest g_organInstaller;
+
+// A package of the format's version 3 names its files with dots where later
+// ones use underscores. Its organ and its package install, list and uninstall
+// under their own names, as the others do.
+class InstallDottedNamesTest final : public mp::test::Test {
+public:
+  InstallDottedNamesTest() : Test("functional.install.dotted-names", Category::Functional) {}
+  void run() override {
+    const fs::path dir = fs::temp_directory_path() / "mp-install-dotted";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const fs::path root = dir / "Organs";
+    const std::string rootUtf8 = mp::utf8Of(root);
+    const Files older = {{"OrganInstallationPackages\\000321\\PackageID000321.InstallationPackageDefinition.Hauptwerk.xml",
+                          packageXml("000321", "Older Package", "1.00")},
+                         {"OrganInstallationPackages\\000321\\pipe.wav", pattern(1, 9000)},
+                         {"OrganDefinitions\\Older - Full.Organ.Hauptwerk.xml", organXml({1, 321}, 2)},
+                         {"OrganDefinitions\\Older - Mine.CustomOrgan.Hauptwerk.xml", organXml({1, 321}, 1)}};
+    mp::OrganArchive a;
+    std::string small, error;
+    MP_CHECK(openPackage(dir, "Older.CompPkg.Hauptwerk.rar", rar4(older), a, small), "the package opens");
+    const auto offered = mp::packageComponents(a, small);
+    const auto* organ = byId(offered, "OrganDefinitions/Older - Full.Organ.Hauptwerk.xml");
+    MP_CHECK(organ != nullptr && organ->kind == mp::InstallComponent::Kind::Organ && organ->name == "Older - Full" &&
+                 organ->version == "2" && organ->needs == std::vector<std::string>{"000321"},
+             "the definition is an organ, by its name, version and packages");
+    const auto* custom = byId(offered, "OrganDefinitions/Older - Mine.CustomOrgan.Hauptwerk.xml");
+    MP_CHECK(custom != nullptr && custom->name == "Older - Mine", "so is a custom organ's");
+    const auto* data = byId(offered, "OrganInstallationPackages/000321");
+    MP_CHECK(data != nullptr && data->name == "Older Package" && data->version == "1.00", "the package has its name");
+    MP_CHECK(mp::installComponents(a, offered, rootUtf8, error), "installed: " + error);
+    MP_CHECK(mp::installedOrganFiles(rootUtf8).size() == 2, "both are listed for opening");
+    const auto installed = mp::installedComponents(rootUtf8);
+    auto needing = mp::organsNeeding(installed, "000321");  // in the folder's order, which is any
+    std::sort(needing.begin(), needing.end());
+    MP_CHECK(needing == (std::vector<std::string>{"Older - Full", "Older - Mine"}), "and the package is needed by both");
+    MP_CHECK(mp::uninstallComponents(rootUtf8, installed, error) && mp::installedOrganFiles(rootUtf8).empty(),
+             "and removed: " + error);
+    for (const auto& [file, title] : {std::pair<const char*, const char*>{"Older - Full.Organ.Hauptwerk.xml", "Older - Full"},
+                                      {"Older - Mine.CustomOrgan.Hauptwerk.xml", "Older - Mine"},
+                                      {"Hall No. 3.Organ_Hauptwerk_xml", "Hall No. 3"},
+                                      {"Hall No. 3.organ", "Hall No. 3"}}) {
+      MP_CHECK(mp::definitionTitle("C:\\Organs/" + std::string(file)) == title,
+               std::string(file) + " is called " + mp::definitionTitle(file));
+#ifdef MP_TEST_HAS_AUDIO
+      MP_CHECK(mp::MasterpieceProcessor::organTitle(juce::File(mp::utf8Of(dir / file))) == title,
+               std::string(file) + " shows as " + title);
+#endif
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static InstallDottedNamesTest g_installDottedNames;
+
+// What a package holds locked for another program is counted before anything
+// is installed, and the Install window says it in an alert.
+class InstallEncryptedPackageTest final : public mp::test::Test {
+public:
+  InstallEncryptedPackageTest() : Test("functional.install.encrypted-package", Category::Functional) {}
+  void run() override {
+    const fs::path dir = fs::temp_directory_path() / "mp-install-encrypted";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string in = "OrganInstallationPackages\\000555\\", odf = "OrganDefinitions\\";
+    const std::string mark("\xff\xff\xff\xffHPWF", 8);
+    std::string small;
+    const auto locked = [&](const std::string& name, const Files& files) {
+      mp::OrganArchive a;
+      MP_CHECK(openPackage(dir, name, rar4(files), a, small), name + " opens");
+      return mp::lockedFiles(a, small);
+    };
+
+    const auto all = locked("All.rar", {{in + "a.hbw", pattern(1, 4000)},
+                                        {in + "b.hbw", pattern(2, 4000)},
+                                        {in + "console.bmp", pattern(3, 400)},
+                                        {odf + "Trial.Organ.Hauptwerk.hbx", mark + pattern(4, 900)}});
+    MP_CHECK(all.samples == 2 && all.lockedSamples == 2 && all.definitions == 1 && all.lockedDefinitions == 1,
+             "every sample and the definition are locked");
+    MP_CHECK(!fs::exists(fs::path(small) / "OrganInstallationPackages" / "000555" / "a.hbw") &&
+                 fs::exists(fs::path(small) / "OrganInstallationPackages" / "000555" / "console.bmp"),
+             "reading the package unpacks no locked sample");
+    const auto named = locked("Named.rar", {{in + "a.hbw", pattern(1, 4000)},
+                                            {odf + "Later.Organ_Hauptwerk_hbx", pattern(6, 900)},
+                                            {odf + "Paid.Organ_Hauptwerk_xml", mark + pattern(4, 900)}});
+    MP_CHECK(named.definitions == 2 && named.lockedDefinitions == 2,
+             "a definition is known by the later name and by the lock's mark too");
+    const auto part = locked("Part.rar", {{in + "a.wav", pattern(1, 4000)},
+                                          {in + "b.hbw", pattern(2, 4000)},
+                                          {in + "c.hbw", pattern(5, 4000)},
+                                          {odf + "Demo.Organ_Hauptwerk_xml", organXml({1, 555}, 1)}});
+    MP_CHECK(part.samples == 3 && part.lockedSamples == 2 && part.definitions == 1 && part.lockedDefinitions == 0,
+             "two samples of three, and a definition that opens");
+    const auto open = locked("Open.rar", {{in + "a.wav", pattern(1, 4000)},
+                                          {odf + "Free.Organ_Hauptwerk_xml", organXml({1, 555}, 1)}});
+    MP_CHECK(open.samples == 1 && open.lockedSamples == 0 && open.lockedDefinitions == 0, "nothing locked");
+#ifdef MP_TEST_HAS_AUDIO
+    using Panel = mp::ui::InstallPanel;
+    const auto alert = Panel::lockedText(all);
+    MP_CHECK(alert.contains("cannot open this organ") && alert.contains("2 of its 2 samples"),
+             "the alert names both: " + alert.toStdString());
+    MP_CHECK(Panel::lockedText(part).startsWith("2 of its 3 samples") && !Panel::lockedText(part).contains("open this organ"),
+             "an organ that opens is not said to be closed: " + Panel::lockedText(part).toStdString());
+    MP_CHECK(Panel::lockedText(open).isEmpty(), "and a package with nothing locked raises no alert");
+#endif
+    fs::remove_all(dir, ec);
+  }
+};
+static InstallEncryptedPackageTest g_installEncryptedPackage;

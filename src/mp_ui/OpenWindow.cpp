@@ -259,7 +259,7 @@ void OpenPanel::refresh() {
     int y = 0;
     for (int i = 0; i < installed_.size(); ++i) {
       const juce::File& f = installed_.getReference(i);
-      const auto name = f.getFileNameWithoutExtension();
+      const auto name = MasterpieceProcessor::organTitle(f);
       if (query.isNotEmpty() && !name.toLowerCase().contains(query)) continue;
       // Played from its RAR packages: where the RAR is, not the folder
       // Masterpiece unpacked it into (#1259).

@@ -125,10 +125,13 @@ void UsableDeviceManager::createAudioDeviceTypes(juce::OwnedArray<juce::AudioIOD
 #elif JUCE_WINDOWS
 
  #include "../../src/mp_audio/PatientDevice.h"
+ #include "../../src/mp_ui/Mobile.h"
 
 // ASIO devices open with patience: a driver still locking its clock after a
-// rate change gets more attempts (#1007).
+// rate change gets more attempts (#1007). The program's floating windows make
+// room for a driver's own panel.
 void UsableDeviceManager::createAudioDeviceTypes(juce::OwnedArray<juce::AudioIODeviceType>& types) {
+  mp::PatientDevice::beforePanel = [] { mp::ui::stepDownForDriverPanel(); };
   juce::AudioDeviceManager::createAudioDeviceTypes(types);
   for (int i = 0; i < types.size(); ++i)
     if (types[i]->getTypeName() == "ASIO") {

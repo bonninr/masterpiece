@@ -39,6 +39,10 @@ public:
   // For the test hooks and the window title.
   Mode mode() const { return mode_; }
 
+  // What a package locked for another program keeps from Masterpiece, a
+  // paragraph each; empty when nothing in it is locked.
+  static juce::String lockedText(const LockedFiles& f);
+
 private:
   struct Row {
     InstallComponent offered;               // Install: from the package; Uninstall: installed

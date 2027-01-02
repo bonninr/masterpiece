@@ -166,6 +166,9 @@ public:
              "a played keyboard stands for itself");
     MP_CHECK(flow.inputKeyboardFor(11) == 1, "the drawn pedal is the pedal, fed from it");
     MP_CHECK(flow.inputKeyboardFor(12) == 2, "the drawn manual is manual I, feeding it");
+    MP_CHECK(flow.midiKeyboardFor(11) == 1, "MIDI taught on a picture the pedal moves is the pedal's");
+    MP_CHECK(flow.midiKeyboardFor(12) == 12 && flow.midiKeyboardFor(2) == 2,
+             "a drawn manual that plays manual I keeps its own, as every played one does");
   }
 };
 static DrawnKeyboardInputTest g_drawnKeyboardInput;
@@ -1497,6 +1500,54 @@ public:
       MP_CHECK(why(name(1).c_str()).find("part 7") != std::string::npos,
                "the missing one is named: " + why(name(1).c_str()));
     }
+    // --- volumes that differ in a number alone, each form in a folder ---
+    {
+      const auto folder = [&](const std::string& name) {
+        fs::create_directories(dir / name);
+        return dir / name;
+      };
+      const auto add = [](const fs::path& file, const std::string& bytes) { std::ofstream(file, std::ios::binary) << bytes; };
+      const auto found = [](const fs::path& file, std::string& error) {
+        mp::OrganArchive a;
+        std::vector<std::string> names;
+        error.clear();
+        if (a.discover(file.string(), error) && a.inspect(error) && a.archives().size() == 1)
+          for (const auto& v : a.archives().front()) names.push_back(fs::path(v).filename().string());
+        return names;
+      };
+      std::string error;
+      const std::pair<const char*, const char*> alike[] = {{"", ".rar"},
+                                                           {"Hall.", ".rar"},
+                                                           {"Dome", ".CompPkg.Hauptwerk.rar"},
+                                                           {"Nave 2015 v1.36 vol", " HW8.rar"}};
+      for (size_t form = 0; form < std::size(alike); ++form)
+        for (const bool five : {false, true}) {
+          const fs::path in = folder("numbers" + std::to_string(form) + (five ? "r5" : "r4"));
+          const auto name = [&](int n) { return alike[form].first + std::to_string(n) + alike[form].second; };
+          std::vector<std::string> all;
+          for (int n = 1; n <= 12; ++n) {
+            add(in / name(n), five ? rar5(1, n == 1 ? 0x1 : 0x3) : rar4(n == 1 ? 0x0101 : 0x0001, 0));
+            all.push_back(name(n));
+          }
+          add(in / "Another organ.rar", rar4(0, 0));
+          for (const int chosen : {1, 3, 12})
+            MP_CHECK(found(in / name(chosen), error) == all, name(chosen) + ": the 12 volumes in order. " + error);
+          fs::remove(in / name(2), ec);
+          MP_CHECK(found(in / name(1), error).empty() && error.find("part 2 is") != std::string::npos,
+                   name(1) + ": the missing one is named: " + error);
+        }
+      // Whole packages numbered so are each their own, and two sets side by
+      // side, each with a first volume, do not run into one another.
+      const fs::path whole = folder("whole");
+      add(whole / "1.rar", rar4(0, 0));
+      add(whole / "2.rar", rar4(0, 0));
+      MP_CHECK(found(whole / "1.rar", error) == std::vector<std::string>{"1.rar"}, "a whole package stands alone: " + error);
+      const fs::path two = folder("two");
+      add(two / "Hall1.rar", rar4(0x0101, 0));
+      add(two / "Hall2.rar", rar4(0x0101, 0));
+      MP_CHECK(found(two / "Hall1.rar", error).empty() && error.find("other volumes are not beside it") != std::string::npos,
+               "two first volumes are two sets: " + error);
+    }
     put("01_Whole.rar", rar4(0, 0));
     put("02_Whole.rar", rar4(0, 0));
     {
@@ -2527,6 +2578,128 @@ public:
 };
 static ArchiveReadStopsTest g_archiveReadStops;
 
+// A package is read by as many threads as processors, each with a share of its
+// files; a solid one by one thread, which begins before the others. Every file
+// arrives once, with its own bytes.
+class ArchiveSharesTest final : public mp::test::Test {
+public:
+  ArchiveSharesTest() : Test("functional.archive.shares", Category::Functional) {}
+  using T = SolidRar4Test;
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-shares";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    std::vector<std::pair<std::string, std::string>> loose, chained;
+    std::map<std::string, std::string> all;
+    for (int i = 0; i < 30; ++i) {
+      loose.push_back({"Loose\\P" + std::to_string(i) + ".wav", T::pattern(i, 1000 + 700 * (i % 7))});
+      if (i < 12) chained.push_back({"Chained\\P" + std::to_string(i) + ".wav", T::pattern(50 + i, 9000)});
+    }
+    for (const auto* files : {&loose, &chained})
+      for (const auto& [name, bytes] : *files) all[mp::OrganArchive::key(name)] = bytes;
+    std::ofstream(dir / "01_Shared.rar", std::ios::binary) << T::rar4(loose, false);
+    std::ofstream(dir / "02_Shared.rar", std::ios::binary) << T::rar4(chained, true);
+
+    mp::OrganArchive arc;
+    std::string error;
+    MP_CHECK(arc.open((dir / "01_Shared.rar").string(), error) && arc.archives().size() == 2, "both packages open: " + error);
+    std::vector<std::unordered_set<std::string>> wanted(2);
+    for (const auto& e : arc.entries()) wanted[e.archive].insert(mp::OrganArchive::key(e.path));
+    const size_t solid = mp::inspectArchive(arc.archives()[0].front()).solid ? 0 : 1;
+
+    for (const size_t threads : {size_t(1), size_t(4), size_t(16), size_t(100)}) {
+      const std::string label = std::to_string(threads) + " threads: ";
+      const auto shares = arc.shares(wanted, threads);
+      size_t ofSolid = 0, ofLoose = 0, names = 0;
+      std::set<std::string> different;
+      for (const auto& s : shares) {
+        ++(s.archive == solid ? ofSolid : ofLoose);
+        names += s.wanted.size();
+        different.insert(s.wanted.begin(), s.wanted.end());
+        int64_t bytes = 0;
+        for (const auto& name : s.wanted) bytes += static_cast<int64_t>(all.at(name).size());
+        MP_CHECK(bytes == s.bytes && !s.wanted.empty(), label + "a share knows its size");
+      }
+      MP_CHECK(names == all.size() && different.size() == all.size(), label + "every file is in one share: " + std::to_string(names));
+      MP_CHECK(ofSolid == 1, label + "the solid package is one share");
+      MP_CHECK(ofLoose <= threads && 2 * ofLoose >= std::min(threads, loose.size()), label + "the other is cut in " + std::to_string(ofLoose));
+      MP_CHECK(std::is_sorted(shares.begin(), shares.end(), [](const auto& x, const auto& y) { return x.bytes > y.bytes; }),
+               label + "the largest comes first");
+
+      std::mutex lock;
+      std::map<std::string, std::string> got;
+      std::atomic<size_t> next{0};
+      std::atomic<int> twice{0}, bad{0};
+      std::vector<std::thread> pool;
+      for (int t = 0; t < 4; ++t)
+        pool.emplace_back([&] {
+          for (size_t s; (s = next++) < shares.size();) {
+            std::string why;
+            if (!arc.read(shares[s].archive, shares[s].wanted,
+                          [&](const std::string& name, std::vector<char>&& bytes) {
+                            const std::lock_guard<std::mutex> hold(lock);
+                            if (!got.emplace(name, std::string(bytes.begin(), bytes.end())).second) ++twice;
+                            return true;
+                          },
+                          why))
+              ++bad;
+          }
+        });
+      for (auto& t : pool) t.join();
+      MP_CHECK(bad == 0 && twice == 0 && got == all, label + "every file arrives once, with its own bytes");
+    }
+    wanted[1 - solid].clear();
+    MP_CHECK(arc.shares(wanted, 8).size() == 1 && arc.shares({}, 8).empty(), "a package with nothing wanted has no share");
+    fs::remove_all(dir, ec);
+  }
+};
+static ArchiveSharesTest g_archiveShares;
+
+// The checksum of a package's files is taken sixteen bytes at a time. It is
+// right for every length, and one changed bit anywhere is still noticed.
+class ArchiveChecksumTest final : public mp::test::Test {
+public:
+  ArchiveChecksumTest() : Test("functional.archive.checksum", Category::Functional) {}
+  using T = SolidRar4Test;
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-checksum";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    // The files of a package that arrive without a word against them.
+    const auto sound = [&](const std::string& package) {
+      std::ofstream(dir / "Checked.rar", std::ios::binary) << package;
+      mp::OrganArchive arc;
+      std::string error;
+      size_t files = 0;
+      if (!arc.open((dir / "Checked.rar").string(), error)) return files;
+      std::unordered_set<std::string> wanted;
+      for (const auto& e : arc.entries()) wanted.insert(mp::OrganArchive::key(e.path));
+      arc.read(0, wanted, [&](const std::string&, std::vector<char>&&) { return ++files > 0; }, error);
+      return files;
+    };
+    std::vector<std::pair<std::string, std::string>> files;
+    for (int n = 1; n <= 70; ++n) files.push_back({"L" + std::to_string(n) + ".wav", T::pattern(n, n)});
+    for (int n : {65535, 65536, 65537, 200003}) files.push_back({"L" + std::to_string(n) + ".wav", T::pattern(n, n)});
+    MP_CHECK(sound(T::rar4(files, false)) == files.size(), "files of every length have the checksum their package gives");
+
+    const std::string one = T::pattern(7, 37);
+    const std::string package = T::rar4({{"One.wav", one}}, false);
+    const size_t at = package.find(one);
+    MP_CHECK(at != std::string::npos && sound(package) == 1, "one file, whole");
+    for (size_t i = 0; i < one.size(); ++i) {
+      std::string damaged = package;
+      damaged[at + i] = static_cast<char>(damaged[at + i] ^ (1 << (i % 8)));
+      MP_CHECK(sound(damaged) == 0, "a bit changed in byte " + std::to_string(i) + " is noticed");
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static ArchiveChecksumTest g_archiveChecksum;
+
 // A volume of the right size with a bad stretch inside: its headers stop
 // making sense partway through. The files after that point are lost, and the
 // player is told which volume to download again (St Mary Portsea's demo,
@@ -3326,15 +3499,17 @@ public:
       return error.toStdString();
     };
 
-    const auto encrypted =
-        open("Old.Organ.CompPkg.Hauptwerk.rar",
-             {{"OrganDefinitions\\Old-Evaluation.Organ.Hauptwerk.hbx", std::string(64, 'x')},
-              {"OrganInstallationPackages\\000958\\PackageID000958.InstallationPackageDefinition.Hauptwerk.xml",
-               "<Hauptwerk/>"}});
-    MP_CHECK(encrypted.find("is encrypted (Old-Evaluation.Organ.Hauptwerk.hbx)") != std::string::npos,
-             "the encrypted definition is named: " + encrypted);
-    MP_CHECK(encrypted.find("no organ definition file") == std::string::npos,
-             "and not reported missing: " + encrypted);
+    for (const std::string name : {"Old-Evaluation.Organ.Hauptwerk.hbx", "Evaluation.Organ_Hauptwerk_hbx"}) {
+      const auto encrypted =
+          open("Old.Organ.CompPkg.Hauptwerk.rar",
+               {{"OrganDefinitions\\" + name, std::string(64, 'x')},
+                {"OrganInstallationPackages\\000958\\PackageID000958.InstallationPackageDefinition.Hauptwerk.xml",
+                 "<Hauptwerk/>"}});
+      MP_CHECK(encrypted.find("is encrypted (" + name + ")") != std::string::npos,
+               "the encrypted definition is named: " + encrypted);
+      MP_CHECK(encrypted.find("no organ definition file") == std::string::npos,
+               "and not reported missing: " + encrypted);
+    }
 
     const auto none = open("Samples.Organ.CompPkg.Hauptwerk.rar",
                            {{"OrganInstallationPackages\\000959\\Principal\\036-C.wav", std::string(64, 'x')}});
@@ -3347,7 +3522,8 @@ static EncryptedDefinitionTest g_encryptedDefinition;
 // A GrandOrgue definition kept in a Hauptwerk package's sample folder
 // (Norrfjarden, #637): its root is that folder, two below the one the package
 // was unpacked into, and it names its samples from there. Opened from the
-// package, it read none of them and every stop was silent.
+// package, it read none of them and every stop was silent. Nor did it find one
+// written "./Principal/036-C.wav", which a disk opens as it stands.
 class GrandOrgueInPackageFolderTest final : public mp::test::Test {
 public:
   GrandOrgueInPackageFolderTest()
@@ -3377,15 +3553,19 @@ public:
     const std::string organ =
         "[Organ]\r\nChurchName=T\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
         "NumberOfWindchestGroups=1\r\n[WindchestGroup001]\r\nName=W\r\n"
-        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=3\r\n"
         "Pipe001=Principal\\036-C.wav\r\n"
-        "[Manual001]\r\nName=I\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "Pipe002=./Principal/037-C#.wav\r\n"
+        "Pipe003=..\\900291\\.\\Principal\\038-D.wav\r\n"
+        "[Manual001]\r\nName=I\r\nNumberOfLogicalKeys=3\r\nNumberOfAccessibleKeys=3\r\n"
         "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=1\r\nStop001=1\r\n"
-        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n";
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=3\r\n";
     const fs::path archive = base / "Nested.Organ.CompPkg.Hauptwerk.rar";
     std::ofstream(archive, std::ios::binary) << SolidRar4Test::rar4(
         {{"OrganInstallationPackages\\900291\\Nested.organ", organ},
-         {"OrganInstallationPackages\\900291\\Principal\\036-C.wav", tone}},
+         {"OrganInstallationPackages\\900291\\Principal\\036-C.wav", tone},
+         {"OrganInstallationPackages\\900291\\Principal\\037-C#.wav", tone},
+         {"OrganInstallationPackages\\900291\\Principal\\038-D.wav", tone}},
         false);
 
     mp::MasterpieceProcessor proc;
@@ -3399,8 +3579,8 @@ public:
       const juce::File unpacked = definitions[0].getParentDirectory().getParentDirectory().getParentDirectory();
       proc.settingsFileFor(definitions[0]).deleteFile();
       MP_CHECK(r.ok, "the definition loads: " + r.error);
-      MP_CHECK(r.samples.loaded == 1 && r.samples.missing == 0,
-               "and plays its sample from the package: " + std::to_string(r.samples.loaded) + " loaded, " +
+      MP_CHECK(r.samples.loaded == 3 && r.samples.missing == 0,
+               "and plays its samples from the package: " + std::to_string(r.samples.loaded) + " loaded, " +
                    std::to_string(r.samples.missing) + " missing");
       if (unpacked.getChildFile("masterpiece-archive.txt").existsAsFile()) unpacked.deleteRecursively();
     }

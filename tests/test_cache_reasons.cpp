@@ -456,6 +456,60 @@ public:
 };
 static CacheEarlierStampTest g_cacheEarlierStamp;
 
+// The stamp of the sample files is part of every cache's fingerprint: with
+// another value the program would make each cache again. Here it is worked out
+// by hand, for a definition that writes one folder in three ways.
+class CacheStampValueTest final : public mp::test::Test {
+public:
+  CacheStampValueTest() : Test("functional.load.cache-stamp-value", Category::Functional) {}
+
+  void run() override {
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_cache_stamp_value");
+    root.deleteRecursively();
+    const juce::Time changed(juce::int64(1600000000) * 1000);
+#if defined(_WIN32)
+    const int64_t when = (int64_t(1600000000) + 11644473600) * 10000000;
+#else
+    const int64_t when = int64_t(1600000000) * 1000000000;
+#endif
+    const auto fnv = [](uint64_t x, const void* data, size_t size) {
+      for (size_t i = 0; i < size; ++i) x = (x ^ static_cast<const unsigned char*>(data)[i]) * 1099511628211ull;
+      return x;
+    };
+    const uint64_t start = 1469598103934665603ull;
+    const auto file = [&](const std::string& folder, const std::string& name, uint64_t size) {
+      const auto f = root.getChildFile(folder).getChildFile(name);
+      f.getParentDirectory().createDirectory();
+      f.replaceWithText(juce::String::repeatedString("x", static_cast<int>(size)));
+      f.setLastModificationTime(changed);
+      return fnv(fnv(fnv(start, name.data(), name.size()), &size, sizeof size), &when, sizeof when);
+    };
+    const uint64_t great = file("Great", "036.wav", 30) + file("Great", "037.wav", 31) + file("Great", "038.wav", 32);
+    const uint64_t pedal = file("Pedal", "036.wav", 33);
+    file("Great", "Thumbs.db", 34);
+    const auto folder = [&](uint64_t h, const std::string& name, uint64_t sum) {
+      return fnv(fnv(h, name.data(), name.size()), &sum, sizeof sum);
+    };
+    const std::string wanted = "4-" + std::to_string(folder(folder(start, "Great", great), "Pedal", pedal));
+
+    mp::OrganModel model;
+    for (const char* name : {"Great\\036.wav", "/Great/037.WAV", "Great/038.wav", "Pedal/036.wav", "Pedal/away.wav"}) {
+      mp::SampleRef ref;
+      ref.sampleId = static_cast<mp::Id>(model.samples.size() + 1);
+      ref.fileName = name;
+      model.samples[ref.sampleId] = ref;
+    }
+    for (const int threads : {1, 8}) {
+      mp::SampleLibrary lib;
+      lib.setLoadThreads(threads);
+      const std::string stamp = lib.sampleFilesStamp(model, root.getFullPathName().toStdString());
+      MP_CHECK(stamp == wanted, "the stamp on " + std::to_string(threads) + " thread(s): " + stamp + ", by hand " + wanted);
+    }
+    root.deleteRecursively();
+  }
+};
+static CacheStampValueTest g_cacheStampValue;
+
 // Save writes every setting of the program and of the organ. What it writes
 // makes no cache out of date unless the samples themselves would differ
 // (#1896). A small organ, a change, Save, and the next load.

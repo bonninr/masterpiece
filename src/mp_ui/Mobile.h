@@ -232,6 +232,35 @@ inline bool coversDisplay(juce::Rectangle<int> window, juce::Rectangle<int> disp
 void followFront(bool front, const juce::Component* except = nullptr);
 inline const juce::Identifier kFollowsFront{"mpFollowsFront"};
 
+// Whether those windows belong above the others now: while this program is in
+// front, and no panel of a sound driver is open inside it.
+bool floatsNow();
+// Called before a sound driver opens its own panel (ASIO). The panel is an
+// ordinary window inside the program, and came up behind the Settings window:
+// the windows above the others step down first. They stay down until one of
+// the program's own windows has the focus back.
+void stepDownForDriverPanel();
+
+// The rule behind both, apart from any window. `focused` is the program's own
+// window that has the focus, or null.
+class DriverPanel {
+public:
+  void opens(const void* focused) {
+    from_ = focused;
+    state_ = State::Opening;
+  }
+  bool isOpen(const void* focused) {
+    if (state_ == State::Opening && focused != from_) state_ = focused == nullptr ? State::Open : State::Closed;
+    else if (state_ == State::Open && focused != nullptr) state_ = State::Closed;
+    return state_ != State::Closed;
+  }
+
+private:
+  enum class State { Closed, Opening, Open };
+  State state_ = State::Closed;
+  const void* from_ = nullptr;
+};
+
 // On a phone or tablet every panel and dialog is shown inside the main window,
 // in this layer over the console: one window for the system to place, turn
 // and give touches to. Separate windows each needed their own size, safe area
@@ -257,8 +286,8 @@ constexpr bool kLiveOnTop = true;
 //
 // A dialog opened with `modal` false leaves the console in reach: it floats
 // above the program's other windows, as the Combinations window does, and is
-// deleted when it closes (#1091). Phones and tablets show every dialog the
-// same way.
+// deleted when it closes (#1091). On Linux the desktop keeps it over the main
+// window. Phones and tablets show every dialog the same way.
 juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal = true);
 // A window of the program opens where the player last left it, and at that
 // size when it is resizable; the place is written down as it hides or goes
@@ -269,8 +298,11 @@ void keepWindowPlace(juce::ResizableWindow& window, const juce::String& kind);
 juce::Point<int> savedCalloutExtra(const juce::String& kind);
 void saveCalloutExtra(const juce::String& kind, juce::Point<int> extra);
 // Closes every dialog opened with `modal` false. They show the organ that is
-// loaded, so a load closes them first.
-void closeModelessDialogs();
+// loaded, so a load closes them first (`forLoad`).
+void closeModelessDialogs(bool forLoad = false);
+// While a load closes them: a window that would ask, as it closes, to load
+// the organ again asks nothing. The load answers it.
+bool closingForLoad();
 // The size a resizable dialog opens at: the size it was last left at, never
 // smaller than its own, and no larger than `screen` when that is not empty.
 juce::Rectangle<int> reopenedDialogSize(juce::Rectangle<int> saved, juce::Rectangle<int> own,

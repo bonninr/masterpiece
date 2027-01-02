@@ -202,7 +202,7 @@ jobs:
             libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxcomposite-dev libfreetype6-dev \
             libfontconfig1-dev libglu1-mesa-dev mesa-common-dev libxi-dev \
-            libjack-jackd2-dev python3-yaml fonts-dejavu-core
+            libjack-jackd2-dev python3-yaml fonts-dejavu-core xvfb
 
       # The control protocol's code and API description are generated from
       # protocol/control.yaml and committed; a change to one without the
@@ -370,10 +370,17 @@ jobs:
           # and the tests write theirs there: one process on the Mac.
           if [ "${{ runner.os }}" = macOS ]; then "$TESTS" --no-perf; exit; fi
           parts=3
+          # A screen for each process on Linux: the tests of windows end at
+          # once without one.
+          if [ "${{ runner.os }}" = Linux ]; then
+            for i in $(seq $parts); do Xvfb ":9$i" -screen 0 1280x1024x24 > /dev/null 2>&1 & done
+            sleep 2
+          fi
           for i in $(seq $parts); do
             d="$RUNNER_TEMP/tests-$i"
             mkdir -p "$d"
             if [ "${{ runner.os }}" = Windows ]; then d=$(cygpath -w "$d"); fi
+            if [ "${{ runner.os }}" = Linux ]; then export DISPLAY=":9$i"; fi
             TMP="$d" TEMP="$d" TMPDIR="$d" "$TESTS" --no-perf --part "$i/$parts" > "tests-$i.log" 2>&1 &
             pids[i]=$!
           done

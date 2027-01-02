@@ -9,7 +9,6 @@ PageView::PageView(MasterpieceProcessor& p, int page, int layout, bool followsSh
   addAndMakeVisible(holder_);
   holder_.addAndMakeVisible(console_);
   console_.setLayout(layout);
-  console_.rebuild();
   console_.setPage(page);
   console_.onBackgroundMenu = [this] {
     if (onMenu != nullptr) onMenu();

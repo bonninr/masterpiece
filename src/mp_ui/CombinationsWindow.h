@@ -358,7 +358,7 @@ public:
   // Above every window: always when the player asks, otherwise while this
   // program is in front.
   bool onTopNow() const {
-    return proc_.combinationsOnTop() || juce::Process::isForegroundProcess();
+    return proc_.combinationsOnTop() || floatsNow();
   }
 
 private:

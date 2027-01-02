@@ -8,9 +8,9 @@ add_executable(mp_tests
   ${MP_TEST_SOURCES}
 )
 target_compile_features(mp_tests PRIVATE cxx_std_20)
-# This test holds the reader against its formula to the last bit: no multiply
-# and add fused into one here either, as in mp_sampler.
-set_source_files_properties(test_eight_taps.cpp PROPERTIES
+# These tests hold the engine against a plain formula to the last bit: no
+# multiply and add fused into one here either, as in mp_sampler.
+set_source_files_properties(test_eight_taps.cpp test_release_start.cpp PROPERTIES
   COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>")
 # Tests keep processors on the stack, several at once, where the program keeps
 # its one on the heap. Windows gives the main thread 1 MB, and a profile-guided
@@ -88,8 +88,9 @@ if(TARGET mp_audio)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
       target_compile_options(mp_tests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -fno-pch-timestamp>")
     endif()
-    # Its own options (above) don't fit the shared header.
-    set_source_files_properties(test_eight_taps.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    # The shared header doesn't fit the first one's own options (above), and
+    # has JUCE without the X11 headers the second one reads.
+    set_source_files_properties(test_eight_taps.cpp test_linux_full_screen.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
   endif()
 endif()
 

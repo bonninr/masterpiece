@@ -24,6 +24,7 @@
 #include <map>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace mp::ui {
@@ -328,6 +329,19 @@ private:
   // behaviours it can be taught.
   void showMidiMenu(Id switchId, juce::Rectangle<int> bounds);
   const juce::Image* imageFor(Id imageSetId, int index);
+  // Lays out the page on show, as rebuild() does, with the pictures kept.
+  void layOutPage();
+  // Before another page of the same organ: the pictures stay, so that a page
+  // seen before comes back at once, unless they fill too much memory.
+  void keepPictures();
+  void forgetPictures();
+  // The pictures of these frames, by image set and index, read together on
+  // several threads.
+  void readPictures(const std::vector<std::pair<Id, int>>& frames);
+  // A picture as it is drawn, with its mask; draws nothing, for any thread.
+  juce::Image readPicture(const ImageSet& set, const std::string& bitmapFile) const;
+  // Where the organ's packages have this file.
+  std::filesystem::path locate(const std::string& fileName, Id packageId) const;
   // A bitmap from "Hauptwerk Standard Components" (package ids 1 to 10),
   // which ships with Hauptwerk rather than with the set. When the set's own
   // root does not have it, a Hauptwerk installation among the known sample
@@ -449,6 +463,8 @@ private:
   // Cache key is (imageSetId, frame index). A miss is remembered too, as a
   // null image, so a missing bitmap is not re-resolved on every repaint.
   std::unordered_map<int64_t, juce::Image> cache_;
+  juce::File picturesOf_;      // the organ they are of
+  bool picturesRead_ = false;  // those of the page on show, by its first paint
 };
 
 } // namespace mp::ui

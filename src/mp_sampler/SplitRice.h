@@ -191,10 +191,12 @@ const char* splitRiceLevelName(SplitRiceLevel level);
 bool splitRiceLevelFromName(const char* name, SplitRiceLevel& level);
 
 // Codes interleaved samples (frames * channels values, frame-major). One or
-// two channels, 8 to 24 bits; every sample has to fit the width.
+// two channels, 8 to 24 bits; every sample has to fit the width. `room` is
+// memory to code in, kept from one sample to the next by who codes many: the
+// stream then takes its own once, at the size it has.
 bool encodeSplitRice(const int32_t* samples, uint64_t frames, int channels, int bitDepth,
                      SplitRiceStream& out, CodecError* error = nullptr,
-                     SplitRiceLevel level = SplitRiceLevel::Medium);
+                     SplitRiceLevel level = SplitRiceLevel::Medium, SampleBytes* room = nullptr);
 
 // Decodes block `index`. `out` holds kSplitRiceBlockFrames * channels
 // values: the block's frames come back interleaved, and a short last block

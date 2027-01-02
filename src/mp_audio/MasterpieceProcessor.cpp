@@ -164,6 +164,10 @@ MasterpieceProcessor::MasterpieceProcessor()
   // Memory given back with the organ playing (LoadOrder::keepMostUsed).
   samples_.setBlockCount([this] { return blocksBegun_.load(); });
   samples_.setBeforeFree([this] { voices_.dropWants(); });
+  // A bounce of an organ larger than the memory (#1466).
+  voices_.setSampleBringer([this](Id id) {
+    return samples_.bring(id, [this](std::unordered_set<const SampleBuffer*>& read) { voices_.samplesRead(read); });
+  });
   clockKeeper_.log = [](const std::string& line) { juce::Logger::writeToLog(juce::String(line)); };
   blockHints_.log = clockKeeper_.log;
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
@@ -3543,9 +3547,8 @@ std::string MasterpieceProcessor::organKey() const {
 }
 
 std::string MasterpieceProcessor::organKeyFor(const juce::File& odf, std::string* name) {
-  // Only the header is needed, and _General is the first table in the file —
-  // so this does not pay for parsing a 60 000-row Sample table just to find
-  // out where the settings live.
+  // Only the header is needed: this does not pay for parsing a 60 000-row
+  // Sample table just to find out where the settings live.
   OdfLoader loader;
   OdfLoader::Options opts;
   opts.headerOnly = true;
@@ -3646,7 +3649,7 @@ void MasterpieceProcessor::beginKeyboardLearn(Id keyboardId, int row) {
   if (keyboardId == 0) return;
   keyboardLearnRow_ = row;
   keyboardLearnWhole_ = false;
-  keyboardLearn_.store(keyboardId, std::memory_order_release);
+  keyboardLearn_.store(midiKeyboardFor(keyboardId), std::memory_order_release);
   capture_.store(MidiCapture::KeyboardLearn, std::memory_order_release);
 }
 
@@ -6188,7 +6191,7 @@ int MasterpieceProcessor::addCurrentOrganToFavourites(int slot) {
   // The organ's own name, not the file's: a player calls it "Raszczyce", and
   // the file is called Raszczyce.Organ_Hauptwerk_xml.
   fav.name = model_.organName.empty()
-                 ? loadedOdf_.getFileNameWithoutExtension().toStdString()
+                 ? organTitle(loadedOdf_).toStdString()
                  : model_.organName;
   fav.target = target;
   favourites_.organs.set(use, std::move(fav));
@@ -6727,6 +6730,10 @@ void MasterpieceProcessor::setOrgansFolder(const juce::File& dir) {
 
 bool MasterpieceProcessor::isUnpackedPackage(const juce::File& dir) {
   return !readArchiveMarker(dir.getFullPathName().toStdString()).empty();
+}
+
+juce::String MasterpieceProcessor::organTitle(const juce::File& odf) {
+  return juce::String::fromUTF8(mp::definitionTitle(odf.getFileName().toStdString()).c_str());
 }
 
 juce::Array<juce::File> MasterpieceProcessor::installedOrgans() const {
@@ -7593,6 +7600,15 @@ bool MasterpieceProcessor::loadMidiMap() {
   if (const int moved = moveSwitchMidiToOwners(midiMap_, switchMidiOwner_); moved > 0)
     juce::Logger::writeToLog("midi: " + juce::String(moved) +
                              " event(s) of a stop's copy on another page moved to the stop");
+  // Keys taught to a manual's picture join the manual itself. A console drawn
+  // key by key lays the picture on top, and a right-click there taught a
+  // keyboard with no pipes behind it: the manual stayed silent.
+  int toManuals = 0;
+  for (const auto& [id, kb] : model_.keyboards)
+    if (const Id manual = midiKeyboardFor(id); manual != id) toManuals += moveKeyboardMidi(midiMap_, id, manual);
+  if (toManuals > 0)
+    juce::Logger::writeToLog("midi: " + juce::String(toManuals) +
+                             " event(s) of a manual's picture moved to the manual that plays");
   // A mapping saved for other things -- pistons, stops -- but no manuals.
   if (midiMap_.keyboardBindings().empty()) applyDefaultConsole();
 
@@ -7930,15 +7946,11 @@ void MasterpieceProcessor::resolveTuning() {
 void MasterpieceProcessor::armBake() {
   bakeOwners_.clear();
   bakeShelves_.clear();
-  if (graph_.engineSwitch.simpleWavOnly) {
-    samples_.setLoopFade({});
-    samples_.setBakeShelves({}, {});
-    samples_.setBake(0.0, {}, {});
-    return;
-  }
-  // Retuning at load is the player's choice; the pipes' shelves go into the
-  // samples it retunes, the ones that play at their pipe's own pitch (#1749).
-  const bool retune = tuneAtLoad_.load();
+  // Retuning at load is the player's choice, and off with all effects
+  // bypassed; the pipes' shelves go into the samples it retunes, the ones that
+  // play at their pipe's own pitch (#1749). The loops are lined up in any
+  // case: a voice fades at their join either way.
+  const bool retune = tuneAtLoad_.load() && !graph_.engineSwitch.simpleWavOnly;
   // A file at half the device's rate keeps its rate, for the voices to
   // render at it (#1591).
   samples_.setBakeKeepsHalfRate(featureOn("native-rate", nativeRate_));
@@ -8055,10 +8067,14 @@ void MasterpieceProcessor::armBake() {
                             stampAt(SampleLibrary::sharedRate(sampleRate_)));
   }
   // The loop's fade its pipe's layer asks of a voice; none for a pipe that is
-  // struck, which plays through its file's loop.
+  // struck, which plays through its file's loop. The stamp above does not
+  // tell a layer that is struck without being percussive: most sets have
+  // some, their keys' clicks, and every one of them would write its cache
+  // again. Where a cache from before holds such a fade, the library reads
+  // that sample from its file (SampleLibrary::loadAll).
   const auto fadeOf = [this](Id id) {
     const auto it = bakeOwners_.find(id);
-    return it == bakeOwners_.end() || it->second.layer->percussive ? 0.0 : it->second.layer->loopCrossfadeMs;
+    return it == bakeOwners_.end() || it->second.layer->struck() ? 0.0 : it->second.layer->loopCrossfadeMs;
   };
   samples_.setLoopFade(fadeOf);
   if (!retune) {
@@ -8206,9 +8222,10 @@ std::vector<std::string> MasterpieceProcessor::keyboardRouting() const {
   std::sort(ids.begin(), ids.end());
   for (Id id : ids) {
     const Keyboard& kb = model_.keyboards.at(id);
+    const Id own = kb.primaryDivisionHint != 0 ? kb.primaryDivisionHint : couplers_.primaryDivisionFor(id);
     int stops = 0;
     for (const auto& [sid, stop] : model_.stops)
-      if (kb.primaryDivisionHint != 0 && stop.divisionId == kb.primaryDivisionHint) ++stops;
+      if (own != 0 && stop.divisionId == own) ++stops;
     std::vector<std::string> by;
     for (const auto& b : midiMap_.keyboardBindings()) {
       if (b.keyboardId != id) continue;
@@ -9174,7 +9191,7 @@ void MasterpieceProcessor::shareChord(Chord& chord, void (*part)(void*, int), in
 
 // What each pipe of a part reads, asked for together, so no pipe waits alone
 // for memory: its name, the pipe, its place and its first layer, that layer's
-// recordings.
+// recordings, where the first of them stands and the recording itself.
 void MasterpieceProcessor::fetchPart(const Chord& chord, size_t first, size_t last) const {
   for (size_t k = first; k < last; ++k) prefetchLines(&chord.pipe(k), sizeof(NetworkPipe));
   for (size_t k = first; k < last; ++k) prefetchLines(chord.pipe(k).pipe, sizeof(Pipe));
@@ -9191,6 +9208,15 @@ void MasterpieceProcessor::fetchPart(const Chord& chord, size_t first, size_t la
     if (!pipe.layers.empty() && !pipe.layers.front().attacks.empty())
       prefetchLines(pipe.layers.front().attacks.data(), sizeof(AttackSample));
   }
+  std::array<Id, kPartPipes> samples;
+  size_t count = 0;
+  for (size_t k = first; k < last; ++k) {
+    const Pipe& pipe = *chord.pipe(k).pipe;
+    if (pipe.layers.empty() || pipe.layers.front().attacks.empty()) continue;
+    samples[count] = pipe.layers.front().attacks.front().sample.sampleId;
+    samples_.prefetchPlace(samples[count++]);
+  }
+  for (size_t i = 0; i < count; ++i) samples_.prefetchSample(samples[i]);
 }
 
 // A chord's pipes started (VoiceEngine::chordsTogether): which voices they
@@ -13884,6 +13910,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
       voices_.setFilling(false);
     }
   }
+  samples_.setRendering(offline);
   hostParams_->onBlock();
   readPluginBuses();
 
@@ -14570,7 +14597,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   {
     // The displays show which organ is loading (#1656).
     const std::lock_guard<std::mutex> lk(loadingNameLock_);
-    loadingName_ = odfFile.getFileNameWithoutExtension().toStdString();
+    loadingName_ = organTitle(odfFile).toStdString();
   }
   LoadResult result;
   LoadPhases phases;
@@ -15801,6 +15828,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
                     " that has not been confirmed; they are left out");
     }
 
+    // The cache of the organ before, if it is still being written, is written
+    // with the settings that change from here on. The load stops it anyway.
+    samples_.finishCacheWrite(true);
     samples_.setCacheWhilePlaying(cacheWhilePlaying_.load());
     skipCacheSave_.store(false);
     // Sparse loading: the pipes that are not kept play a neighbour's samples,
@@ -15952,21 +15982,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // Still suspended, with no voice sounding: nothing else needs keeping.
   samples_.retireOldGenerations();
   // Rings for streamed releases as long as the disk this organ is on needs.
+  // prepareEngine below builds the voice pool with them, and with windows to
+  // read samples held compressed when there are any now.
   loadProgress_.beginStep(LoadProgress::Step::Voices, voicePool());
-  const double ringBefore = voices_.streamSeconds();
   sizeStreamRings();
-  const bool ringChanged = voices_.streamSeconds() != ringBefore && samples_.streamedCount() > 0;
-  // Samples held compressed are read through windows the voice pool makes
-  // when it is built. A pool built for the other kind is built again, here,
-  // while nothing sounds; and one whose rings are the wrong length.
-  if (const size_t coded = samples_.codedCount();
-      ((coded > 0) != voices_.codedWindows() || ringChanged) && sampleRate_ > 0.0) {
-    buildVoicePool(maxBlock_);
-    juce::Logger::writeToLog("load: the voice pool made again " +
-                             juce::String(coded > 0 ? "with" : "without") +
-                             " windows for compressed samples, rings of " +
-                             juce::String(voices_.streamSeconds(), 2) + " s");
-  }
   if (const size_t coded = samples_.codedCount(); coded > 0)
     juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(coded)) +
                              " samples held compressed, " +
@@ -16590,14 +16609,14 @@ juce::Array<juce::File> MasterpieceProcessor::openPackagedOrgan(const juce::File
               "corrupted. Test it in 7-Zip or WinRAR, and download it again.";
   }
   if (definitions.isEmpty()) {
-    // A Hauptwerk 3 set carries its definition encrypted (.hbx) in the
-    // definitions folder: the definition is there, in a form only the program
-    // it was made for reads (Haverhill).
+    // A set can carry its definition encrypted in the definitions folder
+    // (.Organ.Hauptwerk.hbx, later .Organ_Hauptwerk_hbx): the definition is
+    // there, in a form only the program it was made for reads (Haverhill).
     juce::String encryptedDefinition;
     for (const auto& e : archive.entries()) {
       const juce::String path = juce::String::fromUTF8(e.path.c_str());
       if (path.startsWithIgnoreCase("OrganDefinitions/") &&
-          (path.endsWithIgnoreCase(".hbx") || path.endsWithIgnoreCase(".hbw"))) {
+          (path.endsWithIgnoreCase(".hbx") || path.endsWithIgnoreCase("_hbx") || path.endsWithIgnoreCase(".hbw"))) {
         encryptedDefinition = path.fromLastOccurrenceOf("/", false, false);
         break;
       }

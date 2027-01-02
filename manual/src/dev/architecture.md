@@ -104,7 +104,7 @@ Each output of the mixer is rendered on its own: what other outputs send into it
 | `LoadingSamples` | Decode samples on worker threads |
 | `SavingCache` | Write the sample cache when it is set to be saved before the organ plays |
 | `Preparing` | Rebuild the voice pool and everything derived from the model; load the MIDI map and combinations saved for the organ |
-| `BuildingConsole` | Decode artwork on the message thread |
+| `BuildingConsole` | Lay out the console on the message thread. `ConsoleView::readPictures` decodes the page's pictures on up to eight threads |
 | `Done`, `Cancelled`, `Failed` | End states |
 
 The details that matter when changing the path:
@@ -113,10 +113,13 @@ The details that matter when changing the path:
 - `EngineSuspension` sets `engineSuspended_` and waits for a running block to leave. From then until `loadOrgan` returns, `processBlock` outputs silence and drops incoming MIDI. The audio thread therefore touches none of the structures the load rebuilds.
 - Only the samples the pipework references are read, which can be far fewer than the rows of the Sample table: a demo set lists the whole instrument and ships part of it.
 - A load can run with `graphicsOnly`, which builds the model and console and reads no audio (`--gui-only`).
+- Some definitions state no pitch. `findOwnPitchBeforeLoad` then reads it from the notes in the files of the A pipes, before the samples are retuned to it. The notes come from the sample cache while definition and sample files stand as they did, and otherwise from the files' headers, opened on every loading thread.
+- A GrandOrgue definition gives most controls no size. Their pictures do, and `convertGrandOrgueText` opens them on the loading threads before it lays out the panels.
+- The console keeps the decoded pictures while the player turns pages, up to 128 MB or 1/64 of the computer's memory. Phones keep none. Every load starts with none.
 - The memory budget is the memory limit (95% of the computer's memory by default) less the voice pool; a load that reaches it stops and reports `outOfMemory`. A load also keeps 200 MB of the system's free memory on a computer, and a sample cache larger than the memory free is passed over in favour of the sample files.
 - `SampleLibrary::loadAll` decodes on a pool of threads (by default twice the core count, clamped to 4 to 32) because decoding is bound by input and output. Samples held in archives are read by one producer thread per archive, front to back, into a bounded queue (512 MB) that the decoder threads drain.
 - The result is published as a new immutable generation behind one atomic pointer. Old generations are freed by `retireOldGenerations()` on the message thread with audio stopped.
-- The sample cache is written on a thread of its own after publishing, unless the player chose to save before the organ plays. A load that was cancelled, stopped at the memory limit or had failed files is never cached.
+- The sample cache is written on a thread of its own. When the first 64 samples come in faster than a hard disk gives them, `startBeside` starts that thread during the load, and each loader hands it the samples it finishes. Otherwise it starts after publishing. The load waits for it unless the player chose to save during silences. A load that was cancelled, stopped at the memory limit or had failed files is never cached: `endBeside` removes what was written.
 
 ### From a key press to a voice
 
@@ -174,6 +177,8 @@ A block's voices make a row of chunks, the long ones first. Each thread takes th
 A chord takes the same threads before the voices. `EventNetwork` hands over the pipes that one instant moves, those that stop in one list and those that start in another. The threads choose each pipe's recording and write the voices, sixteen pipes at a time. In between, the audio thread gives out the voice slots in the pipes' order. A chord below 24 pipes stays on the audio thread. `MP_FEAT_CHORDS_TOGETHER=0` keeps every chord there.
 
 The engine renders release tails ahead of their blocks (`TailsAhead.h`). Nothing the player does reaches the tail of a pipe let go, so one visit renders it for up to 1,792 frames, in the blocks that have time for it, into a stretch of its bus. The swell shades act on the stretch as it plays. Tails under a moving tremulant or read from the disk go block by block, and so do renders to a file. `MP_FEAT_TAILS_AHEAD=0` turns the stretches off.
+
+Pipes of one chest that stop together keep the pitch the wind gave them, so their tails read at the same places between the frames of their samples. A thread adds up such tails as the memory holds them and reads the sum between its frames once (`RunClock`). `MP_FEAT_SHARED_CLOCKS=0` reads every tail by itself.
 
 A worker looks for its next job for 40 µs before it sleeps, and for a block's time when a chord is struck, because the jobs of a block follow each other more closely than a thread can be woken. Under Linux it lets another worker on its processor go first between two looks.
 

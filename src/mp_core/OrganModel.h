@@ -221,6 +221,14 @@ struct PipeLayer {
   // None, #1126). Its key-up fades the attack out, so a recording with no
   // loop stops with its key.
   bool releasesLeftOut = false;
+  // Main_Sustaining: whether the attack holds on its loop while the key is
+  // down. A layer that does not sustain comes without a release in all of 303
+  // definitions, and one that sustains never does: a chime, a celesta. Always
+  // set for a noise effect (Rank::noiseEffect), which holds on a loop it has.
+  bool sustains = true;
+  // Struck, by the definition's own word: the attack plays its recording to
+  // the end whatever its key does, any loop in the file unused.
+  bool struck() const { return percussive || (!sustains && releases.empty() && !releasesLeftOut); }
 };
 
 struct Pipe {
@@ -1263,6 +1271,11 @@ struct OrganModel {
   std::unordered_map<std::string, GrandOrgueVoicing> grandOrgueVoicing;
 
   std::unordered_map<Id, SampleRef> samples; // Sample table registry (M1.1/M1.2)
+  // The loops a GrandOrgue definition states for a sample, played in place of
+  // its file's own: the first and the last frame played, counted in the file.
+  // Few organs state any, for their noises: a click that ends with its file
+  // holds its key on such a loop until the click of letting go.
+  std::unordered_map<Id, std::vector<std::pair<int, int>>> statedLoops;
   std::unordered_map<Id, InstallationPackage> packages; // where the audio lives
 
   // Unknown tables/attributes preserved for forward-compat (never hard-fail).

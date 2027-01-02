@@ -22,6 +22,8 @@ The **Diagnostics** page also opens from **Help > Diagnostics...**. The organ's 
 
 The window is titled **Settings**, opens at 960 x 600 pixels and can be resized. The sections are the first row of tabs, and the pages of a section the second. Opened with no page named, it shows the page it was last closed on. The **?** button at the right end of the first row opens this manual at the page in front. The Esc key closes the window.
 
+In the standalone program the window stands beside the console. Stops and keys answer while it is open, on every screen. The window closes when an organ loads.
+
 Each page has a **Save** button at its top. Most settings act and are saved as they are changed, and the **Takes effect** column below says when; **Save** writes them at once and says **Saved**. A label beside it reads **All organs**: what is set here is the same on every organ. Two pages, **Sample loading** and **Combination buttons**, can also hold a copy for one organ, and have three buttons in place of the one; see [What a setting reaches](organ-settings.md#what-a-setting-reaches).
 
 ![The ? button at the end of the tab bar](../images/settings-help-button.png)
@@ -420,7 +422,7 @@ Shown in **Advanced**.
 | **Tremulants** | Applies the organ's tremulants. | On | On, off | At once |
 | **Enclosures (swell shades)** | Applies the organ's enclosures. | On | On, off | At once |
 | **Voicing** | Applies the level and tuning of the [Voicing](organ-settings.md#voicing) page. With the box off the organ plays as recorded; the adjustments stay in the voicing sets and apply again when the box is ticked. | On | On, off | At once, for the notes that start afterwards |
-| **Play at the original organ's pitch** | Plays each pipe at the pitch it had on the original instrument; with the box off, each pipe takes a tempered pitch derived from the keyboard. Pipes without that data always use the tempered pitch. | Off | On, off | At once, for the notes that start afterwards |
+| **Play at the original organ's pitch** | Plays each pipe at the pitch it had on the original instrument; with the box off, each pipe takes a tempered pitch derived from the keyboard. Pipes without that data always use the tempered pitch. A GrandOrgue organ has no such data: in its original temperament it sounds as recorded, with the box on or off. | Off | On, off | At once, for the notes that start afterwards |
 
 ### Memory and sound
 
@@ -451,7 +453,7 @@ Shown in **Advanced**.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Preload** | How much of each sample is held in memory. An attack is always held to the end of its sustain loop, which in an organ sample lies close to the end of the file. | **Whole samples** | **Whole samples**, **First loop**. A file written by an earlier version may show **Loop + 1 s (earlier choice)** or **Loop + 2 s (earlier choice)**, which stay as they are. A sample whose release is in the same file is always held whole. | Next load |
+| **Preload** | How much of each sample is held in memory. An attack is always held to the end of its sustain loop, which in an organ sample lies close to the end of the file. | **Whole samples** | **Whole samples**, **First loop**. A file written by an earlier version may show **Loop + 1 s (earlier choice)** or **Loop + 2 s (earlier choice)**, which stay as they are. A sample whose release is in the same file is always held whole. Bells, drums and noises play to the end of their file, and **First loop** keeps them whole too. | Next load |
 | **Bits per sample** | What a held frame costs in memory. **As recorded** keeps each file's 16 or 24 bits. **20-bit** holds a 16-bit file at its own sixteen bits. **16-bit** scales each sample by its own peak first, so a quiet stop keeps the full sixteen bits. | **As recorded** | **As recorded**, **20-bit**, **16-bit**, **32-bit float** | Next load |
 | **Releases** | Which of each pipe's releases are loaded. Many organs record a short and a long release per pipe; keeping one uses less memory and loads faster. | **Organ default** | **Organ default**, **Longest only**, **Shortest only**, **None** | Next load |
 | **Releases from disk** | Holds only the start of each release in memory and reads the rest from disk while it plays. Releases are the only samples worth streaming: they run several seconds and play once from the start, straight through. Needs a disk that keeps up. | Off | On, off | Next load |
