@@ -175,5 +175,7 @@ Write-Host '--- the log'
 Get-Content $log | Select-String 'modal:|touch:' | Select-Object -Last 60 | ForEach-Object { Write-Host $_.Line.Substring(0, [Math]::Min(230, $_.Line.Length)) }
 # The console is closed with Settings still open beside it: the program ends.
 $null = Menu 'Settings', 'General...'; $null = Opened 'Settings' 'Settings, before the end'
-[Hand]::Close($main.Handle); $ended = $p.WaitForExit(10000); if ($ended) { Write-Host "the program ended with Settings open: exit code $($p.ExitCode)" }
+[Hand]::Close($main.Handle); Start-Sleep 2; $w = Win 'Add to the favourites*'
+if ($w) { Write-Host "the question before the end: $($w.ToString())"; $e = Ui 'Quit'; if ($e) { $m = Middle $e; [Hand]::Click($m[0], $m[1], $false) } else { Write-Host 'no Quit button' } }
+$ended = $p.WaitForExit(10000); if ($ended) { Write-Host "the program ended with Settings open: exit code $($p.ExitCode)" }
 if (-not $ended) { [Hand]::Shot("$out\$Name-closing.png"); Write-Host ("still open: " + ((Wins | ForEach-Object { $_.ToString() }) -join ' | ')); $p.Kill(); Write-Host 'the program did not close by itself' }
