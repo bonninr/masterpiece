@@ -742,6 +742,8 @@ bool ScorePanel::openData(const juce::MemoryBlock& bytes, const juce::String& na
   staves_.clear();
   noteStartMs_.clear();
   noteTimes_.clear();
+  holds_.clear();
+  caesuras_.clear();
   measureMs_.clear();
   muted_.clear();
   keyboards_.clear();
@@ -846,10 +848,28 @@ void ScorePanel::readTimeline() {
       }
     }
   }
+  std::map<std::string, std::vector<Span>> signs;
+  for (const auto& sign : playback_.fermatas()) signs[sign.first];
+  for (const auto& id : playback_.caesuras()) signs[id];
   const auto map = juce::JSON::parse(juce::String::fromUTF8(engraver_->timemapJson().c_str()));
   if (const auto* entries = map.getArray())
     for (const auto& entry : *entries) {
       const double ms = static_cast<double>(entry["tstamp"]);
+      // The ends first: a bar repeated at once starts its notes again where it
+      // ends them.
+      if (!signs.empty()) {
+        for (const char* list : {"off", "restsOff"})
+          if (const auto* ids = entry[list].getArray())
+            for (const auto& id : *ids)
+              if (const auto it = signs.find(id.toString().toStdString());
+                  it != signs.end() && !it->second.empty() && it->second.back().off < 0)
+                it->second.back().off = ms;
+        for (const char* list : {"on", "restsOn"})
+          if (const auto* ids = entry[list].getArray())
+            for (const auto& id : *ids)
+              if (const auto it = signs.find(id.toString().toStdString()); it != signs.end())
+                it->second.push_back({ms, -1});
+      }
       if (entry.hasProperty("measureOn") && (measureMs_.empty() || ms > measureMs_.back() + 0.5))
         measureMs_.push_back(ms);
       if (const auto* on = entry["on"].getArray())
@@ -859,6 +879,7 @@ void ScorePanel::readTimeline() {
           noteTimes_[key].push_back(ms);
         }
     }
+  readHolds(signs);
   // The ornamented notes among the MIDI's, by their time and pitch, each time
   // a repeat plays them.
   ornamented_.clear();
@@ -872,6 +893,86 @@ void ScorePanel::readTimeline() {
           break;
         }
   }
+}
+
+// A caesura: the keys come up this long before the next note, and the silence
+// is taken out of it up to the second figure. Well clear of the rounding of
+// the time map, which counts whole milliseconds.
+static constexpr double kCaesuraBefore = 0.010, kCaesuraEnd = 0.002;
+
+void ScorePanel::readHolds(const std::map<std::string, std::vector<Span>>& signs) {
+  holds_.clear();
+  caesuras_.clear();
+  for (const auto& [id, fermata] : playback_.fermatas()) {
+    const auto& spans = signs.at(id);
+    for (size_t k = 0; k < spans.size(); ++k)
+      if (spans[k].off > spans[k].on && (!fermata.lastTimeOnly || k + 1 == spans.size()))
+        holds_.push_back({spans[k].on / 1000.0, spans[k].off / 1000.0, fermata.times});
+  }
+  std::sort(holds_.begin(), holds_.end(), [](const auto& a, const auto& b) { return a.from < b.from; });
+  // Each voice has a fermata of its own over the same moment: one hold, from
+  // where the last of those notes starts to where the first ends.
+  size_t count = 0;
+  for (const auto& h : holds_) {
+    if (count == 0 || h.from >= holds_[count - 1].to) {
+      holds_[count++] = h;
+      continue;
+    }
+    auto& one = holds_[count - 1];
+    one.from = h.from;
+    one.to = std::min(one.to, h.to);
+    one.times = std::max(one.times, h.times);
+  }
+  holds_.resize(count);
+  // A voice that moves on under it arrives first: the last note struck is the
+  // one that is held.
+  for (auto& h : holds_) {
+    double last = h.from;
+    for (const auto& n : notes_)
+      if (n.on > h.from + 0.002 && n.on < h.to - 0.002) last = std::max(last, n.on);
+    h.from = last;
+  }
+  // A caesura: one beat of silence after its note, in every voice that ends
+  // there.
+  for (const auto& id : playback_.caesuras())
+    for (const auto& s : signs.at(id))
+      if (s.off > s.on) caesuras_.push_back(s.off / 1000.0);
+  std::sort(caesuras_.begin(), caesuras_.end());
+  caesuras_.erase(std::unique(caesuras_.begin(), caesuras_.end(), [](double a, double b) { return b - a < 0.003; }),
+                  caesuras_.end());
+  const double beat = 60.0 / std::max(1.0, scoreBpm_);
+  for (const double at : caesuras_) {
+    if (at < 2 * kCaesuraBefore) continue;
+    for (auto& h : holds_)
+      if (h.from < at && h.to > at - kCaesuraBefore) h.to = std::max(h.from, at - kCaesuraBefore);
+    holds_.push_back({at - kCaesuraBefore, at - kCaesuraEnd, beat / (kCaesuraBefore - kCaesuraEnd)});
+  }
+  std::sort(holds_.begin(), holds_.end(), [](const auto& a, const auto& b) { return a.from < b.from; });
+}
+
+double ScorePanel::scoreAfter(double from, double played) const {
+  if (holdFermatas_)
+    for (const auto& h : holds_) {
+      if (h.to <= from) continue;
+      if (from + played <= h.from) break;
+      if (from < h.from) {
+        played -= h.from - from;
+        from = h.from;
+      }
+      const double held = (h.to - from) * h.times;
+      if (played <= held) return from + played / h.times;
+      played -= held;
+      from = h.to;
+    }
+  return from + played;
+}
+
+double ScorePanel::playedBetween(double from, double to) const {
+  double played = to - from;
+  if (holdFermatas_)
+    for (const auto& h : holds_)
+      if (const double within = std::min(to, h.to) - std::max(from, h.from); within > 0) played += within * (h.times - 1.0);
+  return played;
 }
 
 // --- layout and engraving ------------------------------------------------
@@ -1164,6 +1265,8 @@ void ScorePanel::chooseView() {
   // a style screen of their own.
   menu.addSeparator();
   menu.addItem(8, TRANS("Invert"), true, inverted_);
+  menu.addSeparator();
+  menu.addItem(9, TRANS("Hold fermatas"), !holds_.empty(), holdFermatas_);
   if (detached_) {
     menu.addSeparator();
     menu.addItem(6, TRANS("Keep this window on top"), true, keptOnTop());
@@ -1177,6 +1280,7 @@ void ScorePanel::chooseView() {
                case 6: safe->setKeptOnTop(!safe->keptOnTop()); break;
                case 7: safe->setTwoPages(!safe->twoPages_); break;
                case 8: safe->setInverted(!safe->inverted()); break;
+               case 9: safe->setHoldFermatas(!safe->holdFermatas()); break;
                default: break;
              }
            });
@@ -1253,6 +1357,7 @@ std::string ScorePanel::settingsText() const {
   if (inverted_) out << "inverted\n";
   if (paper_ == Paper::Cream) out << "paper cream\n";
   if (blueLines_) out << "lines blue\n";
+  if (!holdFermatas_) out << "fermatas off\n";
   return out.str();
 }
 
@@ -1260,7 +1365,7 @@ void ScorePanel::applySettings(const std::string& text) {
   const juce::ScopedValueSetter<bool> applying(applyingSettings_, true);
   std::istringstream in(text);
   std::string line;
-  bool line2 = false, two = false, inverted = false, blue = false;
+  bool line2 = false, two = false, inverted = false, blue = false, hold = true;
   int zoom = 100;
   Paper paper = Paper::White;
   while (std::getline(in, line)) {
@@ -1297,6 +1402,10 @@ void ScorePanel::applySettings(const std::string& text) {
       std::string v;
       words >> v;
       blue = v == "blue";
+    } else if (key == "fermatas") {
+      std::string v;
+      words >> v;
+      hold = v != "off";
     }
   }
   // Each staff's manual, by its place, on this organ's keyboard there.
@@ -1314,6 +1423,7 @@ void ScorePanel::applySettings(const std::string& text) {
   invert_.setToggleState(inverted, juce::dontSendNotification);
   paper_ = paper;
   blueLines_ = blue;
+  holdFermatas_ = hold;
   for (auto& s : shown_) s.image = {};
   refreshButtons();
 }
@@ -1323,6 +1433,13 @@ void ScorePanel::applySettings(const std::string& text) {
 void ScorePanel::settingsChanged() {
   if (!loaded_ || applyingSettings_) return;
   marksChanged();
+}
+
+void ScorePanel::setHoldFermatas(bool hold) {
+  if (holdFermatas_ == hold) return;
+  holdFermatas_ = hold;
+  if (playing()) restart();
+  settingsChanged();
 }
 
 void ScorePanel::setMuted(int staff, bool mute) {
@@ -1639,7 +1756,13 @@ std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds,
     const int ch = channelAt(n.staff, n.on);
     if (ch < 1 || ch >= ScorePlayer::kFirstDirect + ScorePlayer::kDirectSlots) continue;
     const auto c = static_cast<uint8_t>(ch);
-    const double off = std::max(n.off, n.on);
+    double off = std::max(n.off, n.on);
+    if (holdFermatas_ && !caesuras_.empty()) {
+      // The engraver ends its notes a tick early, 8 ms at 60 beats a minute:
+      // whatever ends from where the silence starts up to the caesura.
+      const auto at = std::lower_bound(caesuras_.begin(), caesuras_.end(), off - 0.003);
+      if (at != caesuras_.end() && *at < off + kCaesuraBefore) off = std::max(n.on, *at - kCaesuraBefore);
+    }
     // A note already sounding where the playing starts is struck there: a
     // start in the middle of a held chord, or Play after Stop, sounds at
     // once instead of waiting for the next note.
@@ -1656,7 +1779,7 @@ std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds,
       continue;
     }
     const auto& o = found->second;
-    const double length = off - n.on;
+    const double length = playedBetween(n.on, off);
     std::vector<int> figure;  // the ornament's notes before the main note held to the end
     switch (o.kind) {
       case ScoreOrnament::Kind::Trill: {
@@ -1674,8 +1797,9 @@ std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds,
     const double each = std::min(step, length / static_cast<double>(figure.size() + 1));
     double t = n.on;
     for (const int pitch : figure) {
-      note(t, t + each, pitch);
-      t += each;
+      const double next = scoreAfter(t, each);
+      note(t, next, pitch);
+      t = next;
     }
     note(t, off, n.pitch);
   }
@@ -1698,7 +1822,7 @@ void ScorePanel::play() {
   const double from = std::max(0.0, (startMs_ - 2.0) / 1000.0);
   std::array<int, ScorePlayer::kDirectSlots> slots{};
   auto events = eventsForPlaying(from, &slots);
-  proc_.scorePlayer().play(std::move(events), from, slots);
+  proc_.scorePlayer().play(std::move(events), from, slots, playedHolds());
   wasPlaying_ = true;
   startTimer(33);
   refreshButtons();

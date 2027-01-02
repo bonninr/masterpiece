@@ -196,8 +196,9 @@ long mostMeasures(const std::string& xml) {
   return most;
 }
 
-// Measures in the time map too, for stepping a measure back or on.
-constexpr const char* kTimemapOptions = "{\"includeMeasures\":true}";
+// Measures in the time map too, for stepping a measure back or on, and rests,
+// for a fermata over one.
+constexpr const char* kTimemapOptions = "{\"includeMeasures\":true,\"includeRests\":true}";
 
 // The ids of the notes played again, "<id>-mpr2", back to the page's.
 void stripPlayedAgain(std::string& text) {
