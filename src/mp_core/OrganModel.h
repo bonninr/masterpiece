@@ -1271,6 +1271,11 @@ struct OrganModel {
   std::unordered_map<std::string, GrandOrgueVoicing> grandOrgueVoicing;
 
   std::unordered_map<Id, SampleRef> samples; // Sample table registry (M1.1/M1.2)
+  // The loops a GrandOrgue definition states for a sample, played in place of
+  // its file's own: the first and the last frame played, counted in the file.
+  // Few organs state any, for their noises: a click that ends with its file
+  // holds its key on such a loop until the click of letting go.
+  std::unordered_map<Id, std::vector<std::pair<int, int>>> statedLoops;
   std::unordered_map<Id, InstallationPackage> packages; // where the audio lives
 
   // Unknown tables/attributes preserved for forward-compat (never hard-fail).

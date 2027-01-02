@@ -989,6 +989,7 @@ private:
   // The organ loading is defined in GrandOrgue's format: its files' loops
   // and cues are read by GrandOrgue's rules (usableLoops). Set by loadAll.
   bool grandOrgueLoops_ = false;
+  std::string loopsStamp_;  // the loops the definition states itself, for the fingerprint; empty when it states none
   bool streamReleases_ = false;
   bool licenceConfirmed_ = false;
   bool standIns_ = false;

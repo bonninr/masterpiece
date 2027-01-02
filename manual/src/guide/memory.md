@@ -463,7 +463,7 @@ A cache is read only when its stored fingerprint equals the fingerprint of the l
 - The organ's stamp, `loadedStamp`: the definition's path, its size and its modification time. For a GrandOrgue organ the stamp also holds a hash of the converted sample table, so a cache made by an older importer has a different fingerprint. For an organ opened from its kept copy (see below) the stamp is the original's.
 - The resident format, mono, the load rate and **Preload**.
 - **Compression in memory**: a compressed organ's cache holds the samples compressed.
-- The loop selection.
+- The loop selection, and the loops a GrandOrgue definition states.
 - Release streaming, the fixed head, the hold share, **Releases** and **Release length**.
 - **Notes loaded**.
 - Whether the publisher's licence was confirmed for the organ, and how many samples wait for it.

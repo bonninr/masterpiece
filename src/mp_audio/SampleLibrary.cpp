@@ -660,6 +660,51 @@ int64_t SampleLibrary::shortReleaseEnd(const juce::AudioBuffer<float>& audio, in
   return std::min(frames, std::max(end, static_cast<int64_t>(rate * 0.2)));
 }
 
+// The loops the definition states for a sample, in place of its file's own.
+static const std::vector<std::pair<int, int>>& loopsStatedFor(const OrganModel& model, Id sampleId) {
+  static const std::vector<std::pair<int, int>> none;
+  const auto it = model.statedLoops.find(sampleId);
+  return it == model.statedLoops.end() ? none : it->second;
+}
+
+// Two samples of one file with other loops are read apart: what the keys that
+// tell files apart have added to them.
+static std::string statedLoopsKey(const OrganModel& model, Id sampleId) {
+  std::string key;
+  for (const auto& [first, last] : loopsStatedFor(model, sampleId))
+    key += "|" + std::to_string(first) + "-" + std::to_string(last);
+  return key;
+}
+
+// Written where the file's own loops are read from (usableLoops), so that
+// everything done with a loop from there on is done with these.
+static void stateLoops(const std::vector<std::pair<int, int>>& loops, juce::AudioFormatReader& reader) {
+  if (loops.empty()) return;
+  reader.metadataValues.set("NumSampleLoops", juce::String(static_cast<int>(loops.size())));
+  for (size_t i = 0; i < loops.size(); ++i) {
+    const juce::String loop = "Loop" + juce::String(static_cast<int>(i));
+    reader.metadataValues.set(loop + "Start", juce::String(loops[i].first));
+    reader.metadataValues.set(loop + "End", juce::String(loops[i].second));
+  }
+}
+
+static std::string statedLoopsStamp(const OrganModel& model) {
+  if (model.statedLoops.empty()) return {};
+  std::vector<Id> ids;
+  for (const auto& [id, loops] : model.statedLoops) ids.push_back(id);
+  std::sort(ids.begin(), ids.end());
+  uint64_t h = 1469598103934665603ull;
+  const auto mix = [&h](int64_t v) { h = (h ^ static_cast<uint64_t>(v)) * 1099511628211ull; };
+  for (const Id id : ids) {
+    mix(id);
+    for (const auto& [first, last] : model.statedLoops.at(id)) {
+      mix(first);
+      mix(last);
+    }
+  }
+  return std::to_string(ids.size()) + "-" + std::to_string(h);
+}
+
 std::unordered_set<Id> SampleLibrary::struckReleasesOf(const OrganModel& model, const std::string& organRootDir) const {
   std::unordered_set<Id> struck, pipes;
   juce::AudioFormatManager formats;
@@ -678,6 +723,7 @@ std::unordered_set<Id> SampleLibrary::struckReleasesOf(const OrganModel& model, 
     if (it == model.samples.end()) return false;
     const SampleRef& ref = it->second;
     if (ref.fileName.empty() || ref.encrypted || isEncrypted(ref.fileName)) return false;
+    if (!loopsStatedFor(model, it->first).empty()) return false;
     const auto path = resolveIgnoringCase(
         resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
     std::error_code ec;
@@ -1869,7 +1915,8 @@ std::vector<SampleLibrary::ShapeJob> SampleLibrary::shapeJobs(
   // The samples that share a file, as loadAll() finds them.
   std::unordered_map<std::string, Id> firstOf;
   for (auto& job : jobs)
-    job.readAs = firstOf.emplace((job.releaseOnly ? "r|" : "a|") + job.path, job.sampleId).first->second;
+    job.readAs = firstOf.emplace((job.releaseOnly ? "r|" : "a|") + job.path + statedLoopsKey(model, job.sampleId), job.sampleId)
+                     .first->second;
   return jobs;
 }
 
@@ -2243,6 +2290,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   // An organ defined in GrandOrgue's format: the import writes where it
   // finds each rank, and nothing else does.
   grandOrgueLoops_ = !model.grandOrgueRanks.empty();
+  loopsStamp_ = statedLoopsStamp(model);
   {
     std::set<Id> ranks = monoRanks_;
     ranks.insert(moreMonoRanks_.begin(), moreMonoRanks_.end());
@@ -2479,7 +2527,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       const SampleRef& ref = it->second;
       const std::string key = std::to_string(ref.installationPackageId) + "|" +
                               (releaseIds.count(id) != 0 ? "r|" : "a|") + (ref.licenceRequired ? "l|" : "-|") +
-                              (ref.encrypted ? "e|" : "-|") + ref.fileName;
+                              (ref.encrypted ? "e|" : "-|") + ref.fileName + statedLoopsKey(model, id);
       const auto [first, isNew] = firstOf.emplace(key, id);
       if (isNew)
         distinct.push_back(id);
@@ -2712,6 +2760,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       const int64_t head = stream ? streamHeadFor(reader != nullptr ? static_cast<int64_t>(reader->lengthInSamples) : 0)
                            : releaseOnly || once.count(refIt->first) != 0 ? 0
                                                                           : maxFramesPerSample;
+      if (reader != nullptr) stateLoops(loopsStatedFor(model, refIt->first), *reader);
       Bake bakeOne;
       const bool ok =
           reader != nullptr &&
@@ -2918,6 +2967,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           }
           std::unique_ptr<juce::AudioFormatReader> reader(room.formats.createReaderFor(
               std::make_unique<juce::MemoryInputStream>(item.bytes.data(), item.bytes.size(), false)));
+          if (reader != nullptr) stateLoops(loopsStatedFor(model, id), *reader);
           auto buffer = std::make_shared<SampleBuffer>();
           Bake bakeOne;
           const bool releaseOnly = releaseIds.count(id) != 0;
@@ -4023,7 +4073,7 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   s += "|l" + std::to_string(static_cast<int>(loopSelection));
   // GrandOrgue's loop rules hold other loops (usableLoops).
   // The others hold a file's only loop with a cue inside it since #1659.
-  s += grandOrgueLoops_ ? "|g1" : "|c1";
+  s += !loopsStamp_.empty() ? "|g2-" + loopsStamp_ : std::string(grandOrgueLoops_ ? "|g1" : "|c1");
   s += "|s" + std::to_string(streamReleases_ ? 1 : 0);
   s += "|t" + std::to_string(streamHead_);
   s += "|tp" + std::to_string(streamHeadPercent_);
@@ -4112,11 +4162,13 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
   };
   auto w = split(written), n = split(wanted);
   // The rules the samples' loops were read by, after the loop choice ("l0"):
-  // "g1" GrandOrgue's, "c1" the others' since #1659, none before it. No
-  // setting of the player's, so a cache from before is named as what it is.
+  // "g1" GrandOrgue's, "g2-" with loops the definition states itself, "c1"
+  // the others' since #1659, none before it. No setting of the player's, so a
+  // cache from before is named as what it is.
   const auto takeLoopRules = [](std::vector<std::string>& parts) {
     for (size_t i = 1; i < parts.size(); ++i)
-      if ((parts[i] == "c1" || parts[i] == "g1") && parts[i - 1].size() == 2 && parts[i - 1][0] == 'l') {
+      if ((parts[i] == "c1" || parts[i] == "g1" || parts[i].rfind("g2-", 0) == 0) && parts[i - 1].size() == 2 &&
+          parts[i - 1][0] == 'l') {
         const std::string rules = parts[i];
         parts.erase(parts.begin() + static_cast<std::ptrdiff_t>(i));
         return rules;
@@ -4252,6 +4304,7 @@ struct SampleLibrary::FileJob {
   double ratio = -1.0;  // the retuning asked for its note, and the rest of its Bake
   double loopFadeMs = 0.0;
   std::vector<std::array<double, 3>> shelves;
+  std::vector<std::pair<int, int>> loops;  // the definition's own (loopsStatedFor)
 };
 
 struct SampleLibrary::Fill {
@@ -5252,6 +5305,7 @@ bool SampleLibrary::openFromFiles(Store& out, const std::vector<Id>& wanted,
         f.job.shortOne = shortSamples_.count(id) != 0;
         f.job.struck = struckSamples_.count(id) != 0;
         f.job.once = once.count(id) != 0;
+        f.job.loops = loopsStatedFor(model, id);
         f.job.alignFadeMs = loopFadeMs_ ? loopFadeMs_(id) : 0.0;
         // The retuning is asked now, once: its answer changes as the player
         // changes the tuning.
@@ -5343,6 +5397,7 @@ bool SampleLibrary::readFile(const FileJob& job, const Reading& as, const Bake& 
                              LoadRoom& room, std::shared_ptr<SampleBuffer>& out, bool factsOnly, int64_t* bytes) const {
   std::unique_ptr<juce::AudioFormatReader> reader(room.formats.createReaderFor(juce::File(juce::String::fromUTF8(job.path.c_str()))));
   if (reader == nullptr) return false;
+  stateLoops(job.loops, *reader);
   auto buffer = std::make_shared<SampleBuffer>();
   room.codes = as.codeSamples && !factsOnly;
   const bool stream = as.streamReleases && job.releaseOnly && as.releaseMaxMs == 0 && !job.shortOne;
