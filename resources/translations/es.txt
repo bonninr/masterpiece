@@ -319,6 +319,7 @@ countries: es ar bo cl co cr cu do ec gt hn mx ni pa pe pr py sv uy ve
 "Every rank recorded from this position. Left out, it costs no memory; the stops still play from the other positions." = "Todas las hileras grabadas desde esta posición. Si se excluye, no consume memoria; los registros siguen sonando desde las otras posiciones."
 "Click to select or clear every stop in this division" = "Clic para seleccionar o quitar todos los registros de esta división"
 "Effects and noises" = "Efectos y ruidos"
+"Noises" = "Ruidos"
 "Division %1" = "División %1"
 "This stop's ranks ship no pipes in this sample set" = "Las hileras de este registro no traen tubos en este set de muestras"
 "Ranks" = "Hileras"

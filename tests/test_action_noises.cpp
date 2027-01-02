@@ -6,9 +6,11 @@
 // at all.
 #ifdef MP_TEST_HAS_AUDIO
 
-#include "MpTest.h"
-#include "../src/mp_audio/MasterpieceProcessor.h"
+#include "SmallOrgan.h"
 
+#include "../src/mp_ui/Settings.h"
+
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <initializer_list>
@@ -222,6 +224,89 @@ public:
   }
 };
 ActionNoisesTest g_actionNoises;
+
+template <typename Kind>
+Kind* partOf(juce::Component& in, const std::function<bool(Kind&)>& wanted) {
+  for (auto* c : in.getChildren()) {
+    if (auto* k = dynamic_cast<Kind*>(c); k != nullptr && wanted(*k)) return k;
+    if (auto* deeper = partOf<Kind>(*c, wanted)) return deeper;
+  }
+  return nullptr;
+}
+
+// A stop's click, the blower and the noise of a key play on the output their
+// rank has in Rank routing, as a pipe does; Noises there chooses them all.
+class NoisesFollowRoutingTest final : public mp::test::Test {
+public:
+  NoisesFollowRoutingTest() : Test("functional.output.noises-follow-routing", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-noises-routing");
+    const auto odf = writeOrgan(root);
+    mp::test::onBothNetworks([&](mp::OrganNetwork::Kind kind, const std::string& net) {
+      mp::test::Hands h(odf, kind, 4);
+      const auto settings = h.proc.settingsFileFor(odf);
+      h.proc.setPairCount(2);
+      const auto on = [&](int output, const std::string& what) {
+        float first = 0.0f, second = 0.0f;
+        for (int i = 0; i < 30; ++i) {
+          h.run(1);
+          first = std::max(first, h.peak(0));
+          second = std::max(second, h.peak(2));
+        }
+        const auto here = output == 1 ? first : second, elsewhere = output == 1 ? second : first;
+        MP_CHECK(here > 0.01f && elsewhere < 1.0e-4f,
+                 what + " sounds on output " + std::to_string(output) + " alone (" + std::to_string(first) + ", " +
+                     std::to_string(second) + ")" + net);
+      };
+      h.proc.setStopEngaged(901, false);
+      h.proc.setStopEngaged(903, false);
+      MP_CHECK(h.silent(), "with the Principal and the Blower in, nothing sounds" + net);
+      h.proc.setStopEngaged(901, true);
+      on(1, "with no route of its own, a click");
+      MP_CHECK(h.silent(), "the click ends" + net);
+
+      {
+        const auto panel = mp::ui::makeRankRoutingPanel(h.proc);
+        panel->setSize(660, 590);
+        const auto itemOf = [](const juce::ComboBox& box, const juce::String& text) {
+          for (int i = 0; i < box.getNumItems(); ++i)
+            if (box.getItemText(i) == text) return box.getItemId(i);
+          return 0;
+        };
+        auto* list = partOf<juce::ComboBox>(*panel, [&](auto& box) { return itemOf(box, TRANS("Noises")) != 0; });
+        auto* all = partOf<juce::TextButton>(
+            *panel, [](auto& b) { return b.getButtonText() == TRANS("Select shown ranks"); });
+        auto* send = partOf<juce::ComboBox>(
+            *panel, [](auto& box) { return box.getTitle() == TRANS("Send selected ranks to..."); });
+        MP_CHECK(list != nullptr && all != nullptr && send != nullptr, "the window offers the noises in one choice" + net);
+        if (list == nullptr || all == nullptr || send == nullptr) return;
+        list->setSelectedId(itemOf(*list, TRANS("Noises")), juce::sendNotificationSync);
+        all->onClick();
+        send->setSelectedId(2, juce::sendNotificationSync);
+      }
+      const auto second = [&](mp::Id rank) {
+        const auto* route = h.proc.mixer().routeOf(rank);
+        const auto* bus = route != nullptr ? std::get_if<mp::BusId>(&route->perspectives[0].dest) : nullptr;
+        return bus != nullptr && bus->value == 2;
+      };
+      MP_CHECK(second(202) && second(203) && second(204), "the noises of keys, stops and blower go there" + net);
+      MP_CHECK(!second(201), "and the Principal stays" + net);
+      h.proc.setStopEngaged(901, false);
+      on(2, "routed there, the click of a stop pushed in");
+      MP_CHECK(h.silent(), "it ends too" + net);
+      h.proc.setStopEngaged(903, true);
+      on(2, "the blower");
+      h.proc.setStopEngaged(903, false);
+      MP_CHECK(h.silent(), "the blower stops" + net);
+      h.host({mp::test::noteOn(1, 60)});
+      on(2, "the noise of a key");
+      settings.deleteFile();
+    });
+    root.deleteRecursively();
+  }
+};
+NoisesFollowRoutingTest g_noisesFollowRouting;
 
 }  // namespace
 

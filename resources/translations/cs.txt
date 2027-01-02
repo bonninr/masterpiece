@@ -319,6 +319,7 @@ countries: cz
 "Every rank recorded from this position. Left out, it costs no memory; the stops still play from the other positions." = "Všechny řady nahrané z této pozice. Vynechaná nezabírá paměť; rejstříky přesto hrají z ostatních pozic."
 "Click to select or clear every stop in this division" = "Kliknutím vyberete nebo zrušíte všechny rejstříky tohoto díla"
 "Effects and noises" = "Efekty a zvuky"
+"Noises" = "Zvuky"
 "Division %1" = "Dílo %1"
 "This stop's ranks ship no pipes in this sample set" = "Řady tohoto rejstříku neobsahují v této sadě vzorků žádné píšťaly"
 "Ranks" = "Řady"

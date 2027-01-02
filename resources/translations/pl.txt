@@ -319,6 +319,7 @@ countries: pl
 "Every rank recorded from this position. Left out, it costs no memory; the stops still play from the other positions." = "Wszystkie szeregi nagrane z tej pozycji. Pominięta nie zajmuje pamięci; głosy nadal grają z pozostałych pozycji."
 "Click to select or clear every stop in this division" = "Kliknij, aby zaznaczyć lub odznaczyć wszystkie głosy tego manuału"
 "Effects and noises" = "Efekty i szumy"
+"Noises" = "Szumy"
 "Division %1" = "Manuał %1"
 "This stop's ranks ship no pipes in this sample set" = "Szeregi tego głosu nie zawierają w tym zestawie próbek żadnych piszczałek"
 "Ranks" = "Szeregi"

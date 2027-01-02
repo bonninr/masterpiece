@@ -319,6 +319,7 @@ countries: it ch sm va
 "Every rank recorded from this position. Left out, it costs no memory; the stops still play from the other positions." = "Tutte le file registrate da questa posizione. Esclusa, non occupa memoria; i registri suonano comunque dalle altre posizioni."
 "Click to select or clear every stop in this division" = "Clicca per selezionare o deselezionare tutti i registri di questa divisione"
 "Effects and noises" = "Effetti e rumori"
+"Noises" = "Rumori"
 "Division %1" = "Divisione %1"
 "This stop's ranks ship no pipes in this sample set" = "Le file di questo registro non contengono canne in questo set di campioni"
 "Ranks" = "File"

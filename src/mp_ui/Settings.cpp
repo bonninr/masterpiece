@@ -6549,9 +6549,11 @@ public:
       divisionName[proc_.liveDivisionIndexOf(id)] = d.name.empty() ? juce::String(static_cast<int>(id)) : juce::String(d.name);
     }
     const auto perspectiveOfRank = perspectiveByRank(model);
+    const auto noises = noiseRanks(model);
     for (const auto& [id, rank] : model.ranks) {
       Row row;
       row.rankId = id;
+      row.noise = noises.count(id) != 0;
       row.division = proc_.liveDivisionOfRank(proc_.liveRankIndexOf(id));
       if (const auto p = perspectiveOfRank.find(id); p != perspectiveOfRank.end()) row.perspective = p->second;
       row.tick = std::make_unique<juce::ToggleButton>(rankTitle(model, id));
@@ -6576,6 +6578,9 @@ public:
 
     addAndMakeVisible(division_);
     division_.addItem(TRANS("Every division"), 1);
+    // The stop clicks, the blower and the noises of the keys stand in any
+    // division or in none: together here, for a speaker of their own.
+    if (!noises.empty()) division_.addItem(TRANS("Noises"), kNoisesItem);
     // A perspective in every division, and in each one (#1341): a surround
     // organ's rear in the Swell goes to its speakers in one move.
     std::set<std::string> perspectives;
@@ -6814,7 +6819,7 @@ private:
   std::vector<std::unique_ptr<juce::Label>> matrixColumns_, matrixRows_;
   std::vector<Cell> cells_;
 
-  static constexpr int kDivisionItem = 100;
+  static constexpr int kNoisesItem = 2, kDivisionItem = 100;
   // A division and a perspective, or every division (-1) and a perspective.
   static constexpr int kCombinationItem = 100000;
   std::vector<std::pair<int, std::string>> combinations_;
@@ -6822,6 +6827,7 @@ private:
   struct Row {
     Id rankId = 0;
     int division = -1;
+    bool noise = false;
     std::string perspective;  // empty when the organ has none
     std::unique_ptr<juce::ToggleButton> tick;
     std::unique_ptr<juce::Label> divisionLabel, dest;
@@ -6832,7 +6838,7 @@ private:
     if (d >= kCombinationItem) {
       const auto& [division, perspective] = combinations_[static_cast<size_t>(d - kCombinationItem)];
       if (row.perspective != perspective || (division >= 0 && row.division != division)) return false;
-    } else if (d >= kDivisionItem && row.division != d - kDivisionItem) {
+    } else if (d == kNoisesItem ? !row.noise : d >= kDivisionItem && row.division != d - kDivisionItem) {
       return false;
     }
     const auto text = filter_.getText().trim();

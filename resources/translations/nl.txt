@@ -319,6 +319,7 @@ countries: nl be sr
 "Every rank recorded from this position. Left out, it costs no memory; the stops still play from the other positions." = "Alle pijpenrijen die vanaf deze positie zijn opgenomen. Weggelaten kost het geen geheugen; de registers klinken dan nog uit de andere posities."
 "Click to select or clear every stop in this division" = "Klik om alle registers van dit werk te selecteren of te wissen"
 "Effects and noises" = "Effecten en geluiden"
+"Noises" = "Geluiden"
 "Division %1" = "Werk %1"
 "This stop's ranks ship no pipes in this sample set" = "De pijpenrijen van dit register bevatten in deze sampleset geen pijpen"
 "Ranks" = "Pijpenrijen"

@@ -319,6 +319,7 @@ countries: fr be ca ch lu mc
 "Every rank recorded from this position. Left out, it costs no memory; the stops still play from the other positions." = "Tous les rangs enregistrés depuis cette position. Exclue, elle ne prend aucune mémoire ; les jeux continuent de sonner depuis les autres positions."
 "Click to select or clear every stop in this division" = "Cliquez pour sélectionner ou désélectionner tous les jeux de cette division"
 "Effects and noises" = "Effets et bruits"
+"Noises" = "Bruits"
 "Division %1" = "Division %1"
 "This stop's ranks ship no pipes in this sample set" = "Les rangs de ce jeu ne contiennent aucun tuyau dans cette banque d'échantillons"
 "Ranks" = "Rangs"

@@ -319,6 +319,7 @@ countries: de at ch li lu
 "Every rank recorded from this position. Left out, it costs no memory; the stops still play from the other positions." = "Alle von dieser Position aufgenommenen Reihen. Weggelassen braucht sie keinen Speicher; die Register klingen weiter von den anderen Positionen."
 "Click to select or clear every stop in this division" = "Klicken, um alle Register dieses Werks aus- oder abzuwählen"
 "Effects and noises" = "Effekte und Geräusche"
+"Noises" = "Geräusche"
 "Division %1" = "Werk %1"
 "This stop's ranks ship no pipes in this sample set" = "Die Reihen dieses Registers enthalten in diesem Sample-Set keine Pfeifen"
 "Ranks" = "Reihen"
