@@ -14,6 +14,8 @@ The window opens by itself the first time an organ is loaded, when no settings f
 
 The window is titled **Organ settings**, opens at 900 x 600 pixels and can be resized; the Esc key closes it. The sections are the first row of tabs, and the pages of a section the second. The **?** button at the right end of the first row opens this manual at the page in front.
 
+In the standalone program the window stands beside the console once the organ has loaded. Stops and keys answer while it is open, on every screen. The window closes when an organ loads.
+
 ![The ? button at the end of the tab bar](../images/organ-help-button.png)
 
 | Section | Page | Content |

@@ -1400,7 +1400,7 @@ OrganSettingsWindow::~OrganSettingsWindow() {
     juce::MessageManager::callAsync(std::move(onClosed));
   } else if (reloadOnClose_ && reload_) {
     juce::MessageManager::callAsync(std::move(reload_));
-  } else if (engine_.cacheRebuildPending() && reload_) {
+  } else if (engine_.cacheRebuildPending() && reload_ && !closingForLoad()) {
     // A change that rebuilds the cache, and the window closed without loading
     // the organ again: asked now, once, for everything changed. Not accepted,
     // the window opens again, where the change can be undone.

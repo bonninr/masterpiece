@@ -6851,11 +6851,12 @@ public:
     setContentNonOwned(&view, false);
     // Above the others while this program is in front, as the console's
     // floating windows are; not above anyone else's.
+    getProperties().set(kFollowsFront, true);
     if (kLiveOnTop) startTimer(250);
   }
   ~StripWindow() override { stopTimer(); }
   void timerCallback() override {
-    const bool front = juce::Process::isForegroundProcess();
+    const bool front = floatsNow();
     if (isVisible() && isAlwaysOnTop() != front) setAlwaysOnTop(front);
   }
   void closeButtonPressed() override {
@@ -8647,21 +8648,24 @@ void LanguagePanel::saveStyleAs() {
                              TRANS("Name"));
   namePrompt_->addButton(TRANS("Save"), 1, juce::KeyPress(juce::KeyPress::returnKey));
   namePrompt_->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
-  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([this](int result) {
-    if (result == 1 && namePrompt_ != nullptr) {
-      const auto name = namePrompt_->getTextEditorContents("name").trim();
-      if (name.isNotEmpty()) {
-        const auto parts = chosenParts();
-        proc_.saveStyle(name, parts.fullString());
-        const auto& saved = proc_.savedStyles();
-        int id = 0;
-        for (size_t i = 0; i < saved.size(); ++i)
-          if (saved[i].first == name) id = kSavedStyle + static_cast<int>(i);
-        showParts(parts, id);
-      }
-    }
-    namePrompt_.reset();
+  // The window can close under the question: a load closes it.
+  juce::Component::SafePointer<LanguagePanel> self(this);
+  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([self](int result) {
+    if (self == nullptr) return;
+    if (result == 1 && self->namePrompt_ != nullptr) self->saveStyle(self->namePrompt_->getTextEditorContents("name").trim());
+    self->namePrompt_.reset();
   }));
+}
+
+void LanguagePanel::saveStyle(const juce::String& name) {
+  if (name.isEmpty()) return;
+  const auto parts = chosenParts();
+  proc_.saveStyle(name, parts.fullString());
+  const auto& saved = proc_.savedStyles();
+  int id = 0;
+  for (size_t i = 0; i < saved.size(); ++i)
+    if (saved[i].first == name) id = kSavedStyle + static_cast<int>(i);
+  showParts(parts, id);
 }
 
 void LanguagePanel::resized() {
@@ -9052,7 +9056,7 @@ SettingsWindow::~SettingsWindow() {
   // Posted, not called: the window is still being torn down here.
   if (onClosed) {
     juce::MessageManager::callAsync(std::move(onClosed));
-  } else if (onReload && loading_.panel().cacheRebuildPending()) {
+  } else if (onReload && !closingForLoad() && loading_.panel().cacheRebuildPending()) {
     // A change that rebuilds the cache: asked now, once, for all of them.
     juce::MessageManager::callAsync(
         [reload = std::move(onReload), reopen = std::move(onReopen)] { askCacheRebuild(reload, reopen); });
