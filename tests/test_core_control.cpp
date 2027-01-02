@@ -72,10 +72,14 @@ public:
     renderSome();
     MP_CHECK(runs().size() == 8, "an empty hook does nothing");
 
-    // Render threads held for 40 ms. The block ends in time: a few voices are
-    // the audio thread's alone, and of enough voices to share it takes what
-    // the held threads have not begun.
-    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    // Render threads held for 200 ms. The block ends long before: a few voices
+    // are the audio thread's alone, and of enough voices to share it takes what
+    // the held threads have not begun. A busy test machine can stop the audio
+    // thread for 20 ms.
+    static constexpr int kHeldMs = 200;
+    constexpr double kLongBefore = kHeldMs / 2.0;
+    const std::function<void()> held = [] { std::this_thread::sleep_for(std::chrono::milliseconds(kHeldMs)); };
+    e.setWorkerHook(held);
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const auto timed = [&] {
       const auto t0 = std::chrono::steady_clock::now();
@@ -84,7 +88,7 @@ public:
     };
     const double shared = timed();
     MP_CHECK(e.enoughVoicesToShare(), "128 voices are shared with no part of the block asked");
-    MP_CHECK(shared < 10.0, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
+    MP_CHECK(shared < kLongBefore, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
     e.setShareFrom(0.15);
     // The cost of a voice back at the slow computer's figure. A busy test
     // machine times the blocks above slower, and that cost alone would have
@@ -95,10 +99,10 @@ public:
     // that 128 voices are worth sharing there.
     MP_CHECK(!e.enoughVoicesToShare(), "128 voices are too little work to share");
 #endif
-    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    e.setWorkerHook(held);
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const double alone = timed();
-    MP_CHECK(alone < 10.0, "the audio thread alone ends in time: " + std::to_string(alone) + " ms");
+    MP_CHECK(alone < kLongBefore, "the audio thread alone ends in time: " + std::to_string(alone) + " ms");
     e.setWorkerHook({});
   }
 };
@@ -2954,6 +2958,19 @@ public:
                "accents fold to ASCII: got '" + folded + "'");
       for (char c : folded)
         MP_CHECK(static_cast<unsigned char>(c) < 0x80, "no high bytes survive");
+    }
+
+    // The rest of Europe's letters, and the signs a title is typeset with.
+    {
+      const auto shown = [](const char* name) { return mp::LcdPanels::toDisplayAscii(name); };
+      MP_CHECK(shown("Sacr\xC3\xA9-C\xC5\x93ur, \xC4\xB2mker, \xC5\x9Ei\xC5\x9Fli, R\xC4\xABga") ==
+                   "Sacre-Coeur, IJmker, Sisli, Riga",
+               "every European letter folds: " + shown("Sacr\xC3\xA9-C\xC5\x93ur, \xC4\xB2mker, \xC5\x9Ei\xC5\x9Fli, R\xC4\xABga"));
+      MP_CHECK(shown("St. Anne\xE2\x80\x99s \xE2\x80\x93 \xE2\x80\x9CSwell\xE2\x80\x9D\xC2\xA0II\xE2\x80\xA6") ==
+                   "St. Anne's - \"Swell\" II...",
+               "quotes, dashes and spaces fold");
+      MP_CHECK(shown("Nasard 2\xE2\x85\x94, \xC2\xBD") == "Nasard 2 2/3, 1/2", "and fractions");
+      MP_CHECK(shown("Ste\xCC\x81phane") == "Stephane", "an accent written after its letter leaves the letter");
     }
 
     // A name we have no folding for must still not break the stream.

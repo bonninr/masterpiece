@@ -21,6 +21,7 @@
 // JUCE-free: the tests drive it without audio.
 #pragma once
 #include "VoicingEq.h"
+#include "../mp_core/PlainNumber.h"
 
 #include <algorithm>
 #include <cctype>
@@ -83,7 +84,7 @@ struct EqText {
     std::string s = t;
     std::replace(s.begin(), s.end(), ',', '.');
     char* end = nullptr;
-    v = std::strtod(s.c_str(), &end);
+    v = readNumber(s.c_str(), &end);
     return end != s.c_str() && std::isfinite(v);
   }
 

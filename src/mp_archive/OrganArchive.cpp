@@ -91,13 +91,6 @@ bool endsWith(const std::string& s, const std::string& tail) {
   return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
-bool isAudio(const std::string& path) {
-  const std::string p = lower(path);
-  for (const char* ext : {".wav", ".wv", ".flac", ".aif", ".aiff", ".ogg"})
-    if (endsWith(p, ext)) return true;
-  return false;
-}
-
 // The image editors' own files a set ships beside its pictures: the organ
 // never reads them. Ashton keeps its stops' Photoshop sources in
 // psd_zaloha folders, and three of them that did not unpack were reported
@@ -109,14 +102,7 @@ bool isEditorSource(const std::string& path) {
   return false;
 }
 
-bool isDefinition(const std::string& path) {
-  const std::string p = lower(path);
-  // Version 3 of the format named its files with dots where later ones use
-  // underscores: "Wildervank.Organ.Hauptwerk.xml". The contents are the same.
-  return endsWith(p, ".organ_hauptwerk_xml") || endsWith(p, ".customorgan_hauptwerk_xml") ||
-         endsWith(p, ".organ.hauptwerk.xml") || endsWith(p, ".customorgan.hauptwerk.xml") ||
-         endsWith(p, ".organ");
-}
+bool isDefinition(const std::string& path) { return isHauptwerkDefinition(path) || endsWith(lower(path), ".organ"); }
 
 // Which organ a package file belongs to, from its name. Distributors number
 // their packages in front ("01_", "02_"), split them into parts at the end
@@ -332,10 +318,11 @@ struct Rar4Header {
 // libraries walk a set only from its first volume; this reads any volume on
 // its own. False for anything it does not follow: a header whose CRC is
 // wrong, a password on the headers, a cut file. `brokenAt`, if given, is set
-// to where a header could not be read or its CRC was wrong.
+// to where a header could not be read or its CRC was wrong; `another` to
+// whether the end says that a further volume follows.
 static bool walkRar4(const std::string& path, const std::atomic<bool>* stop,
                      const std::function<bool(const Rar4Header&)>& file,
-                     int64_t* brokenAt = nullptr) {
+                     int64_t* brokenAt = nullptr, bool* another = nullptr) {
   std::FILE* in = openPackage(path);
   if (in == nullptr) return false;
   struct Closer {
@@ -385,11 +372,13 @@ static bool walkRar4(const std::string& path, const std::atomic<bool>* stop,
         f.unpacked |= static_cast<int64_t>(u32(36)) << 32;
         f.nameAt = 40;
       }
+      if (f.pack < 0 || f.unpacked < 0) return broken();
       if (hsize < f.nameAt + f.nameSize) return false;
       f.dataAt = pos + static_cast<int64_t>(hsize);
       data = f.pack;
       if (!file(f)) return true;
     } else if (type == 0x7b) {
+      if (another != nullptr) *another = (flags & 0x0001) != 0;
       return true;
     } else if (flags & 0x8000) {
       if (hsize < 11) return false;
@@ -691,7 +680,8 @@ struct Reader {
 
 bool readAll(archive* a, int64_t size, std::vector<char>& out) {
   out.clear();
-  if (size > 0) out.reserve(static_cast<size_t>(size));
+  // No more at once than a large sample takes: the size is the header's word.
+  if (size > 0) out.reserve(static_cast<size_t>(std::min<int64_t>(size, int64_t(64) << 20)));
   char buf[1 << 16];
   for (;;) {
     const la_ssize_t n = archive_read_data(a, buf, sizeof buf);
@@ -823,6 +813,8 @@ public:
   virtual bool failed() const = 0;
   // Which of the pass's volumes it is reading now, for a split set.
   virtual size_t volume() const { return 0; }
+  // Whether it decodes RAR's filters: unarr does.
+  virtual bool knowsFilters() const { return false; }
   virtual int64_t position() const = 0;
   virtual std::string error() const = 0;
 };
@@ -843,13 +835,13 @@ public:
       if (n == nullptr) n = archive_entry_pathname(entry);
       if (n == nullptr) continue;
       name = composedName(n);
-      size = archive_entry_size(entry);
+      size = size_ = archive_entry_size(entry);
       encrypted = archive_entry_is_encrypted(entry) != 0;
       return true;
     }
     return false;
   }
-  bool readData(std::vector<char>& out) override { return readAll(r_.a, -1, out); }
+  bool readData(std::vector<char>& out) override { return readAll(r_.a, size_, out); }
   void skip() override { archive_read_data_skip(r_.a); }
   bool discard() override { return archive_read_data_skip(r_.a) == ARCHIVE_OK; }
   bool failed() const override { return !opened_ || rc_ != ARCHIVE_EOF; }
@@ -861,11 +853,13 @@ private:
   Reader r_;
   bool opened_ = false;
   int rc_ = ARCHIVE_OK;
+  int64_t size_ = 0;
 };
 
+// Two functions of unarr's own sources, which are built here, that its public
+// header leaves out: its checksum, and its stream over a FILE we opened.
+extern "C" uint32_t ar_crc32(uint32_t crc32, const unsigned char* data, size_t data_len);
 #ifndef _WIN32
-// unarr's stream over a FILE we opened. ar_open_stream is part of unarr's own
-// sources, which are built here, but not of its public header.
 extern "C" {
 typedef void (*ar_stream_close_fn)(void* data);
 typedef size_t (*ar_stream_read_fn)(void* data, void* buffer, size_t count);
@@ -887,6 +881,9 @@ off64_t unarrTell(void* f) { return tellOf(static_cast<std::FILE*>(f)); }
 class UnarrPass final : public Pass {
 public:
   explicit UnarrPass(const std::string& path, bool solid = true) : solid_(solid) {
+    // unarr makes the table of its checksums at the first one, with no lock.
+    // It is made here, once: several threads read one package.
+    [[maybe_unused]] static const uint32_t table = ar_crc32(0, nullptr, 0);
 #ifdef _WIN32
     stream_ = ar_open_file_w(fs::u8path(path).wstring().c_str());
 #else
@@ -953,6 +950,7 @@ public:
     return true;
   }
   bool failed() const override { return ar_ == nullptr || !end_; }
+  bool knowsFilters() const override { return true; }
   int64_t position() const override { return stream_ != nullptr ? ar_tell(stream_) : 0; }
   std::string error() const override { return error_; }
 
@@ -1003,7 +1001,10 @@ static std::unique_ptr<Pass> passFor(const std::vector<std::string>& volumes) {
 // decompressed" and a "File CRC error" on a file libarchive decoded: five of
 // Dluga Koscielna's samples, in an archive that tests sound, read whole with
 // unarr. A file that is really damaged fails there too and is said as before.
+// Each of the threads that read a package (shares()) may stop on a filter of
+// its own, and each one goes on with unarr.
 static bool switchedForFilters(const std::vector<std::string>& volumes, const Pass& pass) {
+  if (pass.knowsFilters()) return false;
   const std::string& why = pass.error();
   const bool unarrMayRead = why.find("filter") != std::string::npos ||
                             why.find("Internal error extracting RAR file") != std::string::npos ||
@@ -1011,12 +1012,33 @@ static bool switchedForFilters(const std::vector<std::string>& volumes, const Pa
   if (volumes.size() != 1 || !unarrMayRead) return false;
   if (inspectArchive(volumes.front()).format != ArchiveKind::Format::Rar4) return false;
   const std::lock_guard<std::mutex> lock(gFilteredMutex);
-  return gFiltered.insert(volumes.front()).second;
+  gFiltered.insert(volumes.front());
+  return true;
 }
 
 namespace {
 
 }  // namespace
+
+bool isHauptwerkDefinition(const std::string& path) {
+  const std::string p = lower(path);
+  return endsWith(p, ".organ_hauptwerk_xml") || endsWith(p, ".customorgan_hauptwerk_xml") ||
+         endsWith(p, ".organ.hauptwerk.xml") || endsWith(p, ".customorgan.hauptwerk.xml");
+}
+
+std::string definitionTitle(const std::string& path) {
+  const std::string name = path.substr(path.find_last_of("/\\") + 1), p = lower(name);
+  for (const std::string ending : {".customorgan.hauptwerk.xml", ".organ.hauptwerk.xml"})
+    if (endsWith(p, ending)) return name.substr(0, name.size() - ending.size());
+  return name.substr(0, name.rfind('.'));
+}
+
+bool isSampleFile(const std::string& path) {
+  const std::string p = lower(path);
+  for (const char* ext : {".wav", ".wv", ".flac", ".aif", ".aiff", ".ogg", ".hbw"})
+    if (endsWith(p, ext)) return true;
+  return false;
+}
 
 bool isOrganArchive(const std::string& path) {
   const std::string p = lower(path);
@@ -1035,6 +1057,47 @@ uint64_t readVint(const std::vector<unsigned char>& b, size_t& i) {
     if ((c & 0x80) == 0) break;
   }
   return v;
+}
+
+// Whether the first volume of a set is all there is of it: some packers mark
+// a single file as a volume. No file in it goes on in another volume, and its
+// end says that none follows.
+bool standsAlone(const std::string& path, ArchiveKind::Format format) {
+  if (format == ArchiveKind::Format::Rar4) {
+    bool whole = true, another = false;
+    const bool walked = walkRar4(path, nullptr, [&whole](const Rar4Header& f) {
+      whole = (f.flags & 0x0003) == 0;  // from the volume before, into the next
+      return whole;
+    }, nullptr, &another);
+    return walked && whole && !another;
+  }
+  std::FILE* in = openPackage(path);
+  if (in == nullptr) return false;
+  const int64_t end = rarVolumeEnd(path);
+  std::vector<unsigned char> b;
+  bool alone = false;
+  // RAR 5: each header's checksum, size, type and flags, then its data.
+  for (int64_t pos = 8; pos < end;) {
+    b.resize(32);
+    if (!seekTo(in, pos, SEEK_SET)) break;
+    b.resize(std::fread(b.data(), 1, b.size(), in));
+    size_t i = 4;
+    const uint64_t size = readVint(b, i);
+    const size_t start = i;
+    const uint64_t type = readVint(b, i), flags = readVint(b, i);
+    if (i >= b.size() || size == 0 || size > (uint64_t{1} << 21)) break;
+    if (flags & 1) readVint(b, i);
+    const uint64_t data = (flags & 2) ? readVint(b, i) : 0;
+    if (type == 5) {
+      alone = (readVint(b, i) & 1) == 0;
+      break;
+    }
+    if ((type == 2 || type == 3) && (flags & 0x18) != 0) break;
+    if (data > static_cast<uint64_t>(end)) break;
+    pos += static_cast<int64_t>(start + size + data);
+  }
+  std::fclose(in);
+  return alone;
 }
 
 std::string gigabytes(int64_t bytes) {
@@ -1273,7 +1336,7 @@ static std::set<std::string> requiredPackages(const std::vector<std::string>& vo
   bool encrypted = false;
   for (int n = 0; n < 200 && pass->next(name, size, encrypted); ++n) {
     const std::string k = lower(name);
-    if (encrypted || size <= 0 || size > (int64_t{256} << 20) || !endsWith(k, ".organ_hauptwerk_xml")) {
+    if (encrypted || size <= 0 || size > (int64_t{256} << 20) || !isHauptwerkDefinition(k)) {
       pass->skip();
       continue;
     }
@@ -1292,6 +1355,52 @@ static std::set<std::string> requiredPackages(const std::vector<std::string>& vo
     }
   }
   return out;
+}
+
+// The volumes of the chosen one's set where only a number in the name tells
+// them apart, wherever it stands: "1.rar" and "2.rar", "Hall.1.rar",
+// "Dome1.CompPkg.Hauptwerk.rar". Each says in its header that it is a volume,
+// and only the lowest number that it is the first: "Hall1.rar" and "Hall2.rar",
+// each the start of a set of its own, are two first volumes. Listed by number;
+// empty when the chosen one stands alone.
+static std::map<int, std::string> numberedVolumes(const fs::path& dir, const std::string& chosen) {
+  std::vector<std::pair<std::string, std::string>> files;  // name in small letters, path
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(dir, ec)) {
+    if (!e.is_regular_file(ec)) continue;
+    const std::string name = mp::utf8Of(e.path().filename()), original = originalOf(name);
+    // A second download stays out, or it would take its original's place.
+    if (!isOrganArchive(name) || (!original.empty() && fs::exists(dir / mp::pathOf(original), ec))) continue;
+    files.emplace_back(lower(name), mp::utf8Of(e.path()));
+  }
+  const auto digit = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; };
+  const std::string name = lower(chosen);
+  std::map<int, std::string> best;
+  for (size_t at = 0; at < name.size(); ++at) {
+    if (!digit(name[at])) continue;
+    size_t end = at;
+    while (end < name.size() && digit(name[end])) ++end;
+    const std::string before = name.substr(0, at), after = name.substr(end);
+    at = end;
+    std::map<int, std::string> alike;
+    for (const auto& [other, path] : files) {
+      if (other.size() <= before.size() + after.size() || other.compare(0, before.size(), before) != 0 ||
+          !endsWith(other, after))
+        continue;
+      const std::string number = other.substr(before.size(), other.size() - before.size() - after.size());
+      if (number.size() <= 6 && std::all_of(number.begin(), number.end(), digit)) alike.emplace(std::stoi(number), path);
+    }
+    std::map<int, std::string> set;
+    int starts = 0;
+    for (const auto& [number, path] : alike) {
+      const ArchiveKind kind = inspectArchive(path);
+      if (!kind.multiVolume) continue;
+      if (kind.firstVolume) starts += set.empty() ? 1 : 2;
+      set.emplace(number, path);
+    }
+    if (starts < 2 && set.size() > 1 && set.size() >= best.size()) best = std::move(set);
+  }
+  return best;
 }
 
 // How many letters two organ words share at the start: "burtonberlindemo"
@@ -1471,6 +1580,21 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
       ++it;
     }
   }
+  // And under names that differ in a number alone. They count from 1, unless
+  // the first volume itself has another number.
+  std::map<std::string, int> firstNumber;
+  if (const auto own = std::find_if(singles.begin(), singles.end(),
+                                    [&](const std::string& s) { return mp::pathOf(s).filename() == chosen.filename(); });
+      own != singles.end() && inspectArchive(*own).multiVolume) {
+    const auto set = numberedVolumes(dir.empty() ? fs::path(".") : dir, mp::utf8Of(chosen.filename()));
+    if (!set.empty()) {
+      const std::string setName = lower(mp::utf8Of(mp::pathOf(set.begin()->second).filename()));
+      if (inspectArchive(set.begin()->second).firstVolume) firstNumber[setName] = set.begin()->first;
+      volumeSets[setName] = set;
+      byHeader.insert(setName);
+      singles.erase(own);
+    }
+  }
   std::sort(singles.begin(), singles.end());
   for (const auto& s : singles) archives_.push_back({s});
   for (const auto& [name, vols] : volumeSets) {
@@ -1480,7 +1604,8 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
     // the plain .rar (0).
     const bool partScheme = byHeader.count(name) != 0 ||
         lower(mp::utf8Of(mp::pathOf(vols.rbegin()->second).filename())).find(".part") != std::string::npos;
-    const int first = partScheme && vols.begin()->first > 0 ? 1 : 0;
+    const auto known = firstNumber.find(name);
+    const int first = known != firstNumber.end() ? known->second : partScheme && vols.begin()->first > 0 ? 1 : 0;
     std::vector<int> missing;
     for (int n = first; n <= vols.rbegin()->first; ++n)
       if (vols.count(n) == 0) missing.push_back(n);
@@ -1733,6 +1858,10 @@ bool OrganArchive::inspect(std::string& error) {
     }
     if (kind.format == ArchiveKind::Format::Rar4 && kind.solid)
       report_.back() += "; read with the solid RAR 4 reader";
+    if (kind.multiVolume && group.size() == 1 && kind.firstVolume && standsAlone(group.front(), kind.format)) {
+      report_.back() += "; a volume that is whole";
+      continue;
+    }
     if (kind.multiVolume && group.size() == 1) {
       error = "\"" + name + "\" is one volume of a multi-volume set (its header says so), "
               "but the other volumes are not beside it. Put every volume of the set in the "
@@ -1748,18 +1877,41 @@ bool OrganArchive::inspect(std::string& error) {
   return true;
 }
 
+// A file's path inside its package: with '/' between the folders, and none
+// in front.
+static std::string cleanPath(std::string name) {
+  std::replace(name.begin(), name.end(), '\\', '/');
+  return name.erase(0, (std::min)(name.find_first_not_of('/'), name.size()));
+}
+
+// A package names its files as it likes. One with ".." in its path, or a
+// drive, would land outside the folder it is unpacked into, over another file
+// of the player's: it is not listed, and never written.
+static bool staysInside(const std::string& path) {
+  for (size_t from = 0; from < path.size();) {
+    const size_t to = (std::min)(path.find('/', from), path.size());
+    const std::string part = path.substr(from, to - from);
+    if (part.size() > 1 && (part[1] == ':' || part.find_first_not_of(". ") == std::string::npos)) return false;
+    from = to + 1;
+  }
+  return true;
+}
+
+static std::string leftOut(size_t files) {
+  return files == 0 ? std::string() : ", " + std::to_string(files) + " left out: a path that leads out of the package";
+}
+
 // A file unpacked with the definitions: everything that is neither a sample,
-// an image editor's source nor locked.
+// an image editor's source nor behind a password.
 static bool isSmallFile(const std::string& rel, bool encrypted) {
-  return !isAudio(rel) && !isEditorSource(rel) && !encrypted;
+  return !isSampleFile(rel) && !isEditorSource(rel) && !encrypted;
 }
 
 // Where a small file goes. A Hauptwerk definition belongs in
 // OrganDefinitions/, beside the packages, whatever the archive did with it. A
 // GrandOrgue one stays put: its paths are relative to its own folder.
 std::string OrganArchive::placedPath(const std::string& stored) {
-  std::string rel = stored;
-  std::replace(rel.begin(), rel.end(), '\\', '/');
+  std::string rel = cleanPath(stored);
   if ((lower(rel).find("_hauptwerk_xml") != std::string::npos ||
        lower(rel).find(".hauptwerk.xml") != std::string::npos) &&
       rel.find('/') == std::string::npos)
@@ -1846,15 +1998,18 @@ bool OrganArchive::indexVolumesAtOnce(size_t archive, const Progress& scanned,
 
   // In the order the old listing gives, the first copy of a file winning.
   std::vector<std::vector<std::string>> smallIn(volumes.size());
-  size_t count = 0, locked = 0;
+  size_t count = 0, locked = 0, outside = 0;
   for (size_t v = 0; v < volumes.size(); ++v)
     for (auto& f : listed[v]) {
       ++count;
       if (f.encrypted) ++locked;
       Entry e;
       e.archive = archive;
-      e.path = std::move(f.name);
-      std::replace(e.path.begin(), e.path.end(), '\\', '/');
+      e.path = cleanPath(std::move(f.name));
+      if (!staysInside(e.path)) {
+        ++outside;
+        continue;
+      }
       e.size = f.size;
       e.encrypted = f.encrypted;
       const std::string k = key(e.path);
@@ -1865,7 +2020,7 @@ bool OrganArchive::indexVolumesAtOnce(size_t archive, const Progress& scanned,
     }
   report_.push_back(mp::utf8Of(mp::pathOf(volumes.front()).filename()) + " -- " + std::to_string(count) +
                     " files" + (locked ? ", " + std::to_string(locked) + " password-protected" : "") +
-                    ", listed " + std::to_string(threads) + " volumes at a time");
+                    leftOut(outside) + ", listed " + std::to_string(threads) + " volumes at a time");
   if (unpackDir.empty()) return true;
 
   // The small files, from each volume they begin in, side by side: a walk
@@ -1886,8 +2041,7 @@ bool OrganArchive::indexVolumesAtOnce(size_t archive, const Progress& scanned,
         std::vector<char> data;
         std::vector<std::string> got;
         while (!want.empty() && !stop.load() && pass->next(name, size, encrypted)) {
-          std::string rel = name;
-          std::replace(rel.begin(), rel.end(), '\\', '/');
+          const std::string rel = cleanPath(name);
           const std::string k = key(rel);
           if (want.count(k) == 0) {
             pass->skip();
@@ -1952,12 +2106,12 @@ bool OrganArchive::index(std::string& error, const Progress& progress, const std
     std::vector<char> data;
     std::unique_ptr<Pass> pass;
     std::string name, last;
-    size_t count = 0, locked = 0;
+    size_t count = 0, locked = 0, outside = 0;
     for (bool again = true; again;) {
       again = false;
       pass = passFor(archives_[i]);
       last.clear();
-      count = locked = 0;
+      count = locked = outside = 0;
       int64_t size = 0;
       bool encrypted = false;
       while (pass->next(name, size, encrypted)) {
@@ -1968,8 +2122,12 @@ bool OrganArchive::index(std::string& error, const Progress& progress, const std
         if (encrypted) ++locked;
         Entry e;
         e.archive = i;
-        e.path = name;
-        std::replace(e.path.begin(), e.path.end(), '\\', '/');
+        e.path = cleanPath(name);
+        if (!staysInside(e.path)) {
+          ++outside;
+          pass->skip();
+          continue;
+        }
         e.size = size;
         e.encrypted = encrypted;
         // The first copy wins: a package re-downloaded under another name
@@ -2030,7 +2188,7 @@ bool OrganArchive::index(std::string& error, const Progress& progress, const std
       continue;
     }
     report_.push_back(file + " -- " + std::to_string(count) + " files" +
-                      (locked ? ", " + std::to_string(locked) + " password-protected" : ""));
+                      (locked ? ", " + std::to_string(locked) + " password-protected" : "") + leftOut(outside));
     completedBytes += bytes[i];
     if (!notify(completedBytes)) return false;
   }
@@ -2086,7 +2244,7 @@ bool OrganArchive::readIndex(const std::string& file, bool checkVolumes) {
         e.encrypted = field(p) == "1";
         e.path = line.substr(p);
         if (e.archive >= archives.size()) return false;
-        entries.push_back(std::move(e));
+        if (staysInside(e.path)) entries.push_back(std::move(e));
       }
     }
   } catch (...) {
@@ -2194,28 +2352,25 @@ bool OrganArchive::unpackSmallFiles(const std::string& dir, std::string& error,
   };
   if (!notify()) return false;
   for (size_t i = 0; i < archives_.size(); ++i) {
-    // Nothing to take from an archive that is all audio.
-    bool any = false;
+    // The files this archive is listed with, each once: another archive's
+    // copy of one of them, or a second one here, is passed by. The last of
+    // them tells the walk where to stop: a set whose artwork comes first need
+    // not decompress all of its samples to get at it.
+    std::unordered_set<std::string> want;
     for (const auto& e : entries_)
-      if (e.archive == i && isSmallFile(e.path, e.encrypted) && !unpacked_.count(key(e.path))) any = true;
-    if (!any) continue;
-
-    // The last small file tells the walk where to stop: a set whose artwork
-    // comes first need not decompress all of its samples to get at it.
-    size_t remaining = 0;
-    for (const auto& e : entries_)
-      if (e.archive == i && isSmallFile(e.path, e.encrypted) && !unpacked_.count(key(e.path))) ++remaining;
+      if (std::string k = key(e.path); e.archive == i && isSmallFile(e.path, e.encrypted) && !unpacked_.count(k))
+        want.insert(std::move(k));
+    if (want.empty()) continue;  // an archive that is all audio
     auto pass = passFor(archives_[i]);
     std::string name;
     int64_t size = 0;
     bool encrypted = false;
     std::vector<char> bytes;
-    while (remaining > 0 && pass->next(name, size, encrypted)) {
+    while (!want.empty() && pass->next(name, size, encrypted)) {
       if (!notify()) return false;
       ++done;
-      std::string rel = name;
-      std::replace(rel.begin(), rel.end(), '\\', '/');
-      if (!isSmallFile(rel, encrypted) || unpacked_.count(key(rel))) {
+      const std::string rel = cleanPath(name), k = key(rel);
+      if (want.count(k) == 0) {
         if (!pass->discard()) {
           // Past here the archive cannot be followed, so what is left of its
           // small files is lost; the other archives are still read.
@@ -2225,22 +2380,19 @@ bool OrganArchive::unpackSmallFiles(const std::string& dir, std::string& error,
         }
         continue;
       }
-      --remaining;
       const fs::path target = smallFileTarget(dir, rel);
       if (!pass->readData(bytes)) {
+        bytes = {};
         if (switchedForFilters(archives_[i], *pass)) {
-          // From the top with unarr: what was written is written again.
+          // From the top with unarr: what was written is passed by.
           pass = passFor(archives_[i]);
-          remaining = 0;
-          for (const auto& e : entries_)
-            if (e.archive == i && isSmallFile(e.path, e.encrypted) && !unpacked_.count(key(e.path))) ++remaining;
-          bytes = {};
           continue;
         }
         damaged.push_back(archiveName(i) + ": " + rel + " is damaged (" + pass->error() + ")");
-        bytes = {};
+        want.erase(k);
         continue;
       }
+      want.erase(k);
       if (!writeWhole(target, bytes)) {
         error = "cannot write " + mp::utf8Of(target);
         return false;
@@ -2250,34 +2402,32 @@ bool OrganArchive::unpackSmallFiles(const std::string& dir, std::string& error,
   return notify();
 }
 
-std::vector<std::unordered_set<std::string>> OrganArchive::runs(size_t archiveIndex,
-                                                               const std::unordered_set<std::string>& wanted,
-                                                               size_t parts) const {
-  if (archiveIndex >= archives_.size() || wanted.empty()) return {};
-  const auto& volumes = archives_[archiveIndex];
-  const auto kind = inspectArchive(volumes.front());
-  if (parts < 2 || kind.solid || kind.format == ArchiveKind::Format::Unknown) return {wanted};
-  std::vector<std::pair<std::string, int64_t>> files;  // in the archive's order
-  std::unordered_set<std::string> seen;
-  int64_t bytes = 0;
-  for (const auto& e : entries_) {
-    if (e.archive != archiveIndex) continue;
-    std::string k = key(e.path);
-    if (!wanted.count(k) || !seen.insert(k).second) continue;
-    bytes += e.size;
-    files.emplace_back(std::move(k), e.size);
-  }
-  const int64_t each = bytes / static_cast<int64_t>(parts) + 1;
-  std::vector<std::unordered_set<std::string>> out(1);
-  int64_t held = 0;
-  for (auto& [k, size] : files) {
-    if (held >= each) {
-      out.emplace_back();
-      held = 0;
+std::vector<OrganArchive::Share> OrganArchive::shares(const std::vector<std::unordered_set<std::string>>& wanted,
+                                                      size_t threads) const {
+  std::vector<Share> out;
+  for (size_t a = 0; a < archives_.size() && a < wanted.size(); ++a) {
+    if (wanted[a].empty()) continue;
+    int64_t bytes = 0;
+    for (const auto& name : wanted[a])
+      if (const Entry* e = find(name)) bytes += e->size;
+    const auto kind = inspectArchive(archives_[a].front());
+    if (threads < 2 || kind.solid || kind.format == ArchiveKind::Format::Unknown) {
+      out.push_back({a, wanted[a], bytes});
+      continue;
     }
-    out.back().insert(std::move(k));
-    held += size;
+    const int64_t each = bytes / static_cast<int64_t>(threads) + 1;
+    out.push_back({a, {}, 0});
+    for (const auto& e : entries_) {  // in the archive's order
+      if (e.archive != a) continue;
+      std::string k = key(e.path);
+      if (!wanted[a].count(k)) continue;
+      if (out.back().bytes >= each) out.push_back({a, {}, 0});
+      out.back().bytes += e.size;
+      out.back().wanted.insert(std::move(k));
+    }
   }
+  // A solid archive begun last would keep the others waiting for its one thread.
+  std::stable_sort(out.begin(), out.end(), [](const Share& x, const Share& y) { return x.bytes > y.bytes; });
   return out;
 }
 

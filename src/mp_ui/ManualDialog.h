@@ -62,6 +62,7 @@ public:
 private:
   void timerCallback() override;
   void rebuildList();
+  void fillDevices();
   void addBinding();
   void applyEdits();
   // The binding being edited, or -1 when the list is empty.

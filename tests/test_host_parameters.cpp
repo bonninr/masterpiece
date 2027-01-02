@@ -3,6 +3,7 @@
 // over, read back from the organ, and kept in the host project.
 #include "MpTest.h"
 #include "../src/mp_core/TestSound.h"
+#include "../src/mp_core/Utf8Path.h"
 #ifdef MP_TEST_HAS_AUDIO
 #include "../src/mp_audio/HostParameters.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
@@ -46,7 +47,7 @@ public:
     o.lastKey = 48;
     o.keyStep = 6;
     o.roomSeconds = 1.0;
-    const mp::TestSoundResult made = mp::writeTestSound(dir, o);
+    const mp::TestSoundResult made = mp::writeTestSound(mp::utf8Of(dir), o);
     MP_CHECK(made.ok, "the organ is written: " + made.error);
     const juce::File odf(juce::String::fromUTF8(made.organFile.u8string().c_str()));
 
@@ -212,6 +213,89 @@ public:
   }
 };
 HostParametersTest g_hostParameters;
+
+// A level the Mixer raises above as voiced: the host reads the top of its
+// parameter, and the project brings the level back. An output or a general
+// added with the organ open gets its parameter at once.
+class HostLevelsTest final : public mp::test::Test {
+public:
+  HostLevelsTest() : Test("functional.plugin.host-levels", Category::Functional) {}
+  void run() override {
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) / "mp_host_levels";
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    mp::TestSoundOptions o;
+    o.firstKey = 36;
+    o.lastKey = 48;
+    o.keyStep = 6;
+    o.roomSeconds = 0.5;
+    const mp::TestSoundResult made = mp::writeTestSound(mp::utf8Of(dir), o);
+    MP_CHECK(made.ok, "the organ is written: " + made.error);
+    const juce::File odf(juce::String::fromUTF8(made.organFile.u8string().c_str()));
+    juce::MemoryBlock saved;
+    {
+      mp::MasterpieceProcessor proc;
+      auto& hp = proc.hostParameters();
+      auto& rank = hp.parameter(hp.slotOf("rank001level"));
+      auto& first = hp.parameter(hp.slotOf("pair01level"));
+      proc.prepareToPlay(44100.0, 256);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      hp.update();
+      const int live = proc.liveRankIndexOf(firstRank(proc));
+      proc.setLiveRankLevel(live, 180);
+      proc.setLivePairLevel(0, 160);
+      hp.update();
+      MP_CHECK(rank.getValue() == 1.0f && first.getValue() == 1.0f,
+               "raised levels read 1, got " + std::to_string(rank.getValue()) + " and " + std::to_string(first.getValue()));
+      MP_CHECK(proc.liveRankLevel(live) == 180 && proc.livePairLevel(0) == 160, "and stay raised");
+      proc.getStateInformation(saved);
+      rank.setValue(0.5f);
+      hp.update();
+      MP_CHECK(proc.liveRankLevel(live) == 64, "the host lowers it, got " + std::to_string(proc.liveRankLevel(live)));
+      rank.setValue(1.0f);
+      hp.update();
+      MP_CHECK(proc.liveRankLevel(live) == 127, "and brings it back as voiced");
+
+      auto& second = hp.parameter(hp.slotOf("pair02level"));
+      MP_CHECK(second.getName(100) == "unused", "one output");
+      proc.setPairCount(2);
+      hp.update();
+      MP_CHECK(second.getName(100).endsWith(" level"), "a second one: " + second.getName(100).toStdString());
+      second.setValue(0.0f);
+      hp.update();
+      MP_CHECK(proc.livePairLevel(1) == 0, "the host sets its level");
+      proc.setPairCount(1);
+      hp.update();
+      MP_CHECK(second.getName(100) == "unused", "gone with the output");
+      auto& general = hp.parameter(hp.slotOf("general15"));
+      MP_CHECK(general.getName(100) == "unused", "ten generals");
+      proc.setPlayerPistonCounts(20, 5);
+      hp.update();
+      MP_CHECK(general.getName(100) == "General 15", "twenty: " + general.getName(100).toStdString());
+      proc.settingsFileFor(odf).deleteFile();
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      auto& hp = proc.hostParameters();
+      proc.prepareToPlay(44100.0, 256);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      const int live = proc.liveRankIndexOf(firstRank(proc));
+      proc.setLiveRankLevel(live, 127);
+      proc.setLivePairLevel(0, 127);
+      hp.update();
+      proc.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+      hp.update();
+      MP_CHECK(proc.liveRankLevel(live) == 180 && proc.livePairLevel(0) == 160,
+               "the project brings both back, got " + std::to_string(proc.liveRankLevel(live)) + " and " +
+                   std::to_string(proc.livePairLevel(0)));
+      MP_CHECK(hp.parameter(hp.slotOf("rank001level")).getValue() == 1.0f, "and the host reads 1");
+      proc.settingsFileFor(odf).deleteFile();
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+HostLevelsTest g_hostLevels;
 #endif
 
 }  // namespace

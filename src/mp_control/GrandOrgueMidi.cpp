@@ -174,6 +174,20 @@ Event readEvent(const Section& s, int i, const std::string& fallbackType, bool m
   return e;
 }
 
+// A control's event for the way up and its event for the way down, learned on
+// one message: GrandOrgue flips the control at both, which is one row here.
+bool joinUpAndDown(MidiBinding& have, const MidiBinding& other) {
+  if (have.trigger != MidiTrigger::Toggle || other.trigger != MidiTrigger::Toggle) return false;
+  const bool up = have.highValue > have.lowValue;
+  if (up == (other.highValue > other.lowValue)) return false;
+  const int on = up ? have.highValue : other.highValue, off = up ? other.highValue : have.highValue;
+  if (off >= on) return false;
+  have.trigger = MidiTrigger::ToggleBoth;
+  have.lowValue = off;
+  have.highValue = on;
+  return true;
+}
+
 // A system exclusive message's body, F0 and F7 left off, as a source.
 MidiSource sysExSource(const std::vector<uint8_t>& body, int device) {
   MidiSource src;
@@ -770,19 +784,24 @@ GrandOrgueMidiReport importGrandOrgueMidi(const std::string& text, const OrganMo
         } else {
           rows = pressBindings(e, device, target->kind, target->id);
         }
-        // The same message twice for one object is one binding here.
-        rows.erase(std::remove_if(rows.begin(), rows.end(),
-                                  [&](const MidiBinding& r) {
-                                    return std::any_of(bindings.begin(), bindings.end(),
-                                                       [&](const MidiBinding& o) { return o.source == r.source; });
-                                  }),
-                   rows.end());
-        if (rows.empty()) {
+        // The same message twice for one object is one binding here. On a
+        // controller with a value for each event it is the same only where the
+        // value is: a tab drawn by 1 and pushed in by 65 is two.
+        const size_t before = bindings.size();
+        bool joined = false;
+        for (const MidiBinding& r : rows) {
+          const auto end = bindings.begin() + static_cast<std::ptrdiff_t>(before);
+          const auto same = std::find_if(bindings.begin(), end, [&](const MidiBinding& o) {
+            return o.source == r.source && MidiMap::sameMessage(o, r);
+          });
+          if (same == end) bindings.push_back(r);
+          else joined = joinUpAndDown(*same, r) || joined;
+        }
+        if (bindings.size() == before && !joined) {
           ++report.leftOut;
           continue;
         }
         ++events;
-        bindings.insert(bindings.end(), rows.begin(), rows.end());
       }
       if (!bindings.empty()) {
         map.setBindingsFor(target->kind, target->id, bindings);

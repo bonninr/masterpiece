@@ -5,11 +5,35 @@
 namespace mp {
 namespace {
 
-// Latin-1 and Latin Extended-A, folded to the letters a console panel can
-// actually draw. Organ names come from all over Europe and every one of these
-// has turned up in a real sample set's title.
+// Latin Extended-A, U+0100 to U+017F in order, folded to the letters a console
+// panel can draw. A star is two letters: foldLatin() has them.
+constexpr char kExtendedA[] =
+    "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIi**JjKkkLlLlLlLlLlNnNnNnnNn"
+    "OoOoOo**RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+static_assert(sizeof kExtendedA == 128 + 1);
+
+// Latin-1, and the signs and spaces a name is typeset with, folded likewise.
+// Organ names come from all over Europe.
 const char* foldLatin(uint32_t cp) {
   switch (cp) {
+    case 0xA0: case 0x2009: case 0x202F: return " ";
+    case 0xAB: case 0xBB: case 0x201C: case 0x201D: case 0x201E: case 0x2033: return "\"";
+    case 0xB4: case 0x2018: case 0x2019: case 0x201A: case 0x2032: return "'";
+    case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2212: return "-";
+    case 0x2026: return "...";
+    case 0xB7: return ".";
+    case 0xD7: return "x";
+    case 0xAA: return "a";
+    case 0xBA: return "o";
+    case 0xBC: return "1/4";
+    case 0xBD: return "1/2";
+    case 0xBE: return "3/4";
+    case 0x2153: return "1/3";
+    case 0x2154: return "2/3";
+    case 0x2155: return "1/5";
+    case 0x2156: return "2/5";
+    case 0x2157: return "3/5";
+    case 0x2158: return "4/5";
     case 0xC0: case 0xC1: case 0xC2: case 0xC3: case 0xC5: return "A";
     case 0xC4: return "Ae";
     case 0xC6: return "AE";
@@ -35,32 +59,14 @@ const char* foldLatin(uint32_t cp) {
     case 0xF9: case 0xFA: case 0xFB: return "u";
     case 0xFC: return "ue";
     case 0xFD: case 0xFF: return "y";
-    // Latin Extended-A, the Polish and Czech letters. "Kraków" is the one
-    // that has already cost us an hour once, in a different tool.
-    case 0x0104: case 0x0102: return "A";
-    case 0x0105: case 0x0103: return "a";
-    case 0x0106: case 0x010C: return "C";
-    case 0x0107: case 0x010D: return "c";
-    case 0x010E: case 0x0110: return "D";
-    case 0x010F: case 0x0111: return "d";
-    case 0x0118: case 0x011A: return "E";
-    case 0x0119: case 0x011B: return "e";
-    case 0x0141: return "L";
-    case 0x0142: return "l";
-    case 0x0143: case 0x0147: return "N";
-    case 0x0144: case 0x0148: return "n";
-    case 0x0150: return "O";
-    case 0x0151: return "o";
-    case 0x0158: return "R";
-    case 0x0159: return "r";
-    case 0x015A: case 0x0160: return "S";
-    case 0x015B: case 0x0161: return "s";
-    case 0x0164: return "T";
-    case 0x0165: return "t";
-    case 0x016E: case 0x0170: return "U";
-    case 0x016F: case 0x0171: return "u";
-    case 0x0179: case 0x017B: case 0x017D: return "Z";
-    case 0x017A: case 0x017C: case 0x017E: return "z";
+    case 0x0132: return "IJ";
+    case 0x0133: return "ij";
+    case 0x0152: return "OE";
+    case 0x0153: return "oe";
+    case 0x0218: return "S";
+    case 0x0219: return "s";
+    case 0x021A: return "T";
+    case 0x021B: return "t";
     default: return nullptr;
   }
 }
@@ -98,8 +104,17 @@ std::string LcdPanels::toDisplayAscii(const std::string& utf8) {
     i += static_cast<size_t>(len);
     if (!ok) continue;
 
-    if (const char* folded = foldLatin(cp)) out += folded;
-    else out.push_back('?');
+    // An accent written after its letter: the letter is there already.
+    if (cp >= 0x0300 && cp <= 0x036F) continue;
+    if (cp >= 0x0100 && cp <= 0x017F && kExtendedA[cp - 0x0100] != '*') {
+      out.push_back(kExtendedA[cp - 0x0100]);
+      continue;
+    }
+    const char* folded = foldLatin(cp);
+    if (folded == nullptr) folded = "?";
+    // "2" and the sign for two thirds are 2 2/3, not 22/3.
+    if (folded[1] == '/' && !out.empty() && out.back() >= '0' && out.back() <= '9') out.push_back(' ');
+    out += folded;
   }
   return out;
 }

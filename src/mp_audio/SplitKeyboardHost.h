@@ -35,9 +35,11 @@ public:
 
   explicit SplitKeyboardHost(MidiMap& map) : map_(map) {}
 
-  // Message thread, once, with the id the split's input was given, and what
-  // to call when the split changed the MIDI map (it is saved by its owner).
-  void attach(int ownDevice, std::function<void()> mapChanged);
+  // Message thread, once, with the id the split's input was given, and how a
+  // change to the MIDI map is made: between two blocks, for the audio thread
+  // reads it on every message, and saved by its owner.
+  using EditMap = std::function<void(const std::function<void(MidiMap&)>&)>;
+  void attach(int ownDevice, EditMap editMap);
 
   // --- audio thread -------------------------------------------------------
   using Tagged = std::vector<std::pair<int, juce::MidiMessage>>;
@@ -53,6 +55,11 @@ public:
   void lamps(juce::MidiBuffer& out, bool send);
   // Every lamp again on the next block: after a load, as the stops' lamps.
   void resendLamps() { engine_.resendLamps(); }
+  // Every one lit goes dark, as the program quits: under the audio lock.
+  void putOutLamps(juce::MidiBuffer& out) {
+    engine_.putOutLamps();
+    lamps(out, true);
+  }
 
   // --- message thread -----------------------------------------------------
   // An organ came up (or went: an empty file). Its layout is read, and if the
@@ -112,7 +119,7 @@ private:
   void drainTo(int offset);
 
   MidiMap& map_;
-  std::function<void()> mapChanged_;
+  EditMap editMap_;
   split::SplitKeyboard engine_;
   split::Shared shared_;
   split::State state_;

@@ -44,50 +44,18 @@ double processorSpeed() {
   return best;
 }
 
-const char* PerformanceCheck::optionName(Option o) {
-  switch (o) {
-    case Option::None: return "Your settings";
-    case Option::Faster: return "Faster engine";
-    case Option::Realtime: return "Real-time render threads";
-    case Option::EveryProcessor: return "Every logical processor";
-    case Option::BypassEffects: return "Bypass all effects";
-    case Option::QuickSleep: return "Quick sleep";
-    case Option::FixedShares: return "Fixed shares";
-    case Option::Chunks32: return "Chunks of 32";
-    case Option::Prefetch: return "Prefetch";
-    case Option::Threads: return "Render threads";
-    case Option::Best: return "Best combination";
-    case Option::Again: return "Your settings again";
-  }
-  return "";
-}
-
-std::vector<int> PerformanceCheck::threadSeries(int processors, int now) {
-  std::vector<int> out;
-  if (processors < 2) return out;
-  for (const int n : {2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192})
-    if (n < processors && n != now) out.push_back(n);
-  if (processors != now) out.push_back(processors);
-  return out;
-}
-
 namespace {
 
-PerfSetup flipped(PerfSetup s, PerformanceCheck::Option o) {
-  using O = PerformanceCheck::Option;
-  if (o == O::Faster) s.faster = !s.faster;
+using O = PerformanceCheck::Option;
+
+// The options a check can try, and the one that joins those that helped.
+constexpr O kTried[] = {O::Realtime, O::EveryProcessor, O::QuickSleep};
+
+PerfSetup flipped(PerfSetup s, O o) {
   if (o == O::Realtime) s.realtime = !s.realtime;
   if (o == O::EveryProcessor) s.everyProcessor = !s.everyProcessor;
-  if (o == O::BypassEffects) s.bypassEffects = !s.bypassEffects;
   if (o == O::QuickSleep) s.quickSleep = !s.quickSleep;
-  if (o == O::FixedShares) s.sharing = s.sharing == 1 ? 0 : 1;
-  if (o == O::Chunks32) s.sharing = s.sharing == 2 ? 0 : 2;
-  if (o == O::Prefetch) s.prefetch = s.prefetch > 0 ? 0 : PerformanceCheck::kPrefetchVoices;
   return s;
-}
-
-bool better(int voices, int than, int percent = PerformanceCheck::kGainPercent) {
-  return static_cast<int64_t>(voices) * 100 > static_cast<int64_t>(than) * (100 + percent);
 }
 
 }  // namespace
@@ -116,22 +84,12 @@ void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available
   runs_.clear();
   cancelled_ = false;
   bestPlanned_ = false;
-  againPlanned_ = false;
   startKeys_ = 1;
   plan_.clear();
-  plan_.push_back({Option::None});
-  // The series of thread counts, where the computer lists it: it holds the
-  // counts "Every logical processor" turns between, and more.
-  const bool series = std::find(available.begin(), available.end(), Option::Threads) != available.end();
-  const auto counts = series ? threadSeries(rig_.logicalProcessors(), rig_.threadsNow()) : std::vector<int>{};
-  for (const Option o : available) {
-    if (o == Option::None || o == Option::Best || o == Option::Again) continue;
-    if (o == Option::EveryProcessor && !counts.empty()) continue;
-    if (o == Option::Threads) {
-      for (const int n : counts) plan_.push_back({Option::Threads, n});
-      continue;
-    }
-    plan_.push_back({o});
+  for (const bool again : {false, true}) {
+    if (again && available.empty()) break;
+    plan_.push_back({Option::None, again});
+    for (const Option o : available) plan_.push_back({o, again});
   }
   player_ = rig_.save();
   combined_ = player_;
@@ -146,8 +104,8 @@ void PerformanceCheck::beginRun(int64_t nowMs) {
   const Option o = step.option;
   run_ = Run{};
   run_.option = o;
-  run_.setup = o == Option::Best ? combined_ : o == Option::Again ? player_ : flipped(player_, o);
-  if (o == Option::Threads) run_.setup.threads = step.threads;
+  run_.again = step.again;
+  run_.setup = o == Option::Best ? combined_ : flipped(player_, o);
   keys_ = 0;
   heldMs_ = timelyMs_ = t_.strikeMs;
   timelyVoices_ = 0;
@@ -283,38 +241,13 @@ void PerformanceCheck::endRun(int64_t nowMs) {
   if (plan_.empty() && !bestPlanned_) {
     // The options that helped, together.
     bestPlanned_ = true;
-    const int base = runs_.front().voices;
     int helped = 0;
-    PerfSetup s = player_;
-    // The two ways of sharing exclude each other: the one that helped more.
-    const Run* sharing = nullptr;
-    for (const auto& r : runs_)
-      if ((r.option == Option::FixedShares || r.option == Option::Chunks32) && better(r.voices, base) &&
-          (sharing == nullptr || r.voices > sharing->voices))
-        sharing = &r;
-    // The thread count that helped most, one of the series.
-    const Run* threads = nullptr;
-    for (const auto& r : runs_)
-      if (r.option == Option::Threads && better(r.voices, base) && (threads == nullptr || r.voices > threads->voices))
-        threads = &r;
-    for (const auto& r : runs_) {
-      // Bypassing the effects changes the sound: measured and reported, never applied.
-      if (r.option == Option::None || r.option == Option::BypassEffects || !better(r.voices, base)) continue;
-      if ((r.option == Option::FixedShares || r.option == Option::Chunks32) && &r != sharing) continue;
-      if (r.option == Option::Threads) {
-        if (&r != threads) continue;
-        s.threads = r.setup.threads;
-      } else {
-        s = flipped(s, r.option);
-      }
+    for (const Option o : kTried) {
+      if (!helps(o)) continue;
+      combined_ = flipped(combined_, o);
       ++helped;
     }
-    combined_ = s;
-    if (helped >= 2) plan_.push_back({Option::Best});
-  }
-  if (plan_.empty() && !againPlanned_ && runs_.size() > 1) {
-    againPlanned_ = true;
-    plan_.push_back({Option::Again});
+    if (helped >= 2) plan_ = {{Option::Best, false}, {Option::Best, true}};
   }
   if (plan_.empty()) {
     finish();
@@ -335,27 +268,40 @@ void PerformanceCheck::cancel() {
   finish();
 }
 
+const PerformanceCheck::Run* PerformanceCheck::own(bool again) const {
+  for (const auto& r : runs_)
+    if (r.option == Option::None && r.again == again) return &r;
+  return nullptr;
+}
+
 int PerformanceCheck::spreadPercent() const {
-  if (runs_.empty() || runs_.front().option != Option::None) return -1;
-  for (const auto& r : runs_) {
-    if (r.option != Option::Again) continue;
-    const int a = runs_.front().voices, b = r.voices;
-    const int low = std::min(a, b), high = std::max(a, b);
-    if (low <= 0) return high > 0 ? 100 : 0;
-    return static_cast<int>((static_cast<int64_t>(high - low) * 100 + low / 2) / low);
-  }
-  return -1;
+  const Run *a = own(false), *b = own(true);
+  if (a == nullptr || b == nullptr) return -1;
+  const int low = std::min(a->voices, b->voices), high = std::max(a->voices, b->voices);
+  if (low <= 0) return high > 0 ? 100 : 0;
+  return static_cast<int>((static_cast<int64_t>(high - low) * 100 + low / 2) / low);
+}
+
+const PerformanceCheck::Run* PerformanceCheck::lower(Option o) const {
+  const Run* low = nullptr;
+  for (const auto& r : runs_)
+    if (r.option == o && (low == nullptr || r.voices < low->voices)) low = &r;
+  return low;
+}
+
+bool PerformanceCheck::helps(Option o) const {
+  const Run *tried = lower(o), *mine = lower(Option::None);
+  if (tried == nullptr || mine == nullptr) return false;
+  const Run* mineAgain = own(true);
+  const int high = mineAgain != nullptr ? std::max(own(false)->voices, mineAgain->voices) : mine->voices;
+  return tried->voices > high &&
+         static_cast<int64_t>(tried->voices) * 100 > static_cast<int64_t>(mine->voices) * (100 + kGainPercent);
 }
 
 const PerformanceCheck::Run* PerformanceCheck::best() const {
-  if (runs_.empty()) return nullptr;
-  const Run* top = &runs_.front();
-  for (const auto& r : runs_)
-    if (r.option != Option::Again && r.option != Option::BypassEffects && r.voices > top->voices) top = &r;
-  // The player's own unless another did clearly better: by more than the
-  // two runs of the player's own settings differ.
-  const int gain = std::max(kGainPercent, spreadPercent());
-  if (top != &runs_.front() && !better(top->voices, runs_.front().voices, gain)) return &runs_.front();
+  const Run* top = lower(Option::None);
+  for (const Option o : {Option::Realtime, Option::EveryProcessor, Option::QuickSleep, Option::Best})
+    if (helps(o) && lower(o)->voices > top->voices) top = lower(o);
   return top;
 }
 

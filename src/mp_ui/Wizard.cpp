@@ -114,13 +114,13 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
 
   // The display mode comes first: it decides what every later screen and
   // menu shows.
-  for (auto* b : {&simple_, &advanced_}) {
+  for (const auto& [b, mode] : std::initializer_list<std::pair<juce::ToggleButton*, DisplayMode>>{
+           {&simple_, DisplayMode::Simple}, {&standard_, DisplayMode::Standard}, {&advanced_, DisplayMode::Advanced}}) {
     b->setRadioGroupId(1);
     page_.addChildComponent(*b);
+    b->setToggleState(proc_.displayMode() == mode, juce::dontSendNotification);
+    b->onClick = [this, b = b, mode = mode] { if (b->getToggleState()) proc_.setDisplayMode(mode); };
   }
-  (proc_.simpleMode() ? simple_ : advanced_).setToggleState(true, juce::dontSendNotification);
-  simple_.onClick = [this] { if (simple_.getToggleState()) proc_.setSimpleMode(true); };
-  advanced_.onClick = [this] { if (advanced_.getToggleState()) proc_.setSimpleMode(false); };
 
   page_.addChildComponent(midiHeading_);
   style(midiHeading_, 13.0f, juce::Colours::lightgrey);
@@ -296,8 +296,6 @@ void WizardPanel::keepChannels() {
   for (int role = 0; role < kRoles; ++role)
     if (const int channel = roleChannels_[static_cast<size_t>(role)].getSelectedId() - 1; channel >= 1)
       proc_.setDefaultConsoleChannel(role, channel);
-  // The organ loaded now plays by them too, unless it has its own.
-  proc_.applyDefaultConsoleNow();
 }
 
 void WizardPanel::choosePreset(size_t index) {
@@ -333,8 +331,7 @@ void WizardPanel::lightStyleChoices(const StyleParts& parts) {
 void WizardPanel::showStep(int step) {
   step_ = juce::jlimit(0, kSteps - 1, step);
 
-  simple_.setVisible(step_ == 0);
-  advanced_.setVisible(step_ == 0);
+  for (auto* b : {&simple_, &standard_, &advanced_}) b->setVisible(step_ == 0);
   audio_->setVisible(step_ == kAudioStep);
   midiHeading_.setVisible(step_ == kMidiStep && !midiInputs_.empty());
   midiNone_.setVisible(step_ == kMidiStep && midiInputs_.empty());
@@ -360,8 +357,8 @@ void WizardPanel::showStep(int step) {
     case 0:
       title_.setText(TRANS("Display mode"), juce::dontSendNotification);
       body_.setText(
-          TRANS("Simple: the main settings, with presets.\nAdvanced: every setting.\n\n"
-                "Also in Settings > General."),
+          TRANS("Simple: the main settings, with presets.\nStandard: also the ones players change most.\n"
+                "Advanced: every setting.\n\nAlso in Settings > General."),
           juce::dontSendNotification);
       break;
     case kStyleStep:
@@ -447,13 +444,7 @@ void WizardPanel::finish(bool testSound) {
   // An installation set up here has been asked for its channels.
   // Keyboards only: the defaults stay as the player left them.
   proc_.setConsoleAsked();
-  // The organ loaded already, from the command line, plays by the channels
-  // set here at once, unless it has its own: they reached it only at the
-  // next start.
-  if (!keyboardsOnly_) {
-    proc_.applyDefaultConsoleNow();
-    proc_.saveGlobalDefaults();
-  }
+  if (!keyboardsOnly_) proc_.saveGlobalDefaults();
   if (onFinished) onFinished();
   // Skipped or finished, the first organ is measured, on every platform.
   if (!keyboardsOnly_ && automaticSetupOffered() && onCheckPerformance) onCheckPerformance();
@@ -517,10 +508,11 @@ int WizardPanel::layStep(int width, bool close) {
   r.removeFromTop(8);
 
   if (step_ == 0) {
-    simple_.setBounds(upTo(300, r.removeFromTop(kRow).withTrimmedLeft(12)));
-    r.removeFromTop(4);
-    advanced_.setBounds(upTo(300, r.removeFromTop(kRow).withTrimmedLeft(12)));
-    return r.getY();
+    for (auto* b : {&simple_, &standard_, &advanced_}) {
+      b->setBounds(upTo(300, r.removeFromTop(kRow).withTrimmedLeft(12)));
+      r.removeFromTop(4);
+    }
+    return r.getY() - 4;
   }
   if (step_ == kStyleStep) {
     // Two grids of choices, and pistons to show the round styles.

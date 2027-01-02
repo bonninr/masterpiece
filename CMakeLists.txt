@@ -164,6 +164,8 @@ if(MP_FETCH_JUCE)
         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxTouch.cmake"
         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxFullScreen.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceNoScreen.cmake"
     )
     FetchContent_MakeAvailable(juce)
@@ -262,6 +264,14 @@ if(MP_FETCH_LIBARCHIVE)
   target_include_directories(archive_static INTERFACE
     $<BUILD_INTERFACE:${libarchive_SOURCE_DIR}/libarchive>)
   target_compile_definitions(archive_static INTERFACE LIBARCHIVE_STATIC)
+  # Its checksum without zlib takes a byte at a time; ours takes sixteen.
+  get_target_property(_mp_libarchive_sources archive_static SOURCES)
+  if(NOT "archive_crc32.c" IN_LIST _mp_libarchive_sources)
+    message(FATAL_ERROR "libarchive ${MP_LIBARCHIVE_TAG} has no archive_crc32.c to replace")
+  endif()
+  list(REMOVE_ITEM _mp_libarchive_sources archive_crc32.c)
+  set_target_properties(archive_static PROPERTIES SOURCES "${_mp_libarchive_sources}" CXX_STANDARD 20)
+  target_sources(archive_static PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/mp_archive/ArchiveCrc32.cpp")
 else()
   find_package(LibArchive REQUIRED)
   set(MP_LIBARCHIVE_TARGET LibArchive::LibArchive)

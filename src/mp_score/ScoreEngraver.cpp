@@ -1,5 +1,7 @@
 #include "ScoreEngraver.h"
 
+#include "../mp_core/PlainNumber.h"
+
 #include <vrv/toolkit.h>
 
 #include <algorithm>
@@ -196,8 +198,9 @@ long mostMeasures(const std::string& xml) {
   return most;
 }
 
-// Measures in the time map too, for stepping a measure back or on.
-constexpr const char* kTimemapOptions = "{\"includeMeasures\":true}";
+// Measures in the time map too, for stepping a measure back or on, and rests,
+// for a fermata over one.
+constexpr const char* kTimemapOptions = "{\"includeMeasures\":true,\"includeRests\":true}";
 
 // The ids of the notes played again, "<id>-mpr2", back to the page's.
 void stripPlayedAgain(std::string& text) {
@@ -276,7 +279,10 @@ struct ScoreEngraver::Impl {
   }
 };
 
+// Verovio reads and writes its numbers by the locale: each function that
+// calls it does so under the plain one.
 ScoreEngraver::ScoreEngraver(const std::string& resourceDir) : impl_(new Impl) {
+  const PlainNumbers plain;
   impl_->resources = resourceDir;
   ready_ = impl_->tk.SetResourcePath(resourceDir);
   if (!ready_) error_ = "The score fonts could not be loaded from " + resourceDir;
@@ -285,6 +291,7 @@ ScoreEngraver::ScoreEngraver(const std::string& resourceDir) : impl_(new Impl) {
 ScoreEngraver::~ScoreEngraver() = default;
 
 void ScoreEngraver::setPage(int widthPx, int heightPx, int scalePercent, bool line) {
+  const PlainNumbers plain;
   widthPx = std::max(widthPx, 100);
   heightPx = std::max(heightPx, 100);
   scalePercent = std::clamp(scalePercent, 10, 400);
@@ -315,6 +322,7 @@ void ScoreEngraver::setPage(int widthPx, int heightPx, int scalePercent, bool li
 }
 
 bool ScoreEngraver::load(const std::string& musicXml, const std::string& playedXml) {
+  const PlainNumbers plain;
   loaded_ = false;
   error_.clear();
   impl_->play.reset();
@@ -371,13 +379,18 @@ int ScoreEngraver::pageCount() const { return loaded_ ? impl_->tk.GetPageCount()
 
 std::string ScoreEngraver::renderPage(int page) {
   if (!loaded_ || page < 1 || page > pageCount()) return {};
+  const PlainNumbers plain;
   return impl_->tk.RenderToSVG(page, true);
 }
 
-std::string ScoreEngraver::midiBase64() { return loaded_ ? impl_->player().RenderToMIDI() : std::string(); }
+std::string ScoreEngraver::midiBase64() {
+  const PlainNumbers plain;
+  return loaded_ ? impl_->player().RenderToMIDI() : std::string();
+}
 
 std::string ScoreEngraver::timemapJson() {
   if (!loaded_) return {};
+  const PlainNumbers plain;
   std::string map = impl_->player().RenderToTimemap(kTimemapOptions);
   if (!impl_->clock.empty()) {
     // Each entry's time, as the MIDI plays it. The entries come in the same
@@ -418,6 +431,7 @@ int ScoreEngraver::pageWithElement(const std::string& id) {
 
 std::string ScoreEngraver::elementsAtTime(int milliseconds) {
   if (!loaded_) return {};
+  const PlainNumbers plain;
   Impl& i = *impl_;
   std::string at = i.player().GetElementsAtTime(static_cast<int>(std::lround(i.verovioMs(milliseconds))));
   if (i.play == nullptr) return at;

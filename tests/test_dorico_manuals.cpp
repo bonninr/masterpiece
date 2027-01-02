@@ -32,6 +32,8 @@ public:
     MP_CHECK(code("G.O.", french) == 2 && code("Réc.", french) == 4 && code("Pos.", french) == 3 &&
                  code("Gt.", french) == 2 && code("Sw.", french) == 4,
              "G.O., Réc., Pos., and the English words, on a French organ");
+    MP_CHECK(code("RÉC.", french) == 4 && code("Réc.", {{1, "PÉDALE"}, {2, "GRAND-ORGUE"}, {3, "RÉCIT"}}) == 3,
+             "in capitals, in the score or on the organ");
     MP_CHECK(code("Man. II", english) == 3 && code("Manual 1", english) == 2, "Man. II and Manual 1 by place");
     MP_CHECK(code("II", english) == -1 && code("dolce", english) == -1 && code("Solo", english) == -1,
              "words that name no keyboard of this organ: none");

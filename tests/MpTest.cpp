@@ -63,6 +63,13 @@ Timing measure(const std::function<void()>& fn) {
   return t;
 }
 
+static std::function<void()>& beforeEach() {
+  static std::function<void()> fn;
+  return fn;
+}
+
+void setBeforeEach(std::function<void()> fn) { beforeEach() = std::move(fn); }
+
 int runAll(std::optional<Category> filter, const std::string& prefix, int part, int parts) {
   int failed = 0, ran = 0, chosen = 0;
   std::printf("==================== MASTERPIECE TESTS ====================\n");
@@ -74,6 +81,7 @@ int runAll(std::optional<Category> filter, const std::string& prefix, int part, 
     if (chosen++ % parts != part)
       continue;
     ++ran;
+    if (beforeEach()) beforeEach()();
     try {
       const auto start = std::chrono::steady_clock::now();
       test->run();

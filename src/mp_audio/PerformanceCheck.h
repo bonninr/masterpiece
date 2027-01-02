@@ -3,12 +3,16 @@
 // program on the loaded organ. Every stop and coupler drawn, a chord struck
 // again and again so the release tails pile up, the chord growing until a
 // block comes late, and with every key down struck sooner and sooner; then
-// the same with each option turned the other way:
-// the faster engine, real-time render threads, every logical processor,
-// bypass of all effects, quick sleep of the render threads, and a series of
-// render thread counts (#1684). The most voices each setup sounded with every block
-// in time, the best combination of the options that helped, and the
-// player's own settings back at the end.
+// the same with each option turned the other way: real-time render threads,
+// every logical processor, quick sleep of the render threads. The most voices
+// each setup sounded with every block in time, the best combination of the
+// options that helped, and the player's own settings back at the end.
+//
+// Each setup is measured twice, a round of them all and then another: two runs
+// of one setup lie up to 10% apart, and a computer that warms up slows every
+// setup alike. The faster engine, the ways of sharing the work, prefetch and
+// the thread counts were tried too until 2027: the first won every time, and
+// the others gained no more than two runs of one setup differ.
 //
 // The check drives a Rig, which plays the organ and reads its counters; the
 // program's rig is the processor (PerformanceCheckWindow.cpp), the tests'
@@ -21,7 +25,8 @@
 
 namespace mp {
 
-// The options the check turns over.
+// What the engine renders with. The check turns over `realtime`,
+// `everyProcessor` and `quickSleep`; the rest stays the player's.
 struct PerfSetup {
   bool faster = true;          // the faster audio engine (AVX2, NEON)
   bool realtime = false;       // real-time render threads
@@ -81,31 +86,18 @@ public:
     // What the system says of the processor's heat ("71 °C", "serious"),
     // empty when it says nothing.
     virtual std::string heat() { return {}; }
-    // The logical processors the program may use, 0 when unknown: the
-    // series of render thread counts goes up to it (#1684).
-    virtual int logicalProcessors() const { return 0; }
     // The threads that render now, the audio thread included; 0 unknown.
     virtual int threadsNow() const { return 0; }
   };
 
-  // Again: the player's settings measured once more at the end, against
-  // the first run: a gap between the two is the computer slowing down.
-  // FixedShares and Chunks32 set the sharing, from the player's; Prefetch
-  // turns prefetch on (kPrefetchVoices ahead) or off. Threads stands for
-  // the series of render thread counts (threadSeries()), a run for each,
-  // in place of EveryProcessor when the rig knows its processors.
-  enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, QuickSleep, FixedShares, Chunks32,
-                      Prefetch, Threads, Best, Again };
-  static constexpr int kPrefetchVoices = 4;
-  static const char* optionName(Option o);
-  // The render thread counts to measure on `processors` logical
-  // processors, the count in use (`now`) left out: 2, 4, 8, 12, 16, 24
-  // and so on below the processors, and the processors themselves.
-  static std::vector<int> threadSeries(int processors, int now);
+  // None for the player's own settings; Best for the options that helped,
+  // together.
+  enum class Option { None, Realtime, EveryProcessor, QuickSleep, Best };
 
   // One setup measured.
   struct Run {
-    Option option = Option::None;  // None for the player's own settings
+    Option option = Option::None;
+    bool again = false;   // the second run of its setup
     PerfSetup setup;
     int voices = 0;       // the most voices sounding with every block in time
     int keys = 0;         // the largest chord held with every block in time
@@ -136,8 +128,8 @@ public:
   explicit PerformanceCheck(Rig& rig) : PerformanceCheck(rig, Timing{}) {}
   ~PerformanceCheck();
 
-  // `available` lists the options this computer offers (real-time threads
-  // are not on Android, the faster engine needs AVX2 or NEON).
+  // `available` lists the options to try on this computer. With none there is
+  // nothing to compare, and the player's settings are measured once.
   void start(int64_t nowMs, const std::vector<Option>& available);
   // Moves the check on. Returns true while it runs.
   bool tick(int64_t nowMs);
@@ -149,13 +141,14 @@ public:
   bool done() const { return phase_ == Phase::Done; }
   bool cancelled() const { return cancelled_; }
   const std::vector<Run>& runs() const { return runs_; }
-  // The setup measured best, and its run; the player's own when nothing
-  // did better. Better means more than kGainPercent more voices, or more
-  // than the spread of the player's two runs when that is larger: a gain
-  // inside that spread is the computer's own variation.
+  // The setup measured best: of its two runs the one with fewer voices, which
+  // is what it plays both times; the player's own when nothing did better.
+  // Better means kGainPercent more voices, and both runs above both of the
+  // player's.
   const Run* best() const;
-  // How far the player's two runs (the first and "Your settings again")
-  // lie apart, in percent of the lower; -1 before both ran.
+  // The two runs of the player's own settings, the second null before it ran,
+  // and how far they lie apart in percent of the lower; -1 before both ran.
+  const Run* own(bool again) const;
   int spreadPercent() const;
   const PerfSetup& playerSetup() const { return player_; }
   // How far: the run in hand and how many there will be.
@@ -178,6 +171,9 @@ public:
   static int nextChord(int keys, int top);
 
 private:
+  // Of a setup's runs, the one with fewer voices; and whether that is better.
+  const Run* lower(Option o) const;
+  bool helps(Option o) const;
   void beginRun(int64_t nowMs);
   void endRun(int64_t nowMs);
   void finish();
@@ -187,14 +183,13 @@ private:
   Phase phase_ = Phase::Idle;
   bool cancelled_ = false;
   PerfSetup player_;
-  // A run to come: its option, and for Option::Threads its thread count.
+  // A run to come: its option, and which of its two.
   struct Step {
     Option option = Option::None;
-    int threads = 0;
+    bool again = false;
   };
   std::vector<Step> plan_;  // the runs still to measure
   bool bestPlanned_ = false;
-  bool againPlanned_ = false;
   PerfSetup combined_;        // the options that helped, together
   std::vector<Run> runs_;
   Run run_;

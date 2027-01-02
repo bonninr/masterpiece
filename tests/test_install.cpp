@@ -2,15 +2,16 @@
 // into an organs folder, upgraded, cancelled, cut short, and removed again.
 #include "MpTest.h"
 
-#include "../src/mp_archive/OrganArchive.h"
-#include "../src/mp_archive/OrganInstaller.h"
-#include "../src/mp_core/Utf8Path.h"
+#include "TestPackage.h"
+#ifdef MP_TEST_HAS_AUDIO
+#include "../src/mp_ui/InstallWindow.h"
+#endif
 
 #include <algorithm>
-#include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
+#include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,83 +21,14 @@ using mp::test::Category;
 namespace {
 
 namespace fs = std::filesystem;
-using Files = std::vector<std::pair<std::string, std::string>>;
-
-uint32_t crc32(const std::string& d) {
-  uint32_t c = 0xFFFFFFFFu;
-  for (unsigned char b : d) {
-    c ^= b;
-    for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
-  }
-  return ~c;
-}
-
-std::string le(uint32_t v, int bytes) {
-  std::string out;
-  for (int i = 0; i < bytes; ++i) out += static_cast<char>((v >> (8 * i)) & 0xff);
-  return out;
-}
-
-std::string header(const std::string& body) { return le(crc32(body) & 0xffff, 2) + body; }
-
-// A RAR 4 archive with its files stored, as a package is laid out.
-std::string rar4(const Files& files, bool solid = false) {
-  std::string b("Rar!\x1a\x07\x00", 7);
-  b += header(std::string("\x73", 1) + le(solid ? 8 : 0, 2) + le(13, 2) + std::string(6, '\0'));
-  for (const auto& [name, data] : files) {
-    b += header(std::string("\x74", 1) + le(0x8000, 2) + le(32 + static_cast<uint32_t>(name.size()), 2) +
-                le(static_cast<uint32_t>(data.size()), 4) + le(static_cast<uint32_t>(data.size()), 4) +
-                std::string("\x02", 1) + le(crc32(data), 4) + le(0x5A2E0000u, 4) +
-                std::string("\x14\x30", 2) + le(static_cast<uint32_t>(name.size()), 2) + le(0x20, 4) + name);
-    b += data;
-  }
-  return b + header(std::string("\x7b", 1) + le(0x4000, 2) + le(7, 2));
-}
-
-std::string pattern(int k, int n) {
-  std::string out(static_cast<size_t>(n), '\0');
-  for (int i = 0; i < n; ++i) out[static_cast<size_t>(i)] = static_cast<char>((i * 7 + k * 13) % 251);
-  return out;
-}
-
-std::string slurp(const fs::path& f) {
-  std::ifstream in(f, std::ios::binary);
-  return std::string(std::istreambuf_iterator<char>(in), {});
-}
-
-std::string organXml(const std::vector<int>& packages, int version) {
-  std::string x = "<?xml version=\"1.0\"?>\n<Hauptwerk FileFormat=\"Organ\">\n"
-                  "<ObjectList ObjectType=\"_General\"><_General><Identification_Name>Tiny</Identification_Name>"
-                  "<Control_OrganVersion>" + std::to_string(version) + "</Control_OrganVersion></_General></ObjectList>\n"
-                  "<ObjectList ObjectType=\"RequiredInstallationPackage\">";
-  for (int p : packages)
-    x += "<RequiredInstallationPackage><InstallationPackageID>" + std::to_string(p) +
-         "</InstallationPackageID></RequiredInstallationPackage>";
-  return x + "</ObjectList>\n</Hauptwerk>\n";
-}
-
-std::string packageXml(const std::string& id, const std::string& name, const std::string& version) {
-  return "<?xml version=\"1.0\"?>\n<Hauptwerk FileFormat=\"InstallationPackage\">\n<ObjectList ObjectType=\"_General\">"
-         "<_General><UniqueInstallationPackageID>" + id + "</UniqueInstallationPackageID><Name>" + name +
-         "</Name><SupplierName>Tiny &amp; Sons</SupplierName><PackageVersion>" + version +
-         "</PackageVersion></_General></ObjectList>\n</Hauptwerk>\n";
-}
-
-// A package written to `dir`, opened and indexed, its small files in `dir/small-<name>`.
-bool openPackage(const fs::path& dir, const std::string& name, const std::string& bytes, mp::OrganArchive& a,
-                 std::string& small) {
-  const fs::path file = dir / name;
-  std::ofstream(file, std::ios::binary) << bytes;
-  small = mp::utf8Of(dir / ("small-" + name));
-  std::string error;
-  return a.discover(mp::utf8Of(file), error) && a.inspect(error) && a.index(error, {}, small);
-}
-
-const mp::InstallComponent* byId(const std::vector<mp::InstallComponent>& list, const std::string& id) {
-  for (const auto& c : list)
-    if (c.id == id) return &c;
-  return nullptr;
-}
+using mp::test::byId;
+using mp::test::Files;
+using mp::test::openPackage;
+using mp::test::organXml;
+using mp::test::packageXml;
+using mp::test::pattern;
+using mp::test::rar4;
+using mp::test::slurp;
 
 }  // namespace
 
@@ -380,3 +312,256 @@ public:
   }
 };
 static OrganInstallerTest g_organInstaller;
+
+// A package of the format's version 3 names its files with dots where later
+// ones use underscores. Its organ and its package install, list and uninstall
+// under their own names, as the others do.
+class InstallDottedNamesTest final : public mp::test::Test {
+public:
+  InstallDottedNamesTest() : Test("functional.install.dotted-names", Category::Functional) {}
+  void run() override {
+    const fs::path dir = fs::temp_directory_path() / "mp-install-dotted";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const fs::path root = dir / "Organs";
+    const std::string rootUtf8 = mp::utf8Of(root);
+    const Files older = {{"OrganInstallationPackages\\000321\\PackageID000321.InstallationPackageDefinition.Hauptwerk.xml",
+                          packageXml("000321", "Older Package", "1.00")},
+                         {"OrganInstallationPackages\\000321\\pipe.wav", pattern(1, 9000)},
+                         {"OrganDefinitions\\Older - Full.Organ.Hauptwerk.xml", organXml({1, 321}, 2)},
+                         {"OrganDefinitions\\Older - Mine.CustomOrgan.Hauptwerk.xml", organXml({1, 321}, 1)}};
+    mp::OrganArchive a;
+    std::string small, error;
+    MP_CHECK(openPackage(dir, "Older.CompPkg.Hauptwerk.rar", rar4(older), a, small), "the package opens");
+    const auto offered = mp::packageComponents(a, small);
+    const auto* organ = byId(offered, "OrganDefinitions/Older - Full.Organ.Hauptwerk.xml");
+    MP_CHECK(organ != nullptr && organ->kind == mp::InstallComponent::Kind::Organ && organ->name == "Older - Full" &&
+                 organ->version == "2" && organ->needs == std::vector<std::string>{"000321"},
+             "the definition is an organ, by its name, version and packages");
+    const auto* custom = byId(offered, "OrganDefinitions/Older - Mine.CustomOrgan.Hauptwerk.xml");
+    MP_CHECK(custom != nullptr && custom->name == "Older - Mine", "so is a custom organ's");
+    const auto* data = byId(offered, "OrganInstallationPackages/000321");
+    MP_CHECK(data != nullptr && data->name == "Older Package" && data->version == "1.00", "the package has its name");
+    MP_CHECK(mp::installComponents(a, offered, rootUtf8, error), "installed: " + error);
+    MP_CHECK(mp::installedOrganFiles(rootUtf8).size() == 2, "both are listed for opening");
+    const auto installed = mp::installedComponents(rootUtf8);
+    auto needing = mp::organsNeeding(installed, "000321");  // in the folder's order, which is any
+    std::sort(needing.begin(), needing.end());
+    MP_CHECK(needing == (std::vector<std::string>{"Older - Full", "Older - Mine"}), "and the package is needed by both");
+    MP_CHECK(mp::uninstallComponents(rootUtf8, installed, error) && mp::installedOrganFiles(rootUtf8).empty(),
+             "and removed: " + error);
+    for (const auto& [file, title] : {std::pair<const char*, const char*>{"Older - Full.Organ.Hauptwerk.xml", "Older - Full"},
+                                      {"Older - Mine.CustomOrgan.Hauptwerk.xml", "Older - Mine"},
+                                      {"Hall No. 3.Organ_Hauptwerk_xml", "Hall No. 3"},
+                                      {"Hall No. 3.organ", "Hall No. 3"}}) {
+      MP_CHECK(mp::definitionTitle("C:\\Organs/" + std::string(file)) == title,
+               std::string(file) + " is called " + mp::definitionTitle(file));
+#ifdef MP_TEST_HAS_AUDIO
+      MP_CHECK(mp::MasterpieceProcessor::organTitle(juce::File(mp::utf8Of(dir / file))) == title,
+               std::string(file) + " shows as " + title);
+#endif
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static InstallDottedNamesTest g_installDottedNames;
+
+// What a package holds locked for another program is counted before anything
+// is installed, and the Install window says it in an alert.
+class InstallEncryptedPackageTest final : public mp::test::Test {
+public:
+  InstallEncryptedPackageTest() : Test("functional.install.encrypted-package", Category::Functional) {}
+  void run() override {
+    const fs::path dir = fs::temp_directory_path() / "mp-install-encrypted";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string in = "OrganInstallationPackages\\000555\\", odf = "OrganDefinitions\\";
+    const std::string mark("\xff\xff\xff\xffHPWF", 8);
+    std::string small;
+    const auto locked = [&](const std::string& name, const Files& files) {
+      mp::OrganArchive a;
+      MP_CHECK(openPackage(dir, name, rar4(files), a, small), name + " opens");
+      return mp::lockedFiles(a, small);
+    };
+
+    const auto all = locked("All.rar", {{in + "a.hbw", pattern(1, 4000)},
+                                        {in + "b.hbw", pattern(2, 4000)},
+                                        {in + "console.bmp", pattern(3, 400)},
+                                        {odf + "Trial.Organ.Hauptwerk.hbx", mark + pattern(4, 900)}});
+    MP_CHECK(all.samples == 2 && all.lockedSamples == 2 && all.definitions == 1 && all.lockedDefinitions == 1,
+             "every sample and the definition are locked");
+    MP_CHECK(!fs::exists(fs::path(small) / "OrganInstallationPackages" / "000555" / "a.hbw") &&
+                 fs::exists(fs::path(small) / "OrganInstallationPackages" / "000555" / "console.bmp"),
+             "reading the package unpacks no locked sample");
+    const auto named = locked("Named.rar", {{in + "a.hbw", pattern(1, 4000)},
+                                            {odf + "Later.Organ_Hauptwerk_hbx", pattern(6, 900)},
+                                            {odf + "Paid.Organ_Hauptwerk_xml", mark + pattern(4, 900)}});
+    MP_CHECK(named.definitions == 2 && named.lockedDefinitions == 2,
+             "a definition is known by the later name and by the lock's mark too");
+    const auto part = locked("Part.rar", {{in + "a.wav", pattern(1, 4000)},
+                                          {in + "b.hbw", pattern(2, 4000)},
+                                          {in + "c.hbw", pattern(5, 4000)},
+                                          {odf + "Demo.Organ_Hauptwerk_xml", organXml({1, 555}, 1)}});
+    MP_CHECK(part.samples == 3 && part.lockedSamples == 2 && part.definitions == 1 && part.lockedDefinitions == 0,
+             "two samples of three, and a definition that opens");
+    const auto open = locked("Open.rar", {{in + "a.wav", pattern(1, 4000)},
+                                          {odf + "Free.Organ_Hauptwerk_xml", organXml({1, 555}, 1)}});
+    MP_CHECK(open.samples == 1 && open.lockedSamples == 0 && open.lockedDefinitions == 0, "nothing locked");
+#ifdef MP_TEST_HAS_AUDIO
+    using Panel = mp::ui::InstallPanel;
+    const auto alert = Panel::lockedText(all);
+    MP_CHECK(alert.contains("cannot open this organ") && alert.contains("2 of its 2 samples"),
+             "the alert names both: " + alert.toStdString());
+    MP_CHECK(Panel::lockedText(part).startsWith("2 of its 3 samples") && !Panel::lockedText(part).contains("open this organ"),
+             "an organ that opens is not said to be closed: " + Panel::lockedText(part).toStdString());
+    MP_CHECK(Panel::lockedText(open).isEmpty(), "and a package with nothing locked raises no alert");
+#endif
+    fs::remove_all(dir, ec);
+  }
+};
+static InstallEncryptedPackageTest g_installEncryptedPackage;
+
+// A package names its files as it likes. One whose path leads out of the
+// folder is never written, neither when the package is read nor when it is
+// installed; the rest of the package is there.
+class InstallPathsOutsideTest final : public mp::test::Test {
+public:
+  InstallPathsOutsideTest() : Test("functional.install.paths-outside", Category::Functional) {}
+  void run() override {
+    const fs::path dir = fs::temp_directory_path() / "mp-install-outside";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    // Deep enough for every path below to end inside the test's own folder.
+    const fs::path deep = dir / "1" / "2" / "3" / "4" / "5" / "6" / "7" / "8";
+    fs::create_directories(deep);
+    const std::string in = "OrganInstallationPackages\\000555\\";
+    for (const bool grandOrgue : {false, true}) {
+      Files files = grandOrgue
+                        ? Files{{"Small\\Small.organ", "[Organ]\nChurchName=Small\n"}, {"Small\\c.wav", pattern(6, 9000)}}
+                        : Files{{"OrganDefinitions\\Tiny.Organ_Hauptwerk_xml", organXml({1, 555}, 1)},
+                                {in + "a.wav", pattern(1, 4000)},
+                                {in + "a.png", pattern(2, 400)}};
+      std::string up;
+      for (int n = 1; n <= 7; ++n) {
+        up += "..\\";
+        files.push_back({up + "up" + std::to_string(n) + ".txt", "up"});
+        files.push_back({up + "up" + std::to_string(n) + ".wav", "up"});
+        files.push_back({in + up + "in" + std::to_string(n) + ".txt", "in"});
+      }
+      files.push_back({mp::utf8Of(dir / "absolute.txt"), "absolute"});
+      const std::string label = grandOrgue ? "GrandOrgue: " : "Hauptwerk: ";
+      const std::string name = grandOrgue ? "Small Organ..orgue" : "Tiny.CompPkg.Hauptwerk.rar";
+      mp::OrganArchive a;
+      std::string small, error;
+      MP_CHECK(openPackage(deep, name, rar4(files), a, small), label + "the package opens");
+      for (const auto& e : a.entries())
+        MP_CHECK(e.path.find("..") == std::string::npos, label + "not listed: " + e.path);
+      std::vector<std::string> damaged;
+      MP_CHECK(a.unpackSmallFiles(small, error, damaged) && damaged.empty(), label + "unpacked: " + error);
+      const fs::path organs = deep / "organs";
+      const auto offered = mp::packageComponents(a, small);
+      MP_CHECK(mp::installComponents(a, offered, mp::utf8Of(organs), error), label + "installed: " + error);
+      const fs::path own = grandOrgue ? organs / "GrandOrgue" / "Small Organ" / "Small" / "c.wav"
+                                      : organs / "OrganInstallationPackages" / "000555" / "a.wav";
+      MP_CHECK(slurp(own) == (grandOrgue ? pattern(6, 9000) : pattern(1, 4000)), label + "its own files are in place");
+      // Outside the two folders and the package itself, nothing.
+      for (fs::recursive_directory_iterator it(dir, ec), stop; !ec && it != stop; it.increment(ec)) {
+        if (it->path() == organs || it->path() == mp::pathOf(small)) it.disable_recursion_pending();
+        else MP_CHECK(!it->is_regular_file() || it->path() == deep / name, label + "nothing at " + mp::utf8Of(it->path()));
+      }
+      fs::remove(deep / name, ec);
+      fs::remove_all(mp::pathOf(small), ec);
+      fs::remove_all(organs, ec);
+    }
+    MP_CHECK(mp::OrganArchive::placedPath("\\OrganDefinitions\\x.Organ_Hauptwerk_xml") ==
+                 "OrganDefinitions/x.Organ_Hauptwerk_xml",
+             "a path that begins with a slash begins in the package's folder");
+    fs::remove_all(dir, ec);
+  }
+};
+static InstallPathsOutsideTest g_installPathsOutside;
+
+// An upgrade that cannot put one of its files in place leaves the organ as it
+// was, every file of it. What an install ended in the middle had set aside
+// goes back with the next one.
+class InstallAsItWasTest final : public mp::test::Test {
+public:
+  InstallAsItWasTest() : Test("functional.install.as-it-was", Category::Functional) {}
+  void run() override {
+    const fs::path dir = fs::temp_directory_path() / "mp-install-as-it-was";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const fs::path root = dir / "Organs", data = root / "OrganInstallationPackages" / "000555";
+    const fs::path definition = root / "OrganDefinitions" / "Tiny.Organ_Hauptwerk_xml";
+    const std::string in = "OrganInstallationPackages\\000555\\";
+    std::string error;
+    // One version of the organ, with seven pipes, into the organs folder.
+    const auto install = [&](int version, const std::function<bool(double)>& progress = {}) {
+      Files files{{in + "PackageID000555.InstallationPackageDefinition_Hauptwerk_xml",
+                   packageXml("000555", "Tiny Data", std::to_string(version) + ".00")},
+                  {"OrganDefinitions\\Tiny.Organ_Hauptwerk_xml", organXml({1, 555}, version)}};
+      for (int i = 0; i < 7; ++i)
+        files.push_back({in + "pipe" + std::to_string(i) + ".wav", pattern(10 * version + i, 3000)});
+      const std::string name = "v" + std::to_string(version) + ".rar";
+      mp::OrganArchive a;
+      std::string small;
+      MP_CHECK(openPackage(dir, name, rar4(files), a, small), "version " + std::to_string(version) + " opens");
+      error.clear();
+      return mp::installComponents(a, mp::packageComponents(a, small), mp::utf8Of(root), error, progress);
+    };
+    const auto stopped = [](double) { return false; };
+    // Every file there with what it holds, every folder by its name.
+    const auto holds = [&] {
+      std::map<std::string, std::string> out;
+      for (fs::recursive_directory_iterator it(root, ec), stop; !ec && it != stop; it.increment(ec))
+        out[mp::utf8Of(it->path().lexically_relative(root))] = it->is_regular_file() ? slurp(it->path()) : "a folder";
+      return out;
+    };
+
+    MP_CHECK(install(1), "version 1 goes in: " + error);
+    // A folder where version 2 has a file: nothing replaces it, as nothing
+    // replaces a file another program has open.
+    fs::remove(data / "pipe4.wav", ec);
+    fs::create_directories(data / "pipe4.wav");
+    std::ofstream(data / "pipe4.wav" / "kept.txt") << "kept";
+    const auto before = holds();
+    MP_CHECK(!install(2) && error.find("pipe4.wav") != std::string::npos, "the file in the way is named: " + error);
+    MP_CHECK(holds() == before, "and the organs folder is as it was");
+
+    fs::remove_all(data / "pipe4.wav", ec);
+    MP_CHECK(install(2), "with the way clear, version 2 goes in: " + error);
+    MP_CHECK(slurp(definition) == organXml({1, 555}, 2) && slurp(data / "pipe4.wav") == pattern(24, 3000),
+             "and is in place");
+    const auto whole = holds();
+    MP_CHECK(whole.count(".masterpiece-installing") == 0 && whole.count(".masterpiece-replaced") == 0,
+             "with no folder of its own left");
+
+    // An upgrade ended after two of its files: what they replaced is set
+    // aside, and the rest waits in the other folder.
+    const auto twoReplaced = [&](const std::string& text) {
+      for (const fs::path& file : {definition, data / "pipe2.wav"}) {
+        const fs::path aside = root / ".masterpiece-replaced" / file.lexically_relative(root);
+        fs::create_directories(aside.parent_path(), ec);
+        fs::rename(file, aside, ec);
+        std::ofstream(file, std::ios::binary) << text;
+      }
+    };
+    twoReplaced("half of it");
+    fs::create_directories(root / ".masterpiece-installing", ec);
+    std::ofstream(root / ".masterpiece-installing" / "pipe3.wav") << "not in place yet";
+    MP_CHECK(!install(3, stopped) && error == "cancelled", "the next install is cancelled at once: " + error);
+    MP_CHECK(holds() == whole, "and what the one before had set aside is back");
+
+    // Ended after the last file, while it cleared up: the upgrade stays.
+    twoReplaced("all of it");
+    MP_CHECK(!install(3, stopped) && error == "cancelled", "cancelled again: " + error);
+    MP_CHECK(slurp(definition) == "all of it" && slurp(data / "pipe2.wav") == "all of it" &&
+                 holds().count(".masterpiece-replaced") == 0,
+             "a finished upgrade is not taken back");
+    fs::remove_all(dir, ec);
+  }
+};
+static InstallAsItWasTest g_installAsItWas;

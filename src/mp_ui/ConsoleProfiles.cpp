@@ -1,5 +1,6 @@
 #include "ConsoleProfiles.h"
 
+#include <algorithm>
 #include <set>
 
 #include "../mp_audio/DataFolder.h"
@@ -69,8 +70,12 @@ juce::File newConsoleProfileFile(const juce::String& name) {
 
 std::vector<OrganControl> organControls(const MasterpieceProcessor& p) {
   const auto& m = p.organModel();
+  // By number: a name that fits two divisions is the first one's.
+  std::vector<Id> divisionIds;
+  for (const auto& [id, d] : m.divisions) divisionIds.push_back(id);
+  std::sort(divisionIds.begin(), divisionIds.end());
   std::vector<std::pair<std::string, int>> divisions;
-  for (const auto& [id, d] : m.divisions) divisions.emplace_back(d.name, divisionKeyboard(m, id));
+  for (const Id id : divisionIds) divisions.emplace_back(m.divisions.at(id).name, divisionKeyboard(m, id));
 
   std::vector<OrganControl> out;
   std::set<Id> seen;

@@ -207,6 +207,100 @@ public:
 };
 InputOnlyDivisionTest g_inputOnlyDivision;
 
+// The same organ with a stereo sample of its own for each stop, and the Great
+// as the pedal.
+juce::File writeTwoSamples(const juce::File& root) {
+  const auto odf = writeOrgan(root);
+  const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
+  for (const char* name : {"tone.wav", "tone2.wav"}) {
+    const auto file = pkg.getChildFile(name);
+    file.deleteFile();
+    juce::WavAudioFormat fmt;
+    std::unique_ptr<juce::FileOutputStream> os(file.createOutputStream());
+    std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), 48000.0, 2, 16, {}, 0));
+    juce::AudioBuffer<float> tone(2, 48000);
+    for (int i = 0; i < 48000; ++i)
+      for (int c = 0; c < 2; ++c)
+        tone.setSample(c, i, static_cast<float>((0.3 - 0.1 * c) * std::sin(2.0 * 3.14159265 * 261.63 * i / 48000.0)));
+    w->writeFromAudioSampleBuffer(tone, 0, 48000);
+  }
+  const auto sample = [](int id, const char* file) {
+    return "<Sample><SampleID>" + juce::String(id) + "</SampleID><InstallationPackageID>1</InstallationPackageID>"
+           "<SampleFilename>" + file + "</SampleFilename><Pitch_SpecificationMethodCode>1</Pitch_SpecificationMethodCode>"
+           "<Pitch_ExactSamplePitch>261.63</Pitch_ExactSamplePitch></Sample>";
+  };
+  auto text = odf.loadFileAsString();
+  text = text.replace(sample(101, "tone.wav"), sample(101, "tone.wav") + sample(102, "tone2.wav"));
+  text = text.replace("<LayerID>402</LayerID><SampleID>101</SampleID>", "<LayerID>402</LayerID><SampleID>102</SampleID>");
+  text = text.replace("<Name>Great</Name><DefaultInputOutputKeyboardAsgnCode>2<", "<Name>Great</Name><DefaultInputOutputKeyboardAsgnCode>1<");
+  odf.replaceWithText(text, false, false, "\n");
+  return odf;
+}
+
+// A stop played through its pallets is left out with its pipes (#1228), and
+// the pedal's ranks behind pallets are the pedal's for Mono pedal.
+class PalletStopLeftOutTest final : public mp::test::Test {
+public:
+  PalletStopLeftOutTest() : Test("functional.control.pallet-stop-left-out", Category::Functional) {}
+  void run() override {
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-pallet-stop-left-out");
+    const juce::File odf = writeTwoSamples(root);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      juce::AudioBuffer<float> buf(2, 256);
+      // The voices of a key on the Great, on channel 1, or the Swell, on 2.
+      const auto voices = [&](int channel) {
+        proc.clearChannelAssignments();
+        proc.setKeyboardForChannel(1, 2);
+        proc.setKeyboardForChannel(2, 3);
+        const auto block = [&](const juce::MidiMessage* m) {
+          juce::MidiBuffer midi;
+          if (m != nullptr) midi.addEvent(*m, 0);
+          buf.clear();
+          proc.processBlock(buf, midi);
+        };
+        const auto down = juce::MidiMessage::noteOn(channel, 60, 0.8f), up = juce::MidiMessage::noteOff(channel, 60);
+        block(nullptr);
+        block(&down);
+        for (int i = 0; i < 4; ++i) block(nullptr);
+        const int sounding = proc.voiceStats().activeVoices;
+        block(&up);
+        for (int i = 0; i < 400; ++i) block(nullptr);
+        return sounding;
+      };
+      const auto open = [&] {
+        proc.saveEverythingPending();  // as the program does before a load
+        MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+        proc.setSwitchEngaged(1302, true);
+        proc.setSwitchEngaged(1402, true);
+        return proc.sampleLibrary().residentBytes();
+      };
+      const auto whole = open();
+      MP_CHECK(voices(1) == 1 && voices(2) == 1, "both stops play");
+
+      proc.setMonoPedal(true);
+      const auto mono = open();
+      MP_CHECK(mono < whole * 4 / 5 && mono > whole / 2,
+               "with Mono pedal the pedal's pipe alone is in mono: " + std::to_string(mono) + " of " + std::to_string(whole));
+      proc.setMonoPedal(false);
+
+      proc.setExcludedStops({901});
+      const auto without = open();
+      MP_CHECK(!proc.stopLoaded(901) && proc.stopLoaded(902), "the stop left out is not loaded");
+      MP_CHECK(without < whole * 3 / 5, "its pipe takes no memory: " + std::to_string(without) + " of " + std::to_string(whole));
+      const int great = voices(1), swell = voices(2);
+      MP_CHECK(great == 0 && swell == 1, "and is silent, the other plays: " + std::to_string(great) + ", " + std::to_string(swell));
+      proc.setExcludedStops({});
+      open();
+      MP_CHECK(proc.stopLoaded(901) && voices(1) == 1, "chosen again, it plays");
+    }
+    root.deleteRecursively();
+  }
+};
+PalletStopLeftOutTest g_palletStopLeftOut;
+
 }  // namespace
 
 #endif

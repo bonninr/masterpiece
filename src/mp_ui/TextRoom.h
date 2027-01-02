@@ -26,12 +26,16 @@ inline int roomFor(const juce::Label& l, int least) {
   for (const auto& line : juce::StringArray::fromLines(l.getText())) w = juce::jmax(w, narrowWidth(l.getFont(), line));
   return juce::jmax(least, w + l.getBorderSize().getLeftAndRight() + 1);
 }
-// `height` is the control's own, which its letters follow.
-inline int roomFor(const juce::TextButton& b, int least, int height) {
+// `height` is the control's own, which its letters follow. `text` is the
+// longest the button reads, where that is another than it reads now.
+inline int roomFor(const juce::TextButton& b, int least, int height, const juce::String& text) {
   // JUCE asks for a button it could change, and only reads it.
   const auto font = b.getLookAndFeel().getTextButtonFont(const_cast<juce::TextButton&>(b), height);
   const int side = juce::jmin(juce::roundToInt(font.getHeight() * 0.6f), 2 + height / 4);
-  return juce::jmax(least, narrowWidth(font, b.getButtonText()) + 2 * side + 1);
+  return juce::jmax(least, narrowWidth(font, text) + 2 * side + 1);
+}
+inline int roomFor(const juce::TextButton& b, int least, int height) {
+  return roomFor(b, least, height, b.getButtonText());
 }
 inline int roomFor(const juce::ToggleButton& b, int least, int height) {
   const float letters = juce::jmin(15.0f, static_cast<float>(height) * 0.75f);

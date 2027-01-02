@@ -198,7 +198,7 @@ Two outputs go to a fixed folder, `Documents/Masterpiece/Recordings` in the user
 | `masterpiece-settings.txt` | The manifest: the scope, the organ, the version that wrote it and the path of each file. |
 | `f1`, `f2`, ... | The files: for an organ, its `.mporgan`, `.mppanels`, `.mpmidi`, `.mpcomb` and `.mpsplit` files; for everything, those of every organ and `settings.mpglobal`, `midi/console.mpmidi` and `split-keyboard.txt`. |
 
-The audio device setup stays out, because it belongs to the computer. An import first saves the files it replaces to `backups/` in the settings folder; the message at the end names the file. **Organ > Copy settings from another organ...** saves the organ's files there in the same way. The file dialogs reopen in the folder last used for each kind.
+The audio device setup stays out, because it belongs to the computer. An import first saves the files it replaces to `backups/` in the settings folder; the message at the end names the file. **Organ > Copy settings from another organ...** and **Organ > Clear organ settings...** save the organ's files there in the same way. The file dialogs reopen in the folder last used for each kind.
 
 Masterpiece reads the organs the player opens, the MIDI files the player loads, and the impulse responses, room correction filters, Equalizer APO texts and Scala `.scl` files the player picks. The paths of an impulse response and a Scala file are stored in the organ's `.mporgan` file.
 

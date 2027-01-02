@@ -128,6 +128,9 @@ std::vector<ProfileMatch> matchProfile(const std::vector<ConsoleTab>& tabs,
                                        const std::vector<ConsoleTab>& controls);
 
 // The organ's side, from its model.
+// The division a keyboard plays: its hint or the division that lists it
+// (divisionOfKeyboard), or the division its keys reach unconditionally.
+Id keyboardDivision(const OrganModel& m, Id keyboard);
 // The keyboard a division is played from: 0 the pedal, 1.. the manuals,
 // -1 not known. The organ's own channel convention first (Hauptwerk's
 // default assignment, which a GrandOrgue organ carries too), then a CODM

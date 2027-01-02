@@ -13,6 +13,7 @@
 #include <csignal>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "../../src/mp_audio/MasterpieceProcessor.h"
@@ -21,6 +22,7 @@
 #include "../../src/mp_audio/StartBuffer.h"
 #include "../../src/mp_audio/SystemMemory.h"
 #include "../../src/mp_ui/Ui.h"
+#include "../../src/mp_ui/InstallWindow.h"
 #include "../../src/mp_ui/PerformanceCheckWindow.h"
 #include "../../src/mp_ui/OrganSettings.h"
 #include "../../src/mp_ui/Settings.h"
@@ -96,7 +98,7 @@ public:
   // way, and so does a second launch where only one instance runs.
   void anotherInstanceStarted(const juce::String& commandLine) override {
     const auto f = organFileIn(juce::StringArray::fromTokens(commandLine, true));
-    if (f != juce::File() && win_ != nullptr) win_->editor().loadOrgan(f, false);
+    if (f != juce::File() && win_ != nullptr) win_->editor().loadFromAfar(f);
   }
 
   void initialise(const juce::String& commandLine) override {
@@ -359,6 +361,7 @@ public:
     // once the player allows it -- gets its route as it appears. Without one
     // it was opened and its notes went nowhere (#474).
     midiRetry_->routeNew = [this](const juce::MidiDeviceInfo& in) { routeMidiInput(in); };
+    midiRetry_->closeGone = [this](const juce::Array<juce::MidiDeviceInfo>& inputs) { closeGoneInputs(inputs); };
     // And JACK's MIDI, which the inputs above do not include (#198).
     jackMidi_ = JackMidiInput::open(*proc_);
 
@@ -436,7 +439,7 @@ public:
     // follow the organ from the start.
     if (const auto outs = proc_->midiOutputNames(); !outs.isEmpty() && !proc_->openMidiOutputs(outs))
       juce::Logger::writeToLog("midi: an output of " + outs.joinIntoString(", ") +
-                               " is not connected; choose it again in Settings, MIDI once it is");
+                               " is not connected; it opens once it is");
     // Whether a newer version is out, once a day, ten seconds in: after the
     // window and well clear of an organ's load. Not for a scripted run.
     if (!args.contains("--play-midi") && !args.contains("--gui-only") && !args.contains("--draw-only") &&
@@ -489,7 +492,7 @@ public:
     proc_->onLoadOrganRequest = [this](const juce::File& organ) {
       juce::Logger::writeToLog("control API: opening " + organ.getFileName());
       juce::MessageManager::callAsync([this, organ] {
-        if (proc_ != nullptr && win_ != nullptr) win_->editor().loadOrgan(organ);
+        if (proc_ != nullptr && win_ != nullptr) win_->editor().loadFromAfar(organ);
       });
     };
     applyRemoteSettings();
@@ -593,7 +596,10 @@ public:
       // an organ opened for the first time would otherwise wait in Organ
       // settings with its samples unloaded, and the piece play in silence.
       win_->editor().onBeforeFirstLoad = nullptr;
-      win_->onLoaded = [this, takes, stayOpen, drawOnly] {
+      win_->onLoaded = [this, takes, stayOpen, drawOnly, begun = false]() mutable {
+        // For the organ this start opens: one opened later, or this one read
+        // again after a setting, is the player's own.
+        if (std::exchange(begun, true)) return;
         // Held by the chain of callbacks below rather than by the lambda, so
         // that each take can hand the next one on without copying the list.
         auto list = std::make_shared<std::vector<Take>>(takes);
@@ -707,7 +713,7 @@ public:
             juce::Logger::writeToLog(
                 "take " + juce::String((int)index + 1) + " starts at " +
                 juce::String(juce::Time::getCurrentTime().toMilliseconds()));
-            proc_->recorder().startPlayback();
+            proc_->editRecorder([](mp::MidiRecorder& r) { r.startPlayback(); });
 
             // Poll for the end of the piece. The recorder reports whether it
             // is playing but announces nothing when it stops, and a poll at
@@ -870,14 +876,14 @@ public:
       // Chained rather than assigned: a take list may already have claimed
       // this hook, and choosing a page must not cancel the performance.
       auto previous = std::move(win->onLoaded);
-      win->onLoaded = [win, consolePage, previous] {
-        win->editor().showConsolePage(consolePage);
+      win->onLoaded = [win, consolePage, previous, shown = false]() mutable {
+        if (!std::exchange(shown, true)) win->editor().showConsolePage(consolePage);
         if (previous) previous();
       };
     }
 
     if (recordMidiTo_ != juce::File()) {
-      proc_->recorder().startRecording();
+      proc_->editRecorder([](mp::MidiRecorder& r) { r.startRecording(); });
       juce::Logger::writeToLog("midi: recording to " + recordMidiTo_.getFullPathName() +
                                ", saved on quit");
     }
@@ -1072,10 +1078,11 @@ public:
     if (devices_ && player_) {
       devices_->removeAudioCallback(player_.get());
       for (auto& r : routes_)
-        devices_->removeMidiInputDeviceCallback(r.identifier, r.route.get());
+        devices_->removeMidiInputDeviceCallback(r.port.identifier, r.route.get());
       routes_.clear();
     }
     if (player_) player_->setProcessor(nullptr);
+    if (proc_ && !loadStillRunning_) proc_->putOutLamps();
     // Audio has stopped, so the recording is complete and safe to write.
     if (proc_ && recordMidiTo_ != juce::File()) {
       proc_->recorder().stopRecording();
@@ -1089,6 +1096,9 @@ public:
     auto& desktop = juce::Desktop::getInstance();
     for (int i = desktop.getNumComponents(); --i >= 0;)
       if (auto* dialog = dynamic_cast<juce::DialogWindow*>(desktop.getComponent(i))) delete dialog;
+    // An install its window was closed on stops and clears away what it had
+    // unpacked; a removal ends.
+    mp::ui::InstallPanel::waitForJobs(15000);
     win_.reset();
     player_.reset();
     mp::ui::setAudioDevices(nullptr);
@@ -1168,29 +1178,41 @@ private:
   bool quitAsked_ = false;  // the favourites question is up: a second quit goes at once
   // An input the player wants and another program holds (Windows gives a MIDI
   // port to one program at a time) is opened as soon as it is free: before,
-  // it stayed shut until Masterpiece was started again (#305).
+  // it stayed shut until Masterpiece was started again (#305). One that is
+  // unplugged is closed, and opens again when it is back; so do the outputs.
   struct MidiRetry : juce::Timer {
     MidiRetry(juce::AudioDeviceManager& d, mp::MasterpieceProcessor& p) : devices(d), proc(p) {
       startTimer(3000);
+      // And at once where the system tells of it: a plug taken out and put
+      // back between two looks left the input open and deaf.
+      listChanges = juce::MidiDeviceListConnection::make([this] { timerCallback(); });
     }
     void timerCallback() override {
       const auto inputs = juce::MidiInput::getAvailableDevices();
+      if (closeGone) closeGone(inputs);
       // A console moved to another socket is the same console (D#1214).
       juce::StringArray connected;
       for (const auto& in : inputs) connected.add(mp::lastingMidiIdentifier(in));
       proc.setConnectedMidiInputs(connected);
       for (const auto& in : inputs) {
         if (routeNew) routeNew(in);
-        if (!proc.midiInputEnabled(in.name) || devices.isMidiInputDeviceEnabled(in.identifier)) continue;
-        devices.setMidiInputDeviceEnabled(in.identifier, true);
-        if (devices.isMidiInputDeviceEnabled(in.identifier))
+        // The device manager opens the inputs of the last session again when a
+        // device is plugged in, one switched off since among them.
+        const bool on = proc.midiInputEnabled(in.name);
+        if (on == devices.isMidiInputDeviceEnabled(in.identifier)) continue;
+        devices.setMidiInputDeviceEnabled(in.identifier, on);
+        if (on && devices.isMidiInputDeviceEnabled(in.identifier))
           juce::Logger::writeToLog("midi: " + in.name + " is free now and has been opened");
       }
+      proc.keepMidiOutputs();
     }
     juce::AudioDeviceManager& devices;
     mp::MasterpieceProcessor& proc;
     // Gives a device seen for the first time its route (routeMidiInput).
     std::function<void(const juce::MidiDeviceInfo&)> routeNew;
+    // Takes it from a device that is not in the list any more.
+    std::function<void(const juce::Array<juce::MidiDeviceInfo>&)> closeGone;
+    juce::MidiDeviceListConnection listChanges;
   };
   std::unique_ptr<MidiRetry> midiRetry_;
 
@@ -1199,7 +1221,7 @@ private:
   // device: a device already routed is left as it is.
   void routeMidiInput(const juce::MidiDeviceInfo& in) {
     for (const auto& r : routes_)
-      if (r.identifier == in.identifier) return;
+      if (r.port == in) return;
     const bool later = midiRetry_ != nullptr;  // after startup
     devices_->setMidiInputDeviceEnabled(in.identifier, proc_->midiInputEnabled(in.name));
     if (proc_->midiInputEnabled(in.name) && !devices_->isMidiInputDeviceEnabled(in.identifier))
@@ -1210,7 +1232,23 @@ private:
     auto route = std::make_unique<DeviceRoute>(
         *this, proc_->registerMidiDevice(in.name, mp::lastingMidiIdentifier(in)));
     devices_->addMidiInputDeviceCallback(in.identifier, route.get());
-    routes_.push_back({in.identifier, std::move(route)});
+    routes_.push_back({in, std::move(route)});
+  }
+
+  // The inputs that are no longer there are closed and what they held is let
+  // go. Kept open, one plugged in again in the same socket stayed deaf, and a
+  // key down as its plug came out sounded on. Linux gives the next device
+  // plugged in the number of the last one taken out, so the name counts too.
+  void closeGoneInputs(const juce::Array<juce::MidiDeviceInfo>& inputs) {
+    for (size_t i = routes_.size(); i-- > 0;) {
+      const auto& r = routes_[i];
+      if (inputs.contains(r.port)) continue;
+      juce::Logger::writeToLog("midi: " + r.port.name + " is no longer connected");
+      devices_->removeMidiInputDeviceCallback(r.port.identifier, r.route.get());
+      devices_->setMidiInputDeviceEnabled(r.port.identifier, false);
+      proc_->midiInputGone(r.route->deviceId);
+      routes_.erase(routes_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
   }
   struct DocWindow : juce::DocumentWindow {
     DocWindow(mp::MasterpieceProcessor& p, juce::AudioDeviceManager& dm)
@@ -1221,7 +1259,7 @@ private:
       // The editor must not reach for hardware itself; the application owns
       // the device manager and hands the panel down.
       ed->onSettings = [this, &p] { showSettings(p); };
-      ed->onSettingsTab = [this, &p](const juce::String& tab) { showSettings(p, {}, tab); };
+      ed->onSettingsTab = [this, &p](const juce::String& tab) { showSettings(p, tab); };
       ed->onOrganSettings = [this, &p] { showOrganSettings(p); };
       ed->onOrganSettingsTab = [this, &p](const juce::String& tab) { showOrganSettings(p, {}, tab); };
       // Each input the player has ticked is closed and opened again, as
@@ -1261,6 +1299,12 @@ private:
           // the green button's (#1429).
           fullScreenAsked_ = juce::Time::getMillisecondCounter();
           if (isFullScreen() != on) setFullScreen(on);
+          return;
+         #elif JUCE_LINUX
+          // The desktop's own (cmake/JuceLinuxFullScreen.cmake), and the window
+          // left as it is: one with a fixed size is refused it where there are
+          // two screens.
+          juce::Desktop::getInstance().setKioskModeComponent(on ? this : nullptr, false);
           return;
          #endif
           if (on) {
@@ -1313,6 +1357,10 @@ private:
       if (saved.isNotEmpty() && restoreWindowStateFromString(saved) &&
           juce::Desktop::getInstance().getDisplays().getDisplayForPoint(getBounds().getCentre()) == nullptr)
         centreWithSize(getWidth(), getHeight());
+     #if JUCE_LINUX
+      else
+        fullScreenSync_.place = saved;
+     #endif
       if (!isFullScreen()) mp::ui::keepOnScreen(*this);
      #if JUCE_MAC || JUCE_LINUX
       fullScreenSync_.startTimer(250);
@@ -1390,16 +1438,27 @@ private:
     // without a human having to click through a file dialog first.
     std::function<void()> onLoaded;
 
-    void showSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {},
-                      const juce::String& tab = {}) {
-      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, onClosed, tab] {
-            if (safe != nullptr) safe->showSettings(proc, onClosed, tab);
+    // Open beside the console already: brought to the front, at the tab asked.
+    template <typename Window>
+    static bool broughtToFront(juce::DialogWindow* open, const juce::String& tab) {
+      if (open == nullptr || !open->isVisible()) return false;
+      if (auto* panel = dynamic_cast<Window*>(open->getContentComponent()); panel != nullptr && tab.isNotEmpty())
+        panel->showTab(tab);
+      open->toFront(true);
+      return true;
+    }
+
+    // Beside the console, as Organ settings: a modal window took every touch
+    // and click from the pages on the other screens (#1842).
+    void showSettings(mp::MasterpieceProcessor& proc, const juce::String& tab = {}) {
+      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, tab] {
+            if (safe != nullptr) safe->showSettings(proc, tab);
           }))
         return;
+      if (broughtToFront<mp::ui::SettingsWindow>(settings_.getComponent(), tab)) return;
       auto panel = std::make_unique<mp::ui::SettingsWindow>(proc, &devices_);
-      panel->onClosed = std::move(onClosed);
       panel->onReload = [this] { editor_->reloadOrgan(); };
-      panel->onReopen = [this, &proc] { showSettings(proc, {}, TRANS("Sample loading")); };
+      panel->onReopen = [this, &proc] { showSettings(proc, TRANS("Sample loading")); };
       if (tab.isNotEmpty()) panel->showTab(tab);
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
@@ -1408,7 +1467,7 @@ private:
       opts.escapeKeyTriggersCloseButton = true;
       opts.useNativeTitleBar = true;
       opts.resizable = true;
-      mp::ui::launchDialog(opts);
+      settings_ = mp::ui::launchDialog(opts, false);
     }
 
     void showOrganSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {},
@@ -1422,14 +1481,7 @@ private:
             if (safe != nullptr) safe->showOrganSettings(proc, {}, tab);
           }))
         return;
-      // Open beside the console already: brought to the front, at the tab asked.
-      if (auto* open = organSettings_.getComponent(); open != nullptr && open->isVisible() && !onClosed) {
-        if (auto* panel = dynamic_cast<mp::ui::OrganSettingsWindow*>(open->getContentComponent());
-            panel != nullptr && tab.isNotEmpty())
-          panel->showTab(tab);
-        open->toFront(true);
-        return;
-      }
+      if (!onClosed && broughtToFront<mp::ui::OrganSettingsWindow>(organSettings_.getComponent(), tab)) return;
       // Before an organ's first load the window decides how it loads, and
       // the load waits for it to close: modal. Otherwise beside the console,
       // so stops can be drawn and keys played while adjusting (#1091).
@@ -1475,7 +1527,7 @@ private:
    private:
     juce::AudioDeviceManager& devices_;
     mp::ui::MasterpieceEditor* editor_ = nullptr;
-    juce::Component::SafePointer<juce::DialogWindow> organSettings_;
+    juce::Component::SafePointer<juce::DialogWindow> settings_, organSettings_;
    #if JUCE_MAC
     // The console follows the system's full screen, entered or left with the
     // green button, Ctrl-Cmd-F or the window menu (#1429): it thought itself
@@ -1502,6 +1554,14 @@ private:
       void timerCallback() override {
         auto* ed = window.editor_;
         if (ed == nullptr || window.isMinimised()) return;
+        // The desktop puts its frame around a window it shows already, and the
+        // place asked for before that was off by a title bar: GNOME showed a
+        // maximised window unmaximised, and lower in height at each start.
+        if (place.isNotEmpty() && !ed->fullScreen())
+          if (const auto frame = window.getPeer()->getFrameSizeIfPresent(); frame && !(*frame).isEmpty()) {
+            window.restoreWindowStateFromString(std::exchange(place, {}));
+            if (!window.isFullScreen()) mp::ui::keepOnScreen(window);
+          }
         bool covers = true;
         if (ed->fullScreen()) {
           const auto bounds = window.getScreenBounds();
@@ -1512,6 +1572,7 @@ private:
       }
       DocWindow& window;
       mp::ui::FullScreenCover cover;
+      juce::String place;  // of the last time, asked for once more
     } fullScreenSync_{*this};
    #endif
   };
@@ -1551,7 +1612,7 @@ private:
     int deviceId;
   };
   struct Routed {
-    juce::String identifier;
+    juce::MidiDeviceInfo port;
     std::unique_ptr<DeviceRoute> route;
   };
   std::vector<Routed> routes_;

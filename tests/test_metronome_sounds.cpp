@@ -182,4 +182,34 @@ public:
 };
 static MetronomeRestartTest g_metronomeRestart;
 
+// Fewer beats in the bar while the metronome runs: past the new bar's end
+// comes its first beat.
+class MetronomeShorterBarTest final : public mp::test::Test {
+public:
+  MetronomeShorterBarTest() : Test("functional.audio.metronome-shorter-bar", Category::Functional) {}
+
+  void run() override {
+    mp::Metronome m;
+    m.prepare(kRate);
+    m.setTempo(120.0);
+    m.setBeatsPerBar(4);
+    juce::AudioBuffer<float> block(2, kBeat);
+    const auto beats = [&](int n) {
+      std::string shown;
+      for (int i = 0; i < n; ++i) {
+        block.clear();
+        m.process(block);
+        shown += std::to_string(m.currentBeat());
+      }
+      return shown;
+    };
+    m.setEnabled(true);
+    MP_CHECK(beats(3) == "123", "three beats of four");
+    m.setBeatsPerBar(3);
+    const auto after = beats(4);
+    MP_CHECK(after == "1231", "then bars of three, got " + after);
+  }
+};
+static MetronomeShorterBarTest g_metronomeShorterBar;
+
 #endif

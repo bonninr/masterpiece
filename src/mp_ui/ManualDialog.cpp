@@ -6,6 +6,8 @@
 #include "Styles.h"
 #include "TextRoom.h"
 
+#include <utility>
+
 namespace mp::ui {
 namespace {
 
@@ -49,6 +51,10 @@ public:
                juce::Justification::centredLeft, true);
   }
 
+  void selectedRowsChanged(int) override {
+    if (onSelect) onSelect();
+  }
+
   // Only the bindings for this manual, and their indices in the full list.
   std::vector<MidiMap::KeyboardBinding> rows() const {
     std::vector<MidiMap::KeyboardBinding> out;
@@ -56,6 +62,8 @@ public:
       if (b.keyboardId == keyboardId_) out.push_back(b);
     return out;
   }
+
+  std::function<void()> onSelect;  // another row is the selected one
 
 private:
   MasterpieceProcessor& proc_;
@@ -206,10 +214,7 @@ ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
   addAndMakeVisible(deviceLabel_);
   styleLabel(deviceLabel_, TRANS("Console"));
   addAndMakeVisible(device_);
-  device_.addItem(TRANS("Any device"), 1);
-  for (size_t i = 0; i < proc_.midiDevices().names().size(); ++i)
-    device_.addItem(juce::String(proc_.midiDevices().displayName(static_cast<int>(i) + 1)),
-                    static_cast<int>(i) + 2);
+  fillDevices();
   device_.onChange = [this] { applyEdits(); };
 
   addAndMakeVisible(channelLabel_);
@@ -266,6 +271,9 @@ ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
       juce::dontSendNotification);
   note_.setFont(juce::FontOptions(12.0f));
 
+  // The controls show the row chosen at once: a change made before the next
+  // tick wrote the values of the row before into it.
+  static_cast<BindingList*>(model_.get())->onSelect = [this] { timerCallback(); };
   list_.updateContent();
   if (model_->getNumRows() > 0) list_.selectRow(0);
   // The row's values and the learn's prompt as the window opens, a learn
@@ -282,6 +290,18 @@ ManualDialog::~ManualDialog() {
 }
 
 int ManualDialog::selected() const { return list_.getSelectedRow(); }
+
+// The devices known now. One plugged in while the window is open joins the
+// box: without it there, the next change took the device off its row, and
+// nothing played that row again.
+void ManualDialog::fillDevices() {
+  const auto& names = proc_.midiDevices().names();
+  if (device_.getNumItems() == static_cast<int>(names.size()) + 1) return;
+  device_.clear(juce::dontSendNotification);
+  device_.addItem(TRANS("Any device"), 1);
+  for (size_t i = 0; i < names.size(); ++i)
+    device_.addItem(juce::String(proc_.midiDevices().displayName(static_cast<int>(i) + 1)), static_cast<int>(i) + 2);
+}
 
 void ManualDialog::rebuildList() {
   const int row = selected();
@@ -318,8 +338,8 @@ void ManualDialog::applyEdits() {
   if (row < 0 || row >= static_cast<int>(mine.size())) return;
 
   MidiMap::KeyboardBinding& b = mine[static_cast<size_t>(row)];
-  b.deviceId = device_.getSelectedId() - 1;
-  b.channel = channel_.getSelectedId() - 1;
+  if (device_.getSelectedId() > 0) b.deviceId = device_.getSelectedId() - 1;
+  if (channel_.getSelectedId() > 0) b.channel = channel_.getSelectedId() - 1;
   b.lowKey = static_cast<int>(lowKey_.getValue());
   b.highKey = static_cast<int>(highKey_.getValue());
   b.transpose = static_cast<int>(transpose_.getValue());
@@ -341,13 +361,14 @@ void ManualDialog::applyEdits() {
 void ManualDialog::timerCallback() {
   // A learn ends on the MIDI side: the list shows its row as soon as it has.
   const bool learning = proc_.keyboardLearning() == keyboardId_;
-  if (learning_ && !learning) {
+  // Noted first: the row selected below comes back here.
+  const bool ended = std::exchange(learning_, learning) && !learning;
+  if (ended) {
     const int row = selected();
     list_.updateContent();
     list_.selectRow(row >= 0 && row < model_->getNumRows() ? row : model_->getNumRows() - 1);
     list_.repaint();
   }
-  learning_ = learning;
   // The balloon says what the two presses are for as long as the learn waits.
   if (learning && !learnHint_.isVisible()) {
     juce::AttributedString text;
@@ -390,6 +411,7 @@ void ManualDialog::timerCallback() {
   // Filling the controls must not read straight back as an edit.
   const juce::ScopedValueSetter<bool> guard(loading_, true);
   const auto& b = mine[static_cast<size_t>(row)];
+  fillDevices();
   device_.setSelectedId(b.deviceId + 1, juce::dontSendNotification);
   channel_.setSelectedId(b.channel + 1, juce::dontSendNotification);
   lowKey_.setValue(b.lowKey, juce::dontSendNotification);
@@ -683,6 +705,7 @@ private:
 
 void ManualDialog::show(MasterpieceProcessor& p, Id keyboardId, Tab tab) {
   if (settingsHeld(p)) return;
+  keyboardId = p.midiKeyboardFor(keyboardId);  // the manual its picture stands for
   auto content = std::make_unique<ManualWindowContent>(p, keyboardId, tab);
   content->setSize(600, 600);
   juce::DialogWindow::LaunchOptions o;
@@ -692,7 +715,7 @@ void ManualDialog::show(MasterpieceProcessor& p, Id keyboardId, Tab tab) {
   o.escapeKeyTriggersCloseButton = true;
   o.useNativeTitleBar = true;
   o.resizable = true;
-  launchDialog(o);
+  launchDialog(o, true, &p);
 }
 
 } // namespace mp::ui

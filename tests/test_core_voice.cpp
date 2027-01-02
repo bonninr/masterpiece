@@ -630,7 +630,6 @@ public:
       // Channels set for the default console, as the keyboard step asked
       // after an upgrade sets them, play the organ loaded now.
       proc.setDefaultConsoleChannel(1, 2);  // the first manual's role, II here
-      proc.applyDefaultConsoleNow();
       proc.pushMidi(keystation, juce::MidiMessage::noteOn(2, 36, 0.8f));
       for (int i = 0; i < 4; ++i) block({});
       MP_CHECK(proc.voiceStats().activeVoices == 2,
@@ -2530,10 +2529,14 @@ public:
     // per-frame path and on every vector unit, after giving the streamer time
     // to fill the ring: the same samples, and the vector code does the tail.
     {
-      auto releaseVoice = [&](mp::simd::Isa isa, uint64_t* simdFrames) {
+      // `shortNote`: its level turned down for the short note, and falling to
+      // silence over a shortened tail.
+      auto releaseVoice = [&](mp::simd::Isa isa, uint64_t* simdFrames, const mp::SampleBuffer& release, bool shortNote) {
         voicetest::Fixture fx;
-        fx.release = streamed;
+        fx.release = release;
         mp::VoiceEngine eng;
+        eng.setReleaseShortNoteGain(shortNote);
+        eng.setReleaseTailMs(shortNote ? 300 : 0);
         eng.prepare(48000.0, 4, 2, 256);
         eng.setSimdIsa(isa);
         eng.setSampleProvider(fx.provider());
@@ -2552,11 +2555,11 @@ public:
             // least 150 ms, then until two of its passes in a row read
             // nothing more. Up to two seconds: a busy build machine can keep
             // the thread waiting.
-            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            if (release.streams()) std::this_thread::sleep_for(std::chrono::milliseconds(150));
             int64_t pass = eng.streamerPasses();
             int64_t reads = eng.streamReads();
             int quiet = 0;
-            for (int i = 0; i < 400 && quiet < 2; ++i) {
+            for (int i = 0; release.streams() && i < 400 && quiet < 2; ++i) {
               std::this_thread::sleep_for(std::chrono::milliseconds(5));
               if (eng.streamerPasses() == pass) continue;
               pass = eng.streamerPasses();
@@ -2575,14 +2578,14 @@ public:
         MP_CHECK(eng.streamUnderruns() == 0, "the streamer kept ahead of the release");
         return all;
       };
-      const auto plain = releaseVoice(mp::simd::Isa::None, nullptr);
+      const auto plain = releaseVoice(mp::simd::Isa::None, nullptr, streamed, false);
       double level = 0.0;
       for (size_t i = 8 * 512; i < plain.size(); ++i)
         level = std::max(level, static_cast<double>(std::fabs(plain[i])));
       MP_CHECK(level > 0.05, "the streamed release sounds");
       for (const auto isa : mp::simd::available()) {
         uint64_t frames = 0;
-        const auto fast = releaseVoice(isa, &frames);
+        const auto fast = releaseVoice(isa, &frames, streamed, false);
         double worst = 0.0;
         for (size_t i = 0; i < plain.size() && i < fast.size(); ++i)
           worst = std::max(worst, static_cast<double>(std::fabs(plain[i] - fast[i])));
@@ -2596,6 +2599,21 @@ public:
         // 7000 frames of tail past the head; most of them in runs.
         MP_CHECK(frames > 5000, what + ": the streamed tail goes to the vector code (" +
                                     std::to_string(frames) + " frames)");
+      }
+      // Turned down and falling, it is as quiet past its head as one held
+      // whole.
+      auto units = mp::simd::available();
+      units.insert(units.begin(), mp::simd::Isa::None);
+      for (const auto isa : units) {
+        const auto held = releaseVoice(isa, nullptr, whole, true), part = releaseVoice(isa, nullptr, streamed, true);
+        double most = 0.0, apart = 0.0;
+        for (size_t i = 24 * 512; i < held.size(); ++i) {
+          most = std::max(most, static_cast<double>(std::fabs(held[i])));
+          apart = std::max(apart, static_cast<double>(std::fabs(held[i] - part[i])));
+        }
+        const std::string what = mp::simd::isaName(isa);
+        MP_CHECK(most > 0.005 && most < 0.8 * level, what + ": the release is turned down: " + std::to_string(most));
+        MP_CHECK(apart < 1e-6, what + ": the streamed one as well, apart " + std::to_string(apart));
       }
     }
 

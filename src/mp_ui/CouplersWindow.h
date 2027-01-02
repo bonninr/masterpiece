@@ -46,6 +46,7 @@ public:
 
 private:
   void timerCallback() override;
+  void showBassTop();
   int layOut(int width, bool place);
 
   MasterpieceProcessor& proc_;

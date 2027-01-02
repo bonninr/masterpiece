@@ -1,5 +1,6 @@
 #include "ScorePanel.h"
 #include "LockUi.h"
+#include "MidiEventDialog.h"
 #include "MpScoreFonts.h"
 #include "Mobile.h"
 #include "ScoreRegistration.h"
@@ -10,9 +11,11 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <sstream>
+#include <utility>
 
 namespace mp::ui {
 
@@ -470,6 +473,11 @@ private:
       delete_{TRANS("Delete")};
 };
 
+// A frame of the sequencer as the sequencer shows it.
+juce::String shownStep(int frame) {
+  return juce::String::formatted("%03d", PlayerCombinations::shownNumber(frame));
+}
+
 // A jump mark's name; or a combination's name and piston: a general or a
 // step of the sequencer, by number (#1012).
 class MarkPlaceEditor : public juce::Component {
@@ -487,10 +495,12 @@ public:
       piston_.addItem(TRANS("General"), 1);
       piston_.addItem(TRANS("Sequencer step"), 2);
       const auto states = juce::String::fromUTF8(mark.states.c_str());
-      piston_.setSelectedId(states.startsWith("step") ? 2 : 1, juce::dontSendNotification);
+      const bool step = states.startsWith("step");
+      piston_.setSelectedId(step ? 2 : 1, juce::dontSendNotification);
       number_.setInputRestrictions(4, "0123456789");
-      number_.setText(juce::String(juce::jmax(1, states.fromFirstOccurrenceOf(" ", false, false).getIntValue())),
-                      false);
+      // A step by the number the sequencer shows, from 000.
+      const int n = juce::jmax(1, states.fromFirstOccurrenceOf(" ", false, false).getIntValue());
+      number_.setText(step ? shownStep(n) : juce::String(n), false);
       addAndMakeVisible(piston_);
       addAndMakeVisible(number_);
     }
@@ -539,8 +549,11 @@ private:
     const auto text = name_.getText().trim();
     if (text.isNotEmpty() && text.toStdString() != mark.text) panel_->setMarkText(index_, text);
     if (combination_) {
-      const std::string states = std::string(piston_.getSelectedId() == 2 ? "step " : "general ") +
-                                 std::to_string(juce::jmax(1, number_.getText().getIntValue()));
+      const bool step = piston_.getSelectedId() == 2;
+      const int typed = number_.getText().getIntValue();
+      const std::string states = std::string(step ? "step " : "general ") +
+                                 std::to_string(step ? juce::jmin(typed + 1, PlayerCombinations::kMaxFrames)
+                                                     : juce::jmax(1, typed));
       if (states != panel_->marks()[static_cast<size_t>(index_)].states) panel_->setMarkStates(index_, states);
     }
   }
@@ -733,6 +746,7 @@ bool ScorePanel::openData(const juce::MemoryBlock& bytes, const juce::String& na
   // The marks of the score open before go into its file first.
   if (marksDirty_) saveMarks();
   file_ = juce::File();
+  writeTold_ = false;
   undo_.clear();
   currentReg_ = -1;
   lastPlayMs_ = -1;
@@ -742,6 +756,8 @@ bool ScorePanel::openData(const juce::MemoryBlock& bytes, const juce::String& na
   staves_.clear();
   noteStartMs_.clear();
   noteTimes_.clear();
+  holds_.clear();
+  caesuras_.clear();
   measureMs_.clear();
   muted_.clear();
   keyboards_.clear();
@@ -775,6 +791,8 @@ bool ScorePanel::openData(const juce::MemoryBlock& bytes, const juce::String& na
     // The score's own settings: its tempo, manuals, mutes and view.
     applySettings(marks_.settings);
     addStaffTextManuals();
+    // A console's presses from before this score was open are not for it.
+    for (int id = 1; id <= kScoreCommandCount; ++id) proc_.takeScoreCommand(static_cast<ScoreCommandId>(id));
     engrave();
     startTimer(33);
   }
@@ -846,10 +864,28 @@ void ScorePanel::readTimeline() {
       }
     }
   }
+  std::map<std::string, std::vector<Span>> signs;
+  for (const auto& sign : playback_.fermatas()) signs[sign.first];
+  for (const auto& id : playback_.caesuras()) signs[id];
   const auto map = juce::JSON::parse(juce::String::fromUTF8(engraver_->timemapJson().c_str()));
   if (const auto* entries = map.getArray())
     for (const auto& entry : *entries) {
       const double ms = static_cast<double>(entry["tstamp"]);
+      // The ends first: a bar repeated at once starts its notes again where it
+      // ends them.
+      if (!signs.empty()) {
+        for (const char* list : {"off", "restsOff"})
+          if (const auto* ids = entry[list].getArray())
+            for (const auto& id : *ids)
+              if (const auto it = signs.find(id.toString().toStdString());
+                  it != signs.end() && !it->second.empty() && it->second.back().off < 0)
+                it->second.back().off = ms;
+        for (const char* list : {"on", "restsOn"})
+          if (const auto* ids = entry[list].getArray())
+            for (const auto& id : *ids)
+              if (const auto it = signs.find(id.toString().toStdString()); it != signs.end())
+                it->second.push_back({ms, -1});
+      }
       if (entry.hasProperty("measureOn") && (measureMs_.empty() || ms > measureMs_.back() + 0.5))
         measureMs_.push_back(ms);
       if (const auto* on = entry["on"].getArray())
@@ -859,6 +895,7 @@ void ScorePanel::readTimeline() {
           noteTimes_[key].push_back(ms);
         }
     }
+  readHolds(signs);
   // The ornamented notes among the MIDI's, by their time and pitch, each time
   // a repeat plays them.
   ornamented_.clear();
@@ -872,6 +909,86 @@ void ScorePanel::readTimeline() {
           break;
         }
   }
+}
+
+// A caesura: the keys come up this long before the next note, and the silence
+// is taken out of it up to the second figure. Well clear of the rounding of
+// the time map, which counts whole milliseconds.
+static constexpr double kCaesuraBefore = 0.010, kCaesuraEnd = 0.002;
+
+void ScorePanel::readHolds(const std::map<std::string, std::vector<Span>>& signs) {
+  holds_.clear();
+  caesuras_.clear();
+  for (const auto& [id, fermata] : playback_.fermatas()) {
+    const auto& spans = signs.at(id);
+    for (size_t k = 0; k < spans.size(); ++k)
+      if (spans[k].off > spans[k].on && (!fermata.lastTimeOnly || k + 1 == spans.size()))
+        holds_.push_back({spans[k].on / 1000.0, spans[k].off / 1000.0, fermata.times});
+  }
+  std::sort(holds_.begin(), holds_.end(), [](const auto& a, const auto& b) { return a.from < b.from; });
+  // Each voice has a fermata of its own over the same moment: one hold, from
+  // where the last of those notes starts to where the first ends.
+  size_t count = 0;
+  for (const auto& h : holds_) {
+    if (count == 0 || h.from >= holds_[count - 1].to) {
+      holds_[count++] = h;
+      continue;
+    }
+    auto& one = holds_[count - 1];
+    one.from = h.from;
+    one.to = std::min(one.to, h.to);
+    one.times = std::max(one.times, h.times);
+  }
+  holds_.resize(count);
+  // A voice that moves on under it arrives first: the last note struck is the
+  // one that is held.
+  for (auto& h : holds_) {
+    double last = h.from;
+    for (const auto& n : notes_)
+      if (n.on > h.from + 0.002 && n.on < h.to - 0.002) last = std::max(last, n.on);
+    h.from = last;
+  }
+  // A caesura: one beat of silence after its note, in every voice that ends
+  // there.
+  for (const auto& id : playback_.caesuras())
+    for (const auto& s : signs.at(id))
+      if (s.off > s.on) caesuras_.push_back(s.off / 1000.0);
+  std::sort(caesuras_.begin(), caesuras_.end());
+  caesuras_.erase(std::unique(caesuras_.begin(), caesuras_.end(), [](double a, double b) { return b - a < 0.003; }),
+                  caesuras_.end());
+  const double beat = 60.0 / std::max(1.0, scoreBpm_);
+  for (const double at : caesuras_) {
+    if (at < 2 * kCaesuraBefore) continue;
+    for (auto& h : holds_)
+      if (h.from < at && h.to > at - kCaesuraBefore) h.to = std::max(h.from, at - kCaesuraBefore);
+    holds_.push_back({at - kCaesuraBefore, at - kCaesuraEnd, beat / (kCaesuraBefore - kCaesuraEnd)});
+  }
+  std::sort(holds_.begin(), holds_.end(), [](const auto& a, const auto& b) { return a.from < b.from; });
+}
+
+double ScorePanel::scoreAfter(double from, double played) const {
+  if (holdFermatas_)
+    for (const auto& h : holds_) {
+      if (h.to <= from) continue;
+      if (from + played <= h.from) break;
+      if (from < h.from) {
+        played -= h.from - from;
+        from = h.from;
+      }
+      const double held = (h.to - from) * h.times;
+      if (played <= held) return from + played / h.times;
+      played -= held;
+      from = h.to;
+    }
+  return from + played;
+}
+
+double ScorePanel::playedBetween(double from, double to) const {
+  double played = to - from;
+  if (holdFermatas_)
+    for (const auto& h : holds_)
+      if (const double within = std::min(to, h.to) - std::max(from, h.from); within > 0) played += within * (h.times - 1.0);
+  return played;
 }
 
 // --- layout and engraving ------------------------------------------------
@@ -1164,6 +1281,8 @@ void ScorePanel::chooseView() {
   // a style screen of their own.
   menu.addSeparator();
   menu.addItem(8, TRANS("Invert"), true, inverted_);
+  menu.addSeparator();
+  menu.addItem(9, TRANS("Hold fermatas"), !holds_.empty(), holdFermatas_);
   if (detached_) {
     menu.addSeparator();
     menu.addItem(6, TRANS("Keep this window on top"), true, keptOnTop());
@@ -1177,6 +1296,7 @@ void ScorePanel::chooseView() {
                case 6: safe->setKeptOnTop(!safe->keptOnTop()); break;
                case 7: safe->setTwoPages(!safe->twoPages_); break;
                case 8: safe->setInverted(!safe->inverted()); break;
+               case 9: safe->setHoldFermatas(!safe->holdFermatas()); break;
                default: break;
              }
            });
@@ -1214,8 +1334,8 @@ void ScorePanel::chooseConsoleButtons() {
                       : item.id == ScoreCommandId::PageForward ? MidiTargetKind::ScorePageForward
                                                                : MidiTargetKind::ScoreCommand;
     const Id target = kind == MidiTargetKind::ScoreCommand ? static_cast<Id>(id) : 0;
-    const bool mapped = !map.bindingsFor(kind, target).empty();
     juce::PopupMenu sub;
+    const bool mapped = MidiEventDialog::addMappings(sub, map, kind, target);
     sub.addItem(id * 10 + 1, TRANS("Learn"));
     sub.addItem(id * 10 + 2, TRANS("Clear"), mapped);
     menu.addSubMenu(item.name, sub, true, nullptr, mapped);
@@ -1229,7 +1349,7 @@ void ScorePanel::chooseConsoleButtons() {
                                                                                     : MidiTargetKind::ScoreCommand;
              const Id target = kind == MidiTargetKind::ScoreCommand ? static_cast<Id>(id) : 0;
              if (chosen % 10 == 1) safe->proc_.beginLearn(kind, target, false);
-             else safe->proc_.setObjectBindings(kind, target, {});
+             else safe->proc_.clearObjectMapping(kind, target);
            });
 }
 
@@ -1240,11 +1360,14 @@ std::string ScorePanel::settingsText() const {
   const double bpm = tempoBpm();
   if (std::abs(bpm - std::round(scoreBpm_)) >= 0.5) out << "tempo " << juce::roundToInt(bpm) << "\n";
   for (const auto& s : staves_) {
+    // The manual by its place on a console: the same on another organ, and
+    // kept for that one where this organ has no such manual.
     const auto it = keyboards_.find(s.number);
+    const auto place = savedCodes_.find(s.number);
+    const bool none = it != keyboards_.end() && it->second == 0;
+    const int code = none ? 0 : place != savedCodes_.end() ? place->second : -1;
     const bool mute = muted(s.number);
-    if (it == keyboards_.end() && !mute) continue;
-    // The manual by its place on a console: the same on another organ.
-    const int code = it == keyboards_.end() ? -1 : it->second == 0 ? 0 : proc_.assignmentCodeOf(it->second);
+    if (code < 0 && !mute) continue;
     out << "staff " << s.number << " " << code << " " << (mute ? 1 : 0) << "\n";
   }
   if (line_) out << "view line\n";
@@ -1253,6 +1376,7 @@ std::string ScorePanel::settingsText() const {
   if (inverted_) out << "inverted\n";
   if (paper_ == Paper::Cream) out << "paper cream\n";
   if (blueLines_) out << "lines blue\n";
+  if (!holdFermatas_) out << "fermatas off\n";
   return out.str();
 }
 
@@ -1260,7 +1384,7 @@ void ScorePanel::applySettings(const std::string& text) {
   const juce::ScopedValueSetter<bool> applying(applyingSettings_, true);
   std::istringstream in(text);
   std::string line;
-  bool line2 = false, two = false, inverted = false, blue = false;
+  bool line2 = false, two = false, inverted = false, blue = false, hold = true;
   int zoom = 100;
   Paper paper = Paper::White;
   while (std::getline(in, line)) {
@@ -1274,8 +1398,12 @@ void ScorePanel::applySettings(const std::string& text) {
       int staff = 0, code = -1, mute = 0;
       if (!(words >> staff >> code)) continue;
       words >> mute;
-      if (code == 0) keyboards_[staff] = 0;
-      else if (code > 0) savedCodes_[staff] = code;
+      if (code == 0) {
+        keyboards_[staff] = 0;
+        savedCodes_.erase(staff);
+      } else if (code > 0) {
+        savedCodes_[staff] = code;
+      }
       if (mute != 0) muted_.insert(staff);
     } else if (key == "view") {
       std::string v;
@@ -1297,15 +1425,14 @@ void ScorePanel::applySettings(const std::string& text) {
       std::string v;
       words >> v;
       blue = v == "blue";
+    } else if (key == "fermatas") {
+      std::string v;
+      words >> v;
+      hold = v != "off";
     }
   }
-  // Each staff's manual, by its place, on this organ's keyboard there.
-  for (const auto& [staff, code] : savedCodes_)
-    for (const Id kb : proc_.playableKeyboards())
-      if (proc_.assignmentCodeOf(kb) == code) {
-        keyboards_[staff] = kb;
-        break;
-      }
+  organ_ = proc_.organKey();
+  placeStaves();
   line_ = line2;
   twoPages_ = two;
   twoUp_.setToggleState(two, juce::dontSendNotification);
@@ -1314,8 +1441,36 @@ void ScorePanel::applySettings(const std::string& text) {
   invert_.setToggleState(inverted, juce::dontSendNotification);
   paper_ = paper;
   blueLines_ = blue;
+  holdFermatas_ = hold;
   for (auto& s : shown_) s.image = {};
   refreshButtons();
+}
+
+// Each staff's manual, by its place, on this organ's keyboard there.
+void ScorePanel::placeStaves() {
+  for (const auto& [staff, code] : savedCodes_) {
+    keyboards_.erase(staff);
+    for (const Id kb : proc_.playableKeyboards())
+      if (proc_.assignmentCodeOf(kb) == code) {
+        keyboards_[staff] = kb;
+        break;
+      }
+  }
+}
+
+void ScorePanel::organLoaded() {
+  // A keyboard's id is its organ's own: the same one on another organ may be
+  // another manual.
+  if (const auto organ = proc_.organKey(); organ != organ_) {
+    for (auto it = keyboards_.begin(); it != keyboards_.end();)
+      it = it->second != 0 ? keyboards_.erase(it) : std::next(it);
+    organ_ = organ;
+  }
+  placeStaves();
+  currentReg_ = -1;
+  if (playing()) restart();
+  refreshButtons();
+  repaint();
 }
 
 // A setting changed: written into the score's file with the marks, a
@@ -1323,6 +1478,13 @@ void ScorePanel::applySettings(const std::string& text) {
 void ScorePanel::settingsChanged() {
   if (!loaded_ || applyingSettings_) return;
   marksChanged();
+}
+
+void ScorePanel::setHoldFermatas(bool hold) {
+  if (holdFermatas_ == hold) return;
+  holdFermatas_ = hold;
+  if (playing()) restart();
+  settingsChanged();
 }
 
 void ScorePanel::setMuted(int staff, bool mute) {
@@ -1508,6 +1670,7 @@ Id ScorePanel::keyboardForStaff(int staff) const {
 void ScorePanel::setKeyboardForStaff(int staff, Id keyboard) {
   keyboards_[staff] = keyboard;
   savedCodes_.erase(staff);
+  if (const int code = keyboard != 0 ? proc_.assignmentCodeOf(keyboard) : 0; code > 0) savedCodes_[staff] = code;
   if (playing()) restart();
   settingsChanged();
 }
@@ -1518,7 +1681,7 @@ void ScorePanel::chooseManuals() {
   for (const Id kb : proc_.playableKeyboards())
     keyboards.emplace_back(kb, juce::String::fromUTF8(proc_.keyboardName(kb).c_str()));
   auto dialog = std::make_unique<ManualsDialog>(juce::Component::SafePointer<ScorePanel>(this), staves_, keyboards, -1);
-  popUp(std::move(dialog), manuals_.getScreenBounds());
+  popUp(std::move(dialog), manuals_.getScreenBounds(), &proc_);
 }
 
 // --- manual changes (#1273) ------------------------------------------------
@@ -1558,7 +1721,10 @@ Id ScorePanel::markKeyboardForStaff(int markIndex, int staff) const {
 void ScorePanel::setMarkKeyboardForStaff(int markIndex, int staff, Id keyboard) {
   if (markIndex < 0 || markIndex >= static_cast<int>(marks_.marks.size())) return;
   auto staves = parseManuals(marks_.marks[static_cast<size_t>(markIndex)].states);
-  staves[staff] = keyboard == 0 ? 0 : proc_.assignmentCodeOf(keyboard);
+  // A keyboard with no place on a console has nothing to write: 0 is none.
+  const int code = keyboard == 0 ? 0 : proc_.assignmentCodeOf(keyboard);
+  if (keyboard == 0 || code > 0) staves[staff] = code;
+  else staves.erase(staff);
   setMarkStates(markIndex, writeManuals(staves));
   if (playing()) restart();
 }
@@ -1639,7 +1805,13 @@ std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds,
     const int ch = channelAt(n.staff, n.on);
     if (ch < 1 || ch >= ScorePlayer::kFirstDirect + ScorePlayer::kDirectSlots) continue;
     const auto c = static_cast<uint8_t>(ch);
-    const double off = std::max(n.off, n.on);
+    double off = std::max(n.off, n.on);
+    if (holdFermatas_ && !caesuras_.empty()) {
+      // The engraver ends its notes a tick early, 8 ms at 60 beats a minute:
+      // whatever ends from where the silence starts up to the caesura.
+      const auto at = std::lower_bound(caesuras_.begin(), caesuras_.end(), off - 0.003);
+      if (at != caesuras_.end() && *at < off + kCaesuraBefore) off = std::max(n.on, *at - kCaesuraBefore);
+    }
     // A note already sounding where the playing starts is struck there: a
     // start in the middle of a held chord, or Play after Stop, sounds at
     // once instead of waiting for the next note.
@@ -1656,7 +1828,7 @@ std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds,
       continue;
     }
     const auto& o = found->second;
-    const double length = off - n.on;
+    const double length = playedBetween(n.on, off);
     std::vector<int> figure;  // the ornament's notes before the main note held to the end
     switch (o.kind) {
       case ScoreOrnament::Kind::Trill: {
@@ -1674,8 +1846,9 @@ std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds,
     const double each = std::min(step, length / static_cast<double>(figure.size() + 1));
     double t = n.on;
     for (const int pitch : figure) {
-      note(t, t + each, pitch);
-      t += each;
+      const double next = scoreAfter(t, each);
+      note(t, next, pitch);
+      t = next;
     }
     note(t, off, n.pitch);
   }
@@ -1698,7 +1871,7 @@ void ScorePanel::play() {
   const double from = std::max(0.0, (startMs_ - 2.0) / 1000.0);
   std::array<int, ScorePlayer::kDirectSlots> slots{};
   auto events = eventsForPlaying(from, &slots);
-  proc_.scorePlayer().play(std::move(events), from, slots);
+  proc_.scorePlayer().play(std::move(events), from, slots, playedHolds());
   wasPlaying_ = true;
   startTimer(33);
   refreshButtons();
@@ -1764,7 +1937,15 @@ void ScorePanel::timerCallback() {
     takeConsoleCommands();
     followPlaying();
   }
-  if (marksDirty_ && juce::Time::getMillisecondCounter() >= saveDue_) saveMarks();
+  if (marksDirty_ && juce::Time::getMillisecondCounter() >= saveDue_ && !saveMarks() && file_ != juce::File() &&
+      !std::exchange(writeTold_, true)) {
+    // Once for a score: its marks are on the screen and nowhere else.
+    if (onUnwritten)
+      onUnwritten();
+    else
+      juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, file_.getFileName(),
+                                             TRANS("The file could not be written."));
+  }
   // With a score open the console's buttons are listened for.
   if (!loaded_ && !needsEngrave_ && !wasPlaying_ && !marksDirty_) stopTimer();
 }
@@ -1944,6 +2125,7 @@ void ScorePanel::mouseDown(const juce::MouseEvent& e) {
       openMark(mark);
       return;
     }
+    if (!finger_.down(e)) return;
     dragging_ = mark;
     dragMoved_ = false;
     dragAt_ = at;
@@ -1968,7 +2150,7 @@ void ScorePanel::mouseDown(const juce::MouseEvent& e) {
 }
 
 void ScorePanel::mouseDrag(const juce::MouseEvent& e) {
-  if (dragging_ < 0) return;
+  if (dragging_ < 0 || !finger_.has(e)) return;
   if (!dragMoved_ && e.position.getDistanceFrom(dragAt_) < 5.0f) return;
   dragMoved_ = true;
   dragAt_ = e.position;
@@ -1976,9 +2158,11 @@ void ScorePanel::mouseDrag(const juce::MouseEvent& e) {
 }
 
 void ScorePanel::mouseUp(const juce::MouseEvent& e) {
+  if (!finger_.up(e)) return;
   const int mark = dragging_;
   dragging_ = -1;
-  if (mark < 0) return;
+  // Taken back meanwhile, or another score is open: there is no such mark.
+  if (mark < 0 || mark >= static_cast<int>(marks_.marks.size())) return;
   if (!dragMoved_) {
     openMark(mark);
     return;
@@ -2072,7 +2256,7 @@ int ScorePanel::addMark(ScoreMark::Kind kind, const std::string& note, const juc
     const double at = noteStartMs_.count(note) != 0 ? noteStartMs_.at(note) : 0.0;
     for (const auto& s : staves_) {
       const Id kb = keyboardForStaffAt(s.number, at);
-      staves[s.number] = kb == 0 ? 0 : proc_.assignmentCodeOf(kb);
+      if (const int code = kb == 0 ? 0 : proc_.assignmentCodeOf(kb); kb == 0 || code > 0) staves[s.number] = code;
     }
     m.states = writeManuals(staves);
     if (m.text.empty()) m.text = TRANS("Manual change").toStdString();
@@ -2084,7 +2268,8 @@ int ScorePanel::addMark(ScoreMark::Kind kind, const std::string& note, const juc
     const int n = general > 0 ? general : step ? player.frame() : 1;
     m.states = std::string(step ? "step " : "general ") + std::to_string(n);
     if (m.text.empty())
-      m.text = ((step ? TRANS("Step") : TRANS("General")) + " " + juce::String(n)).toStdString();
+      m.text = ((step ? TRANS("Step") : TRANS("General")) + " " + (step ? shownStep(n) : juce::String(n)))
+                   .toStdString();
   }
   marks_.marks.push_back(std::move(m));
   const int index = static_cast<int>(marks_.marks.size()) - 1;
@@ -2369,7 +2554,7 @@ void ScorePanel::openMark(int index, bool fresh) {
     editor = std::make_unique<MarkPlaceEditor>(safe, index);
   auto area = markBounds(index).toNearestInt();
   if (area.isEmpty()) area = getLocalBounds().withSizeKeepingCentre(1, 1);
-  popUp(std::move(editor), localAreaToGlobal(area));
+  popUp(std::move(editor), localAreaToGlobal(area), &proc_);
 }
 
 void ScorePanel::addMarkMenu(const std::string& note, juce::Rectangle<int> screenArea) {

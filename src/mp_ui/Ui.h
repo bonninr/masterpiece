@@ -40,11 +40,37 @@
 #include "StartScreen.h"
 #include "UpdateCheck.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
 
 namespace mp::ui {
+
+// The strip of keys at the bottom of the window. It plays the manual chosen
+// beside it: on a channel that plays that manual for a message with no
+// console, or where none does on the manual itself, as the keys drawn on the
+// console do.
+class KeyStrip final : public juce::MidiKeyboardComponent {
+public:
+  explicit KeyStrip(MasterpieceProcessor& p);
+  // Called as often as wished: the player can change the channels.
+  void play(Id keyboard);
+
+  bool mouseDownOnKey(int note, const juce::MouseEvent& e) override;
+  bool mouseDraggedToKey(int note, const juce::MouseEvent& e) override;
+  void mouseUp(const juce::MouseEvent& e) override;
+  bool keyPressed(const juce::KeyPress& key) override;
+  bool keyStateChanged(bool isKeyDown) override;
+
+private:
+  // False when the key goes out on the channel.
+  bool pressItself(int note, int finger);
+
+  MasterpieceProcessor& proc_;
+  Id itself_ = 0;               // the manual no channel reaches, else 0
+  std::map<int, int> pressed_;  // on the manual itself: a finger's key
+};
 
 // One stop in the stop list: a tile a screen reader can read, whose state
 // says whether the stop is drawn, and that the keyboard moves through.
@@ -74,6 +100,14 @@ public:
   // A drag from this stop onto others: the jamb sets each one passed over.
   // True once the drag has left this stop and taken over from the click.
   std::function<bool(StopButton&, const juce::MouseEvent&)> onDragAcross;
+  // That drag, for the jamb: when it began, the state it sets (1 drawn, 0
+  // retired, -1 not yet off this stop), and the stop it is on. Kept here, as
+  // two fingers each drag from a stop of their own.
+  struct Drag {
+    juce::Time began;
+    int state = -1;
+    StopButton* on = nullptr;
+  } drag;
 
   // What the accessibility layer reads: the stop's name, and whether it is
   // drawn.
@@ -140,13 +174,9 @@ private:
   std::vector<std::unique_ptr<juce::Label>> headers_;
   // Move the keyboard focus from one stop to the next.
   void moveFocus(StopButton& from, const juce::KeyPress& key);
-  // A drag across the list: the stop it began on and the state it sets
-  // (1 drawn, 0 retired, -1 not yet off the first stop).
+  // A drag across the list, from the stop it began on.
   bool dragAcross(StopButton& from, const juce::MouseEvent& e);
-  StopButton* dragFrom_ = nullptr;
-  juce::Time dragStart_;
-  int dragState_ = -1;
-  StopButton* dragOn_ = nullptr;
+  juce::SharedResourcePointer<FingerScroll> scroll_;
 };
 
 // One shoe per enclosure, plus whatever else the organ exposes as a
@@ -421,6 +451,9 @@ public:
   // MasterpieceProcessor::loadOrgan. `settingsFirst` opens Organ settings
   // before the samples are read, as an organ's first load does (#1802).
   void loadOrgan(const juce::File& odf, bool graphicsOnly = false, bool settingsFirst = false);
+  // The same for an organ asked for from elsewhere, the web console or a file
+  // opened in the system: a dialog open here closes first, as by its Cancel.
+  void loadFromAfar(const juce::File& odf);
   // "Masterpiece 0.8.1 is out", at the right of the status bar for 30 s.
   void showUpdateNotice(const juce::String& latest);
   StartScreen& startScreen() { return startScreen_; }
@@ -445,17 +478,24 @@ public:
 private:
   // `playable`: the organ plays already and the rest of its samples come in.
   // The window then stands beside the console and takes no click from it.
-  void showLoadingDialog(const juce::File& file);
+  void showLoadingDialog(const juce::String& name);
+  // The window a load ends in: the one that began it or, that one closed
+  // since, the plugin's window opened in the middle of it. Null for none.
+  static MasterpieceEditor* loadEndsIn(const juce::Component::SafePointer<MasterpieceEditor>& began,
+                                       const MasterpieceProcessor& proc,
+                                       const std::weak_ptr<std::atomic<bool>>& alive);
   // The message-thread half of a load, run once the loader thread is done.
   void finishLoad(const juce::File& odf, bool graphicsOnly,
                   const MasterpieceProcessor::LoadResult& result);
   // Its last part: the tabs, the panels, the manuals and the view.
   void takeInOrgan();
+  void makeCombinations();
   // Non-owning: the dialog window owns itself once launched async, and this
   // is how it gets closed when the load ends. A close from the system
   // (Alt+F4) deletes it sooner, and this then reads null.
   juce::Component::SafePointer<juce::DialogWindow> loadWindow_;
   bool loading_ = false;
+  bool joinsLoad_ = false;  // opened in the middle of a load: its window comes with the first tick
   // Run once the load in progress has finished: a first load reads the
   // organ without its audio, then asks for Organ settings, then loads.
   std::function<void()> afterLoad_;
@@ -517,6 +557,9 @@ public:
   // release of the same click then chooses the item under the mouse (#1840).
   // Splits it into columns that fit; returns how many.
   static int fitMenu(juce::PopupMenu& menu, int room, juce::LookAndFeel& look);
+  // Puts the entries beyond the display mode under a last entry More, in the
+  // menu at `index` of the bar; returns how many. Each keeps its number.
+  static int foldMenu(juce::PopupMenu& menu, size_t index, DisplayMode mode);
   // What the update check says of the newest version, empty without an answer.
   static juce::String updateAnswer(const juce::String& latest);
   juce::Rectangle<int> updateNoticeBoundsForTest() const { return updateNotice_.getBounds(); }
@@ -580,7 +623,7 @@ public:
     finishLoad(proc_.loadedOrganFile(), graphicsOnly, loaded);
   }
   // The window a load shows, as it opens; and the one there is now.
-  void showLoadingForTest() { showLoadingDialog(proc_.loadedOrganFile()); }
+  void showLoadingForTest() { showLoadingDialog(proc_.loadedOrganFile().getFileName()); }
   juce::TextButton& cancelFillForTest() { return cancelFill_; }
   juce::DialogWindow* loadWindowForTest() const { return loadWindow_.getComponent(); }
   MainView viewForTest() const { return view_; }
@@ -597,7 +640,7 @@ public:
   // Load the organ that is loaded now again, with whatever its settings say.
   void reloadOrgan();
   // The organ open in the processor, in a window made after it was loaded: a
-  // plugin's window opened again.
+  // plugin's window opened again. One still loading: the load, then the organ.
   void showOpenOrgan();
   // File > Import and Export, Organ > Copy settings (SettingsBackup.cpp): the
   // organ's settings or all of them to one file and back, and parts of another
@@ -605,6 +648,7 @@ public:
   void exportSettings(bool all);
   void importSettings();
   void copySettingsFrom();
+  void clearOrganSettings();
   // After settings were written behind the program's back: read them in.
   void adoptRestoredSettings(bool loadedOrganTouched, bool globalTouched);
   std::unique_ptr<juce::FileChooser> backupChooser_;
@@ -658,6 +702,7 @@ private:
   struct WheelFocus final : juce::MouseListener {
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails&) override;
   } wheelFocus_;
+  juce::SharedResourcePointer<FingerScroll> scroll_;
 
   bool fullScreen_ = false;
   bool fullScreenBand_ = false;   // the band over the console, the mouse at the top
@@ -676,6 +721,7 @@ private:
   void watchFullScreenMouse();
 
   MasterpieceProcessor& proc_;
+  const bool openedInLoad_;  // the parts below may have been made with no organ
   TopBar top_;
   UpdateNotice updateNotice_{proc_};
   // Over the console of an organ whose load ended without its sound (#1844).
@@ -802,12 +848,17 @@ private:
 #endif
 
   void loadPanels();
+  // The room for a window on the screen beside this window's; empty with one
+  // screen alone.
+  juce::Rectangle<int> besideScreen() const;
   void savePanels();
   // A detached panel's window place, written to the organ's panels on its
   // own: the rest of the layout waits for Save.
   void savePanelPlace(int index);
   void addPanel();
   void deletePanel(int index);
+  // The padlock was closed: what changes the setup ends with it.
+  void endSetup();
   // A panel's callbacks, for the place it has now.
   void wirePanel(int index);
   void setPanelDetached(int index, bool detached);
@@ -965,7 +1016,7 @@ private:
     return key != "fullscreen" || onFullScreen != nullptr;
   }
   ExpressionBar expression_;
-  juce::MidiKeyboardComponent keyboard_;
+  KeyStrip keyboard_;
   juce::Viewport jambView_;
   std::unique_ptr<juce::FileChooser> chooser_;
   juce::String status_;

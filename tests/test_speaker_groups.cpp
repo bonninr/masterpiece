@@ -133,8 +133,9 @@ using Channels = std::vector<std::vector<float>>;
 // blocks of it.
 Channels render(const juce::File& odf, int outputs, const std::vector<int>& keys,
                 const std::function<void(mp::MasterpieceProcessor&)>& setUp,
-                const std::vector<mp::Id>& stops = {901}, int blocks = 20) {
+                const std::vector<mp::Id>& stops = {901}, int blocks = 20, bool withDefaults = false) {
   mp::MasterpieceProcessor proc;
+  if (withDefaults) proc.loadGlobalDefaults();
   juce::AudioProcessor::BusesLayout layout;
   layout.outputBuses.add(outputs == 2 ? juce::AudioChannelSet::stereo()
                                       : juce::AudioChannelSet::discreteChannels(outputs));
@@ -428,17 +429,19 @@ public:
                  old.mixer().groups[0].algorithm == mp::AllocationAlgorithm::StaticOctaveCycled,
              "and its group spreads across the octave");
 
-    // A pair taken away leaves the groups, and a rank sent to it goes to pair 1.
+    // A pair taken away waits in its groups, and a rank sent to it follows the
+    // default, pair 1 here.
     old.setRankRoutes({{kRank, mp::BusId{2}}});
     old.setPairCount(1);
-    MP_CHECK(old.mixer().groups[0].members == std::vector<mp::BusId>{mp::BusId{1}}, "the group keeps pair 1 only");
-    // routingFor returns a copy: the destination is copied out of it.
-    const auto dest = old.mixer().routingFor(kRank).perspectives[0].dest;
+    MP_CHECK(old.mixer().groups[0].members == (std::vector<mp::BusId>{mp::BusId{1}, mp::BusId{2}}) &&
+                 old.mixer().groupThere(5),
+             "the group plays on, with pair 2 on its list");
+    const auto dest = old.mixer().destinationOf(kRank);
     MP_CHECK(std::holds_alternative<mp::BusId>(dest) && std::get<mp::BusId>(dest).value == 1,
              "the rank on pair 2 goes to pair 1");
     old.setRankRoutes({{kRank, 5}});
     old.setSpeakerGroups({});
-    const auto gone = old.mixer().routingFor(kRank).perspectives[0].dest;
+    const auto gone = old.mixer().destinationOf(kRank);
     MP_CHECK(std::holds_alternative<mp::BusId>(gone) && std::get<mp::BusId>(gone).value == 1,
              "a rank sent to a group that is gone goes to pair 1");
 
@@ -793,6 +796,103 @@ public:
   }
 };
 static MachineMixerTest g_machineMixer;
+
+// A speaker group is taken away while another organ is open: the ranks this
+// organ sent to it follow the default destination, in the list and to the ear.
+// They were listed on the group still and sounded from output 1, and a new
+// group took them over with the old one's number (D#1909).
+class RemovedGroupTest final : public mp::test::Test {
+public:
+  RemovedGroupTest() : Test("functional.output.removed-group", Category::Functional) {}
+  void run() override {
+    const Organ organ("mp-removed-group", 2);
+    mp::MasterpieceProcessor probe;
+    Keep global(probe.globalSettingsFile());
+    Keep organSettings(probe.settingsFileFor(organ.odf));
+    global.file.deleteFile();
+    organSettings.file.deleteFile();
+    using Dest = std::variant<mp::BusId, int>;
+    const Dest second = mp::BusId{2};
+    const auto group = [](int id, int output) {
+      mp::BusGroup g;
+      g.groupId = id;
+      g.members = {mp::BusId{output}};
+      return g;
+    };
+    const auto placeOf = [](const mp::MasterpieceProcessor& p, mp::Id rank) { return p.mixer().destinationOf(rank); };
+    // The output a stop sounds from in a program started anew; 0 for none or several.
+    const auto heardOn = [&](mp::Id stop, const std::function<void(mp::MasterpieceProcessor&)>& change = nullptr) {
+      const auto pairs = soundingPairs(render(
+          organ.odf, 8, {40},
+          [&](mp::MasterpieceProcessor& p) {
+            if (change) change(p);
+          },
+          {stop}, 20, true));
+      return pairs.size() == 1 ? pairs.front() : 0;
+    };
+
+    // Four outputs, output 2 the default. Rank 201 goes to group 2, which
+    // plays on output 3, and rank 202 to output 4.
+    {
+      mp::MasterpieceProcessor p;
+      p.loadGlobalDefaults();
+      p.setPairCount(4);
+      p.setSpeakerGroups({group(1, 1), group(2, 3)});
+      p.setDefaultDestination(mp::BusId{2});
+      MP_CHECK(p.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+      p.setRankRoutes({{201, 2}, {202, mp::BusId{4}}});
+      MP_CHECK(p.saveSettings() && p.saveGlobalDefaults(), "the settings are saved");
+    }
+    MP_CHECK(heardOn(901) == 3 && heardOn(902) == 4, "each rank sounds where it was sent");
+
+    // Another day, with no organ open: group 2 goes, and output 4 too.
+    {
+      mp::MasterpieceProcessor p;
+      p.loadGlobalDefaults();
+      p.setSpeakerGroups({group(1, 1)});
+      p.setPairCount(3);
+      MP_CHECK(p.nextSpeakerGroupId() == 3, "a new group gets a number no organ sends a rank to");
+      MP_CHECK(p.saveGlobalDefaults(), "saved");
+    }
+    {
+      mp::MasterpieceProcessor p;
+      p.loadGlobalDefaults();
+      MP_CHECK(p.loadOrgan(organ.odf, 0, false).ok, "the organ loads again");
+      MP_CHECK(placeOf(p, 201) == second && placeOf(p, 202) == second, "its ranks follow the default, output 2");
+      // The Mixer opened changes nothing, and one rank sent elsewhere changes
+      // that one alone.
+      {
+        mp::ui::MixerPanel mixer(p);
+        mixer.refresh();
+      }
+      const auto& routes = p.mixer().rankRoutings;
+      MP_CHECK(routes.size() == 2 && routes.at(202).perspectives[0].dest == Dest{mp::BusId{4}},
+               "the Mixer opened leaves the routes as they were");
+    }
+    MP_CHECK(heardOn(901) == 2, "the rank of the group taken away sounds from the default");
+    MP_CHECK(heardOn(902) == 2, "and so does the rank of the output taken away");
+    MP_CHECK(heardOn(901,
+                     [&](mp::MasterpieceProcessor& p) {
+                       p.setSpeakerGroups({group(1, 1), group(p.nextSpeakerGroupId(), 3)});
+                     }) == 2,
+             "a new group takes over no rank of an old one");
+    MP_CHECK(heardOn(902, [](mp::MasterpieceProcessor& p) { p.setPairCount(4); }) == 4,
+             "an output that is back has its ranks again");
+
+    // Taken away with the organ open: the same.
+    {
+      mp::MasterpieceProcessor p;
+      p.loadGlobalDefaults();
+      MP_CHECK(p.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+      p.setRankRoutes({{201, 1}});
+      MP_CHECK(placeOf(p, 201) == Dest{1}, "the rank is on group 1");
+      p.setSpeakerGroups({});
+      MP_CHECK(placeOf(p, 201) == second && p.mixer().rankRoutings.count(201) == 0, "then on the default");
+    }
+    organ.root.deleteRecursively();
+  }
+};
+static RemovedGroupTest g_removedGroup;
 
 float worstDiff(const Channels& a, const Channels& b, size_t from) {
   float worst = 0.0f;

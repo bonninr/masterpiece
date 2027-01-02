@@ -11,11 +11,13 @@
 #include "../src/mp_ui/CombinationsWindow.h"
 #include "../src/mp_ui/ControllersWindow.h"
 #include "../src/mp_ui/CouplersWindow.h"
+#include "../src/mp_ui/LaunchJob.h"
 #include "../src/mp_ui/OrganSettings.h"
 #include "../src/mp_ui/PlayerBar.h"
 #include "../src/mp_ui/Settings.h"
 #include "../src/mp_ui/TuningPanel.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -159,6 +161,24 @@ public:
   }
 };
 FuzzWindowsTest g_fuzzWindows;
+
+// Jobs that are over at once, each on a thread of its own, as the organ
+// settings window starts one: all of them run. The memory and thread checkers
+// look at how each thread ends (LaunchJob.h).
+class ShortJobsTest final : public mp::test::Test {
+public:
+  ShortJobsTest() : Test("functional.ui.short-jobs", Category::Functional) {}
+  void run() override {
+    constexpr int kJobs = 500;
+    const auto ran = std::make_shared<std::atomic<int>>(0);
+    for (int i = 0; i < kJobs; ++i) mp::ui::launchJob([ran] { ran->fetch_add(1); });
+    // And each has let go of what it held.
+    for (int waited = 0; waited < 4000 && (ran->load() < kJobs || ran.use_count() > 1); ++waited) juce::Thread::sleep(5);
+    MP_CHECK(ran->load() == kJobs, "jobs that ran: " + std::to_string(ran->load()));
+    MP_CHECK(ran.use_count() == 1, "jobs not let go: " + std::to_string(ran.use_count() - 1));
+  }
+};
+ShortJobsTest g_shortJobs;
 
 }  // namespace
 

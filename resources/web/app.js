@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id);
 // The views of one section alone, its buttons large: a phone beside the music
 // desk works the pistons or the sequencer (#784).
 const SOLO = ["combinations", "sequencer"];
+const NOT_ALLOWED = "Not allowed: changes are off, the token is wrong (Access, below), or the settings are locked";
 const state = { session: -1, divisions: [], switches: [], controls: [], generals: [], divisionals: [],
   eqpresets: [], temperaments: [], organs: [], program: {}, el: { switch: [], control: [], general: [], divisional: [] },
   all: { switch: [], control: [], rank: [] } };
@@ -29,12 +30,31 @@ async function send(method, path, body, said = {}) {
   const r = await fetch(url(path), { method, headers: headers(), body: body ? JSON.stringify(body) : "{}" });
   if (!r.ok) {
     const e = (await r.json().catch(() => ({}))).error || r.status;
-    flash(said[e] || (e === "not-allowed" ? "Changes are not allowed, or the token is wrong (Access, below)" : `Refused: ${e}`));
+    flash(said[e] || (e === "not-allowed" ? NOT_ALLOWED : `Refused: ${e}`));
   }
 }
 const setValue = (type, i, value) => send("PUT", `${type}/${i}/value`, { value });
 const press = (type, i) => send("POST", `${type}/${i}/press`);
 const setProgram = (prop, value) => send("PUT", `program/${prop}`, { value });
+// A slider's values one after another: sent at once they could arrive in
+// another order. Of those waiting, only the latest.
+const sliding = new Map();
+async function slide(path, value) {
+  const under = sliding.get(path);
+  if (under) { under.next = value; return; }
+  const mine = { next: value };
+  sliding.set(path, mine);
+  try {
+    while (mine.next !== null) {
+      const v = mine.next;
+      mine.next = null;
+      await send("PUT", path, { value: v });
+    }
+  } finally {
+    sliding.delete(path);
+  }
+}
+const slideValue = (type, i, value) => slide(`${type}/${i}/value`, value);
 
 // Press and hold: a finger held still for half a second opens a small menu
 // with MIDI learn (#1675), as a right-click does with a mouse. A ring fills
@@ -69,7 +89,7 @@ async function sent(method, path, body) {
   const r = await fetch(url(path), { method, headers: headers(), body: body ? JSON.stringify(body) : "{}" });
   if (r.ok) return r.json().catch(() => ({}));
   const e = (await r.json().catch(() => ({}))).error || r.status;
-  flash(e === "not-allowed" ? "Changes are not allowed, or the token is wrong (Access, below)" : `Refused: ${e}`);
+  flash(e === "not-allowed" ? NOT_ALLOWED : `Refused: ${e}`);
   return null;
 }
 // A button that opens the menu on a long press with a finger, or a
@@ -231,7 +251,7 @@ function allPanel() {
     for (const c of ctl.items) {
       const out = el("span", { class: "dim" }, String(c.value));
       const r = el("input", { type: "range", min: 0, max: 127, value: c.value });
-      r.addEventListener("input", () => { out.textContent = r.value; setValue("controls", c.index, Number(r.value)); });
+      r.addEventListener("input", () => { out.textContent = r.value; slideValue("controls", c.index, Number(r.value)); });
       state.all.control[c.index] = { r, out };
       const label = el("label", { class: "control", "data-name": `${c.index} ${c.name}`.toLowerCase() },
         el("span", {}, c.name || `#${c.index}`), r, out);
@@ -241,7 +261,7 @@ function allPanel() {
     for (const r of rk.items) {
       const out = el("span", { class: "dim" }, `${(r.value / 10).toFixed(1)} dB`);
       const s = el("input", { type: "range", min: -240, max: 120, step: 5, value: r.value });
-      s.addEventListener("input", () => { out.textContent = `${(s.value / 10).toFixed(1)} dB`; setValue("ranks", r.index, Number(s.value)); });
+      s.addEventListener("input", () => { out.textContent = `${(s.value / 10).toFixed(1)} dB`; slideValue("ranks", r.index, Number(s.value)); });
       state.all.rank[r.index] = { r: s, out, db: true };
       rankBox.append(el("label", { class: "control", "data-name": `${r.index} ${r.name}`.toLowerCase() },
         el("span", {}, r.name || `#${r.index}`), s, out));
@@ -299,7 +319,7 @@ function controlPanel() {
   for (const c of state.controls) {
     const out = el("span", { class: "dim" });
     const r = el("input", { type: "range", min: 0, max: 127 });
-    r.addEventListener("input", () => { out.textContent = r.value; setValue("controls", c.index, Number(r.value)); });
+    r.addEventListener("input", () => { out.textContent = r.value; slideValue("controls", c.index, Number(r.value)); });
     state.el.control[c.index] = { r, out };
     box.append(el("label", { class: "control" }, el("span", {}, c.name || `Control ${c.index}`), r, out));
   }
@@ -318,7 +338,7 @@ function levelPanel() {
   const fader = (kind, plural, item, name) => {
     const out = el("span", { class: "dim" }, levelText(item.value));
     const r = el("input", { type: "range", min: 0, max: 203, value: item.value });
-    r.addEventListener("input", () => { out.textContent = levelText(Number(r.value)); setValue(plural, item.index, Number(r.value)); });
+    r.addEventListener("input", () => { out.textContent = levelText(Number(r.value)); slideValue(plural, item.index, Number(r.value)); });
     state.el[kind][item.index] = { r, out };
     box.append(el("label", { class: "control" }, el("span", {}, name), r, out));
   };
@@ -366,7 +386,7 @@ function organPanel() {
   const room = el("button", { id: "roomOn", title: "The room: the convolution reverb" }, "Room");
   room.addEventListener("click", () => setProgram("roomOn", state.program.roomOn ? 0 : 1));
   const wet = el("input", { id: "roomWet", type: "range", min: 0, max: 100 });
-  wet.addEventListener("input", () => setProgram("roomWet", Number(wet.value)));
+  wet.addEventListener("input", () => slide("program/roomWet", Number(wet.value)));
   sec.append(el("div", { class: "stepper" }, room, el("span", { class: "dim" }, "wet"), wet));
   return sec;
 }

@@ -2,6 +2,7 @@
 #include "LockUi.h"
 
 #include "../mp_audio/DataFolder.h"
+#include "../mp_control/ConsoleProfile.h"
 #include "Console.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
@@ -56,31 +57,17 @@ std::string lower(std::string s) {
   return s;
 }
 
-// The division a keyboard plays: its own hint, the division that lists it, or
-// the division its unconditional key action reaches.
-Id keyboardDivision(const OrganModel& m, Id keyboard) {
-  if (const auto kb = m.keyboards.find(keyboard);
-      kb != m.keyboards.end() && kb->second.primaryDivisionHint != 0)
-    return kb->second.primaryDivisionHint;
-  for (const auto& [id, d] : m.divisions)
-    if (std::find(d.keyboardIds.begin(), d.keyboardIds.end(), keyboard) != d.keyboardIds.end())
-      return id;
-  for (const auto& a : m.keyActions)
-    if (a.conditionSwitchId == 0 && static_cast<Id>(a.sourceKeyboard) == keyboard &&
-        !a.destIsKeyboard && a.destDivision != 0)
-      return static_cast<Id>(a.destDivision);
-  return 0;
-}
-
 // The division of manual `n` (0 the pedal): the keyboard with that default
-// assignment, or a division numbered so.
+// assignment, or a division numbered so; of several the lowest, as the
+// model's tables have no order of their own.
 Id manualDivision(const OrganModel& m, int n) {
+  Id keyboard = 0, numbered = 0;
   for (const auto& [id, kb] : m.keyboards)
-    if (kb.assignmentCode == n + 1)
-      if (const Id d = keyboardDivision(m, id); d != 0) return d;
+    if (kb.assignmentCode == n + 1 && (keyboard == 0 || id < keyboard) && keyboardDivision(m, id) != 0) keyboard = id;
+  if (keyboard != 0) return keyboardDivision(m, keyboard);
   for (const auto& [id, d] : m.divisions)
-    if (d.manualNumber == n && n > 0) return id;
-  return 0;
+    if (d.manualNumber == n && n > 0 && (numbered == 0 || id < numbered)) numbered = id;
+  return numbered;
 }
 
 // A coupler named for what it joins: "I/P", "II/I", "III / II". The part
@@ -151,8 +138,16 @@ int romanValue(const std::string& s) {
 // manual number in roman numerals ("Tremolo II").
 Id tremulantDivision(const OrganModel& m, const std::string& name) {
   const std::string n = lower(name);
+  // The longest name in it: a division "I" stands in "Tremulant II" too.
+  Id named = 0;
+  size_t longest = 0;
   for (const auto& [id, d] : m.divisions)
-    if (!d.name.empty() && n.find(lower(d.name)) != std::string::npos) return id;
+    if (!d.name.empty() && n.find(lower(d.name)) != std::string::npos &&
+        (d.name.size() > longest || (d.name.size() == longest && id < named))) {
+      named = id;
+      longest = d.name.size();
+    }
+  if (named != 0) return named;
   std::istringstream words(name);
   std::string w, last;
   while (words >> w) last = w;
@@ -391,8 +386,8 @@ std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
   auto pistonSwitch = [&](const Combination* c) {
     Id sw = c->activatingSwitchId;
     if (sw == 0 && c->type >= 100)
-      for (const auto& [id, s] : m.switches)
-        if (s.asgnCode == c->type) { sw = id; break; }
+      for (const Id id : switchIds)
+        if (m.switches.at(id).asgnCode == c->type) { sw = id; break; }
     return sw;
   };
   // An organ that draws its pistons has those: Bethesda declares 89 and
@@ -523,7 +518,12 @@ std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
                                  : fallback);
     controls.elements.push_back(std::move(e));
   };
-  for (const auto& [id, enc] : m.enclosures) {
+  // In the order of the boxes, as the console's pedals are counted.
+  std::vector<Id> boxes;
+  for (const auto& [id, enc] : m.enclosures) boxes.push_back(id);
+  std::sort(boxes.begin(), boxes.end());
+  for (const Id box : boxes) {
+    const auto& enc = m.enclosures.at(box);
     if (enc.continuousControlId == 0) continue;
     if (const auto c = m.continuousControls.find(enc.continuousControlId);
         c != m.continuousControls.end() && c->second.rememberState && c->second.imageSetInstanceId != 0)
@@ -692,6 +692,25 @@ bool savePanelLayouts(const MasterpieceProcessor& p, const std::vector<PanelLayo
   return mp::writeTextFile(f, juce::String(text));
 }
 
+std::vector<PanelLayout> openingPanels(const std::vector<PanelSection>& sections, bool halves) {
+  PanelLayout here, beside;
+  here.fitToWindow = beside.fitToWindow = true;
+  beside.detached = true;
+  size_t total = 0;
+  for (const auto& s : sections) total += s.elements.size();
+  size_t cut = 0, before = 0, least = total;
+  for (size_t i = 0; i + 1 < sections.size(); ++i) {
+    before += sections[i].elements.size();
+    const size_t apart = before * 2 > total ? before * 2 - total : total - before * 2;
+    if (apart >= least) continue;
+    least = apart;
+    cut = i + 1;
+  }
+  if (!halves || cut == 0) return {here};
+  for (size_t i = 0; i < sections.size(); ++i) (i < cut ? beside : here).sectionsOff.insert(sections[i].key);
+  return {here, beside};
+}
+
 // ---- colours -----------------------------------------------------------------
 
 juce::StringArray panelSchemeNames() {
@@ -734,6 +753,8 @@ class PanelView::Cell : public juce::Component, public LongPressHolder {
 public:
   Cell(PanelView& owner, PanelElement e, size_t sectionIndex)
       : owner_(owner), e_(std::move(e)), section_(sectionIndex) {}
+  // The panel laid out anew under a finger: the piston it holds is let go.
+  ~Cell() override { letGo(); }
   static constexpr float kTick = kMobile ? 34.0f : 26.0f;
 
   bool engaged() const {
@@ -865,9 +886,14 @@ public:
       openMapping();
       return;
     }
+    if (!finger_.down(ev)) return;
+    letGo();
     // Touch: a finger held still opens the mapping, and a stop or switch
-    // changes as the finger lifts, so a held one stays as it was.
+    // changes as the finger lifts, so a held one stays as it was. A second
+    // finger ends the first one's wait, as on the console.
     if (owner_.touch_) {
+      for (auto* c : owner_.cells_)
+        if (auto* other = dynamic_cast<LongPressHolder*>(c)) other->longPress().end();
       if (!longPress_.onHeld) longPress_.onHeld = [this] { letGo(); openMapping(); };
       longPress_.begin(ev.getPosition(), this);
     }
@@ -877,8 +903,8 @@ public:
       p.setSwitchEngaged(e_.id, true);
       repaint();
     } else if (!owner_.touch_) {
-      owner_.dragState_ = engaged() ? 0 : 1;
-      owner_.dragOn_ = this;
+      dragState_ = engaged() ? 0 : 1;
+      dragOn_ = this;
       toggle();
     }
   }
@@ -890,13 +916,14 @@ public:
       owner_.setDropOn(over != this && over != nullptr && over->section_ == section_ ? over : nullptr);
       return;
     }
+    if (!finger_.has(ev)) return;
     longPress_.moved(ev.getPosition());
     // One drag across a row of stops draws or retires them all (#637).
-    if (owner_.dragState_ < 0) return;
+    if (dragState_ < 0) return;
     auto* under = dynamic_cast<Cell*>(owner_.getComponentAt(ev.getEventRelativeTo(&owner_).getPosition()));
     if (under == nullptr || under->e_.kind == PanelElement::Kind::Piston) return;
-    if (std::exchange(owner_.dragOn_, under) == under) return;
-    if (under->engaged() != (owner_.dragState_ == 1)) under->toggle();
+    if (std::exchange(dragOn_, under) == under) return;
+    if (under->engaged() != (dragState_ == 1)) under->toggle();
   }
   void mouseUp(const juce::MouseEvent& ev) override {
     if (std::exchange(grabbed_, false)) {
@@ -914,27 +941,27 @@ public:
       }
       return;
     }
-    owner_.dragState_ = -1;
-    owner_.dragOn_ = nullptr;
+    if (!finger_.up(ev)) return;
+    dragState_ = -1;
+    dragOn_ = nullptr;
     longPress_.end();
     if (owner_.touch_ && !longPress_.held() && e_.kind != PanelElement::Kind::Piston && !owner_.editing_ &&
-        !ev.mods.isPopupMenu() && getLocalBounds().contains(ev.getPosition()))
+        !ev.mods.isPopupMenu() && !owner_.scroll_->moved(ev) && getLocalBounds().contains(ev.getPosition()))
       toggle();
     letGo();
   }
   LongPress& longPress() override { return longPress_; }
+  void letGo() {
+    if (!std::exchange(pressed_, false)) return;
+    owner_.proc_.setSwitchEngaged(e_.id, false);
+    repaint();
+  }
 
 private:
   void toggle() {
     auto& p = owner_.proc_;
     if (e_.kind == PanelElement::Kind::Stop) p.setStopEngaged(e_.id, !p.shownStopOut(e_.id));
     if (e_.kind == PanelElement::Kind::Switch) p.setSwitchEngaged(e_.id, !p.shownSwitchEngaged(e_.id));
-    repaint();
-  }
-  void letGo() {
-    if (!pressed_) return;
-    pressed_ = false;
-    owner_.proc_.setSwitchEngaged(e_.id, false);
     repaint();
   }
   // The element's own mapping, on the knob the console draws for it: a stop
@@ -959,7 +986,14 @@ private:
   PanelElement e_;
   size_t section_ = 0;
   bool shown_ = false;
+  OneFinger finger_;
   bool pressed_ = false;
+  // A drag that began on this stop or switch: each one it passes over is set
+  // the way this one went (1 on, 0 off, -1 no drag).
+  int dragState_ = -1;
+  // The element the drag is on: set once as the pointer enters it, since the
+  // state shown lags a moment behind a change.
+  const juce::Component* dragOn_ = nullptr;
   bool grabbed_ = false;  // edit mode: pressed, to be named or moved
   LongPress longPress_;
 };
@@ -1135,6 +1169,11 @@ bool PanelView::keyPressed(const juce::KeyPress& key) {
 
 PanelView::~PanelView() { stopTimer(); }
 
+void PanelView::letGo() {
+  for (auto* c : cells_)
+    if (auto* cell = dynamic_cast<Cell*>(c)) cell->letGo();
+}
+
 void PanelView::setDetached(bool detached) {
   layout_.detached = detached;
   detach_.setButtonText(detached ? TRANS("Attach") : TRANS("Detach"));
@@ -1220,7 +1259,14 @@ juce::String PanelView::title() const {
                                : juce::String::fromUTF8(layout_.title.c_str());
 }
 
+void PanelView::stopEditing() {
+  if (!editing_) return;
+  edit_.setToggleState(false, juce::dontSendNotification);
+  setEditing(false);
+}
+
 void PanelView::askForTitle() {
+  if (settingsHeld(proc_)) return;
   juce::Component::SafePointer<PanelView> self(this);
   askText(TRANS("Panel name"), TRANS("The name on this panel's tab and window."), title(), {},
           [self](juce::String name) {
@@ -1423,8 +1469,9 @@ void PanelView::layoutSections() {
       juce::Component* c = faders ? static_cast<juce::Component*>(new Fader(*this, e, si))
                                   : static_cast<juce::Component*>(new Cell(*this, e, si));
       c->setBounds(x + 4 + col * cellW, g.top + row * h, cellW, h);
-      // In edit mode a finger's drag moves the element, not the view.
-      if (editing_ && !faders) c->setViewportIgnoreDragFlag(true);
+      // In edit mode a finger's drag moves the element, and on a fader it
+      // moves the shoe: not the view.
+      if (editing_ || faders) c->setViewportIgnoreDragFlag(true);
       body_.addAndMakeVisible(c);
       cells_.add(c);
       tallest = std::max(tallest, g.top + (row + 1) * h + 6);

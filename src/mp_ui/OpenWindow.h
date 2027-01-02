@@ -8,6 +8,7 @@
 #pragma once
 
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "Mobile.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -59,6 +60,7 @@ private:
   std::function<void(const juce::File&)> settings_;
   juce::TextEditor search_;
   juce::ComboBox sort_;
+  juce::SharedResourcePointer<FingerScroll> scroll_;
   juce::Viewport viewport_;
   juce::Component rows_;
   std::vector<std::unique_ptr<Row>> rowViews_;

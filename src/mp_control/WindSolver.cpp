@@ -666,8 +666,13 @@ void WindSolver::chooseStep() {
   constexpr double kFloor = 5.0e-6;
   maxStep_ = std::clamp(smallest, kFloor, 0.002);
   // Under the floor, the implicit step (#1130), at a length that follows the
-  // boards and the player's hands, whatever the compartments' own speed.
-  implicit_ = smallest < kFloor;
+  // boards and the player's hands, whatever the compartments' own speed. And
+  // under a tenth of a millisecond, where a few of those a block track the same
+  // pressures for a fraction of what hundreds of short ones cost the audio
+  // thread. Not with a regulator built from switches (#1121): its valves answer
+  // in the step its board reaches a stop, and keep the short ones.
+  constexpr double kShort = 1.0e-4;
+  implicit_ = smallest < kFloor || (smallest < kShort && relayControls_.empty());
   const size_t n = order_.size();
   if (implicit_) {
     maxStep_ = 5.0e-4;
@@ -808,7 +813,11 @@ void WindSolver::settleSolve(const std::unordered_set<Id>* engagedSwitches) {
   lastSweeps_ = 0;
   lastSteps_ = 0;
   pinRelayBellows();
-  if (directSettle_ && solveSteady(engagedSwitches)) {
+  // A few sweeps bring the pressures near, and Newton's method finds the
+  // balance from there in a few steps. Sweeps alone went on by the thousand:
+  // a seventh of a second for Caen's 47 compartments on a processor of 2012,
+  // and a load settles several times.
+  if (directSettle_ && (solveSteady(engagedSwitches, 15) || solveSteady(engagedSwitches, 20000))) {
     settleBoards(engagedSwitches);
     for (State& st : order_) {
       st.nominalInches = st.pressure;
@@ -952,7 +961,7 @@ void WindSolver::settleBoards(const std::unordered_set<Id>* engagedSwitches) {
   settlingBoards_ = false;
 }
 
-bool WindSolver::solveSteady(const std::unordered_set<Id>* engagedSwitches) {
+bool WindSolver::solveSteady(const std::unordered_set<Id>* engagedSwitches, int mostSweeps) {
   // At the working pressure nothing flows on balance: what a compartment takes
   // in through its links equals what it lets out. The flow through a link
   // only ever grows with the pressure difference across it, so a
@@ -992,11 +1001,10 @@ bool WindSolver::solveSteady(const std::unordered_set<Id>* engagedSwitches) {
     return e.other >= 0 ? order_[static_cast<size_t>(e.other)].pressure : e.fixed;
   };
 
-  constexpr int kMaxSweeps = 20000;
   constexpr double kStill = 1.0e-7;  // inches: far below anything the model resolves
-  int sweeps = kMaxSweeps;
+  int sweeps = mostSweeps;
   bool finite = true;
-  for (int sweep = 1; sweep <= kMaxSweeps; ++sweep) {
+  for (int sweep = 1; sweep <= mostSweeps; ++sweep) {
     double moved = 0.0;
     for (size_t j = 0; j < order_.size(); ++j) {
       const auto& mine = ends[j];
@@ -1145,7 +1153,7 @@ bool WindSolver::solveSteady(const std::unordered_set<Id>* engagedSwitches) {
       return true;
     }
   }
-  // Did not settle: put everything back and let the integration do it.
+  // Did not settle: put everything back for another way.
   for (size_t j = 0; j < order_.size(); ++j) order_[j].pressure = start[j];
   return false;
 }

@@ -48,6 +48,10 @@ looks at or presses while playing; choices made once are in the menus.
 
 ![The File menu](../images/menu-file.png)
 
+In the **Simple** and **Standard** [display modes](general-settings.md#display-mode)
+a menu starts with what you use every day. Its last entry **More** holds the
+others. **Advanced** shows every entry in the menu itself.
+
 ### File
 
 The organs and the settings files: what is opened and saved.
@@ -85,6 +89,7 @@ is loaded.
 | **Combinations** | Shows or hides the Combinations window. Ticked while shown. See [The player's own combinations](playing.md#the-players-own-combinations). |
 | **Reload organ** | Loads the organ again from its files, with its current settings. |
 | **Copy settings from another organ...** | Copies the **MIDI map**, the **Combinations** or the **Mixer and voicing** of another organ that has settings saved, chosen under **From**, to this one. They replace this organ's own. Absent on phones and tablets. |
+| **Clear organ settings...** | Makes the organ loaded open as new. Its MIDI, combinations, voicing, speakers, loading choices and panels go; a copy goes to the `backups` folder first. The program's own settings, the other organs and the sample cache stay. |
 | **Learn MIDI in turn...** | Opens a window that asks for each tab of the console in the order of the stop list. See [Learning the tabs in turn](midi.md#learning-the-tabs-in-turn). |
 | **Console profile...** | Opens the console profile: the player's console written down once, for every organ. See [Console profiles](midi.md#console-profiles). |
 | **Map from console profile...** | Lists the matches between the profile in use and this organ, to tick and map. Disabled while no profile is in use. |
@@ -223,10 +228,10 @@ The Settings window itself has an eighth tab, **Diagnostics**, opened from
 audio device and the MIDI ports, and Organ settings opens without its **MIDI**
 tab. See [Settings](general-settings.md).
 
-The display mode on the **General** tab, **Simple** or **Advanced**, decides
-how much the settings windows show. **Simple**, the default, shows the main
-settings with their presets; **Advanced** shows every setting. The first-run
-wizard asks for it first.
+The display mode on the **General** tab decides how much the settings windows
+show. **Simple**, the default, shows the main settings with their presets.
+**Standard** adds the ones players change most. **Advanced** shows every
+setting. The first-run wizard asks for it first.
 
 ### Window
 
@@ -288,23 +293,23 @@ and stop gates the organ's Tutti draws, and strikes a chord again and again,
 one key larger each time, until an audio block comes late. A computer that
 plays every key gets the chord struck sooner each time, so more releases sound
 at once. It measures the player's settings first, then each engine option
-turned the other way, then the best combination. A run that comes late with a
-small chord draws the stops one at a time. The whole check takes at most ten
-minutes. Turn the volume down first: the check plays the organ aloud.
+turned the other way, all of them a second time, and then the options that
+helped, together. A run that comes late with a small chord draws the stops one
+at a time. The whole check takes at most ten minutes. Turn the volume down
+first: the check plays the organ aloud.
 
 | Control | What it does |
 |---|---|
 | **Start**, **Stop** | Starts the check; stops it, every key up and the player's settings and registration back. |
-| **Apply the best settings** | Sets the options of the best run, when it plays at least 5 % more voices than the player's own settings. It also sets the polyphony limit to the measured voices. The status reads **Applied: \<setup\>, polyphony \<N\>**. |
+| **Apply the best settings** | Sets the options of the best setup, when both its runs play more voices than both runs of the player's own settings, and at least 5 % more. It also sets the polyphony limit to the measured voices: of two runs, the fewer. The status reads **Applied: \<setup\>, polyphony \<N\>**. |
 | **Copy report** | Copies the report: the build, the operating system, the processor, the voice limit, the polyphony limit, prefetch, the sound realism, the pipe wind flow and unevenness when set, how the organ is loaded, and one line per run with its voices, chord and stops. |
 
 The window reads **Load an organ first.** with no organ loaded. At the end it
 reads **Done. Your settings are back; the best can be applied.** or **Done.
-Your settings are the best measured.** The options tried are the faster audio
-engine, real-time render threads, rendering on every logical processor, quick
-sleep, the sharing of the render threads, prefetch, and all effects bypassed;
-an option the computer lacks is left out. For a silent measurement on a
-generated organ, see [Automatic setup](general-settings.md#automatic-setup).
+Your settings are the best measured.** The options tried are real-time render
+threads, rendering on every logical processor, and on a Mac quick sleep; an
+option the computer lacks is left out. For a silent measurement on a generated
+organ, see [Automatic setup](general-settings.md#automatic-setup).
 
 ### Virtual displays
 
@@ -338,6 +343,7 @@ The Controllers window draws a matrix controller, such as a Launchpad or an APC 
 | **Set up device** | Puts the device in the mode where Masterpiece lights its pads, now and at every organ load: the device file's messages join **On organ load** (see [Messages on organ load and unload](midi.md#messages-on-organ-load-and-unload)). Greyed when the device needs none. |
 | **Faders** | Switches a Launchpad MK2, Pro, X, Mini MK3 or Pro MK3 between the stop pads and its own fader layout. Greyed on a device whose faders sit beside the pads, such as an APC mini: those show all the time. |
 | **Add a device file...** | Reads a device file and keeps a copy in the `controllers` folder of the settings folder. |
+| **Undo** | Puts every pad and fader back as it was when the window opened. Greyed until one of them changes. |
 
 The device fills the left of the window at the largest size that fits, with the labels printed on its buttons. A pad shows the stop it works on two lines, name and footage, in its colour while the stop is on. The division of a row of stops stands at the start of the row. A fader or knob shows the name and position of its control.
 
@@ -437,7 +443,7 @@ start with the environment variable `MASTERPIECE_UPDATE_CHECK=0`.
 | Control | What it does | Default and range |
 |---|---|---|
 | Volume slider | The master volume, with a readout in dB to its right. It widens with the window, from 160 px to 320 px. The bottom of the slider, -40 dB, is silence. Each organ keeps its own volume. | 0 dB; -40 to +24 dB in steps of 0.1 dB |
-| Level meter | Two rows of 14 lamps, left and right, showing the output level after the master fader. The scale starts at -48 dB; lamps 10 to 12 are amber and lamps 13 and 14 are red. The 14th lamp lights when an output goes over full scale, and stays lit for two seconds. The meter is hidden when less than 40 px remain for it. | |
+| Level meter | Two rows of 14 lamps, left and right, showing the output level after the master fader. The left row shows the loudest of the outputs 1, 3, 5 and so on, the right row the loudest of 2, 4, 6. The scale starts at -48 dB; lamps 10 to 12 are amber and lamps 13 and 14 are red. The 14th lamp lights when an output goes over full scale, and stays lit for two seconds. The meter is hidden when less than 40 px remain for it. | |
 | **Set** | Stores what is drawn into the piston or step chosen last. See [Capture](playing.md#capture). | |
 | **<**, frame readout, **>** | The sequencer. The readout shows the current frame, **003**, large in pale orange, and **---** before the first frame. With the sequencer set to levels of generals, and always in the **Simple** display mode, it shows two large numbers, the level in pale green and the general in pale orange, and the level with a dash (**1 -**) before the first general. A click on the readout asks for a frame number. See [The sequencer](playing.md#the-sequencer-and-its-frames). | Frames 000 to 998 |
 | Tuning button | Shows the temperament, the pitch of A and the transposition, for example `Equal  A 439.8`, or `Equal  A 440.0  +2` with a transposition. A click opens the tuning panel. See [Transposer, temperament and pitch](playing.md#transposer-temperament-and-pitch). | |
@@ -614,7 +620,8 @@ a piston, a shoe or the crescendo.
 On a phone or tablet a finger held still for half a second opens what a
 right-click opens, on the drawn console and on the panels. A finger that moves
 more than 8 pixels is sliding and opens nothing. A stop changes as the finger
-lifts, so a stop held for its menu stays as it was. The environment variable
+lifts, so a stop held for its menu stays as it was. Two fingers work two
+controls at once, such as two stops or **Set** and a piston. The environment variable
 `MASTERPIECE_TOUCH=1` makes presses work the same way on a computer.
 
 ### Stops that make no sound
@@ -710,6 +717,11 @@ MIDI mapping is the stop's, piston's or control's own.
 **View > Panel of the whole organ** makes the first panel; **View > New
 panel** makes each one after it. The panels are named **Panel 1**, **Panel 2**
 and on until renamed.
+
+**Settings > General > Open organs on** opens every organ on a panel. **Panel**
+shows the whole organ, sized to the window. **Two panels** shows half of the
+columns in the window and half in a second window that fills the next screen.
+An organ with no panel gets one for that, and **Save** in its bar keeps it.
 
 ### Sections
 

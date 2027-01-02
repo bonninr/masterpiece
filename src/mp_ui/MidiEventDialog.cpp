@@ -4,6 +4,7 @@
 #include "Mobile.h"
 #include "../mp_audio/MidiPorts.h"
 #include "Scopes.h"
+#include "SettingsPages.h"
 #include "Styles.h"
 
 #include <optional>
@@ -41,7 +42,11 @@ juce::String objectName(const MasterpieceProcessor& p, MidiTargetKind kind, Id i
       return juce::String(mp::readableName(it->second.name));
     return TRANS("Control %1").replace("%1", juce::String(static_cast<int>(id)));
   }
-  return juce::String(p.keyboardName(id));
+  if (kind == MidiTargetKind::Keyboard) return juce::String(p.keyboardName(id));
+  if (kind == MidiTargetKind::RouteKeyboard) return juce::String(p.keyboardName(routedKeyboard(id)));
+  // A button of the program by its own name: "Learned:" gave it the name of
+  // the manual with the same number (#1910).
+  return programButtonName(p, kind, id);
 }
 
 // The parameters, received (#921), sit past the controller's own forms.
@@ -526,7 +531,7 @@ public:
     startTimerHz(20);
   }
   ~ReceivePanel() override {
-    if (listening_ >= 0 || pairListening_) proc_.cancelMidiListen();
+    if (listening_ >= 0 || pairListening_) proc_.cancelMidiListen(listen_);
   }
 
   void paint(juce::Graphics& g) override { g.fillAll(tone(kBg)); }
@@ -617,7 +622,7 @@ private:
     rows_.push_back(b);
     listening_ = static_cast<int>(rows_.size()) - 1;
     selected_ = listening_;
-    proc_.beginMidiListen();
+    listen_ = proc_.beginMidiListen();
     rebuild();
   }
 
@@ -627,7 +632,7 @@ private:
       return;
     }
     stopListening();
-    proc_.beginMidiListenPair();
+    listen_ = proc_.beginMidiListenPair();
     pairListening_ = true;
     showPairStep(0);
   }
@@ -647,19 +652,19 @@ private:
       return;
     }
     if (pairListening_) stopListening();
-    proc_.beginMidiListen();
+    listen_ = proc_.beginMidiListen();
     listening_ = row;
     for (auto& v : rowViews_) v->setListening(selected_ == listening_);
   }
 
   void stopListening() {
     if (pairListening_) {
-      proc_.cancelMidiListen();
+      proc_.cancelMidiListen(listen_);
       pairListening_ = false;
       showPairStep(0);
     }
     if (listening_ < 0) return;
-    proc_.cancelMidiListen();
+    proc_.cancelMidiListen(listen_);
     listening_ = -1;
     for (auto& v : rowViews_) v->setListening(false);
   }
@@ -668,7 +673,7 @@ private:
     if (pairListening_) {
       MidiSource on, off;
       int onValue = 0, offValue = 0;
-      if (proc_.takeHeardMidiPair(on, onValue, off, offValue)) {
+      if (proc_.takeHeardMidiPair(on, onValue, off, offValue, listen_)) {
         pairListening_ = false;
         showPairStep(0);
         MidiBinding base;
@@ -679,7 +684,7 @@ private:
           rows_.push_back(b);
         commit();
         rebuild();
-      } else if (!proc_.midiListening()) {
+      } else if (!proc_.midiListening(listen_)) {
         stopListening();
       } else if (const int step = proc_.midiListenPairStep(); step != pairShown_) {
         showPairStep(step);
@@ -689,7 +694,7 @@ private:
     if (listening_ < 0) return;
     MidiSource heard;
     int value = 0;
-    if (proc_.takeHeardMidi(heard, value)) {
+    if (proc_.takeHeardMidi(heard, value, listen_)) {
       if (listening_ < static_cast<int>(rows_.size())) {
         auto& row = rows_[static_cast<size_t>(listening_)];
         row.source = heard;
@@ -701,7 +706,7 @@ private:
       listening_ = -1;
       commit();
       rebuild();
-    } else if (!proc_.midiListening()) {
+    } else if (!proc_.midiListening(listen_)) {
       stopListening();
     }
   }
@@ -768,6 +773,7 @@ private:
   int listening_ = -1;
   int selected_ = 0;
   bool pairListening_ = false;
+  int listen_ = 0;  // this window's own listening, of the two
   int pairShown_ = 0;
   juce::Label chooserName_;
   juce::ComboBox chooser_;
@@ -1600,7 +1606,10 @@ public:
     // the setter, the recorder. A page turn has nothing to show.
     if (MidiMap::hasSendState(kind))
       addStyledTab(tabs_, TRANS("Send"), kBg, new SendPanel(p, kind, id), true);
-    addStyledTab(tabs_, TRANS("Shortcut"), kBg, new ShortcutPanel(p, kind, id), true);
+    // No key of the computer's keyboard quits the program or turns the computer
+    // off.
+    if (kind != MidiTargetKind::QuitProgram && kind != MidiTargetKind::PowerOffComputer)
+      addStyledTab(tabs_, TRANS("Shortcut"), kBg, new ShortcutPanel(p, kind, id), true);
     // The control's own window has no other place for it (#1832).
     if (kind == MidiTargetKind::Switch && p.canKeepOn(id)) {
       auto& keep = body_.keepOn;
@@ -1729,6 +1738,15 @@ juce::StringArray MidiEventDialog::sendAndKeyLines(const MidiMap& map, MidiTarge
   return out;
 }
 
+bool MidiEventDialog::addMappings(juce::PopupMenu& menu, const MidiMap& map, MidiTargetKind kind, Id id) {
+  juce::StringArray lines;
+  for (const MidiBinding* b : map.bindingsFor(kind, id)) lines.add(describeBinding(*b));
+  lines.addArray(sendAndKeyLines(map, kind, id));
+  if (lines.isEmpty()) menu.addSectionHeader(TRANS("Not mapped"));
+  for (const auto& line : lines) menu.addSectionHeader(line);
+  return !lines.isEmpty();
+}
+
 juce::String MidiEventDialog::targetName(const MasterpieceProcessor& p, MidiTargetKind kind, Id id) {
   return objectName(p, kind, id);
 }
@@ -1746,7 +1764,7 @@ void MidiEventDialog::show(MasterpieceProcessor& p, MidiTargetKind kind, Id id,
   o.escapeKeyTriggersCloseButton = true;
   o.useNativeTitleBar = true;
   o.resizable = true;
-  launchDialog(o);
+  launchDialog(o, true, &p);
 }
 
 namespace {
@@ -1793,7 +1811,7 @@ public:
     start();
   }
   ~LearnOnOffContent() override {
-    if (listening_) proc_.cancelMidiListen();
+    if (listening_) proc_.cancelMidiListen(listen_);
   }
 
   void resized() override {
@@ -1810,7 +1828,7 @@ public:
 
 private:
   void start() {
-    proc_.beginMidiListenPair();
+    listen_ = proc_.beginMidiListenPair();
     listening_ = true;
     shown_ = -1;
     again_.setButtonText(TRANS("Learn again"));
@@ -1837,7 +1855,7 @@ private:
   void timerCallback() override {
     MidiSource on, off;
     int onValue = 0, offValue = 0;
-    if (proc_.takeHeardMidiPair(on, onValue, off, offValue)) {
+    if (proc_.takeHeardMidiPair(on, onValue, off, offValue, listen_)) {
       listening_ = false;
       stopTimer();
       MidiBinding base;
@@ -1876,7 +1894,7 @@ private:
       again_.setEnabled(true);
       return;
     }
-    if (!proc_.midiListening()) {
+    if (!proc_.midiListening(listen_)) {
       listening_ = false;
       stopTimer();
       again_.setEnabled(true);
@@ -1894,6 +1912,7 @@ private:
   MasterpieceProcessor& proc_;
   Id id_;
   bool listening_ = false;
+  int listen_ = 0;
   int shown_ = -1;
   juce::Label step_, note_;
   juce::ToggleButton alsoSend_, button_;
@@ -1910,7 +1929,7 @@ void MidiEventDialog::showLearnOnOff(MasterpieceProcessor& p, Id switchId) {
   o.escapeKeyTriggersCloseButton = true;
   o.useNativeTitleBar = true;
   o.resizable = false;
-  launchDialog(o);
+  launchDialog(o, true, &p);
 }
 
 std::unique_ptr<juce::Component> MidiEventDialog::makeContent(MasterpieceProcessor& p, MidiTargetKind kind,

@@ -2,6 +2,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <set>
+
 namespace mp::ui {
 
 // Phones and tablets. One window at a time, filling the screen, worked by a
@@ -50,13 +52,14 @@ public:
     at_ = at;
     held_ = false;
     host_ = host;
+    from_ = onScreen(at);
     ringShown_ = false;
     startTimer(kMs / 2);
   }
   // A finger that moves is sliding or scrolling. True while it is still
-  // where it pressed.
+  // where it pressed: on the screen, as a page that scrolls takes `host` along.
   bool moved(juce::Point<int> to) {
-    if (isTimerRunning() && to.getDistanceFrom(at_) > 8) end();
+    if (isTimerRunning() && onScreen(to).getDistanceFrom(from_) > 8) end();
     return isTimerRunning();
   }
   void end() {
@@ -112,6 +115,7 @@ private:
     }
     fire();
   }
+  juce::Point<int> onScreen(juce::Point<int> p) const { return host_ != nullptr ? host_->localPointToGlobal(p) : p; }
   void showRing() {
     if (host_ == nullptr) return;
     ring_ = std::make_unique<Ring>();
@@ -123,11 +127,60 @@ private:
     if (ring_ != nullptr && ring_->getParentComponent() != nullptr) ring_->getParentComponent()->removeChildComponent(ring_.get());
     ring_.reset();
   }
-  juce::Point<int> at_;
+  juce::Point<int> at_, from_;
   bool held_ = false;
   bool ringShown_ = false;
   juce::Component::SafePointer<juce::Component> host_;
   std::unique_ptr<Ring> ring_;
+};
+
+// Which of several on the screen: the mouse 0, the fingers 1 and up, a pen
+// 1000. Down: pressed still, as far as the system has told.
+inline int fingerOf(const juce::MouseInputSource& s) {
+  return s.isTouch() ? 1 + s.getIndex() : s.getType() == juce::MouseInputSource::InputSourceType::pen ? 1000 : 0;
+}
+inline int fingerOf(const juce::MouseEvent& e) { return fingerOf(e.source); }
+bool fingerDown(int finger);
+
+// For what one finger works at a time: the first one down has it until it
+// lifts, and another, or the same one reported twice, does nothing.
+class OneFinger {
+public:
+  bool down(const juce::MouseEvent& e) {
+    if (finger_ >= 0 && !has(e) && fingerDown(finger_)) return false;
+    finger_ = fingerOf(e);
+    return true;
+  }
+  bool has(const juce::MouseEvent& e) const { return finger_ == fingerOf(e); }
+  bool up(const juce::MouseEvent& e) {
+    if (!has(e)) return false;
+    finger_ = -1;
+    return true;
+  }
+
+private:
+  int finger_ = -1;
+};
+
+// A finger on a page longer than its window: it moves the page.
+bool fingerScrolls(const juce::MouseEvent& e);
+
+// A page that scrolls takes along what the finger pressed, which then lies
+// under the finger as it lifts: JUCE clicked that button, and the stop of a
+// panel or the organ in a list was chosen. While one of these exists, a finger
+// that moved its page clicks no button, in any window. What is no button asks
+// moved().
+class FingerScroll : private juce::MouseListener {
+public:
+  FingerScroll() { juce::Desktop::getInstance().addGlobalMouseListener(this); }
+  ~FingerScroll() override { juce::Desktop::getInstance().removeGlobalMouseListener(this); }
+  bool moved(const juce::MouseEvent& e) const { return fingers_.count(fingerOf(e)) != 0 || movesPage(e); }
+
+private:
+  static bool movesPage(const juce::MouseEvent& e);
+  void mouseDown(const juce::MouseEvent& e) override { fingers_.erase(fingerOf(e)); }
+  void mouseDrag(const juce::MouseEvent& e) override;
+  std::set<int> fingers_;  // those that moved a page since they went down
 };
 
 // A component with a long press of its own, for a test to fire.
@@ -145,8 +198,8 @@ juce::Rectangle<int> screenArea();
 juce::Rectangle<int> screenBounds();
 
 // Opens a panel in a box that points at `area`, in screen coordinates. A panel
-// too big for the screen scrolls in it.
-void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area);
+// too big for the screen scrolls in it. `owner`, as launchDialog's.
+void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area, const void* owner);
 
 #if JUCE_IOS
 // The window scene's bounds now and its safe part, from UIKit (IosAccess.mm).
@@ -232,6 +285,35 @@ inline bool coversDisplay(juce::Rectangle<int> window, juce::Rectangle<int> disp
 void followFront(bool front, const juce::Component* except = nullptr);
 inline const juce::Identifier kFollowsFront{"mpFollowsFront"};
 
+// Whether those windows belong above the others now: while this program is in
+// front, and no panel of a sound driver is open inside it.
+bool floatsNow();
+// Called before a sound driver opens its own panel (ASIO). The panel is an
+// ordinary window inside the program, and came up behind the Settings window:
+// the windows above the others step down first. They stay down until one of
+// the program's own windows has the focus back.
+void stepDownForDriverPanel();
+
+// The rule behind both, apart from any window. `focused` is the program's own
+// window that has the focus, or null.
+class DriverPanel {
+public:
+  void opens(const void* focused) {
+    from_ = focused;
+    state_ = State::Opening;
+  }
+  bool isOpen(const void* focused) {
+    if (state_ == State::Opening && focused != from_) state_ = focused == nullptr ? State::Open : State::Closed;
+    else if (state_ == State::Open && focused != nullptr) state_ = State::Closed;
+    return state_ != State::Closed;
+  }
+
+private:
+  enum class State { Closed, Opening, Open };
+  State state_ = State::Closed;
+  const void* from_ = nullptr;
+};
+
 // On a phone or tablet every panel and dialog is shown inside the main window,
 // in this layer over the console: one window for the system to place, turn
 // and give touches to. Separate windows each needed their own size, safe area
@@ -257,9 +339,13 @@ constexpr bool kLiveOnTop = true;
 //
 // A dialog opened with `modal` false leaves the console in reach: it floats
 // above the program's other windows, as the Combinations window does, and is
-// deleted when it closes (#1091). Phones and tablets show every dialog the
-// same way.
-juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal = true);
+// deleted when it closes (#1091). On Linux the desktop keeps it over the main
+// window. Phones and tablets show every dialog the same way.
+//
+// `owner` is the processor the dialog shows. A dialog can outlive a plug-in's
+// window, and it goes with the plug-in (closeWindowsOf).
+juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal = true,
+                                 const void* owner = nullptr);
 // A window of the program opens where the player last left it, and at that
 // size when it is resizable; the place is written down as it hides or goes
 // (#1723). `kind` names the window, the same in every language.
@@ -268,9 +354,18 @@ void keepWindowPlace(juce::ResizableWindow& window, const juce::String& kind);
 // between openings (#1723).
 juce::Point<int> savedCalloutExtra(const juce::String& kind);
 void saveCalloutExtra(const juce::String& kind, juce::Point<int> extra);
-// Closes every dialog opened with `modal` false. They show the organ that is
-// loaded, so a load closes them first.
-void closeModelessDialogs();
+// Closes the dialogs of `owner` opened with `modal` false, and those of
+// nobody. They show the organ that is loaded, so a load closes them first
+// (`forLoad`).
+void closeModelessDialogs(bool forLoad, const void* owner);
+// Closes the panels of `owner` opened through popUp, at once: they write to
+// the window they point at as they close, a note's text for one.
+void closeCallOutsOf(const void* owner);
+// Closes those and every dialog of `owner`, which goes next.
+void closeWindowsOf(const void* owner);
+// While either closes them for a load or for good: a window that would ask,
+// as it closes, to load the organ again asks nothing.
+bool closingForLoad();
 // The size a resizable dialog opens at: the size it was last left at, never
 // smaller than its own, and no larger than `screen` when that is not empty.
 juce::Rectangle<int> reopenedDialogSize(juce::Rectangle<int> saved, juce::Rectangle<int> own,
@@ -403,6 +498,12 @@ juce::File pickedFile(const juce::FileChooser& chooser);
 // nothing on Android.
 bool savePicked(const juce::FileChooser& chooser, const juce::String& extension,
                 const std::function<bool(const juce::File&)>& write, juce::File* saved = nullptr);
+
+// The file a chosen name stands for. The ending goes after the whole name:
+// "St. Anne" has a point in it and no ending. The chooser asked about a file
+// of the name given, so one that has this name already is kept, and the new
+// one is numbered.
+juce::File withEnding(const juce::File& chosen, const juce::String& extension);
 
 // What the two above do with a document. `name`: what the copy is called.
 // Another file of that name in the folder is left alone.

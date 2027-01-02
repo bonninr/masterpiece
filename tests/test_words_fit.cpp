@@ -9,6 +9,7 @@
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/Translations.h"
 #include "../src/mp_ui/CombinationsWindow.h"
+#include "../src/mp_ui/SettingsPages.h"
 #include "../src/mp_ui/TextRoom.h"
 #include "../src/mp_ui/TuningPanel.h"
 #include "../src/mp_ui/Wizard.h"
@@ -53,6 +54,12 @@ public:
         const int width = combinations.preferredWidth();
         combinations.setSize(width, combinations.preferredHeight(width));
         look(combinations, code + ", combinations");
+      }
+      // A window of the usual width, a phone on its side and one upright.
+      for (const int width : {936, 756, 456}) {
+        mp::ui::MidiListPanel buttons(proc, mp::ui::MidiListPanel::Of::CombinationButtons);
+        buttons.setSize(width, 480);
+        look(buttons, code + ", combination buttons " + juce::String(width) + " wide");
       }
       {
         juce::AudioDeviceManager devices;

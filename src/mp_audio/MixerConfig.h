@@ -139,6 +139,31 @@ struct MixerConfig {
     return nullptr;
   }
 
+  // A speaker group that can be played on. One with no output ticked is: the
+  // player silenced it. One whose outputs were all removed is not.
+  bool groupThere(int groupId) const {
+    const BusGroup* const g = group(groupId);
+    return g != nullptr && (g->members.empty() || std::any_of(g->members.begin(), g->members.end(),
+                                                              [this](BusId m) { return bus(m) != nullptr; }));
+  }
+
+  // A rank's own route while the output or the speaker group it names is
+  // there, else null: a rank sent to one that was removed follows the default.
+  const RankRouting* routeOf(Id rankId) const {
+    const auto it = rankRoutings.find(rankId);
+    if (it == rankRoutings.end()) return nullptr;
+    const auto& dest = it->second.perspectives[0].dest;
+    const int* const g = std::get_if<int>(&dest);
+    const bool there = g != nullptr ? groupThere(*g)
+                                    : std::get<BusId>(dest).value == 1 || bus(std::get<BusId>(dest)) != nullptr;
+    return there ? &it->second : nullptr;
+  }
+  // Where a rank is heard: its route, or the default.
+  std::variant<BusId, int> destinationOf(Id rankId) const {
+    const RankRouting* const r = routeOf(rankId);
+    return r != nullptr ? r->perspectives[0].dest : defaultDest;
+  }
+
   // What a rank plays through. Falls back to the simple 1:1 perspective
   // mapping rather than to silence: an unrouted rank that cannot be heard is
   // indistinguishable from a broken engine.
@@ -217,9 +242,11 @@ inline MixerDiagnostics validateMixer(const OrganModel& model,
         d.unroutedRanks.push_back(rankId);
         continue;
       }
-      // Any member will do for "is this reachable at all"; which one a given
-      // key lands on is allocateBus's business.
-      dest = g->members.front();
+      // Any member that is there will do for "is this reachable at all";
+      // which one a given key lands on is allocateBus's business.
+      const auto here = std::find_if(g->members.begin(), g->members.end(),
+                                     [&config](BusId m) { return config.bus(m) != nullptr; });
+      dest = here != g->members.end() ? *here : g->members.front();
     }
 
     if (dest.value == 0) {

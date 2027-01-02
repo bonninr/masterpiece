@@ -373,6 +373,110 @@ public:
 };
 static DefaultConsoleTest g_defaultConsole;
 
+// The default channels of Settings hold on every organ with no channels of its
+// own, also after they change (D#1909). Opening an organ once wrote the
+// channels of that day into its own file: from then on it kept them, and its
+// manuals played other divisions than Settings said.
+class FollowsDefaultChannelsTest final : public mp::test::Test {
+public:
+  FollowsDefaultChannelsTest() : Test("functional.midi.follows-default-channels", Category::Functional) {}
+  void run() override {
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-follows-default");
+    dir.createDirectory();
+    const juce::File a = DefaultConsoleTest::organ(dir, "FollowsA", 918273644);
+    const juce::File b = DefaultConsoleTest::organ(dir, "FollowsB", 918273645);
+    mp::MasterpieceProcessor proc;
+    const juce::File global = proc.globalSettingsFile();
+    const bool hadGlobal = global.existsAsFile();
+    const juce::String globalText = hadGlobal ? global.loadFileAsString() : juce::String();
+    for (const auto& f : {a, b}) {
+      proc.settingsFileFor(f).deleteFile();
+      proc.midiMapFileFor(f).deleteFile();
+    }
+    const auto console = [](mp::MasterpieceProcessor& p, int pedal, int manual) {
+      p.setDefaultConsoleChannel(0, pedal);
+      p.setDefaultConsoleChannel(1, manual);
+    };
+    const auto keyboardsIn = [&proc](const juce::File& f) {
+      mp::MidiMap saved;
+      saved.fromText(proc.midiMapFileFor(f).loadFileAsString().toStdString());
+      return saved.keyboardBindings().size();
+    };
+    mp::MidiBinding stop;
+    stop.source.kind = mp::MidiSourceKind::Note;
+    stop.source.channel = 9;
+    stop.source.number = 40;
+    stop.targetKind = mp::MidiTargetKind::Switch;
+    stop.targetId = 1101;
+
+    proc.loadGlobalDefaults();
+    console(proc, 5, 1);
+    MP_CHECK(proc.loadOrgan(a, 0, true).ok, "the organ loads");
+    proc.saveEverythingPending();
+    MP_CHECK(keyboardsIn(a) == 0, "an organ opened once has no channels of its own in its file");
+    // Anything of its own saved: a stop learned.
+    proc.editMidiMap([&stop](mp::MidiMap& map) { map.bind(stop); });
+    MP_CHECK(proc.saveMidiMap(), "a learned stop is saved");
+    MP_CHECK(proc.midiMapFileFor(a).loadFileAsString().contains("1101"), "in the organ's file");
+    MP_CHECK(keyboardsIn(a) == 0, "its channels are still those of Settings");
+
+    // The default channels change while it is open: it follows at once.
+    console(proc, 6, 3);
+    MP_CHECK(proc.channelForKeyboard(1) == 6 && proc.channelForKeyboard(2) == 3, "the open organ takes the change");
+    // And at the next start.
+    {
+      mp::MasterpieceProcessor next;
+      next.loadGlobalDefaults();
+      console(next, 7, 4);
+      MP_CHECK(next.loadOrgan(a, 0, true).ok, "the organ loads again");
+      MP_CHECK(next.channelForKeyboard(1) == 7 && next.channelForKeyboard(2) == 4,
+               "with the channels of Settings, not those of the day it was first opened");
+      MP_CHECK(next.keyboardsFollowDefault(), "it has none of its own");
+      MP_CHECK(!next.midiMap().bindingsFor(mp::MidiTargetKind::Switch, 1101).empty(), "the learned stop is there");
+      console(next, 6, 3);
+    }
+
+    // A channel chosen for this organ stays, whatever the default does.
+    proc.setKeyboardForChannel(11, 2);
+    MP_CHECK(!proc.keyboardsFollowDefault(), "the organ has channels of its own now");
+    MP_CHECK(proc.saveMidiMap() && keyboardsIn(a) == 2, "and keeps them in its file");
+    console(proc, 1, 2);
+    MP_CHECK(proc.channelForKeyboard(1) == 6 && proc.channelForKeyboard(2) == 11, "a change of the default leaves them");
+    MP_CHECK(proc.loadOrgan(b, 0, true).ok && proc.channelForKeyboard(2) == 2, "another organ follows the default");
+    MP_CHECK(proc.loadOrgan(a, 0, true).ok && proc.channelForKeyboard(2) == 11, "the first one is as it was left");
+    // Put back on the default by the player.
+    proc.followDefaultChannels();
+    MP_CHECK(proc.keyboardsFollowDefault() && proc.channelForKeyboard(1) == 1 && proc.channelForKeyboard(2) == 2,
+             "and returns to the default when asked");
+    MP_CHECK(proc.saveMidiMap() && keyboardsIn(a) == 0, "its file holds no channels again");
+
+    // A file from before, with a copy of the channels that are still the default.
+    proc.setKeyboardForChannel(11, 2);
+    MP_CHECK(proc.saveMidiMap(), "the organ's own channels are saved");
+    console(proc, 6, 11);
+    MP_CHECK(proc.loadOrgan(a, 0, true).ok && proc.channelForKeyboard(1) == 1, "its pedal is not on the default");
+    console(proc, 1, 11);
+    MP_CHECK(proc.loadOrgan(a, 0, true).ok && proc.keyboardsFollowDefault(),
+             "a copy that says what the default says is no choice of its own");
+
+    // Clear all mappings on the organ's page: its channels go with the rest.
+    proc.setKeyboardForChannel(12, 2);
+    proc.clearOrganMidi();
+    MP_CHECK(proc.keyboardsFollowDefault() && proc.channelForKeyboard(2) == 11,
+             "the organ's mapping cleared, its keyboards are on the default channels");
+
+    for (const auto& f : {a, b}) {
+      proc.settingsFileFor(f).deleteFile();
+      proc.midiMapFileFor(f).deleteFile();
+    }
+    if (hadGlobal) global.replaceWithText(globalText);
+    else global.deleteFile();
+    dir.deleteRecursively();
+  }
+};
+static FollowsDefaultChannelsTest g_followsDefaultChannels;
+
 // The no-DSP tick in Organ settings did nothing: the audio block copied a
 // host parameter over the organ's switch on every block, so the tick was
 // undone within one block and the next save wrote it as off. The switch is
@@ -699,7 +803,9 @@ public:
 
     MP_CHECK(proc.stepperFirst() && pc.frame() == 1 && proc.stopEngaged(901),
              "first goes to frame 1 and recalls it");
-    MP_CHECK(!proc.stepperFirst(), "and stays there");
+    proc.pressGeneralCancel();
+    MP_CHECK(!proc.stopEngaged(901) && proc.stepperFirst() && pc.frame() == 1 && proc.stopEngaged(901),
+             "and recalls it again after a cancel");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 11, "ten on from 1 is 11");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 21, "and 21");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 31 && proc.stopEngaged(901),
@@ -829,7 +935,7 @@ public:
     MP_CHECK(proc.stepperJump(-10) == false, "the first level has none before it");
     MP_CHECK(proc.stepperFirst() && pc.frameRecalled() && proc.lcdState().combination == "L1 G1",
              "First recalls its first general");
-    MP_CHECK(!proc.stepperFirst(), "and has nothing to do there");
+    MP_CHECK(proc.stepperFirst() && pc.frame() == 1 && proc.lcdState().combination == "L1 G1", "and again there");
     proc.setLevelSize(40);
     MP_CHECK(proc.levelSize() == mp::MasterpieceProcessor::kMaxLevelSize, "at most ten generals to a level");
 

@@ -1764,7 +1764,7 @@ public:
     mp::ui::ProcessorPerfRig rig(proc);
     mp::PerformanceCheck check(rig);
     double now = 0.0;
-    check.start(0, mp::ui::ProcessorPerfRig::available(true));
+    check.start(0, mp::ui::ProcessorPerfRig::available());
     const double blockMs = 256.0 * 1000.0 / 48000.0;
     using Clock = std::chrono::steady_clock;
     const auto since = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };

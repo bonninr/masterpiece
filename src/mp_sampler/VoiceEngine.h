@@ -42,6 +42,7 @@
 #include <mutex>
 #include <thread>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace mp {
@@ -209,18 +210,20 @@ struct alignas(64) SampleBuffer {
   // are put in place first, and this is set after (SampleLibrary::Fill).
   struct Arrival {
     std::atomic<bool> here{true};
+    std::atomic<int64_t> bytes{0};   // what its frames will take
+    std::atomic<bool> coded{false};  // and whether they are coded
     Arrival() = default;
-    Arrival(const Arrival& o) : here(o.here.load(std::memory_order_acquire)) {}
+    Arrival(const Arrival& o) { *this = o; }
     Arrival& operator=(const Arrival& o) {
+      bytes.store(o.bytes.load(std::memory_order_relaxed), std::memory_order_relaxed);
+      coded.store(o.coded.load(std::memory_order_relaxed), std::memory_order_relaxed);
       here.store(o.here.load(std::memory_order_acquire), std::memory_order_release);
       return *this;
     }
   };
   Arrival arrival;
   bool here() const { return arrival.here.load(std::memory_order_acquire); }
-  uint32_t coming = 0;       // its place among the samples on their way in
-  int64_t comingBytes = 0;   // what its frames will take
-  bool comingCoded = false;  // and whether they are coded
+  uint32_t coming = 0;  // its place among the samples on their way in
   // releaseHoldsNothing as the file's header answers it, asked while the
   // sample may be on its way in; -1 when read whole.
   int emptyRelease = -1;
@@ -282,7 +285,8 @@ struct alignas(64) SampleBuffer {
   double bytesPerSampleExact() const {
     if (!here())
       return numFrames > 0 && numChannels > 0
-                 ? static_cast<double>(comingBytes) / static_cast<double>(numFrames * numChannels)
+                 ? static_cast<double>(arrival.bytes.load(std::memory_order_relaxed)) /
+                       static_cast<double>(numFrames * numChannels)
                  : 0.0;
     if (coded != nullptr)
       return numFrames > 0 && numChannels > 0
@@ -293,7 +297,7 @@ struct alignas(64) SampleBuffer {
     return wide() ? 3.0 : compact() ? 2.0 : 4.0;
   }
   int64_t residentBytes() const {
-    if (!here()) return comingBytes;
+    if (!here()) return arrival.bytes.load(std::memory_order_relaxed);
     return static_cast<int64_t>(frames.size() * sizeof(float) +
                                 pcm16.size() * sizeof(int16_t) +
                                 pcm24.size() * sizeof(Pcm24) +
@@ -337,8 +341,18 @@ struct alignas(64) SampleBuffer {
 // packs the blocks for less work at decode. A lossy level (#1477) rounds
 // away the bits under each block's noise floor first, the same shift on both
 // sides of every loop's seam; None codes the counts as they are.
+//
+// `room` is the memory it works in, kept by who codes many samples in a row;
+// the plain counts the buffer had stay in it for the next. `ready`: `values` has
+// this sample's counts already, at 24 bits, and the buffer none.
+struct CodeRoom {
+  std::vector<int32_t> values;
+  bool ready = false;
+  SampleBytes coded;
+  decltype(SampleBuffer::pcm24) counts;
+};
 bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level = SplitRiceLevel::Medium,
-                      LossyLevel lossy = LossyLevel::None);
+                      LossyLevel lossy = LossyLevel::None, CodeRoom* room = nullptr);
 
 // The way back: the counts plain again, at 16 or 24 bits as they were coded.
 // False, and the buffer left as it was, when it is not coded or does not
@@ -381,7 +395,7 @@ struct Voice {
   float releaseGain = 1.0f; // envelope during release crossfade
   // The release sample's own level, as GrandOrgue sets it at a note-off: lower
   // for a key let go during the attack, and falling to silence for a staccato
-  // note. Applied a block at a time; 1 and no fall unless switched on.
+  // note: in a line through each block. 1 and no fall unless switched on.
   float releaseLevel = 1.0f;
   float releaseLevelStep = 0.0f;  // fall per frame
   // The longest release its rank allows, in milliseconds; 0 is any (#1784).
@@ -599,10 +613,6 @@ struct Voice {
   // a treble shelf at 3 kHz, as a rank's are. 0 dB is no shelf.
   float pipeBassDb = 0.0f;
   float pipeBrightDb = 0.0f;
-  // The largest sample this pipe has added to the output since the meters
-  // last took it, every gain applied. Measured only while the mixer's meters
-  // are on (setMetering).
-  float meterPeak = 0.0f;
   float windTiltLp[2] = {0.0f, 0.0f};
 
   bool active() const { return phase != VoicePhase::Idle; }
@@ -775,6 +785,13 @@ public:
   void takeRelease(Id pipeId, const int32_t* slots, int count, int list);
   static constexpr int kAwaited = 1 << 30;
   void setSampleArriving(SampleArriving arriving) { arriving_ = std::move(arriving); }
+  // For a render faster than real time (setWaitForStreams), with samples left
+  // on the disk: reads one at once, on the audio thread. True when it is in
+  // memory then, and the pipe starts in its place.
+  using SampleBringer = std::function<bool(Id)>;
+  void setSampleBringer(SampleBringer bring) { bring_ = std::move(bring); }
+  // The samples whose frames a voice reads. Audio thread, between two events.
+  void samplesRead(std::unordered_set<const SampleBuffer*>& out) const;
   // On while samples are on their way in; any thread. Off, a start asks
   // nothing more than it always did.
   void setFilling(bool on) { filling_.store(on, std::memory_order_relaxed); }
@@ -791,14 +808,14 @@ public:
   // every stop leaves hundreds of them sounding at once, each costing what a
   // note costs. Read at each block from sixteen of the frames the voice is
   // about to play.
-  void setReleaseCutoff(float level) { releaseCutoff_ = level > 0.0f ? level : 0.0f; }
+  void setReleaseCutoff(float level) { releaseCutoff_.store(level > 0.0f ? level : 0.0f, std::memory_order_relaxed); }
   // The crossfade from the held sound into its release (#1411): at least
   // `minMs` whatever the organ gives, and its curve. 0 and Linear: as the
   // organ has it.
   enum class ReleaseCurve : uint8_t { Linear, EqualPower, Exponential };
   void setReleaseCrossfade(float minMs, ReleaseCurve curve) {
-    releaseXfadeMinMs_ = minMs > 0.0f ? minMs : 0.0f;
-    releaseCurve_ = curve;
+    releaseXfadeMinMs_.store(minMs > 0.0f ? minMs : 0.0f, std::memory_order_relaxed);
+    releaseCurve_.store(curve, std::memory_order_relaxed);
   }
   // The release's gain coming in and the held sound's going out, `t` from 0
   // to 1 across the crossfade.
@@ -1164,9 +1181,18 @@ public:
   void setWalkSlots(size_t slots) { walkSlots_ = slots > 0 ? slots : kNoWalk; }
   uint64_t sharedWalks() const { return sharedWalks_; }
   uint64_t framesInRuns() const { return runFrames_.load(std::memory_order_relaxed); }
+  // Whether the tails that read between their frames at the same places are
+  // added up first and read once (RunClock), and the frames of them so played.
+  void setSharedClocks(bool on) { sharedClocks_ = on; }
+  uint64_t framesByClock() const { return clockFrames_.load(std::memory_order_relaxed); }
   // How many buses renderBuses() is given, so each thread has room for a
   // share of every one. Off the audio thread; restarts the threads.
   void setBusCount(int buses);
+  // There are `outputs` mixer outputs from the next block on. What sounds on
+  // one that is gone, or is still to begin there, goes on where `where` sends
+  // its pipe: a voice that no output renders is silent and never ends. Not
+  // while a block renders.
+  void keepToOutputs(int outputs, const std::function<int(Id pipeId)>& where);
   // Advance the block counter once per audio block. render() does this itself
   // when called for all voices; a caller rendering bus by bus must call it
   // exactly once instead, or voice ages drift by the number of buses.
@@ -1264,6 +1290,8 @@ public:
   // buffer, their peak taken, and then added to the output; the others
   // render as they always did. slices 0 is off: nothing is measured. Over
   // `slices` blocks every pipe is measured once, and each block costs the same.
+  // A tail rendered ahead of its time is measured at each visit instead,
+  // several times a reading.
   void setMetering(int slice, int slices) {
     meterSlice_ = slice;
     meterSlices_ = slices > 0 ? slices : 0;
@@ -1274,11 +1302,10 @@ public:
   // thread, once the render is done.
   template <typename F>
   void takeMeterPeaks(F&& f) {
-    for (size_t i = 0; i < scanEnd_ && i < voices_.size(); ++i) {
-      Voice& v = voices_[i];
-      if (v.meterPeak <= 0.0f) continue;
-      f(v.rankIndex, v.mixBus, v.meterPeak);
-      v.meterPeak = 0.0f;
+    for (MeterPeak& m : meterPeaks_) {
+      if (m.peak <= 0.0f) continue;
+      f(m.rank, m.pair, m.peak);
+      m.peak = 0.0f;
     }
   }
   float liveGainFor(const Voice& v) const {
@@ -1478,11 +1505,12 @@ public:
   // nothing: on, every pipe on a moving chest renders through its own filter.
   static constexpr float kWindBrightnessOn = 3.0f;
   void setWindBrightness(float perDeviation) {
+    // The value first: a pipe that sees the count move reads the new one.
     const float now = std::max(0.0f, perDeviation);
-    if (now != windBrightness_) ++tiltSetting_;
-    windBrightness_ = now;
+    if (now != windBrightness_.exchange(now, std::memory_order_relaxed))
+      tiltSetting_.fetch_add(1, std::memory_order_release);
   }
-  float windBrightness_ = 0.0f;
+  std::atomic<float> windBrightness_{0.0f};
   // One tilt filter for every pipe sounding into a bus (#1569), in place of one
   // for each pipe. The tilt is a fixed one-pole low-pass and a gain
   // t(n) = a + b * n that each pipe ramps across the block, so the pipes'
@@ -1591,8 +1619,10 @@ public:
   // decoded whole. Fewer wait for their own arithmetic, and whole blocks take
   // less of it. The switch MP_FEAT_GROUP_READS=0 keeps it off.
   // The sound is the same to the bit. Before playing starts.
-  // Adaptive samples are read so from this many on: with fewer, the memory
-  // keeps up with whole blocks, which serve the next strike of the same pipe.
+  // Adaptive samples are read so from this many on. With fewer, the memory
+  // keeps up with whole blocks: the streamer thread decodes them ahead, and
+  // they serve the next strike of the same pipe. By groups the render threads
+  // decode everything, and a chord of Friesach took a quarter more of four.
   static constexpr size_t kAdaptiveReadThreads = 6;
   static constexpr int kGroupReadThreads = 17;
   void setGroupReads(bool on, bool tails = true);
@@ -1732,6 +1762,7 @@ private:
   // sagging chest darkens them, above 0 a rising one brightens them. 0 off
   // the wind model and while the chest holds its pressure.
   float windTiltFor(const Voice& v) const;
+  int fitCrossfade(Voice& v) const;
   void renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
                       DecodeScratch* scratch, int at);
   // A release to or from a coded sample, started in phase (Voice::alignPending).
@@ -1920,7 +1951,7 @@ private:
   std::vector<RunSums> runSums_;  // by thread
   std::atomic<uint64_t> runFrames_{0};
   // Counts the changes to what a run's tilt was worked out from.
-  uint16_t tiltSetting_ = 0;
+  std::atomic<uint16_t> tiltSetting_{0};
   // Whether a voice's tail can be a run from its next frame on, or from the
   // next group's: `lead` frames of it come first then.
   bool runFits(const Voice& v, int& lead) const;
@@ -1934,6 +1965,12 @@ private:
   // One read between the frames, exactly to `to`; `level` is what a count is worth.
   int playShifted(size_t slot, int at, int to, float level, RunSums& sums);
   bool shiftedRuns_ = featureOn("shifted-runs", true);
+  // The same into the sum of the tails that read with its clock; false near its
+  // sample's end. And that sum read between its frames, into the thread's.
+  bool addToClock(size_t slot, int at, int to, float level, RunSums& sums);
+  void readClock(RunSums& sums);
+  bool sharedClocks_ = featureOn("shared-clocks", true);
+  std::atomic<uint64_t> clockFrames_{0};
   void prefetchRun(const TailRun& r, int lines) const;
   // Back among the others: what is done of it already is waited for.
   void comeBack(uint32_t slot);
@@ -1964,9 +2001,23 @@ private:
   // tens of thousands of empty slots a block for a few hundred sounding.
   size_t scanEnd_ = 0;
   int meterSlice_ = 0, meterSlices_ = 0;
-  float releaseCutoff_ = 0.0f;
-  float releaseXfadeMinMs_ = 0.0f;
-  ReleaseCurve releaseCurve_ = ReleaseCurve::Linear;
+  // The largest sample the pipe of each voice slot has added to the output since
+  // the meters last took it, every gain applied; written only while they are on.
+  struct MeterPeak {
+    float peak = 0.0f;
+    int16_t rank = -1, pair = -1;
+  };
+  std::vector<MeterPeak> meterPeaks_;
+  void heard(size_t slot, float peak, int rank, int pair) {
+    MeterPeak& m = meterPeaks_[slot];
+    const auto r = static_cast<int16_t>(rank), p = static_cast<int16_t>(pair);
+    if (m.rank != r || m.pair != p) m = {0.0f, r, p};
+    m.peak = std::max(m.peak, peak);
+  }
+  // Set by the player while the sound threads read them.
+  std::atomic<float> releaseCutoff_{0.0f};
+  std::atomic<float> releaseXfadeMinMs_{0.0f};
+  std::atomic<ReleaseCurve> releaseCurve_{ReleaseCurve::Linear};
   int polyphony_ = 0;
   // The voices to take when there is no free slot. Those dying away wait in
   // the order they were released, oldest first: a slot with the tag it was
@@ -1992,7 +2043,17 @@ private:
   uint64_t stealBlock_ = 0;
   SampleProvider provider_;
   SampleArriving arriving_;
+  SampleBringer bring_;
   std::atomic<bool> filling_{false};
+  bool bringsSamples() const {
+    return filling_.load(std::memory_order_relaxed) && waitsForStreams() && bring_ != nullptr;
+  }
+  // The sample, read now where the render can wait for it; null when it is
+  // not in memory.
+  const SampleBuffer* sampleNow(Id id) const {
+    const SampleBuffer* const buf = provider_ ? provider_(id) : nullptr;
+    return buf == nullptr && bringsSamples() && bring_(id) ? provider_(id) : buf;
+  }
   // The held keys whose pipe's sample is on its way in. The audio thread's
   // own; room made in prepare().
   struct Awaited {

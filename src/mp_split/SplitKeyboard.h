@@ -40,6 +40,8 @@
 #include <cstring>
 #include <type_traits>
 
+#include "../mp_control/MovingController.h"
+
 namespace mp::split {
 
 enum class Role : uint8_t { None = 0, Lower, Upper, Solo, Pedal };
@@ -223,6 +225,10 @@ public:
   }
   void clearLamps() { lampCount_ = 0; }
   void resendLamps() { std::fill(std::begin(lampSent_), std::end(lampSent_), static_cast<int8_t>(-1)); }
+  // Every one lit goes dark, as the program quits.
+  void putOutLamps() {
+    for (int c = 0; c < kControlCount; ++c) putOutLamp(c);
+  }
 
   // For tests and the glue alike.
   bool enabled() const { return enabled_; }
@@ -240,7 +246,8 @@ private:
   void setOn(bool on);
   void resoundHeld();
   void releaseAll();
-  void forgetKeys();
+  void letGo();       // what the split holds
+  void forgetKeys();  // and every key known to be down
   void keyOn(int note, int velocity);
   void keyOff(int note);
   void sendOn(Role r, int note, int velocity);
@@ -257,6 +264,7 @@ private:
   void publish();
   void emit(uint8_t status, uint8_t d1, uint8_t d2);
   void updateLamps();
+  void putOutLamp(int control);  // where it was sent, when it is lit
   int lowestHeldUpTo(int top) const;
   int highestHeldFrom(int bottom) const;
 
@@ -283,6 +291,7 @@ private:
   Presets presets_;
   int preset_ = -1;
   std::array<Trigger, kControlCount> triggers_{};
+  std::array<MovingController, kControlCount> ways_{};  // a pedal's way on each control
   int learning_ = -1;
   int sourceDevice_ = 0, ownDevice_ = 0;
   double nowMs_ = 0.0;
@@ -291,7 +300,9 @@ private:
 
   bool held_[128] = {};
   uint8_t velocity_[128] = {};
-  bool raw_[128] = {};      // passed on unsplit while the split was off
+  // Keys that went down beside the split, by input: it was off, or read
+  // another keyboard. Their releases pass on as well.
+  uint64_t raw_[128] = {};
   int8_t zoneOfKey_[128];   // -1 when not held
   Sent sent_[128];
   uint16_t count_[kRoleCount + 1][128] = {};  // notes sounding per role, by how many keys

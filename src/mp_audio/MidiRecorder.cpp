@@ -1,6 +1,7 @@
 #include "MidiRecorder.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace mp {
 
@@ -11,7 +12,16 @@ MidiRecorder::MidiRecorder() {
 }
 
 void MidiRecorder::prepare(double sampleRate) {
+  const double was = sampleRate_;
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
+  if (sampleRate_ == was) return;
+  const auto moved = [by = sampleRate_ / was](int64_t at) {
+    return static_cast<int64_t>(std::llround(static_cast<double>(at) * by));
+  };
+  for (auto& e : events_) e.samplePos = moved(e.samplePos);
+  writePos_ = moved(writePos_);
+  blockStart_ = moved(blockStart_);
+  playPos_ = moved(playPos_);
 }
 
 void MidiRecorder::startRecording(Take take) {
@@ -57,14 +67,28 @@ void MidiRecorder::clear() {
   saved_ = false;
   writePos_ = playPos_ = 0;
   playIndex_ = 0;
-  held_.clear();
+  // What playback holds stays listed: the next block lets go of it.
   registration_ = false;
   registrationEvents_ = 0;
   organ_.clear();
 }
 
+void MidiRecorder::takeOver(MidiRecorder& other) {
+  other.prepare(sampleRate_);
+  state_ = State::Idle;
+  events_.swap(other.events_);
+  saved_ = other.saved_;
+  writePos_ = other.writePos_;
+  playPos_ = 0;
+  playIndex_ = 0;
+  registration_ = other.registration_;
+  registrationEvents_ = other.registrationEvents_;
+  organ_.swap(other.organ_);
+}
+
 void MidiRecorder::captureRegistration(uint32_t switchId, bool engaged) {
   if (state_ != State::Recording) return;
+  saved_ = false;
   events_.push_back({writePos_, registrationEvent(switchId, engaged), 0});
   registration_ = true;
   ++registrationEvents_;
@@ -150,6 +174,7 @@ void MidiRecorder::captureLive(const juce::MidiMessage& message, int deviceId) {
       events_.begin(), events_.end(), blockStart_,
       [](int64_t pos, const Event& e) { return pos < e.samplePos; });
   events_.insert(at, Event{blockStart_, message, deviceId});
+  saved_ = false;
 }
 
 void MidiRecorder::releaseHeld(std::vector<Playback>& out) {
@@ -168,7 +193,9 @@ void MidiRecorder::process(juce::MidiBuffer& midi, int numSamples,
   // so each pipe gets its release; `out` is never captured, so they stay out
   // of the take.
   if (restarted_ || state_ != State::Playing) releaseHeld(out);
+  letGo_ = restarted_ || (played_ && state_ != State::Playing);
   restarted_ = false;
+  played_ = state_ == State::Playing;
 
   if (state_ == State::Recording) {
     blockStart_ = writePos_;
@@ -178,6 +205,7 @@ void MidiRecorder::process(juce::MidiBuffer& midi, int numSamples,
       // late block rather than a fault, which is the right trade for a feature
       // the player switches on knowingly.
       events_.push_back({writePos_ + meta.samplePosition, meta.getMessage(), 0});
+      saved_ = false;
     }
     writePos_ += numSamples;
     return;
@@ -200,7 +228,7 @@ void MidiRecorder::process(juce::MidiBuffer& midi, int numSamples,
         const int note = e.message.getNoteNumber();
         // The key let go: it is no longer held by playback.
         for (size_t i = 0; i < held_.size(); ++i)
-          if (held_[i].channel == channel && held_[i].note == note) {
+          if (held_[i].deviceId == e.deviceId && held_[i].channel == channel && held_[i].note == note) {
             held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i));
             break;
           }
@@ -261,10 +289,19 @@ bool MidiRecorder::writeTake(const juce::File& file, const std::vector<TakeEvent
     mf.addTrack(track);
   }
 
+  return writeMidi(file, mf);
+}
+
+bool MidiRecorder::writeMidi(const juce::File& file, const juce::MidiFile& midi, int format) {
   file.getParentDirectory().createDirectory();
-  file.deleteFile();
-  std::unique_ptr<juce::FileOutputStream> out(file.createOutputStream());
-  return out != nullptr && mf.writeTo(*out);
+  juce::TemporaryFile fresh(file);
+  {
+    juce::FileOutputStream out(fresh.getFile());
+    if (!out.openedOk() || !midi.writeTo(out, format)) return false;
+    out.flush();
+    if (out.getStatus().failed()) return false;
+  }
+  return fresh.overwriteTargetFileWithTemporary();
 }
 
 bool MidiRecorder::saveToFile(const juce::File& file, const DeviceName& nameOf) {
@@ -282,7 +319,11 @@ bool MidiRecorder::loadFromFile(const juce::File& file, const DeviceId& idOf) {
   if (!mf.readFrom(in)) return false;
   mf.convertTimestampTicksToSeconds();
 
-  clear();
+  // Read whole before it replaces the take that is there: a file with nothing
+  // to play leaves that one.
+  std::vector<Event> events;
+  std::string organName;
+  size_t registrationEvents = 0;
   for (int t = 0; t < mf.getNumTracks(); ++t) {
     const auto* track = mf.getTrack(t);
     // The console a track was played on, by the name it opens with; a track
@@ -297,28 +338,33 @@ bool MidiRecorder::loadFromFile(const juce::File& file, const DeviceId& idOf) {
     for (int i = 0; i < track->getNumEvents(); ++i) {
       const auto& m = track->getEventPointer(i)->message;
       // Tempo and names carry no performance; the registration does.
-      if (std::string organ; readOrgan(m, organ)) organ_ = organ;
+      if (std::string organ; readOrgan(m, organ)) organName = organ;
       uint32_t id = 0;
       bool on = false;
       const bool registration = readRegistration(m, id, on);
       if (m.isMetaEvent() && !registration) continue;
-      registration_ = registration_ || registration;
-      if (registration) ++registrationEvents_;
-      events_.push_back(
+      if (registration) ++registrationEvents;
+      events.push_back(
           {static_cast<int64_t>(m.getTimeStamp() * sampleRate_), m, device});
     }
   }
-  std::stable_sort(events_.begin(), events_.end(),
+  if (events.empty()) return false;
+  std::stable_sort(events.begin(), events.end(),
                    [](const Event& a, const Event& b) {
                      return a.samplePos < b.samplePos;
                    });
+  clear();
+  events_.swap(events);
+  organ_ = std::move(organName);
+  registrationEvents_ = registrationEvents;
+  registration_ = registrationEvents > 0;
   // The take came from a file, so it is on disk: a new recording may replace
   // it without asking.
-  saved_ = !events_.empty();
+  saved_ = true;
   // The write head sits at the end of the take, so that recording on from here
   // carries on after what the file holds.
-  writePos_ = events_.empty() ? 0 : events_.back().samplePos + 1;
-  return !events_.empty();
+  writePos_ = events_.back().samplePos + 1;
+  return true;
 }
 
 } // namespace mp

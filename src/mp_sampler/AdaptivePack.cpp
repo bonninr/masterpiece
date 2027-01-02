@@ -28,15 +28,6 @@ constexpr int kRuns = 4;
 constexpr int kMaxBits = 25;  // a value and its odd bits in the four bytes loaded
 constexpr int kHead = 1 + kRuns;
 
-int bitsFor(int32_t lowest, int32_t highest) {
-  // The sign's bit and what the larger side needs.
-  const uint32_t m = static_cast<uint32_t>(highest < 0 ? 0 : highest) | static_cast<uint32_t>(lowest < 0 ? ~lowest : 0);
-  if (lowest == 0 && highest == 0) return 0;
-  int bits = 1;
-  while (bits < 32 && (m >> (bits - 1)) != 0) ++bits;
-  return bits;
-}
-
 // Where eight values of a width lie in its `width` bytes: for each half, the
 // byte it is loaded from, the bytes of each value, and the shift that brings
 // the value to the top of its 32 bits.
@@ -629,51 +620,132 @@ size_t bytesOf(const uint8_t* p, size_t size, int channels) {
 }
 }  // namespace
 
+namespace {
+// What a group is written in before it goes to the stream: the head, five
+// frames of each lane and 25 bits a value, and what the last store runs over.
+constexpr size_t kGroupRoom = static_cast<size_t>(kHead + 3 * kLanes * kAdaptiveOrder + 2 * kAdaptiveFrames * kMaxBits / 8 + 16);
+
+// The steps of the lanes, four values each: `x` from the first step on, with the
+// kAdaptiveOrder steps before each lane ahead of it.
+void toLanes(const int32_t* v, int channels, int32_t* x) {
+  const int n = steps(channels);
+  if (channels == 2) {
+    const int32_t* const w = v + kAdaptiveFrames;
+    for (int t = -kAdaptiveOrder; t < n; ++t) {
+      int32_t* const to = x + t * kLanes;
+      to[0] = v[2 * t];
+      to[1] = v[2 * t + 1];
+      to[2] = w[2 * t];
+      to[3] = w[2 * t + 1];
+    }
+  } else {
+    for (int t = -kAdaptiveOrder; t < n; ++t)
+      for (int l = 0; l < kLanes; ++l) x[t * kLanes + l] = v[laneStart(l, 1) + t];
+  }
+}
+
+// `count` values of `from`, each less the one four before it, into `to`: the next order's
+// differences. What the values of each run have in their bits, a negative one's
+// turned over, goes to `seen`: its highest bit is the largest value's.
+void nextOrder(const int32_t* from, int32_t* to, int before, int run, uint32_t* seen) {
+  for (int i = -before; i < 0; ++i) to[i] = from[i] - from[i - kLanes];
+  for (int r = 0; r < kRuns; ++r, from += run, to += run) {
+    uint32_t any[kLanes] = {}, sign[kLanes] = {};
+    for (int i = 0; i < run; i += kLanes)
+      for (int l = 0; l < kLanes; ++l) {
+        const int32_t d = from[i + l] - from[i + l - kLanes];
+        to[i + l] = d;
+        any[l] |= static_cast<uint32_t>(d ^ (d >> 31));
+        sign[l] |= static_cast<uint32_t>(d);
+      }
+    seen[2 * r] = any[0] | any[1] | any[2] | any[3];
+    seen[2 * r + 1] = sign[0] | sign[1] | sign[2] | sign[3];
+  }
+}
+
+// The bits a run needs: none when every value is nothing, or the sign's and what the largest needs.
+int bitsOf(uint32_t any, uint32_t values) {
+  if (values == 0) return 0;
+  int bits = 1;
+  while (any != 0) {
+    any >>= 1;
+    ++bits;
+  }
+  return bits;
+}
+
+// `count` values of `w` bits each, the first one's lowest bit first.
+unsigned char* putBits(const int32_t* x, int count, int w, unsigned char* out) {
+  const uint64_t mask = (uint64_t{1} << w) - 1;
+  uint64_t held = 0;
+  int have = 0;
+  for (int i = 0; i < count; i += 2) {
+    const uint64_t two = (static_cast<uint32_t>(x[i]) & mask) | (static_cast<uint32_t>(x[i + 1]) & mask) << w;
+    held |= two << have;
+    have += 2 * w;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    for (int b = 0; b < 8; ++b) out[b] = static_cast<unsigned char>(held >> (8 * b));
+#else
+    std::memcpy(out, &held, 8);
+#endif
+    out += have >> 3;
+    held >>= have & ~7;
+    have &= 7;
+  }
+  return out;
+}
+}  // namespace
+
 void adaptivePack(const int32_t* v, int channels, SampleBytes& out) {
   const int values = kAdaptiveFrames * channels, run = values / kRuns;
   // What each order costs. One more order is one more sum to undo, so it has
   // to save about a hundredth.
   constexpr int kOrderCost = 8;
-  int32_t e[2 * (kAdaptiveFrames + kAdaptiveOrder)];
-  std::copy(v - kAdaptiveOrder * channels, v + values, e);
-  int32_t best[2 * kAdaptiveFrames], x[2 * kAdaptiveFrames];
-  int bestBits[kRuns] = {}, order = 0, least = -1;
+  // Each order's differences in the lanes' order, the steps before them first.
+  constexpr int kBefore = kAdaptiveOrder * kLanes;
+  int32_t room[kAdaptiveOrder + 1][kBefore + 2 * kAdaptiveFrames];
+  int bits[kRuns] = {}, order = 0, least = -1;
+  toLanes(v, channels, room[0] + kBefore);
   for (int o = 0; o <= kAdaptiveOrder; ++o) {
-    // The differences of the order before, from the end back.
-    if (o > 0)
-      for (int i = values + kAdaptiveOrder * channels - 1; i >= o * channels; --i) e[i] -= e[i - channels];
-    for (int l = 0; l < kLanes; ++l)
-      for (int t = 0; t < steps(channels); ++t)
-        x[t * kLanes + l] = e[kAdaptiveOrder * channels + laneStart(l, channels) + t * channels];
-    int bits[kRuns], cost = o * (3 * kLanes + kOrderCost);
+    uint32_t seen[2 * kRuns];
+    if (o == 0) {
+      const int32_t* x = room[0] + kBefore;
+      for (int r = 0; r < kRuns; ++r, x += run) {
+        uint32_t any = 0, sign = 0;
+        for (int i = 0; i < run; ++i) {
+          any |= static_cast<uint32_t>(x[i] ^ (x[i] >> 31));
+          sign |= static_cast<uint32_t>(x[i]);
+        }
+        seen[2 * r] = any;
+        seen[2 * r + 1] = sign;
+      }
+    } else {
+      nextOrder(room[o - 1] + kBefore, room[o] + kBefore, (kAdaptiveOrder - o) * kLanes, run, seen);
+    }
+    int need[kRuns], cost = o * (3 * kLanes + kOrderCost);
     bool fits = true;
     for (int r = 0; r < kRuns; ++r) {
-      const auto [lo, hi] = std::minmax_element(x + r * run, x + (r + 1) * run);
-      bits[r] = bitsFor(*lo, *hi);
-      fits = fits && bits[r] <= kMaxBits;
-      cost += bits[r] * run / 8;
+      need[r] = bitsOf(seen[2 * r], seen[2 * r + 1]);
+      fits = fits && need[r] <= kMaxBits;
+      cost += need[r] * run / 8;
     }
     if (!fits || (least >= 0 && cost >= least)) continue;
     order = o;
     least = cost;
-    std::copy_n(x, values, best);
-    std::copy_n(bits, kRuns, bestBits);
+    std::copy_n(need, kRuns, bits);
   }
-  out.push_back(static_cast<uint8_t>(order));
-  for (const int b : bestBits) out.push_back(static_cast<uint8_t>(b));
+  unsigned char group[kGroupRoom];
+  unsigned char* p = group;
+  *p++ = static_cast<unsigned char>(order);
+  for (const int b : bits) *p++ = static_cast<unsigned char>(b);
   for (int o = 1; o <= order; ++o)
     for (int l = 0; l < kLanes; ++l)
       for (int b = 0; b < 3; ++b)
-        out.push_back(static_cast<uint8_t>(static_cast<uint32_t>(v[laneStart(l, channels) - o * channels]) >> (8 * b)));
-  for (int r = 0; r < kRuns; ++r) {
-    uint64_t held = 0;
-    int have = 0;
-    const int w = bestBits[r];
-    for (int i = 0; i < run && w > 0; ++i) {
-      held |= static_cast<uint64_t>(static_cast<uint32_t>(best[r * run + i]) & ((1u << w) - 1u)) << have;
-      for (have += w; have >= 8; have -= 8, held >>= 8) out.push_back(static_cast<uint8_t>(held));
-    }
-  }
+        *p++ = static_cast<unsigned char>(static_cast<uint32_t>(v[laneStart(l, channels) - o * channels]) >> (8 * b));
+  const int32_t* const x = room[order] + kBefore;
+  for (int r = 0; r < kRuns; ++r)
+    if (bits[r] > 0) p = putBits(x + r * run, run, bits[r], p);
+  out.insert(out.end(), group, p);
 }
 
 size_t adaptiveUnpack(const uint8_t* p, size_t size, int channels, int valueBytes, unsigned char* out,

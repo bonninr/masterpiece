@@ -106,6 +106,11 @@ public:
     }
   }
 
+  // A device that is no longer there: it takes its id again when it is back.
+  void leave(int id) {
+    if (valid(id)) devices_[static_cast<size_t>(id) - 1].present = false;
+  }
+
   // The id for a device already known by this name, or 0. Does not assign.
   int lookup(const std::string& name) const {
     for (size_t i = 0; i < devices_.size(); ++i)

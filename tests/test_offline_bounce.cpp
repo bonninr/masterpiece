@@ -8,6 +8,7 @@
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_core/TestSound.h"
+#include "../src/mp_core/Utf8Path.h"
 
 #include <algorithm>
 #include <chrono>
@@ -114,7 +115,7 @@ public:
     o.lastKey = 48;
     o.keyStep = 6;
     o.roomSeconds = 1.0;
-    const mp::TestSoundResult r = mp::writeTestSound(dir, o);
+    const mp::TestSoundResult r = mp::writeTestSound(mp::utf8Of(dir), o);
     MP_CHECK(r.ok, "the organ is written: " + r.error);
     const juce::File odf(juce::String::fromUTF8(r.organFile.u8string().c_str()));
     const juce::File room(juce::String::fromUTF8(r.roomFile.u8string().c_str()));

@@ -37,7 +37,7 @@ floating point and held in memory.
 | **16-bit storage** | Samples are requantised to 16 bits against each file's own peak, so a quiet stop still uses every bit. |
 | **Mono folding** | A stereo sample set is folded to mono as it loads. |
 | **Lossless compression** | Each 16- and 24-bit sample is held coded, about a third of its plain size, and decoded as it plays. The output is bit-for-bit identical to the plain samples. |
-| **Sample cache** | The decoded, converted samples are written to one file, so the next load of the same organ with the same settings is one sequential read of that file, where a first load decodes 12,148. |
+| **Sample cache** | The decoded, converted samples are written to one file, so the next load of the same organ with the same settings reads that one file, where a first load decodes 12,148. |
 | **Load-time rate conversion** | Samples are converted to the audio device's rate as they load, so playback needs no per-voice rate conversion. |
 
 ## Memory

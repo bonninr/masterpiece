@@ -17,8 +17,9 @@
 // writes into a folder of its own inside the organs folder first, and moves
 // the files into place only once every one of them has been read whole: a
 // package cut short, a damaged file or a cancel leaves the organs folder as it
-// was. Upgrading writes the package's files over the installed ones and keeps
-// the rest, as a patch expects.
+// was, and so does a file that cannot be replaced: what was moved before it
+// goes back. Upgrading writes the package's files over the installed ones and
+// keeps the rest, as a patch expects.
 //
 // JUCE-free: the window that drives it is in mp_ui.
 #pragma once
@@ -57,6 +58,15 @@ struct InstallComponent {
 // names and versions).
 std::vector<InstallComponent> packageComponents(const OrganArchive& archive,
                                                 const std::string& smallFilesDir);
+
+// What a package holds locked for the program it was made for: samples named
+// .hbw, organ definitions named .Organ.Hauptwerk.hbx or .Organ_Hauptwerk_hbx
+// or with the lock's mark in front of their text. Counted, never decoded.
+struct LockedFiles {
+  int samples = 0, lockedSamples = 0;
+  int definitions = 0, lockedDefinitions = 0;
+};
+LockedFiles lockedFiles(const OrganArchive& archive, const std::string& smallFilesDir);
 
 // The components installed in an organs folder, or in any folder laid out
 // like one (a Hauptwerk library).

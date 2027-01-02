@@ -76,7 +76,7 @@ The list and the fetched corrections are kept in the `spinorama` folder beside `
 
 An EQ profile is a set of output EQ bands with a name, such as "Studio monitors" or "Church speakers". Profiles belong to your speakers, so every organ uses them.
 
-- **Save as profile...** keeps the pair's bands under a name.
+- **Save as profile...** keeps the pair's bands under a name. Masterpiece asks first when another profile has that name.
 - The **Profile** list chooses the profile a pair follows; **No profile** gives the pair its own bands again.
 - A change to the bands of a pair that follows a profile changes the profile, and every pair that follows it.
 - **Delete profile** removes the profile from the list.

@@ -29,11 +29,13 @@ juce::StringArray midiPortLabels(
     const std::function<juce::String(const juce::MidiDeviceInfo&)>& lasting = lastingMidiIdentifier);
 
 // The port among `ports` that each label in `wanted` names, in order, or -1
-// where none does. `labels` are the ports' labels from midiPortLabels. A
-// label saved before ports were labelled is a bare name: it names the first
-// port of that name that no other wanted label names. No port is named twice.
-juce::Array<int> midiPortsForLabels(const juce::StringArray& wanted,
-                                    const juce::Array<juce::MidiDeviceInfo>& ports,
-                                    const juce::StringArray& labels);
+// where none does. `labels` are the ports' labels from midiPortLabels. A label
+// with a USB socket names the port in that socket, also where its twin is not
+// plugged in and the port's label is its bare name. A label saved before ports
+// were labelled is a bare name: it names the first port of that name that no
+// other wanted label names. No port is named twice.
+juce::Array<int> midiPortsForLabels(
+    const juce::StringArray& wanted, const juce::Array<juce::MidiDeviceInfo>& ports, const juce::StringArray& labels,
+    const std::function<juce::String(const juce::MidiDeviceInfo&)>& lasting = lastingMidiIdentifier);
 
 } // namespace mp

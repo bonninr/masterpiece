@@ -81,9 +81,17 @@ inline int getValue(const uint8_t* p) {
   return static_cast<int>(u);
 }
 
-// A type mask: bit n for type n, 21 bits in 3 bytes.
-inline void putMask(std::vector<uint8_t>& out, uint32_t mask) { putValue(out, static_cast<int>(mask & 0x1FFFFF)); }
-inline uint32_t getMask(const uint8_t* p) { return static_cast<uint32_t>(getValue(p)) & 0x1FFFFF; }
+// A type mask: bit n for type n, 7 to a byte, low first. 3 bytes hold the
+// first 21 types, 4 the first 28.
+inline void putMask(std::vector<uint8_t>& out, uint32_t mask, size_t bytes = 3) {
+  for (size_t i = 0; i < bytes; ++i) out.push_back(static_cast<uint8_t>((mask >> (7 * i)) & 0x7F));
+}
+inline uint32_t getMask(const uint8_t* p, size_t bytes = 3) {
+  static_assert(kTypeCount <= 28, "a type mask of 4 bytes holds 28 types");
+  uint32_t mask = 0;
+  for (size_t i = 0; i < bytes; ++i) mask |= static_cast<uint32_t>(p[i] & 0x7F) << (7 * i);
+  return mask;
+}
 
 // Text: UTF-8 in groups of up to 7 bytes, each group led by a byte holding
 // their high bits (bit n for byte n of the group), as sample dumps pack.

@@ -33,6 +33,10 @@ namespace mp {
 // divisions, and its divisionals belong to the first of them (#1523).
 Id playedDivision(const OrganModel& model, Id div);
 
+// The division a keyboard plays: the file's hint, or failing that the division
+// that lists the keyboard as its own, the lowest of several; 0 for none.
+Id divisionOfKeyboard(const OrganModel& model, Id keyboard);
+
 class PlayerCombinations {
 public:
   // One thing a registration can hold. A stop is recalled as a stop, so it
@@ -137,6 +141,12 @@ public:
   // organ has loaded.
   PlayerCombinations() { reset({}, {}); }
   void reset(std::vector<Element> elements, std::vector<Division> divisions);
+  // Another for the same organ with nothing stored, the player's choices for
+  // it kept: a combination set is read into it beside the one in use.
+  PlayerCombinations emptyTwin() const;
+  // That one in the place of `before`, with the audio held: a flash under way
+  // keeps what was lit before it, no longer true here.
+  void replaces(const PlayerCombinations& before) { litMoves_ = before.litMoves_ + 1; }
   const std::vector<Element>& elements() const { return elements_; }
   const std::vector<Division>& divisions() const { return divisions_; }
 

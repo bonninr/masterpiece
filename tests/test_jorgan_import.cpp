@@ -542,8 +542,9 @@ public:
 <style><name>label</name><layers>
   <image><file>off.png</file><fill>BOTH</fill><border><top>2</top><left>2</left><bottom>2</bottom><right>2</right></border></image>
   <text><binding>name</binding><padding><top>4</top><left>30</left><bottom>4</bottom><right>30</right></padding>
-    <font><name>SansSerif</name><style>0</style><size>12</size></font></text>
+    <font><name>SansSerif</name><style>0</style><size>12</size></font><color>#ffffff</color></text>
 </layers></style>
+<style><name>odd</name><layers><text><binding>name</binding><color>yellow</color></text></layers></style>
 </styles></skin>)";
     }
     std::string text = kDisposition;
@@ -579,6 +580,10 @@ public:
     const juce::Image label = image("skin/c1-e50.png");
     MP_CHECK(label.getWidth() >= 30, "the label stretched past its picture by its text's padding, got " +
                                          std::to_string(label.getWidth()));
+    int white = 0;
+    for (int y = 0; y < label.getHeight(); ++y)
+      for (int px = 0; px < label.getWidth(); ++px) white = std::max(white, static_cast<int>(label.getPixelAt(px, y).getBlue()));
+    MP_CHECK(white > 40, "its text white, as \"#ffffff\" says: " + std::to_string(white));
     MP_CHECK(fs::exists(work / "skin/c1-e2-3.png") && !fs::exists(work / "skin/c1-e2-4.png"), "the shoe's four frames");
 
     mp::OdfLoader loader;

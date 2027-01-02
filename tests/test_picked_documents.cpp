@@ -53,6 +53,16 @@ public:
     MP_CHECK(copy.hasIdenticalContentTo(document), "and the first copy stays as it was");
     MP_CHECK(ours.getNumberOfChildFiles(juce::File::findFiles) == 2, "no part files are left");
 
+    // The ending goes after the whole name, and a file the chooser did not
+    // ask about is kept.
+    const auto anne = theirs.getChildFile("St. Anne");
+    MP_CHECK(mp::ui::withEnding(anne, ".mid") == theirs.getChildFile("St. Anne.mid"), "a name with a point is kept whole");
+    MP_CHECK(mp::ui::withEnding(document, ".mid") == document, "a name with the ending stays");
+    theirs.getChildFile("St. Anne.mid").replaceWithText("the first");
+    const auto next = mp::ui::withEnding(anne, ".mid");
+    MP_CHECK(!next.exists() && next.hasFileExtension(".mid") && next.getFileName().startsWith("St. Anne"),
+             "a second one takes a name of its own: " + next.getFileName().toStdString());
+
     // Failures are told.
     MP_CHECK(!mp::ui::writeToDocument(juce::URL(theirs.getChildFile("no.mid")), ".mid",
                                       [](const juce::File&) { return false; }),

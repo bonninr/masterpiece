@@ -8,6 +8,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "DisplayLevels.h"
 #include "MixerStrip.h"
 #include "Scopes.h"
 #include "ScrollHost.h"
@@ -106,12 +107,14 @@ private:
       if (onResize) onResize();
     }
   } footer_;
-  // Shows the rows of this part, fewer in Simple mode (General > Display mode).
+  // Shows the rows of this part that the display mode has (General > Display
+  // mode), and the next one's after More.
   void applyPart();
 
   MasterpieceProcessor& proc_;
   const Part part_;
-  bool shownSimple_ = false;
+  MoreButton more_{proc_};
+  DisplayMode shownMode_ = DisplayMode::Simple;
   int fittedHeight_ = 0;
 
   // Settings here apply live, so leaving is not by itself a decision: the
@@ -140,7 +143,7 @@ private:
   int openReleaseMs_ = 0;
   int openSparse_ = 1;
   int openCutoff_ = 0, openTail_ = 0, openXfade_ = 0, openCurve_ = 0;
-  bool openShort_ = false;
+  MasterpieceProcessor::ShortNoteRelease openShort_ = MasterpieceProcessor::ShortNoteRelease::Recorded;
   int openPolyphony_ = 0;
   // Set while a profile is writing the individual controls, so their
   // onChange handlers do not bounce the profile straight back to Custom.
@@ -220,8 +223,8 @@ private:
   juce::TextButton packageDirClear_{TRANS("Clear")};
   std::unique_ptr<juce::FileChooser> packageDirChooser_;
   void showPackageDir();
-  // Simple or Advanced, first on the General tab: it decides what every
-  // settings tab shows (#634).
+  // Simple, Standard or Advanced, first on the General tab: it decides what
+  // every settings tab shows (#634).
   juce::Label displayModeLabel_;
   juce::ComboBox displayMode_;
   juce::Label organRootLabel_;
@@ -258,6 +261,8 @@ private:
   juce::ToggleButton loadTicks_{TRANS("Click at each 10% while loading")};
   juce::ToggleButton reopen_{TRANS("Reopen the last organ when Masterpiece starts")};
   juce::ToggleButton fullScreenStart_{TRANS("Start Masterpiece in full screen")};
+  juce::Label openOnLabel_;
+  juce::ComboBox openOn_;
   juce::ToggleButton stopGlow_{TRANS("Glow on drawn stops")};
   juce::ToggleButton faster_{TRANS("Faster audio engine")};
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
@@ -378,6 +383,7 @@ private:
   // The Record button. A take that was never saved is worth keeping, so the
   // player is asked what to do with it before it is thrown away.
   void askBeforeRecording();
+  void askBeforeLosingTake(const juce::String& title, const juce::String& yes, std::function<void()> then);
 
   // One row of buttons, each as wide as its own text. A row that is wider
   // than the panel wraps to a second line; the height it took is returned.
@@ -439,9 +445,11 @@ private:
   MasterpieceProcessor& proc_;
   juce::AudioDeviceManager& devices_;
   const Part part_;
-  // Shows the rows of this part, in the display mode chosen in View.
+  // Shows the rows of this part that the display mode has, and the next one's
+  // after More.
   void applyPart();
-  bool shownSimple_ = false;
+  MoreButton more_{proc_};
+  DisplayMode shownMode_ = DisplayMode::Simple;
   int contentHeight_ = 0;
   juce::Label inputsLabel_, outputsLabel_, keyboardsLabel_;
   std::vector<std::unique_ptr<juce::ToggleButton>> inputs_;
@@ -471,6 +479,11 @@ private:
   juce::TextButton clearDefault_{TRANS("Clear default")};
   juce::Label defaultNote_;
   void showDefaultConsole();
+  // Said on both pages: whether the organ loaded plays on the default channels
+  // or on its own, which the default never reaches (D#1909).
+  juce::Label ownChannels_, channelsFrom_;
+  juce::TextButton useDefault_{TRANS("Use default")};
+  void showChannelsFrom();
   // The same default, set here for every organ with none loaded (#634): the
   // pedal and the first manuals, each a channel or none.
   static constexpr int kDefaultRoles = 6;
@@ -492,6 +505,7 @@ private:
   std::array<juce::Label, kPedalRows> pedalNames_, pedalSources_;
   std::array<juce::TextButton, kPedalRows> pedalLearn_, pedalClosed_, pedalOpen_, pedalClear_;
   int pedalLearning_ = 0;  // the pedal a learn waits for, its number; 0 none
+  int pedalListen_ = 0;
   void showPedals();
   int pedalNameWidth() const;
   void followPedalLearn();
@@ -712,7 +726,7 @@ public:
   bool settled() const { return made_ == signature(); }
 
 private:
-  void pushRouting();
+  void showRouting();
   void setBusCount(int buses);
   // The live levels (LiveLevels.h): a channel strip for each output, division,
   // group and mix, with its fader, meter, mute and solo, and a MIDI button
@@ -923,7 +937,8 @@ private:
   juce::ToggleButton osc_{TRANS("Answer the same requests over OSC")};
   juce::TextEditor port_, token_, oscPort_;
   juce::TextButton open_{TRANS("Open in the browser")};
-  bool shownSimple_ = false;
+  MoreButton more_{proc_};
+  DisplayMode shownMode_ = DisplayMode::Simple;
 };
 
 class DisplayPanel : public juce::Component, private juce::Timer {
@@ -995,6 +1010,7 @@ private:
   void showParts(const StyleParts& parts, int prefer = 0);
   void applyParts(const StyleParts& parts, int prefer = 0);
   void saveStyleAs();
+  void saveStyle(const juce::String& name);
   // The codes behind the list, by item id minus 3. Ids 1 and 2 are the system
   // default and English.
   std::vector<juce::String> codes_;

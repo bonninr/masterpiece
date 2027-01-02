@@ -24,6 +24,7 @@
 #include <map>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace mp::ui {
@@ -104,6 +105,7 @@ private:
 class ConsoleView : public juce::Component, public juce::TooltipClient, private juce::Timer {
 public:
   explicit ConsoleView(MasterpieceProcessor& p);
+  ~ConsoleView() override;
   // How far a drag moves a control of that drawn size, in steps of 0..127.
   // dx is right of the press, dy above it.
   static double controlDragSteps(int dx, int dy, int width, int height);
@@ -127,19 +129,18 @@ public:
   // `menus` off: the hold opens no menu here, for a console drawn for a
   // browser that times the hold itself.
   void setTouchInput(bool on, bool menus = true) { touch_ = on; holdMenus_ = menus; }
-  // Lets go of a press and changes nothing: a stop under a finger stays.
+  // Lets go of every press and changes nothing: a stop under a finger stays.
   void cancelPress();
   bool touchInputOn() const { return touch_; }
   // The long press under way, for a test to fire.
   LongPress& longPress() { return longPress_; }
-  // Position a dragged control from a mouse point inside its image.
-  void setControlFromMouse(juce::Point<int> p);
   // A press, a drag and a release at a point in the console's coordinates,
   // as the mouse makes them; the web console sends its taps here. `keys`: a
-  // press on a drawn manual plays the key.
-  void pressAt(juce::Point<int> where, bool keys);
-  void dragTo(juce::Point<int> where);
-  void releaseAt(juce::Point<int> where);
+  // press on a drawn manual plays the key. `finger`: which of several on the
+  // screen; 0 is the mouse.
+  void pressAt(juce::Point<int> where, bool keys, int finger = 0);
+  void dragTo(juce::Point<int> where, int finger = 0);
+  void releaseAt(juce::Point<int> where, int finger = 0);
   // The switch drawn at a point, topmost first; 0 where there is none.
   Id switchAt(juce::Point<int> where) const;
   // Repaints what changed in the engine since the last look, each thing in
@@ -328,6 +329,19 @@ private:
   // behaviours it can be taught.
   void showMidiMenu(Id switchId, juce::Rectangle<int> bounds);
   const juce::Image* imageFor(Id imageSetId, int index);
+  // Lays out the page on show, as rebuild() does, with the pictures kept.
+  void layOutPage();
+  // Before another page of the same organ: the pictures stay, so that a page
+  // seen before comes back at once, unless they fill too much memory.
+  void keepPictures();
+  void forgetPictures();
+  // The pictures of these frames, by image set and index, read together on
+  // several threads.
+  void readPictures(const std::vector<std::pair<Id, int>>& frames);
+  // A picture as it is drawn, with its mask; draws nothing, for any thread.
+  juce::Image readPicture(const ImageSet& set, const std::string& bitmapFile) const;
+  // Where the organ's packages have this file.
+  std::filesystem::path locate(const std::string& fileName, Id packageId) const;
   // A bitmap from "Hauptwerk Standard Components" (package ids 1 to 10),
   // which ships with Hauptwerk rather than with the set. When the set's own
   // root does not have it, a Hauptwerk installation among the known sample
@@ -379,45 +393,55 @@ private:
   // Keys found while walking the page's instances, held until the assembled
   // manuals have been built so the paint order can be sorted out once.
   std::vector<KeyItem> drawnKeys_;
-  // The key the mouse is currently holding down, so it can be released on
-  // mouse-up even if the pointer has wandered off it.
   int clickTarget(Id keyboard) const;
   void sendKey(int channel, int note, bool on);
-  int heldKey_ = -1;
-  int heldChannel_ = 1;
-  // The control under the mouse for the duration of a drag. Its geometry is
-  // kept here so a drag that wanders outside the image still moves the right
-  // thing along the right axis.
-  Id heldControl_ = 0;
-  // A momentary button held down with the mouse: released with it.
-  Id heldButton_ = 0;
-  // A drag that began on a stop: every stop it passes over is set the way
-  // the first one went (1 drawn, 0 retired, -1 no drag).
-  int dragStops_ = -1;
-  // The stop the drag is on: set once as the pointer enters it, since the
-  // state shown lags a moment behind a change.
-  Id dragStop_ = 0;
-  // Touch: the stop under the finger, drawn or retired as it lifts unless it
-  // was held or slid off.
+  // What the mouse or one finger holds, from its press to its release. Each
+  // finger has its own: two play two keys or move two shoes, and one holds
+  // Set while the other presses a piston.
+  struct Press {
+    int finger = 0;
+    // A key of a drawn manual, let go even if the pointer has wandered off it.
+    int key = -1;
+    int channel = 1;
+    // A momentary button, released with the finger.
+    Id button = 0;
+    // A shoe or slider. The gesture is relative, so where it began and the
+    // value it began from are needed for its whole duration.
+    Id control = 0;
+    bool higherIsMore = true;
+    juce::Point<int> start;
+    int startValue = 0;
+    // A drag that began on a stop: every stop it passes over is set the way
+    // the first one went (1 drawn, 0 retired, -1 no drag).
+    int dragStops = -1;
+    // The stop the drag is on: set once as the pointer enters it, since the
+    // state shown lags a moment behind a change.
+    Id dragStop = 0;
+    // Touch: the stop under the finger, drawn or retired as it lifts unless it
+    // was held or slid off.
+    Id tappedStop = 0;
+    // Where the button, the control or the tapped stop is drawn: a drag that
+    // wanders outside a shoe still moves it along the right axis.
+    juce::Rectangle<int> bounds;
+  };
+  std::vector<Press> presses_;
+  std::vector<Press>::iterator pressOf(int finger);
+  bool keyHeld(int channel, int key) const;
+  // The key a press holds from now on, -1 for none.
+  void holdKey(Press& press, int channel, int key);
+  // The press over, and what it held let go.
+  void endPress(int finger);
+  void moveControl(const Press& press, juce::Point<int> to);
   bool touch_ = touchInput();
   bool holdMenus_ = true;
-  Id tappedStop_ = 0;
-  juce::Rectangle<int> tappedStopBounds_;
   LongPress longPress_;
+  int longPressFinger_ = 0;  // whose
   void onLongPress();
   // A stop clicked or tapped: drawn or retired, unless it has no pipes.
   void toggleStop(Id switchId, juce::Rectangle<int> bounds);
   // What a right-click opens at `p`: a manual's MIDI window when `keys`, a
   // control's MIDI menu, or the background's.
   void openMenuAt(juce::Point<int> p, bool keys);
-  juce::Rectangle<int> heldButtonBounds_;
-  juce::Rectangle<int> heldControlBounds_;
-  bool heldControlHigherIsMore_ = true;
-  // Where the drag began, and the value it began from: the gesture is
-  // relative, so both are needed for its whole duration.
-  int heldControlStartY_ = 0;
-  int heldControlStartX_ = 0;
-  int heldControlStartValue_ = 0;
   // The timer looks 30 times a second and asks where each manual's keys are
   // routed on every eighth look.
   static constexpr int kRoutingEvery = 8;
@@ -449,6 +473,8 @@ private:
   // Cache key is (imageSetId, frame index). A miss is remembered too, as a
   // null image, so a missing bitmap is not re-resolved on every repaint.
   std::unordered_map<int64_t, juce::Image> cache_;
+  juce::File picturesOf_;      // the organ they are of
+  bool picturesRead_ = false;  // those of the page on show, by its first paint
 };
 
 } // namespace mp::ui

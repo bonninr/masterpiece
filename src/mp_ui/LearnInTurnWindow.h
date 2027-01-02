@@ -76,6 +76,7 @@ private:
   // draws it and then the one that cancels it. True on the second.
   bool cancelStep_ = false;
   int learned_ = 0;
+  int loads_ = -1;  // the organ loads counted when the rows were made
   // What the armed row had before it was armed: put back when its learn is
   // refused.
   std::vector<MidiBinding> before_;

@@ -1,0 +1,5 @@
+"Use default" = "Standard verwenden"
+"This organ's keyboards go back to the default channels, and follow them from then on" = "Die Klaviaturen dieser Orgel spielen wieder auf den Standardkanälen und folgen ihnen von da an"
+"The organ loaded has channels of its own: Organ > MIDI > Keyboards" = "Die geladene Orgel hat eigene Kanäle: Orgel > MIDI > Tastaturen"
+"Channels of its own, saved with this organ" = "Eigene Kanäle, mit dieser Orgel gespeichert"
+"The default channels: Settings > MIDI > Keyboards" = "Die Standardkanäle: Einstellungen > MIDI > Tastaturen"

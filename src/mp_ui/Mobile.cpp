@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_audio/DataFolder.h"
@@ -46,7 +47,12 @@ juce::PopupMenu::Options closingClickStays(juce::PopupMenu::Options o) {
 }
 
 void showMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& o, std::function<void(int)> done) {
-  menu.showMenuAsync(closingClickStays(o), std::move(done));
+  // A host can take the plug-in's window away with a menu open: its answer
+  // would reach what is no longer there.
+  const juce::Component::SafePointer<juce::Component> window(dialogCentre());
+  menu.showMenuAsync(closingClickStays(o), [window, had = window != nullptr, done = std::move(done)](int choice) {
+    if (done && (!had || window != nullptr)) done(choice);
+  });
 }
 
 bool isMobilePackage(const juce::String& fileName) {
@@ -120,6 +126,10 @@ public:
                                         .replace("%2", juce::File::descriptionOfSizeInBytes(size))
                                   : juce::File::descriptionOfSizeInBytes(copied));
       }
+      // The document's provider can stop giving before the end.
+      out.flush();
+      if (failure_.isEmpty() && (out.getStatus().failed() || copied < size))
+        failure_ = TRANS("The copy could not be finished.");
     }
     if (failure_.isNotEmpty()) { partial.deleteFile(); return; }
     target.deleteFile();
@@ -346,9 +356,15 @@ bool savePicked(const juce::FileChooser& chooser, const juce::String& extension,
   if (f == juce::File()) f = chooser.getResult();  // a new file, not there to be read yet
  #endif
   if (f == juce::File()) return true;
-  if (!f.hasFileExtension(extension)) f = f.withFileExtension(extension);
+  f = withEnding(f, extension);
   if (saved != nullptr) *saved = f;
   return write(f);
+}
+
+juce::File withEnding(const juce::File& chosen, const juce::String& extension) {
+  if (chosen.hasFileExtension(extension)) return chosen;
+  const auto named = chosen.getSiblingFile(chosen.getFileName() + extension);
+  return named.exists() ? named.getNonexistentSibling() : named;
 }
 
 juce::File copyOfDocument(const juce::URL& document, const juce::String& name, const juce::File& folder) {
@@ -365,7 +381,7 @@ juce::File copyOfDocument(const juce::URL& document, const juce::String& name, c
     for (int n; (n = in->read(buffer, 1 << 16)) > 0;)
       if (!out.write(buffer, static_cast<size_t>(n))) return {};
     out.flush();
-    if (out.getStatus().failed()) return {};
+    if (out.getStatus().failed() || out.getPosition() < in->getTotalLength()) return {};
   }
   auto target = folder.getChildFile(legal);
   if (target.existsAsFile()) {
@@ -445,6 +461,48 @@ void setMainTouch(bool on) { mainTouchOn.store(on, std::memory_order_relaxed); }
 
 bool mainTouch() { return touchInput() || mainTouchOn.load(std::memory_order_relaxed); }
 
+bool fingerDown(int finger) {
+  for (const auto& s : juce::Desktop::getInstance().getMouseSources())
+    if (fingerOf(s) == finger && s.isDragging()) return true;
+  return false;
+}
+
+namespace {
+bool longerThanItsWindow(const juce::Viewport& v) { return v.canScrollVertically() || v.canScrollHorizontally(); }
+}  // namespace
+
+bool fingerScrolls(const juce::MouseEvent& e) {
+  if (!e.source.isTouch()) return false;
+  for (auto* c = e.eventComponent; c != nullptr; c = c->getParentComponent())
+    if (const auto* view = dynamic_cast<const juce::Viewport*>(c); view != nullptr && longerThanItsWindow(*view))
+      return true;
+  return false;
+}
+
+// As far as JUCE lets a finger go before its page follows, the way the page
+// can go: a tap that slides sideways on a page that scrolls down is a tap.
+bool FingerScroll::movesPage(const juce::MouseEvent& e) {
+  if (!e.source.isTouch()) return false;
+  for (auto* c = e.eventComponent; c != nullptr; c = c->getParentComponent()) {
+    if (const auto* view = dynamic_cast<const juce::Viewport*>(c)) {
+      const auto by = e.getEventRelativeTo(c).getOffsetFromDragStart();
+      if ((view->canScrollVertically() && std::abs(by.y) > 8) || (view->canScrollHorizontally() && std::abs(by.x) > 8))
+        return true;
+    }
+    if (c->getViewportIgnoreDragFlag()) return false;
+  }
+  return false;
+}
+
+void FingerScroll::mouseDrag(const juce::MouseEvent& e) {
+  if (!moved(e)) return;
+  fingers_.insert(fingerOf(e));
+  auto* button = dynamic_cast<juce::Button*>(e.eventComponent);
+  if (button == nullptr) button = e.eventComponent->findParentComponentOfClass<juce::Button>();
+  // Up before the finger lifts: no click.
+  if (button != nullptr) button->setState(juce::Button::buttonNormal);
+}
+
 juce::Rectangle<int> screenArea() {
   // The whole display: on a phone or tablet the console runs in kiosk mode,
   // with the system's bars hidden (see the app's main window). Each panel is
@@ -506,14 +564,48 @@ void fitToScreen(juce::DocumentWindow& window) {
   else window.setBounds(screenArea());
 }
 
-void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area) {
+namespace {
+// Whose window it is: a host can hold several plug-ins in one program.
+const juce::Identifier kOwner{"mpOwner"};
+void setOwner(juce::Component& window, const void* owner) {
+  window.getProperties().set(kOwner, static_cast<juce::int64>(reinterpret_cast<std::intptr_t>(owner)));
+}
+const void* ownerOf(const juce::Component& window) {
+  return reinterpret_cast<const void*>(
+      static_cast<std::intptr_t>(static_cast<juce::int64>(window.getProperties()[kOwner])));
+}
+
+// What a call-out shows. JUCE deletes a call-out some time after it closes;
+// the panel in this can go at once (closeCallOutsOf).
+class CallOutPanel final : public juce::Component {
+public:
+  explicit CallOutPanel(std::unique_ptr<juce::Component> panel) : panel_(std::move(panel)) {
+    addAndMakeVisible(*panel_);
+    setSize(panel_->getWidth(), panel_->getHeight());
+  }
+  void empty() { panel_.reset(); }
+  void resized() override {
+    if (panel_ != nullptr) panel_->setBounds(getLocalBounds());
+  }
+  void childBoundsChanged(juce::Component* c) override {
+    if (c == panel_.get()) setSize(c->getWidth(), c->getHeight());
+  }
+
+private:
+  std::unique_ptr<juce::Component> panel_;
+};
+}  // namespace
+
+void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area, const void* owner) {
   auto screen = screenArea();
   if (!kMobile)
     if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(area))
       screen = d->userBounds.getLargestIntegerWithin();
   // JUCE draws a border around the panel, with the arrow in it.
   constexpr int kBorder = 20;
-  juce::CallOutBox::launchAsynchronously(fitted(std::move(panel), screen.reduced(kBorder)), area, nullptr);
+  setOwner(juce::CallOutBox::launchAsynchronously(
+               std::make_unique<CallOutPanel>(fitted(std::move(panel), screen.reduced(kBorder))), area, nullptr),
+           owner);
 }
 
 void setPanelHost(juce::Component* host) { hostPointer() = host; }
@@ -581,6 +673,29 @@ void followFront(bool front, const juce::Component* except) {
     if (w == nullptr || w == except || !w->isVisible() || !w->getProperties().contains(kFollowsFront)) continue;
     if (w->isAlwaysOnTop() != front) w->setAlwaysOnTop(front);
   }
+}
+
+namespace {
+DriverPanel& driverPanel() {
+  static DriverPanel panel;
+  return panel;
+}
+
+const void* focusedWindow() {
+  for (int i = juce::ComponentPeer::getNumPeers(); --i >= 0;)
+    if (auto* peer = juce::ComponentPeer::getPeer(i); peer != nullptr && peer->isFocused()) return peer;
+  return nullptr;
+}
+}  // namespace
+
+bool floatsNow() {
+  const bool panel = driverPanel().isOpen(focusedWindow());
+  return !panel && juce::Process::isForegroundProcess();
+}
+
+void stepDownForDriverPanel() {
+  driverPanel().opens(focusedWindow());
+  followFront(false);
 }
 
 namespace {
@@ -677,6 +792,7 @@ public:
 class FrontFollower : public juce::ComponentListener, private juce::Timer {
 public:
   explicit FrontFollower(juce::Component& dialog) : dialog_(&dialog) {
+    dialog.getProperties().set(kFollowsFront, true);
     dialog.addComponentListener(this);
     startTimer(250);
   }
@@ -688,7 +804,7 @@ public:
 
 private:
   void timerCallback() override {
-    const bool front = juce::Process::isForegroundProcess();
+    const bool front = floatsNow();
     if (dialog_ != nullptr && dialog_->isAlwaysOnTop() != front) dialog_->setAlwaysOnTop(front);
   }
   juce::Component::SafePointer<juce::Component> dialog_;
@@ -797,7 +913,7 @@ juce::Rectangle<int> keptOnScreen(juce::Rectangle<int> place, const juce::Array<
   return place.constrainedWithin(room);
 }
 
-juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal) {
+juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal, const void* owner) {
   if (kMobile) {
     options.useNativeTitleBar = false;
     options.resizable = false;
@@ -813,6 +929,7 @@ juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, boo
   // put it and then jumped (#637).
   auto* dialog = kMobile ? options.launchAsync() : options.create();
   if (dialog == nullptr) return dialog;
+  setOwner(*dialog, owner);
   if (auto* host = panelHost(); kMobile && host != nullptr) {
     hostIn(*host, *dialog);
     dialog->setVisible(true);
@@ -850,7 +967,16 @@ juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, boo
     if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0) modal = true;
     if (!modal) {
       dialog->getProperties().set(kModeless, true);
-      dialog->setAlwaysOnTop(true);
+      if (kLiveOnTop) {
+        dialog->setAlwaysOnTop(true);
+      } else {
+        // Over the main window alone: a file dialog or a browser is another
+        // program's window on Linux, and it opens in front of this one. Set
+        // off the desktop, where no window is remade and shown too early.
+        dialog->removeFromDesktop();
+        dialog->setAssociatedComponent(dialogCentre());
+        dialog->addToDesktop();
+      }
       new DeleteWhenHidden(*dialog);
     }
     showInPlace(*dialog);
@@ -887,15 +1013,48 @@ void saveCalloutExtra(const juce::String& kind, juce::Point<int> extra) {
   saveDialogBounds("callout:" + kind, {0, 0, std::max(0, extra.x), std::max(0, extra.y)});
 }
 
-void closeModelessDialogs() {
+namespace {
+bool closingForLoadNow = false;
+
+template <typename Which>
+void deleteWindows(Which which) {
   auto& desktop = juce::Desktop::getInstance();
   juce::Array<juce::Component::SafePointer<juce::Component>> open;
   for (int i = desktop.getNumComponents(); --i >= 0;)
-    if (auto* c = desktop.getComponent(i); c != nullptr && c->getProperties()[kModeless])
-      open.add(c);
+    if (auto* c = desktop.getComponent(i); c != nullptr && which(*c)) open.add(c);
   // Deleted after the list is made: each one leaves the desktop's list.
   for (auto& c : open)
-    if (auto* dialog = c.getComponent()) delete dialog;
+    if (auto* window = c.getComponent()) delete window;
+}
+}  // namespace
+
+bool closingForLoad() { return closingForLoadNow; }
+
+void closeModelessDialogs(bool forLoad, const void* owner) {
+  const juce::ScopedValueSetter<bool> why(closingForLoadNow, forLoad);
+  deleteWindows([owner](juce::Component& c) {
+    return static_cast<bool>(c.getProperties()[kModeless]) && (ownerOf(c) == owner || ownerOf(c) == nullptr);
+  });
+}
+
+void closeCallOutsOf(const void* owner) {
+  auto& desktop = juce::Desktop::getInstance();
+  for (int i = desktop.getNumComponents(); --i >= 0;) {
+    auto* box = dynamic_cast<juce::CallOutBox*>(desktop.getComponent(i));
+    if (box == nullptr || ownerOf(*box) != owner) continue;
+    for (auto* c : box->getChildren())
+      if (auto* held = dynamic_cast<CallOutPanel*>(c)) held->empty();
+    box->exitModalState(0);
+    box->setVisible(false);
+  }
+}
+
+void closeWindowsOf(const void* owner) {
+  const juce::ScopedValueSetter<bool> why(closingForLoadNow, true);
+  closeCallOutsOf(owner);
+  deleteWindows([owner](juce::Component& c) {
+    return dynamic_cast<juce::DialogWindow*>(&c) != nullptr && ownerOf(c) == owner;
+  });
 }
 
 bool closeFrontWindow(juce::Component* mainWindow) {

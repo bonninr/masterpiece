@@ -4,9 +4,14 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "MpTest.h"
+#include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_ui/CombinationsWindow.h"
+#include "../src/mp_ui/MidiEventDialog.h"
+#include "../src/mp_ui/SettingsPages.h"
 
 #include <cmath>
+#include <new>
 #include <string>
 
 namespace {
@@ -288,6 +293,257 @@ public:
   }
 };
 static ConsoleButtonMovedTest g_consoleButtonMoved;
+
+// A console set up before the first organ is loaded (#1910): every kind of
+// piston is in Settings > MIDI > Combination buttons, as many as the player
+// wants, and works on the organs that follow. And a divisional cleared there
+// stays cleared.
+class ConsoleBeforeOrganTest final : public mp::test::Test {
+public:
+  ConsoleBeforeOrganTest() : Test("functional.midi.console-before-organ", Category::Functional) {}
+  void run() override {
+    using Kind = mp::MidiTargetKind;
+    using mp::ui::Pistons;
+    juce::MessageManager::getInstance();
+    const juce::File before = mp::dataFolder();
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-console-first");
+    root.deleteRecursively();
+    root.getChildFile("data").createDirectory();
+    mp::setDataFolder(root.getChildFile("data"));
+    const juce::File first = writeOrgan(root.getChildFile("a"), 3, 19101),
+                     second = writeOrgan(root.getChildFile("b"), 7, 19102),
+                     upper = writeOrgan(root.getChildFile("c"), 5, 19103, 3);
+
+    struct Page {
+      explicit Page(mp::MasterpieceProcessor& p) : proc(p), list(p, mp::ui::MidiListPanel::Of::CombinationButtons) {
+        list.setSize(900, 500);
+      }
+      int rowOf(Kind kind, mp::Id id) const {
+        for (size_t i = 0; i < list.rows().size(); ++i)
+          if (list.rows()[i].kind == kind && list.rows()[i].id == id) return static_cast<int>(i);
+        return -1;
+      }
+      int count(Kind kind) const {
+        int n = 0;
+        for (const auto& r : list.rows()) n += r.kind == kind ? 1 : 0;
+        return n;
+      }
+      juce::String mapping(Kind kind, mp::Id id) const {
+        const int row = rowOf(kind, id);
+        return row < 0 ? "no row" : list.mapping(list.rows()[static_cast<size_t>(row)]);
+      }
+      void press(int note) {
+        for (const bool down : {true, false}) {
+          juce::AudioBuffer<float> audio(2, 256);
+          juce::MidiBuffer midi;
+          midi.addEvent(down ? juce::MidiMessage::noteOn(1, note, static_cast<juce::uint8>(100))
+                             : juce::MidiMessage::noteOff(1, note), 0);
+          proc.processBlock(audio, midi);
+        }
+        proc.serviceMidiRequests();  // as the window's timer does
+        list.poll();
+      }
+      void learn(Kind kind, mp::Id id, int note) {
+        const int row = rowOf(kind, id);
+        MP_CHECK(row >= 0, "a row for kind " + std::to_string(static_cast<int>(kind)) + ", " + std::to_string(id));
+        list.learn(row, false);
+        press(note);
+        MP_CHECK(mapping(kind, id).isNotEmpty() && list.learningRow() < 0, "and it is learned");
+      }
+      mp::MasterpieceProcessor& proc;
+      mp::ui::MidiListPanel list;
+    };
+    const auto start = [](mp::MasterpieceProcessor& proc) {
+      proc.prepareToPlay(48000.0, 256);
+      proc.loadGlobalDefaults();
+      proc.readConsoleMidi();
+    };
+    const auto mapped = [](const mp::MasterpieceProcessor& proc, Kind kind, mp::Id id) {
+      return proc.midiMap().bindingsFor(kind, id).size();
+    };
+    const mp::Id lower2 = mp::divisionalOnManual(1, 2), upper1 = mp::divisionalOnManual(2, 1);
+
+    {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      Page page(proc);
+      MP_CHECK(page.count(Kind::PlayerGeneral) == 10 && page.count(Kind::PlayerReversible) == 0, "the usual numbers");
+      MP_CHECK(page.count(Kind::PlayerDivisional) == 6 * 5 && page.count(Kind::PlayerDivisionalCancel) == 6,
+               "divisionals for the Pedal and five manuals: " + std::to_string(page.count(Kind::PlayerDivisional)));
+      MP_CHECK(mp::ui::programButtonName(proc, Kind::PlayerDivisional, lower2) == "Manual 1: Divisional 2" &&
+                   mp::ui::programButtonName(proc, Kind::PlayerDivisionalCancel, mp::divisionalCancelOnManual(0)) ==
+                       "Pedal: Divisional cancel",
+               "by the console's manuals");
+      MP_CHECK(page.rowOf(Kind::CrescendoUp, 0) >= 0 && page.rowOf(Kind::CrescendoDown, 0) >= 0,
+               "the crescendo's two buttons as well");
+
+      page.list.step(Pistons::Generals, 1);
+      page.list.step(Pistons::Divisionals, 1);
+      page.list.step(Pistons::Reversibles, 1);
+      page.list.step(Pistons::Scoped, 1);
+      page.list.step(Pistons::Frames, 1);
+      MP_CHECK(page.count(Kind::PlayerGeneral) == 20 && page.count(Kind::PlayerDivisional) == 6 * 6 &&
+                   page.count(Kind::PlayerReversible) == 10 && page.count(Kind::PlayerScoped) == 10 &&
+                   page.count(Kind::StepperHundred) == 10,
+               "+ lists more of each kind");
+      page.list.step(Pistons::Frames, -1);
+      MP_CHECK(page.count(Kind::StepperHundred) == 0, "and - fewer");
+      MP_CHECK(proc.sharedPistonCounts(), "the numbers are every organ's");
+
+      page.learn(Kind::PlayerGeneral, 12, 40);
+      page.learn(Kind::PlayerReversible, 4, 41);
+      page.learn(Kind::PlayerScoped, 5, 42);
+      page.learn(Kind::PlayerDivisional, lower2, 43);
+      page.learn(Kind::PlayerDivisional, upper1, 44);
+      page.press(43);  // nothing to press yet
+      proc.saveMidiMapIfDirty();
+    }
+    {
+      // The next start, still with no organ.
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      Page page(proc);
+      MP_CHECK(page.count(Kind::PlayerGeneral) == 20 && page.count(Kind::PlayerReversible) == 10 &&
+                   page.count(Kind::PlayerScoped) == 10 && page.count(Kind::PlayerDivisional) == 6 * 6,
+               "as many as before");
+      MP_CHECK(page.mapping(Kind::PlayerGeneral, 12).isNotEmpty() &&
+                   page.mapping(Kind::PlayerDivisional, lower2).isNotEmpty() &&
+                   page.mapping(Kind::PlayerDivisional, upper1).isNotEmpty(),
+               "and learned as before");
+
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ loads");
+      const auto& pc = proc.playerCombinations();
+      MP_CHECK(pc.generalCount() == 20 && pc.divisionalCount() == 6 && pc.reversibleCount() == 10 &&
+                   pc.scopedCount() == 10,
+               "with these numbers");
+      MP_CHECK(mapped(proc, Kind::PlayerGeneral, 12) == 1 && mapped(proc, Kind::PlayerReversible, 4) == 1 &&
+                   mapped(proc, Kind::PlayerScoped, 5) == 1 &&
+                   mapped(proc, Kind::PlayerDivisional, mp::playerDivisionalTarget(3, 2)) == 1,
+               "and every piston works it");
+      // A learned piston reads as itself, not as the manual of its number.
+      MP_CHECK(mp::ui::MidiEventDialog::targetName(proc, Kind::PlayerGeneral, 2) == "General 2" &&
+                   mp::ui::MidiEventDialog::targetName(proc, Kind::Keyboard, 2) != "General 2",
+               mp::ui::MidiEventDialog::targetName(proc, Kind::PlayerGeneral, 2).toStdString());
+      proc.saveMidiMap();
+    }
+
+    const auto keeps = [&](const juce::File& odf, mp::Id divisional) {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "an organ loads");
+      return mapped(proc, Kind::PlayerDivisional, divisional) == 1;
+    };
+    MP_CHECK(keeps(second, mp::playerDivisionalTarget(7, 2)), "the first manual's works on another organ");
+    MP_CHECK(keeps(upper, mp::playerDivisionalTarget(5, 1)), "the second manual's where there is one");
+
+    // The next organ does not load: the console's file keeps the pistons of
+    // the manuals the last organ has none of.
+    for (const bool cancelled : {false, true}) {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ again");
+      proc.memoryProbe = [&]() -> int64_t {
+        if (!cancelled) throw std::bad_alloc();
+        proc.cancelLoad();
+        return int64_t{1} << 40;
+      };
+      (void)proc.loadOrgan(second, 0, false);
+      const std::string how = cancelled ? "a load cancelled" : "a load that fails";
+      MP_CHECK(proc.loadedOrganFile() == juce::File(), how + " leaves no organ");
+      MP_CHECK(mapped(proc, Kind::PlayerDivisional, lower2) == 1 && mapped(proc, Kind::PlayerDivisional, upper1) == 1,
+               "the console's divisionals are by manual again after " + how);
+      proc.saveMidiMap();
+      MP_CHECK(keeps(upper, mp::playerDivisionalTarget(5, 1)), "nothing is lost after " + how);
+    }
+
+    // Cleared on an organ: gone there and everywhere, and the pistons of a
+    // manual it does not have stay.
+    {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ once more");
+      Page page(proc);
+      const int row = page.rowOf(Kind::PlayerDivisional, mp::playerDivisionalTarget(3, 2));
+      MP_CHECK(row >= 0, "its divisional 2 is listed");
+      page.list.clear(row);
+    }
+    MP_CHECK(!keeps(first, mp::playerDivisionalTarget(3, 2)), "a divisional cleared stays cleared");
+    MP_CHECK(!keeps(second, mp::playerDivisionalTarget(7, 2)), "on every organ");
+    MP_CHECK(keeps(upper, mp::playerDivisionalTarget(5, 1)), "another manual's stays");
+    // Clear all mappings of an organ leaves the console's alone.
+    {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      MP_CHECK(proc.loadOrgan(upper, 0, false).ok, "the organ of the second manual");
+      proc.clearOrganMidi();
+      MP_CHECK(mapped(proc, Kind::PlayerDivisional, mp::playerDivisionalTarget(5, 1)) == 1,
+               "Clear all mappings leaves the console's divisional");
+    }
+    MP_CHECK(keeps(upper, mp::playerDivisionalTarget(5, 1)), "in its file as well");
+    // And with no organ loaded.
+    {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      Page page(proc);
+      page.list.clear(page.rowOf(Kind::PlayerDivisional, upper1));
+    }
+    MP_CHECK(!keeps(upper, mp::playerDivisionalTarget(5, 1)), "cleared with no organ loaded, it stays cleared");
+
+    // A button learned on an organ stays that organ's own. Learned with no
+    // organ loaded it is the console's: every organ follows, but for one with
+    // combination buttons of its own.
+    const mp::Id lower3 = mp::divisionalOnManual(1, 3), first3 = mp::playerDivisionalTarget(3, 3),
+                 second3 = mp::playerDivisionalTarget(7, 3);
+    const auto buttons = [&](const juce::File& odf, mp::Id divisional) {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      MP_CHECK(odf == juce::File() || proc.loadOrgan(odf, 0, false).ok, "an organ loads");
+      std::string notes;
+      for (const auto* b : proc.midiMap().bindingsFor(Kind::PlayerDivisional, divisional))
+        notes += std::to_string(b->source.number) + " ";
+      return notes;
+    };
+    const auto learn = [&](const juce::File& odf, mp::Id divisional, int note, bool ownButtons) {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      MP_CHECK(odf == juce::File() || proc.loadOrgan(odf, 0, false).ok, "an organ loads");
+      const juce::String shared = proc.sharedCombinationButtons();
+      Page page(proc);
+      page.learn(Kind::PlayerDivisional, divisional, note);
+      if (ownButtons) MP_CHECK(proc.saveCombinationButtonsForOrgan(shared), "saved for this organ alone");
+      else proc.saveMidiMap();
+    };
+    learn(first, first3, 45, false);
+    learn(second, second3, 46, false);
+    MP_CHECK(buttons(first, first3) == "45 " && buttons(second, second3) == "46 ", "each keeps the button learned on it");
+    learn({}, lower3, 47, false);
+    MP_CHECK(buttons(first, first3) == "47 " && buttons(second, second3) == "47 ",
+             "learned with no organ loaded, every organ has it: " + buttons(first, first3) + "and " + buttons(second, second3));
+    learn(second, second3, 48, true);
+    learn({}, lower3, 49, false);
+    MP_CHECK(buttons(first, first3) == "49 " && buttons(second, second3) == "48 ",
+             "an organ with buttons of its own keeps them: " + buttons(first, first3) + "and " + buttons(second, second3));
+    // Two buttons for one piston: both stay.
+    {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      mp::MidiBinding one = *proc.midiMap().bindingsFor(Kind::PlayerDivisional, lower3).front(), two = one;
+      two.source.number = 50;
+      proc.setObjectBindings(Kind::PlayerDivisional, lower3, {one, two});
+    }
+    for (const bool again : {false, true}) {
+      mp::MasterpieceProcessor proc;
+      start(proc);
+      proc.saveMidiMap();
+      MP_CHECK(mapped(proc, Kind::PlayerDivisional, lower3) == 2, again ? "and a second time" : "both buttons are read again");
+    }
+    MP_CHECK(buttons(first, first3) == "49 50 ", "and both work the organ: " + buttons(first, first3));
+
+    mp::setDataFolder(before);
+    root.deleteRecursively();
+  }
+};
+static ConsoleBeforeOrganTest g_consoleBeforeOrgan;
 
 }  // namespace
 

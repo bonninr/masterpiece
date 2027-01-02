@@ -1,5 +1,6 @@
 #include "Settings.h"
 #include "FineCents.h"
+#include "LaunchJob.h"
 #include "Styles.h"
 #include "PerformanceCheckWindow.h"
 #include "CalloutGrip.h"
@@ -151,6 +152,12 @@ SampleStorage storageOfItem(int id) {
 EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(part) {
   // Before a single control is wired: what Revert goes back to.
   capture();
+  addChildComponent(more_);
+  more_.onShow = [this] {
+    applyPart();
+    resized();
+    timerCallback();  // the tab around it takes the new height
+  };
   addAndMakeVisible(programCouplers_);
   programCouplers_.setToggleState(openProgramCouplers_, juce::dontSendNotification);
   programCouplers_.onClick = [this] {
@@ -321,13 +328,17 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(releaseShort_);
   releaseShort_.addItem(TRANS("Recorded"), 1);
   releaseShort_.addItem(TRANS("Scaled"), 2);
-  releaseShort_.setSelectedId(proc_.releaseShortNoteGain() ? 2 : 1, juce::dontSendNotification);
+  releaseShort_.addItem(TRANS("Scaled and faded"), 3);
+  releaseShort_.setSelectedId(static_cast<int>(proc_.shortNoteRelease()) + 1, juce::dontSendNotification);
   releaseShort_.setTooltip(TRANS("A note let go during its attack has not reached the level its "
                                  "release was recorded from. Scaled, the release starts lower, up "
                                  "to the recorded level at the end of the attack."));
-  releaseShort_.setTooltip(releaseShort_.getTooltip() + "\n\n" + TRANS("Recorded: at the recorded level. Scaled: to the time the note was held."));
+  releaseShort_.setTooltip(releaseShort_.getTooltip() + "\n\n" + TRANS("Recorded: at the recorded level. Scaled: to the time the note was held.") +
+                           "\n\n" +
+                           TRANS("Scaled and faded: it dies away sooner too, for so short a note had no time to fill "
+                                 "the room."));
   releaseShort_.onChange = [this] {
-    proc_.setReleaseShortNoteGain(releaseShort_.getSelectedId() == 2);
+    proc_.setShortNoteRelease(static_cast<MasterpieceProcessor::ShortNoteRelease>(releaseShort_.getSelectedId() - 1));
     proc_.markSettingsDirty();
   };
   // The crossfade into a release (#1411): a definition that gives none, or
@@ -553,12 +564,14 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(displayModeLabel_);
   styleLabel(displayModeLabel_, TRANS("Display mode"));
   addAndMakeVisible(displayMode_);
-  displayMode_.addItem(TRANS("Simple"), 1);
-  displayMode_.addItem(TRANS("Advanced"), 2);
-  displayMode_.setTooltip(TRANS("Simple: the main settings, with presets. Advanced: every setting."));
+  displayMode_.addItem(TRANS("Simple"), 1 + static_cast<int>(DisplayMode::Simple));
+  displayMode_.addItem(TRANS("Standard"), 1 + static_cast<int>(DisplayMode::Standard));
+  displayMode_.addItem(TRANS("Advanced"), 1 + static_cast<int>(DisplayMode::Advanced));
+  displayMode_.setTooltip(TRANS("Simple: the main settings, with presets. Standard: also the ones players change "
+                                "most. Advanced: every setting."));
   displayMode_.onChange = [this] {
-    const bool simple = displayMode_.getSelectedId() == 1;
-    if (simple != proc_.simpleMode()) proc_.setSimpleMode(simple);
+    const auto mode = static_cast<DisplayMode>(displayMode_.getSelectedId() - 1);
+    if (mode != proc_.displayMode()) proc_.setDisplayMode(mode);
   };
 
   addAndMakeVisible(organRootLabel_);
@@ -715,6 +728,17 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       TRANS("Off by default. On, the window opens in full screen: a console that starts by itself "
             "comes up ready to play. F11 or Escape leaves full screen."));
   fullScreenStart_.onClick = [this] { proc_.setStartFullScreen(fullScreenStart_.getToggleState()); };
+  addAndMakeVisible(openOnLabel_);
+  styleLabel(openOnLabel_, TRANS("Open organs on"));
+  addAndMakeVisible(openOn_);
+  openOn_.addItem(TRANS("Console"), 1 + static_cast<int>(OrgansOpenOn::Console));
+  openOn_.addItem(TRANS("Panel"), 1 + static_cast<int>(OrgansOpenOn::Panel));
+  // A phone or a tablet has one window.
+  if (!kMobile) openOn_.addItem(TRANS("Two panels"), 1 + static_cast<int>(OrgansOpenOn::TwoPanels));
+  openOn_.setSelectedId(1 + static_cast<int>(proc_.organsOpenOn()), juce::dontSendNotification);
+  openOn_.setTooltip(TRANS("What the window shows when an organ has loaded. Panel: every stop, in a column for each "
+                           "division. Two panels: half of the columns here and half on the next screen."));
+  openOn_.onChange = [this] { proc_.setOrgansOpenOn(static_cast<OrgansOpenOn>(openOn_.getSelectedId() - 1)); };
   addAndMakeVisible(stopGlow_);
   stopGlow_.setToggleState(proc_.stopGlow(), juce::dontSendNotification);
   stopGlow_.setTooltip(TRANS("A bright outline round every stop, coupler and tremulant that is on, in the shape of its "
@@ -772,7 +796,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(quickSleep_);
   quickSleep_.setToggleState(proc_.quickSleep(), juce::dontSendNotification);
   quickSleep_.setTooltip(TRANS("Render threads with no work left sleep at once and wake on a signal. Gives far more "
-                               "voices on some Macs. The performance check tries it."));
+                               "voices on some Macs, where the performance check tries it."));
   quickSleep_.onClick = [this] { proc_.setQuickSleep(quickSleep_.getToggleState()); };
   if (MasterpieceProcessor::fullClockSupported())
     addAndMakeVisible(fullClock_);
@@ -979,7 +1003,7 @@ void EnginePanel::capture() {
   openReleaseMs_ = proc_.releaseMaxMs();
   openCutoff_ = proc_.releaseCutoffDb();
   openTail_ = proc_.releaseTailMs();
-  openShort_ = proc_.releaseShortNoteGain();
+  openShort_ = proc_.shortNoteRelease();
   openXfade_ = proc_.releaseCrossfadeMinMs();
   openCurve_ = proc_.releaseCrossfadeCurve();
   openSparse_ = proc_.sparseEvery();
@@ -1102,8 +1126,8 @@ void EnginePanel::revert() {
                                juce::dontSendNotification);
   proc_.setReleaseTailMs(openTail_);
   releaseTail_.setMs(openTail_);
-  proc_.setReleaseShortNoteGain(openShort_);
-  releaseShort_.setSelectedId(openShort_ ? 2 : 1, juce::dontSendNotification);
+  proc_.setShortNoteRelease(openShort_);
+  releaseShort_.setSelectedId(static_cast<int>(openShort_) + 1, juce::dontSendNotification);
   proc_.setReleaseCrossfade(openXfade_, openCurve_);
   {
     static const int kMs[] = {0, 10, 25, 50, 100, 200};
@@ -1223,7 +1247,7 @@ bool EnginePanel::loadingChanged() const {
 void EnginePanel::timerCallback() {
   // Always there while an organ is loaded (#134), and marked when a change
   // here is waiting for it.
-  if (shownSimple_ != proc_.simpleMode()) {
+  if (shownMode_ != proc_.displayMode()) {
     applyPart();
     resized();
   }
@@ -1242,7 +1266,8 @@ void EnginePanel::timerCallback() {
   }
   // A change made in Settings since the organ loaded waits for it as well.
   const bool pending = offer && (loadingChanged() || proc_.cacheChoicesChangedSinceLoad() || (alsoPending && alsoPending()));
-  const bool rebuild = (part_ == Part::Loading || part_ == Part::Organ) && !proc_.simpleMode() && cacheRebuildPending();
+  const bool rebuild = (part_ == Part::Loading || part_ == Part::Organ) && more_.shown() != DisplayMode::Simple &&
+                       cacheRebuildPending();
   if (part_ == Part::Organ) {
     syncProfile();
     sampleLoadingNow_.setText(
@@ -1521,56 +1546,62 @@ void EnginePanel::layoutFooter(juce::Rectangle<int> footer) {
 }
 
 void EnginePanel::applyPart() {
-  shownSimple_ = proc_.simpleMode();
-  const bool simple = shownSimple_;
-  using List = std::initializer_list<juce::Component*>;
-  const List loading{&simpleWav_, &wind_, &bellows_, &tremulant_, &enclosure_, &voicing_, &originalPitch_,
-                     &profileLabel_, &profile_, &preloadLabel_, &preload_, &storageLabel_, &storage_,
-                     &rateLabel_, &rate_, &releasesLabel_, &releases_,
-                     &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_, &releaseXfadeLabel_,
-                     &releaseXfade_, &releaseCurveLabel_, &releaseCurve_, &releaseCutoffLabel_, &releaseCutoff_,
-                     &releaseTailLabel_, &releaseTail_, &stream_, &streamHead_, &releaseBufferLabel_, &releaseBuffer_,
-                     &soundLabel_, &sound_, &shortReleases_, &compress_, &compressLevel_, &appliesNote_};
-  const List loadingSimple{&profileLabel_, &profile_, &soundLabel_, &sound_, &stream_, &shortReleases_, &appliesNote_};
-  const List organ{&sampleLoading_, &sampleLoadingNow_, &sparseLabel_, &sparse_, &programCouplers_, &portable_,
-                   &organCacheLabel_, &organCache_, &organCacheDelete_, &organRootLabel_, &organRootValue_,
-                   &organRootChoose_, &organRootDefault_, &memory_};
-  const List organSimple{&sampleLoading_, &sampleLoadingNow_, &memory_};
-  const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &bindThreads_, &quickSleep_, &fullClock_, &renderThreadsLabel_, &renderThreads_,
-                         &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_, &polyphonyLabel_,
-                         &polyphony_, &autoVoices_};
-  const List performanceSimple{&performanceLabel_, &performance_};
-  const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &loadTicks_, &cacheDirLabel_,
-                     &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
-                     &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
-                     &cacheWhenLabel_, &cacheWhen_, &playWhileLoading_, &playTradeoff_, &memoryFullLabel_, &memoryFull_, &loadFirstLabel_, &loadFirst_, &forgetPlayed_, &countPlayed_, &showLoaded_};
-  // The cache's choices too: the first load of a large organ waits on it (#565).
-  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &cacheLabel_, &cache_,
-                           &cacheWhenLabel_, &cacheWhen_};
-  displayMode_.setSelectedId(simple ? 1 : 2, juce::dontSendNotification);
-  const List& mine = part_ == Part::Loading ? loading
-                     : part_ == Part::Organ ? organ
-                     : part_ == Part::Performance ? performance
-                                                  : general;
-  const List& few = part_ == Part::Loading ? loadingSimple
-                    : part_ == Part::Organ ? organSimple
-                    : part_ == Part::Performance ? performanceSimple
-                                                 : generalSimple;
-  const auto in = [](const List& l, juce::Component* c) { return std::find(l.begin(), l.end(), c) != l.end(); };
-  for (auto* c : getChildren()) {
-    // The timer shows these two when they apply.
-    if (c == &reload_ || c == &rebuildNote_) continue;
-    bool show = in(mine, c) && (!simple || in(few, c));
-    if (c == &realtime_) show = show && MasterpieceProcessor::realtimeThreadsSupported();
-    if (c == &bindThreads_) show = show && MasterpieceProcessor::bindThreadsSupported();
-    if (c == &fullClock_) show = show && MasterpieceProcessor::fullClockSupported();
-    c->setVisible(show);
-  }
-  // Simple mode hides the controls that Custom stands for, so there Custom
-  // names settings that match no preset and cannot be chosen.
-  profile_.setItemEnabled(kCustomMemory, !simple);
-  performance_.setItemEnabled(6, !simple);
+  shownMode_ = proc_.displayMode();
+  // What each display mode adds to the one before it: Simple has the presets,
+  // Standard what most players change, Advanced the rest.
+  const DisplayLevels loading{{
+      {&profileLabel_, &profile_, &soundLabel_, &sound_, &stream_, &shortReleases_, &appliesNote_},
+      {&wind_, &tremulant_, &originalPitch_, &preloadLabel_, &preload_, &storageLabel_, &storage_, &releasesLabel_,
+       &releases_, &releaseLengthLabel_, &releaseLength_},
+      {&simpleWav_, &bellows_, &enclosure_, &voicing_, &compress_, &compressLevel_, &streamHead_, &rateLabel_, &rate_,
+       &releaseCutoffLabel_, &releaseCutoff_, &releaseTailLabel_, &releaseTail_, &releaseShortLabel_, &releaseShort_,
+       &releaseXfadeLabel_, &releaseXfade_, &releaseCurveLabel_, &releaseCurve_, &releaseBufferLabel_,
+       &releaseBuffer_},
+  }};
+  const DisplayLevels organ{{
+      {&sampleLoading_, &sampleLoadingNow_, &memory_},
+      {&sparseLabel_, &sparse_, &programCouplers_, &organCacheLabel_, &organCache_, &organCacheDelete_},
+      {&portable_, &organRootLabel_, &organRootValue_, &organRootChoose_, &organRootDefault_},
+  }};
+  const DisplayLevels performance{{
+      {&performanceLabel_, &performance_},
+      {&polyphonyLabel_, &polyphony_, &autoVoices_},
+      {&faster_, &realtime_, &everyProcessor_, &bindThreads_, &quickSleep_, &fullClock_, &renderThreadsLabel_,
+       &renderThreads_, &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_},
+  }};
+  // The cache's choices from Simple on: the first load of a large organ waits
+  // on it (#565).
+  const DisplayLevels general{{
+      {&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &cacheLabel_, &cache_,
+       &cacheWhenLabel_, &cacheWhen_},
+      {&openOnLabel_, &openOn_, &cacheDirLabel_, &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_,
+       &playWhileLoading_, &playTradeoff_, &memoryFullLabel_, &memoryFull_},
+      {&loadTicks_, &packageDirLabel_, &packageDirValue_, &packageDirChoose_, &packageDirClear_, &loadFirstLabel_,
+       &loadFirst_, &forgetPlayed_, &countPlayed_, &showLoaded_},
+  }};
+  displayMode_.setSelectedId(1 + static_cast<int>(shownMode_), juce::dontSendNotification);
+  const DisplayLevels& mine = part_ == Part::Loading       ? loading
+                              : part_ == Part::Organ       ? organ
+                              : part_ == Part::Performance ? performance
+                                                           : general;
+  const auto here = [&mine](const juce::Component* c) {
+    return std::any_of(mine.begin(), mine.end(), [c](const auto& l) { return std::find(l.begin(), l.end(), c) != l.end(); });
+  };
+  // The timer shows the button that loads and the note on the cache when they
+  // apply.
+  for (auto* c : getChildren())
+    if (c != &reload_ && c != &rebuildNote_ && !here(c)) c->setVisible(false);
+  more_.apply(mine, [this](const juce::Component* c) {
+    if (c == &realtime_) return MasterpieceProcessor::realtimeThreadsSupported();
+    if (c == &bindThreads_) return MasterpieceProcessor::bindThreadsSupported();
+    if (c == &fullClock_) return MasterpieceProcessor::fullClockSupported();
+    return true;
+  });
+  // Simple hides the controls that Custom stands for, so there Custom names
+  // settings that match no preset and cannot be chosen.
+  const bool custom = more_.shown() != DisplayMode::Simple;
+  profile_.setItemEnabled(kCustomMemory, custom);
+  performance_.setItemEnabled(6, custom);
 }
 
 int EnginePanel::contentHeight() const {
@@ -1640,7 +1671,7 @@ void EnginePanel::resized() {
       r.removeFromTop(2);
     }
   }
-  if (simpleWav_.isVisible()) r.removeFromTop(kGap);
+  if (wind_.isVisible()) r.removeFromTop(kGap);
   pair(profileLabel_, profile_, 380);
   if (profile_.isVisible()) r.removeFromTop(4);
   // What the memory preset sets, under it.
@@ -1690,7 +1721,7 @@ void EnginePanel::resized() {
   // The cache note's row is kept while the organ's rows show, so nothing
   // jumps when it appears.
   if (appliesNote_.isVisible()) appliesNote_.setBounds(r.removeFromTop(kRow));
-  if ((part_ == Part::Loading || part_ == Part::Organ) && !proc_.simpleMode())
+  if ((part_ == Part::Loading || part_ == Part::Organ) && more_.shown() != DisplayMode::Simple)
     rebuildNote_.setBounds(r.removeFromTop(kRow));
   if (memory_.isVisible()) {
     r.removeFromTop(kGap);
@@ -1724,6 +1755,7 @@ void EnginePanel::resized() {
   line(stopGlow_);
   line(loadTicks_);
   if (reopen_.isVisible()) r.removeFromTop(4);
+  pair(openOnLabel_, openOn_, 300);
   folder(cacheDirLabel_, cacheDirValue_, {{&cacheDirChoose_, 90}, {&cacheDirDefault_, 80}, {&cacheDelete_, 130}});
   folder(packageDirLabel_, packageDirValue_, {{&packageDirChoose_, 90}, {&packageDirClear_, 80}});
   pair(cacheLabel_, cache_, 300);
@@ -1744,6 +1776,7 @@ void EnginePanel::resized() {
   }
   line(countPlayed_);
   line(showLoaded_);
+  more_.place(r, kRow);
 }
 
 void EnginePanel::showLoadFirst() {
@@ -1791,6 +1824,7 @@ ReverbPanel::ReverbPanel(MasterpieceProcessor& p) : proc_(p) {
                               return;
                             }
                             irName_.setText(TRANS("IR: %1").replace("%1", f.getFileName()), juce::dontSendNotification);
+                            irName_.setTooltip({});
                             enabled_.setToggleState(true, juce::sendNotification);
                             proc_.markSettingsDirty();
                           });
@@ -1798,15 +1832,21 @@ ReverbPanel::ReverbPanel(MasterpieceProcessor& p) : proc_(p) {
 
   addAndMakeVisible(clear_);
   clear_.onClick = [this] {
-    proc_.convolver().clear();
+    proc_.clearRoom();
     irName_.setText(TRANS("No IR loaded"), juce::dontSendNotification);
-    proc_.markSettingsDirty();
+    irName_.setTooltip({});
   };
 
   addAndMakeVisible(irName_);
+  const auto away = proc_.roomAway();
   styleLabel(irName_, proc_.convolver().hasImpulseResponse()
                           ? TRANS("IR: %1").replace("%1", proc_.convolver().impulseResponseName())
+                      : away.isNotEmpty()
+                          ? TRANS("IR: %1").replace("%1", away.fromLastOccurrenceOf("/", false, false)
+                                                              .fromLastOccurrenceOf("\\", false, false)) +
+                                ". " + TRANS("The file could not be read where it is.")
                           : TRANS("No IR loaded"));
+  irName_.setTooltip(away);
 
   addAndMakeVisible(mixLabel_);
   styleLabel(mixLabel_, TRANS("Wet"));
@@ -1935,19 +1975,14 @@ void ReverbPanel::midiMenu() {
     return;
   }
   juce::PopupMenu menu;
-  const auto existing = map.bindingsFor(MidiTargetKind::ReverbWet, 0);
-  if (existing.empty()) menu.addSectionHeader(TRANS("Not mapped"));
-  for (const MidiBinding* b : existing) menu.addSectionHeader(MidiEventDialog::describeBinding(*b));
+  const bool mapped = MidiEventDialog::addMappings(menu, map, MidiTargetKind::ReverbWet, 0);
   menu.addItem(1, TRANS("Learn: move the knob or pedal"));
-  menu.addItem(2, TRANS("Clear mapping"), !existing.empty());
+  menu.addItem(2, TRANS("Clear mapping"), mapped);
   juce::Component::SafePointer<ReverbPanel> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&midi_), [self](int choice) {
     if (self == nullptr) return;
     if (choice == 1) self->proc_.beginLearn(MidiTargetKind::ReverbWet, 0, false);
-    if (choice == 2) {
-      self->proc_.editMidiMap([](MidiMap& map) { map.unbindTarget(MidiTargetKind::ReverbWet, 0); });
-      self->proc_.saveMidiMap();
-    }
+    if (choice == 2) self->proc_.clearObjectMapping(MidiTargetKind::ReverbWet, 0);
   });
 }
 
@@ -1956,6 +1991,8 @@ void ReverbPanel::timerCallback() {
     const double now = proc_.convolver().mix();
     if (std::abs(mix_.getValue() - now) > 0.004) mix_.setValue(now, juce::dontSendNotification);
   }
+  // A remote can switch it, too.
+  enabled_.setToggleState(proc_.convolver().enabled(), juce::dontSendNotification);
   const auto& map = proc_.midiMap();
   const bool learning = map.learning() && map.learningKind() == MidiTargetKind::ReverbWet;
   midi_.setButtonText(learning ? TRANS("Move it...") : TRANS("MIDI"));
@@ -2192,12 +2229,17 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   };
 
   record_.onClick = [this] { askBeforeRecording(); };
-  play_.onClick = [this] { proc_.recorder().startPlayback(); };
+  play_.onClick = [this] { proc_.editRecorder([](MidiRecorder& r) { r.startPlayback(); }); };
   stop_.onClick = [this] {
-    proc_.recorder().stopRecording();
-    proc_.recorder().stopPlayback();
+    proc_.editRecorder([](MidiRecorder& r) {
+      r.stopRecording();
+      r.stopPlayback();
+    });
   };
-  clear_.onClick = [this] { proc_.recorder().clear(); };
+  clear_.onClick = [this] {
+    askBeforeLosingTake(TRANS("Clear the recording?"), TRANS("Clear"),
+                        [this] { proc_.editRecorder([](MidiRecorder& r) { r.clear(); }); });
+  };
 
   save_.onClick = [this, newTake] {
     chooser_ = std::make_unique<juce::FileChooser>(TRANS("Save the performance"), newTake(), "*.mid");
@@ -2213,17 +2255,19 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
                           });
   };
   load_.onClick = [this] {
-    chooser_ = std::make_unique<juce::FileChooser>(
-        TRANS("Load a performance"), proc_.dialogFolder("midi"), openFilter("*.mid;*.midi"));
-    chooser_->launchAsync(juce::FileBrowserComponent::openMode |
-                              juce::FileBrowserComponent::canSelectFiles,
-                          [this](const juce::FileChooser& fc) {
-                            if (fc.getURLResults().isEmpty()) return;  // cancelled
-                            const auto f = pickedFile(fc);
-                            proc_.rememberDialogFolder("midi", f);
-                            if (!f.existsAsFile() || !proc_.loadTake(f))
-                              sayFileFailed(TRANS("Load a performance"), TRANS("The file could not be read."));
-                          });
+    askBeforeLosingTake(TRANS("Replace the recording?"), TRANS("Replace"), [this] {
+      chooser_ = std::make_unique<juce::FileChooser>(
+          TRANS("Load a performance"), proc_.dialogFolder("midi"), openFilter("*.mid;*.midi"));
+      chooser_->launchAsync(juce::FileBrowserComponent::openMode |
+                                juce::FileBrowserComponent::canSelectFiles,
+                            [this](const juce::FileChooser& fc) {
+                              if (fc.getURLResults().isEmpty()) return;  // cancelled
+                              const auto f = pickedFile(fc);
+                              proc_.rememberDialogFolder("midi", f);
+                              if (!f.existsAsFile() || !proc_.loadTake(f))
+                                sayFileFailed(TRANS("Load a performance"), TRANS("The file could not be read."));
+                            });
+    });
   };
 
   addAndMakeVisible(status_);
@@ -2273,12 +2317,31 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
 
 RecorderPanel::~RecorderPanel() { stopTimer(); }
 
+// Clear and Load MIDI throw the take away: one that no file holds is asked
+// about first, as Record asks.
+void RecorderPanel::askBeforeLosingTake(const juce::String& title, const juce::String& yes,
+                                        std::function<void()> then) {
+  if (!proc_.recorder().hasUnsavedTake()) {
+    then();
+    return;
+  }
+  auto* box = new juce::AlertWindow(title, TRANS("This recording has not been saved."),
+                                    juce::MessageBoxIconType::QuestionIcon, this);
+  box->addButton(yes, 1);
+  box->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+  juce::Component::SafePointer<RecorderPanel> self(this);
+  box->enterModalState(true, juce::ModalCallbackFunction::create([self, then = std::move(then)](int result) {
+                         if (self != nullptr && result == 1) then();
+                       }),
+                       true);
+}
+
 void RecorderPanel::askBeforeRecording() {
   auto& rec = proc_.recorder();
   // Nothing to lose: there is no take, or the take is on disk and the file
   // still holds it.
   if (!rec.hasUnsavedTake()) {
-    rec.startRecording();
+    proc_.editRecorder([](MidiRecorder& r) { r.startRecording(); });
     return;
   }
   // The take is not on disk yet. The box is built by hand: the stock box has
@@ -2297,9 +2360,10 @@ void RecorderPanel::askBeforeRecording() {
   box->enterModalState(
       true, juce::ModalCallbackFunction::create([self](int result) {
         if (self == nullptr) return;
-        if (result == 1) self->proc_.recorder().startRecording();
-        else if (result == 2)
-          self->proc_.recorder().startRecording(MidiRecorder::Take::Append);
+        if (result != 1 && result != 2) return;
+        self->proc_.editRecorder([result](MidiRecorder& r) {
+          r.startRecording(result == 1 ? MidiRecorder::Take::Replace : MidiRecorder::Take::Append);
+        });
       }),
       true);
 }
@@ -2307,6 +2371,7 @@ void RecorderPanel::askBeforeRecording() {
 // Learn or clear the console's Record and Play buttons; the mapping is the
 // console's, the same on every organ.
 void RecorderPanel::showMidiMenu() {
+  if (settingsHeld(proc_)) return;
   auto& map = proc_.midiMap();
   if (map.learning()) {
     proc_.cancelLearn();
@@ -2318,11 +2383,9 @@ void RecorderPanel::showMidiMenu() {
   int item = 1;
   for (const auto& [kind, name] : targets) {
     juce::PopupMenu sub;
-    const auto existing = map.bindingsFor(kind, 0);
-    if (existing.empty()) sub.addSectionHeader(TRANS("Not mapped"));
-    for (const MidiBinding* b : existing) sub.addSectionHeader(MidiEventDialog::describeBinding(*b));
+    const bool mapped = MidiEventDialog::addMappings(sub, map, kind, 0);
     sub.addItem(item, TRANS("Learn"));
-    sub.addItem(item + 1, TRANS("Clear"), !existing.empty());
+    sub.addItem(item + 1, TRANS("Clear"), mapped);
     sub.addItem(item + 2, TRANS("MIDI window, and its lamp..."));
     menu.addSubMenu(name, sub);
     item += 3;
@@ -2334,7 +2397,7 @@ void RecorderPanel::showMidiMenu() {
     const auto kind = record ? MidiTargetKind::RecorderRecord : MidiTargetKind::RecorderPlay;
     switch ((chosen - 1) % 3) {
       case 0: self->proc_.beginLearn(kind, 0, false); break;
-      case 1: self->proc_.setObjectBindings(kind, 0, {}); break;
+      case 1: self->proc_.clearObjectMapping(kind, 0); break;
       default: MidiEventDialog::show(self->proc_, kind, 0, record ? TRANS("Record") : TRANS("Play")); break;
     }
   });
@@ -2464,6 +2527,11 @@ void RecorderPanel::resized() {
 
 MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices, Part part)
     : proc_(p), devices_(devices), part_(part) {
+  addChildComponent(more_);
+  more_.onShow = [this] {
+    applyPart();
+    resized();
+  };
   addAndMakeVisible(inputsLabel_);
   styleLabel(inputsLabel_, TRANS("MIDI inputs"));
   addAndMakeVisible(outputsLabel_);
@@ -2501,6 +2569,16 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   styleLabel(defaultChannelsLabel_, TRANS("Default channels"));
   defaultChannelsLabel_.setTooltip(TRANS("The channel each keyboard of an organ comes in on, for organs with "
                                          "no channels saved for them. An organ's own choice keeps it."));
+  addAndMakeVisible(ownChannels_);
+  ownChannels_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+  addAndMakeVisible(channelsFrom_);
+  channelsFrom_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+  addAndMakeVisible(useDefault_);
+  useDefault_.setTooltip(TRANS("This organ's keyboards go back to the default channels, and follow them from then on"));
+  useDefault_.onClick = [this] {
+    proc_.followDefaultChannels();
+    refresh();
+  };
   for (int role = 0; role < kDefaultRoles; ++role) {
     auto& label = defaultRoleLabels_[static_cast<size_t>(role)];
     auto& box = defaultRoleChannels_[static_cast<size_t>(role)];
@@ -2551,11 +2629,11 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
     addAndMakeVisible(learn);
     learn.onClick = [this, n] {
       if (pedalLearning_ == n) {
-        proc_.cancelMidiListen();
+        proc_.cancelMidiListen(pedalListen_);
         pedalLearning_ = 0;
       } else {
         pedalLearning_ = n;
-        proc_.beginMidiListen();
+        pedalListen_ = proc_.beginMidiListen();
       }
       showPedals();
     };
@@ -2875,6 +2953,7 @@ void MidiPanel::applyPart() {
   if (outputs_.empty()) console.push_back(&noOutputs_);
   else noOutputs_.setVisible(false);
   console.push_back(&defaultChannelsLabel_);
+  console.push_back(&ownChannels_);
   console.push_back(&newIgnoreVelocity_);
   console.push_back(&useAsDefault_);
   console.push_back(&clearDefault_);
@@ -2889,18 +2968,23 @@ void MidiPanel::applyPart() {
              &pedalLearn_[static_cast<size_t>(i)], &pedalClosed_[static_cast<size_t>(i)],
              &pedalOpen_[static_cast<size_t>(i)], &pedalClear_[static_cast<size_t>(i)]})
       pedals.push_back(c);
-  std::vector<juce::Component*> organ{&keyboardsLabel_, &sharedNote_, &keyboardsHeading_, &learnManuals_, &noPistons_};
+  std::vector<juce::Component*> organ{&keyboardsLabel_,   &sharedNote_,   &channelsFrom_, &useDefault_,
+                                      &keyboardsHeading_, &learnManuals_, &noPistons_};
   for (auto& v : keyboardLabels_) organ.push_back(v.get());
   for (auto& v : keyboardSummaries_) organ.push_back(v.get());
   for (auto& v : keyboardMore_) organ.push_back(v.get());
   for (auto& v : pistonLines_) organ.push_back(v.get());
-  // What Simple mode leaves out: the console builder's settings.
-  const std::vector<juce::Component*> professional{
-      &cancelResets_, &leaveHeld_, &noiseFilter_, &archive_, &archiveSilence_, &archiveSize_, &archiveAge_,
-      &consoleHeading_, &learnPagePrev_, &learnPageNext_,
-      &learnLayout_, &learnStopList_, &learnKeyboard_, &learnCombinations_,
-      &keyboardsHeading_, &learnManuals_, &noPistons_, &useAsDefault_, &clearDefault_, &defaultNote_};
-  shownSimple_ = proc_.simpleMode();
+  if (part_ == Part::Console) console.push_back(&clearMap_);
+  if (part_ == Part::Organ) organ.push_back(&clearMap_);
+  // Standard adds the console taken from an organ and what General Cancel
+  // does; Advanced the console builder's settings.
+  const std::vector<juce::Component*> standard{&cancelResets_, &useAsDefault_, &clearDefault_, &defaultNote_};
+  std::vector<juce::Component*> advanced{
+      &leaveHeld_, &noiseFilter_, &archive_, &archiveSilence_, &archiveSize_, &archiveAge_, &consoleHeading_,
+      &learnPagePrev_, &learnPageNext_, &learnLayout_, &learnStopList_, &learnKeyboard_, &learnCombinations_,
+      &keyboardsHeading_, &learnManuals_, &noPistons_, &clearMap_};
+  for (auto& v : pistonLines_) advanced.push_back(v.get());
+  shownMode_ = proc_.displayMode();
   const auto& mine = part_ == Part::Console  ? console
                      : part_ == Part::Pedals ? pedals
                      : part_ == Part::Organ  ? organ
@@ -2909,14 +2993,16 @@ void MidiPanel::applyPart() {
        std::initializer_list<const std::vector<juce::Component*>*>{&console, &pedals, &organ, &events})
     if (list != &mine)
       for (auto* c : *list) c->setVisible(false);
-  for (auto* c : mine)
-    c->setVisible(!shownSimple_ || std::find(professional.begin(), professional.end(), c) == professional.end());
-  // The pistons' lines go with their heading, and "none yet" only when none.
-  for (auto& v : pistonLines_) v->setVisible(part_ == Part::Organ && !shownSimple_);
-  noPistons_.setVisible(part_ == Part::Organ && !shownSimple_ && pistonLines_.empty());
+  const auto in = [](const std::vector<juce::Component*>& l, const juce::Component* c) {
+    return std::find(l.begin(), l.end(), c) != l.end();
+  };
+  DisplayLevels levels;
+  for (auto* c : mine) levels[in(advanced, c) ? 2 : in(standard, c) ? 1 : 0].push_back(c);
+  if (part_ != Part::Console && part_ != Part::Organ) clearMap_.setVisible(false);
+  // "None yet" under the manual buttons only when there is none.
+  more_.apply(levels, [this](const juce::Component* c) { return c != &noPistons_ || pistonLines_.empty(); });
   useAsDefault_.setEnabled(proc_.loadedOrganFile() != juce::File());
   powerOffNeeds_.setVisible(part_ == Part::Events && !powerOffAllowed());
-  clearMap_.setVisible(!shownSimple_ && (part_ == Part::Console || part_ == Part::Organ));
   fromGrandOrgue_.setVisible(part_ == Part::Organ);
   bluetooth_.setVisible(part_ == Part::Console && juce::BluetoothMidiDevicePairingDialogue::isAvailable());
 }
@@ -2934,11 +3020,9 @@ void MidiPanel::learnMenu(const LearnButton& l) {
   constexpr Id id = 0;
   const juce::String name = l.name;
   juce::PopupMenu menu;
-  const auto existing = map.bindingsFor(kind, id);
-  if (existing.empty()) menu.addSectionHeader(TRANS("Not mapped"));
-  for (const MidiBinding* b : existing) menu.addSectionHeader(MidiEventDialog::describeBinding(*b));
+  const bool mapped = MidiEventDialog::addMappings(menu, map, kind, id);
   menu.addItem(1, TRANS("Learn"));
-  menu.addItem(2, TRANS("Clear"), !existing.empty());
+  menu.addItem(2, TRANS("Clear"), mapped);
   menu.addItem(3, TRANS("MIDI window..."));
   juce::Component::SafePointer<MidiPanel> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(l.button),
@@ -2946,7 +3030,7 @@ void MidiPanel::learnMenu(const LearnButton& l) {
                        if (self == nullptr) return;
                        switch (choice) {
                          case 1: self->proc_.beginLearn(kind, id, false); break;
-                         case 2: self->proc_.setObjectBindings(kind, id, {}); break;
+                         case 2: self->proc_.clearObjectMapping(kind, id); break;
                          case 3: MidiEventDialog::show(self->proc_, kind, id, name); break;
                          default: return;
                        }
@@ -3036,7 +3120,11 @@ void MidiPanel::sendNow(juce::TextEditor& field, juce::TextButton& button) {
   });
 }
 
-MidiPanel::~MidiPanel() { stopTimer(); }
+MidiPanel::~MidiPanel() {
+  stopTimer();
+  // A pedal still waited for: the next message from the console plays again.
+  if (pedalLearning_ != 0) proc_.cancelMidiListen(pedalListen_);
+}
 
 // GrandOrgue keeps a set's MIDI settings in its settings file for that set,
 // <hash>-0.cmb in its Data folder, compressed or plain (#865). The events this
@@ -3194,6 +3282,19 @@ void MidiPanel::showDefaultConsole() {
   defaultNote_.setText(text.dropLastCharacters(1), juce::dontSendNotification);
 }
 
+void MidiPanel::showChannelsFrom() {
+  const bool open = proc_.loadedOrganFile() != juce::File(), byDefault = !proc_.defaultConsole().empty();
+  const bool own = open && !proc_.keyboardsFollowDefault();
+  ownChannels_.setText(own && byDefault ? TRANS("The organ loaded has channels of its own: Organ > MIDI > Keyboards")
+                                        : juce::String(),
+                       juce::dontSendNotification);
+  channelsFrom_.setText(own                 ? TRANS("Channels of its own, saved with this organ")
+                        : open && byDefault ? TRANS("The default channels: Settings > MIDI > Keyboards")
+                                            : juce::String(),
+                        juce::dontSendNotification);
+  useDefault_.setEnabled(own && byDefault);
+}
+
 void MidiPanel::showDefaultChannels() {
   const auto& def = proc_.defaultConsole();
   const auto& devices = proc_.defaultConsoleDevices();
@@ -3242,16 +3343,16 @@ void MidiPanel::followPedalLearn() {
   if (pedalLearning_ == 0) return;
   MidiSource heard;
   int value = 0;
-  if (proc_.takeHeardMidi(heard, value)) {
+  if (proc_.takeHeardMidi(heard, value, pedalListen_)) {
     // A pedal sends a controller: anything else is heard again.
     if (heard.kind != MidiSourceKind::ControlChange) {
-      proc_.beginMidiListen();
+      pedalListen_ = proc_.beginMidiListen();
       return;
     }
     proc_.setConsolePedal(pedalLearning_, heard);
     pedalLearning_ = 0;
     showPedals();
-  } else if (!proc_.midiListening()) {
+  } else if (!proc_.midiListening(pedalListen_)) {
     pedalLearning_ = 0;
     showPedals();
   }
@@ -3360,6 +3461,7 @@ void MidiPanel::refresh() {
   pistonLines_.clear();
   showManuals();
   showSharedChannels();
+  showChannelsFrom();
 
   showOutputs();
   applyPart();
@@ -3443,8 +3545,9 @@ void MidiPanel::timerCallback() {
   } else if (part_ == Part::Organ) {
     showSharedChannels();
   }
+  if (part_ == Part::Organ || part_ == Part::Console) showChannelsFrom();
   // The permission is set in another tab: the line follows it.
-  if (proc_.simpleMode() != shownSimple_ ||
+  if (proc_.displayMode() != shownMode_ ||
       (part_ == Part::Events && powerOffNeeds_.isVisible() == powerOffAllowed())) {
     applyPart();
     resized();
@@ -3500,7 +3603,8 @@ void MidiPanel::resized() {
     // The default channels, each with its device, as many to a row as fit.
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    defaultChannelsLabel_.setBounds(row);
+    defaultChannelsLabel_.setBounds(row.removeFromLeft(roomFor(defaultChannelsLabel_, 120)));
+    ownChannels_.setBounds(row.withTrimmedLeft(12));
     newIgnoreVelocity_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     const int lineWidth = r.getWidth() - 24;
     const int perRow = juce::jlimit(1, 3, lineWidth / 420);
@@ -3517,7 +3621,7 @@ void MidiPanel::resized() {
       }
       r.removeFromTop(2);
     }
-    if (!shownSimple_) {
+    if (useAsDefault_.isVisible()) {
       auto defRow = r.removeFromTop(kRow).reduced(12, 0);
       useAsDefault_.setBounds(defRow.removeFromLeft(juce::jmax(170, useAsDefault_.getBestWidthForHeight(kRow))).reduced(0, 1));
       defRow.removeFromLeft(6);
@@ -3561,9 +3665,13 @@ void MidiPanel::resized() {
       r.removeFromTop(2);
     }
 
+    row = r.removeFromTop(kRow).reduced(12, 0);
+    useDefault_.setBounds(row.removeFromRight(roomFor(useDefault_, 140, kRow)).reduced(0, 1));
+    row.removeFromRight(6);
+    channelsFrom_.setBounds(row);
     sharedNote_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     // The pistons that move a keyboard to another manual (#90).
-    if (!shownSimple_) {
+    if (keyboardsHeading_.isVisible()) {
       r.removeFromTop(4);
       row = r.removeFromTop(kRow);
       keyboardsHeading_.setBounds(row.removeFromLeft(120));
@@ -3584,8 +3692,8 @@ void MidiPanel::resized() {
     holdEcho_.setBounds(r.removeFromTop(kRow));
     sustain_.setBounds(r.removeFromTop(kRow));
   }
-  if (part_ == Part::Console && !shownSimple_) {
-    cancelResets_.setBounds(r.removeFromTop(kRow));
+  if (part_ == Part::Console && cancelResets_.isVisible()) cancelResets_.setBounds(r.removeFromTop(kRow));
+  if (part_ == Part::Console && leaveHeld_.isVisible()) {
     leaveHeld_.setBounds(r.removeFromTop(kRow));
     noiseFilter_.setBounds(r.removeFromTop(kRow));
     layAcross(r.removeFromTop(kRow).reduced(0, 1), 4,
@@ -3643,7 +3751,7 @@ void MidiPanel::resized() {
     // Console actions: things a physical console's thumb pistons do that the
     // organ file never mentions. Advanced mode only, as they were on the MIDI
     // tab.
-    if (!shownSimple_) {
+    if (consoleHeading_.isVisible()) {
       r.removeFromTop(4);
       row = r.removeFromTop(kRow);
       consoleHeading_.setBounds(row.removeFromLeft(names));
@@ -3691,6 +3799,7 @@ void MidiPanel::resized() {
     row.removeFromLeft(kGap);
   }
   mapStatus_.setBounds(row);
+  more_.place(r, kRow);
   r.removeFromTop(kGap);
   const int needed = r.getY() + 12;
   if (needed != contentHeight_) {
@@ -3858,7 +3967,7 @@ public:
       which_.addItem(name.isNotEmpty() ? name : TRANS("Tremulant") + " " + juce::String(static_cast<int>(i) + 1), static_cast<int>(i) + 1);
       // The one heard now comes first to hand.
       if (it != proc_.organModel().tremulants.end() && !found_ && it->second.controllingSwitchId != 0 &&
-          proc_.switchEngaged(it->second.controllingSwitchId))
+          proc_.shownSwitchEngaged(it->second.controllingSwitchId))
         found_ = true, chosen_ = i;
     }
     which_.setSelectedId(static_cast<int>(chosen_) + 1, juce::dontSendNotification);
@@ -3899,7 +4008,7 @@ public:
     reset_.setBounds(row.removeFromRight(110).reduced(0, 1));
     original_.setBounds(row);
   }
-  void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff15171c)); }
+  void paint(juce::Graphics& g) override { g.fillAll(windowBackground()); }
 
 private:
   void show() {
@@ -4032,6 +4141,7 @@ public:
       marksChanged();
       return;
     }
+    if (!finger_.down(e)) return;
     crossed_ = false;
     if (onChoose) onChoose(notes_[static_cast<size_t>(i)]);
     lastIndex_ = i;
@@ -4039,7 +4149,7 @@ public:
     stroke(i, lastValue_, i, lastValue_);
   }
   void mouseDrag(const juce::MouseEvent& e) override {
-    if (lastIndex_ < 0 || notes_.empty()) return;
+    if (!finger_.has(e) || lastIndex_ < 0 || notes_.empty()) return;
     const int i = juce::jlimit(0, static_cast<int>(notes_.size()) - 1, indexAt(e.x, true));
     const float v = valueAt(i, e.y);
     crossed_ = crossed_ || i != lastIndex_;
@@ -4047,7 +4157,8 @@ public:
     lastIndex_ = i;
     lastValue_ = v;
   }
-  void mouseUp(const juce::MouseEvent&) override {
+  void mouseUp(const juce::MouseEvent& e) override {
+    if (!finger_.up(e)) return;
     if (lastIndex_ >= 0 && !crossed_) mark(lastIndex_);
     if (lastIndex_ >= 0 && onSetEnd) onSetEnd();
     lastIndex_ = -1;
@@ -4154,6 +4265,7 @@ private:
   std::vector<std::unique_ptr<juce::Slider>> faders_;
   VoicingField field_ = VoicingField::Level;
   int chosen_ = -1;
+  OneFinger finger_;
   int lastIndex_ = -1;
   float lastValue_ = 0.0f;
   bool crossed_ = false;  // the drag left the pipe it began on
@@ -4188,7 +4300,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   addChildComponent(tremulants_);
   tremulants_.setTooltip(TRANS("The rate of each tremulant Masterpiece makes itself, saved with the organ"));
   tremulants_.onClick = [this] {
-    popUp(std::make_unique<TremulantRatePanel>(proc_), tremulants_.getScreenBounds());
+    popUp(std::make_unique<TremulantRatePanel>(proc_), tremulants_.getScreenBounds(), &proc_);
   };
 
   addAndMakeVisible(scopeLabel_);
@@ -4356,7 +4468,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
                                           self->loadCurrentIntoSliders();
                                           self->updateStatus();
                                         }),
-          rankEq_.getScreenBounds());
+          rankEq_.getScreenBounds(), &proc_);
   };
   addAndMakeVisible(pipeEq_);
   pipeEq_.setTooltip(TRANS("A parametric EQ of the chosen pipe's own"));
@@ -4364,7 +4476,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
     VoicingTarget t = target();
     if (t.ranks.empty()) return;
     if (t.scope == VoicingScope::Rank) t.scope = VoicingScope::Pipe, t.note = static_cast<int>(note_.getValue());
-    popUp(std::make_unique<PipeEqPanel>(proc_, t), pipeEq_.getScreenBounds());
+    popUp(std::make_unique<PipeEqPanel>(proc_, t), pipeEq_.getScreenBounds(), &proc_);
   };
   deskField_.onChange = [this] {
     setDeskRange();
@@ -4448,7 +4560,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
 
   addAndMakeVisible(abSwap_);
   abSwap_.onClick = [this] {
-    proc_.voicing().swap();
+    proc_.editVoicing([](VoicingAB& v) { v.swap(); });
     proc_.applyVoicingEq();
     loadCurrentIntoSliders();
     updateStatus();
@@ -4458,7 +4570,8 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   copyTo_.onClick = [this] { copyToMenu(); };
   addAndMakeVisible(abCopy_);
   abCopy_.onClick = [this] {
-    proc_.voicing().copyToOther();
+    proc_.editVoicing([](VoicingAB& v) { v.copyToOther(); });
+    proc_.voicingChanged();  // the organ's file holds both
     updateStatus();
   };
   addAndMakeVisible(resetOne_);
@@ -4476,7 +4589,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   };
   addAndMakeVisible(resetAll_);
   resetAll_.onClick = [this] {
-    proc_.voicing().live().clear();
+    proc_.editVoicing([](VoicingAB& v) { v.live().clear(); });
     proc_.applyVoicingEq();
     loadCurrentIntoSliders();
     updateStatus();
@@ -4815,12 +4928,10 @@ void VoicingPanel::midiMenu() {
   int item = 1;
   for (const auto& t : targets) {
     juce::PopupMenu sub;
-    const auto existing = map.bindingsFor(t.kind, 0);
-    if (existing.empty()) sub.addSectionHeader(TRANS("Not mapped"));
-    for (const MidiBinding* b : existing) sub.addSectionHeader(MidiEventDialog::describeBinding(*b));
+    const bool mapped = MidiEventDialog::addMappings(sub, map, t.kind, 0);
     sub.addItem(item, TRANS("Learn"));
     sub.addItem(item + 1, TRANS("MIDI window..."));
-    sub.addItem(item + 2, TRANS("Clear mapping"), !existing.empty());
+    sub.addItem(item + 2, TRANS("Clear mapping"), mapped);
     menu.addSubMenu(t.name, sub);
     item += 10;
   }
@@ -4836,8 +4947,7 @@ void VoicingPanel::midiMenu() {
         MidiEventDialog::show(self->proc_, t.kind, 0, t.name);
         break;
       case 2:
-        self->proc_.editMidiMap([&](MidiMap& map) { map.unbindTarget(t.kind, 0); });
-        self->proc_.saveMidiMap();
+        self->proc_.clearObjectMapping(t.kind, 0);
         break;
       default:
         break;
@@ -5165,7 +5275,7 @@ private:
                                             r->bright.setValue(pv.brightnessDb, juce::dontSendNotification);
                                             r->bass.setValue(pv.bassDb, juce::dontSendNotification);
                                           }),
-            r->eq.getScreenBounds());
+            r->eq.getScreenBounds(), &proc_);
     };
     addAndMakeVisible(r->eq);
     addAndMakeVisible(r->name);
@@ -5463,7 +5573,7 @@ private:
       speakerSearch_.setEnabled(false);
       juce::Component::SafePointer<OutputEqPanel> self(this);
       const auto folder = speakerFolder();
-      juce::Thread::launch([self, folder] {
+      launchJob([self, folder] {
         auto fresh = std::make_shared<SpeakerCorrections>(folder);
         juce::String why;
         const bool ok = fresh->fetchList(&why);
@@ -5510,7 +5620,7 @@ private:
     speakerSearch_.setEnabled(false);
     juce::Component::SafePointer<OutputEqPanel> self(this);
     auto list = speakers_;
-    juce::Thread::launch([self, list, speaker] {
+    launchJob([self, list, speaker] {
       juce::String why;
       const auto text = list->file(speaker, true, &why);
       juce::MessageManager::callAsync([self, speaker, text, why] {
@@ -5557,13 +5667,31 @@ private:
     juce::Component::SafePointer<OutputEqPanel> self(this);
     prompt_->enterModalState(true, juce::ModalCallbackFunction::create([self](int result) {
       if (self == nullptr) return;
-      if (result == 1 && self->prompt_ != nullptr) {
-        const auto name = self->prompt_->getTextEditorContents("name").trim().toStdString();
-        if (self->proc_.saveEqProfile(name, self->shown())) self->proc_.setBusEqProfile(self->busId(), name);
-        self->showValues();
-      }
+      const bool save = result == 1 && self->prompt_ != nullptr;
+      const auto name = save ? self->prompt_->getTextEditorContents("name").trim().toStdString() : std::string();
       self->prompt_.reset();
+      if (save) self->saveProfileAs(name, false);
     }));
+  }
+  void saveProfileAs(const std::string& name, bool replace) {
+    // Another profile of that name is the EQ of other outputs, on every organ.
+    const auto names = proc_.eqProfileNames();
+    if (!replace && name != proc_.busEqProfile(busId()) &&
+        std::find(names.begin(), names.end(), name) != names.end()) {
+      juce::AlertWindow::showOkCancelBox(
+          juce::MessageBoxIconType::QuestionIcon, TRANS("Save as profile"),
+          TRANS("There is a profile %1 already. Replace its EQ with this one? It changes on every output that "
+                "follows it.")
+              .replace("%1", juce::String(name)),
+          TRANS("Replace"), TRANS("Cancel"), this,
+          juce::ModalCallbackFunction::create(
+              [self = juce::Component::SafePointer<OutputEqPanel>(this), name](int result) {
+                if (result == 1 && self != nullptr) self->saveProfileAs(name, true);
+              }));
+      return;
+    }
+    if (proc_.saveEqProfile(name, shown())) proc_.setBusEqProfile(busId(), name);
+    showValues();
   }
   void apply() {
     proc_.setBusEq(busId(), shown());
@@ -5865,7 +5993,7 @@ private:
 };
 
 // One block per speaker group: its outputs, ticked, and how its notes are
-// spread over them. A group with no output ticked plays on output 1.
+// spread over them. A group with no output ticked is silent.
 class SpeakerGroupsPanel final : public juce::Component {
 public:
   SpeakerGroupsPanel(MasterpieceProcessor& p, std::function<void()> changed)
@@ -5879,8 +6007,7 @@ public:
     add_.onClick = [this] {
       auto groups = proc_.mixer().groups;
       BusGroup g;
-      for (const auto& other : groups) g.groupId = juce::jmax(g.groupId, other.groupId);
-      ++g.groupId;
+      g.groupId = proc_.nextSpeakerGroupId();
       groups.push_back(g);
       proc_.setSpeakerGroups(groups);
       rebuild();
@@ -6034,6 +6161,15 @@ private:
                               : AllocationAlgorithm::StaticOctaveCycled;
       for (size_t i = 0; i < g.pairs.size(); ++i)
         if (g.pairs[i]->getToggleState()) bg.members.push_back(BusId{static_cast<int>(i) + 1});
+      // Outputs of the group that are away stay in it, for when they are
+      // back. The last tick taken out silences the group, they go with it.
+      for (const auto& old : proc_.mixer().groups)
+        if (old.groupId == g.id) {
+          const auto away = [&g](BusId m) { return m.value > static_cast<int>(g.pairs.size()); };
+          const bool hadTicks = !std::all_of(old.members.begin(), old.members.end(), away);
+          if (bg.members.empty() && hadTicks) break;
+          std::copy_if(old.members.begin(), old.members.end(), std::back_inserter(bg.members), away);
+        }
       groups.push_back(std::move(bg));
     }
     proc_.setSpeakerGroups(groups);
@@ -6338,13 +6474,16 @@ private:
     for (auto& row : rows_) {
       const MixerBus* bus = busOf(row.busId);
       if (bus == nullptr) continue;
-      juce::String text = bus->deviceChannels.empty() ? TRANS("no channel")
-                                                      : channelsText(bus->deviceChannels, bus->mono);
-      if (!bus->sends.empty()) {
-        juce::StringArray into;
-        for (int s : bus->sends) into.add(outputName(proc_.mixer(), s));
-        text += "  " + TRANS("into %1").replace("%1", into.joinIntoString(", "));
-      }
+      // A send to an output that was removed waits for it, unheard.
+      juce::StringArray into;
+      for (int s : bus->sends)
+        if (busOf(s) != nullptr) into.add(outputName(proc_.mixer(), s));
+      // With no channel ticked it is heard through those outputs alone, or
+      // where there are none on the first two channels.
+      juce::String text = !bus->deviceChannels.empty() ? channelsText(bus->deviceChannels, bus->mono)
+                          : into.isEmpty()             ? channelsText({0, 1}, false)
+                                                       : TRANS("no channel");
+      if (!into.isEmpty()) text += "  " + TRANS("into %1").replace("%1", into.joinIntoString(", "));
       row.summary->setText(text, juce::dontSendNotification);
     }
     const auto& buses = proc_.mixer().buses;
@@ -6410,9 +6549,11 @@ public:
       divisionName[proc_.liveDivisionIndexOf(id)] = d.name.empty() ? juce::String(static_cast<int>(id)) : juce::String(d.name);
     }
     const auto perspectiveOfRank = perspectiveByRank(model);
+    const auto noises = noiseRanks(model);
     for (const auto& [id, rank] : model.ranks) {
       Row row;
       row.rankId = id;
+      row.noise = noises.count(id) != 0;
       row.division = proc_.liveDivisionOfRank(proc_.liveRankIndexOf(id));
       if (const auto p = perspectiveOfRank.find(id); p != perspectiveOfRank.end()) row.perspective = p->second;
       row.tick = std::make_unique<juce::ToggleButton>(rankTitle(model, id));
@@ -6437,6 +6578,9 @@ public:
 
     addAndMakeVisible(division_);
     division_.addItem(TRANS("Every division"), 1);
+    // The stop clicks, the blower and the noises of the keys stand in any
+    // division or in none: together here, for a speaker of their own.
+    if (!noises.empty()) division_.addItem(TRANS("Noises"), kNoisesItem);
     // A perspective in every division, and in each one (#1341): a surround
     // organ's rear in the Swell goes to its speakers in one move.
     std::set<std::string> perspectives;
@@ -6675,7 +6819,7 @@ private:
   std::vector<std::unique_ptr<juce::Label>> matrixColumns_, matrixRows_;
   std::vector<Cell> cells_;
 
-  static constexpr int kDivisionItem = 100;
+  static constexpr int kNoisesItem = 2, kDivisionItem = 100;
   // A division and a perspective, or every division (-1) and a perspective.
   static constexpr int kCombinationItem = 100000;
   std::vector<std::pair<int, std::string>> combinations_;
@@ -6683,6 +6827,7 @@ private:
   struct Row {
     Id rankId = 0;
     int division = -1;
+    bool noise = false;
     std::string perspective;  // empty when the organ has none
     std::unique_ptr<juce::ToggleButton> tick;
     std::unique_ptr<juce::Label> divisionLabel, dest;
@@ -6693,7 +6838,7 @@ private:
     if (d >= kCombinationItem) {
       const auto& [division, perspective] = combinations_[static_cast<size_t>(d - kCombinationItem)];
       if (row.perspective != perspective || (division >= 0 && row.division != division)) return false;
-    } else if (d >= kDivisionItem && row.division != d - kDivisionItem) {
+    } else if (d == kNoisesItem ? !row.noise : d >= kDivisionItem && row.division != d - kDivisionItem) {
       return false;
     }
     const auto text = filter_.getText().trim();
@@ -6705,16 +6850,16 @@ private:
     const auto& mixer = proc_.mixer();
     const auto mixes = proc_.rankMixes();
     for (auto& row : rows_) {
-      const auto routed = mixer.rankRoutings.find(row.rankId);
-      juce::String text = routed != mixer.rankRoutings.end()
-                              ? destinationName(mixer, routed->second.perspectives[0].dest)
+      const auto* const routed = mixer.routeOf(row.rankId);
+      juce::String text = routed != nullptr
+                              ? destinationName(mixer, routed->perspectives[0].dest)
                               : TRANS("The default: %1").replace("%1", destinationName(mixer, mixer.defaultDest));
       for (const auto& m : mixes)
         if (std::find(m.ranks.begin(), m.ranks.end(), row.rankId) != m.ranks.end())
           text += ", " + mixName(m);
       row.dest->setText(text, juce::dontSendNotification);
       row.dest->setColour(juce::Label::textColourId,
-                          routed != mixer.rankRoutings.end() ? juce::Colours::white : juce::Colours::grey);
+                          routed != nullptr ? juce::Colours::white : juce::Colours::grey);
     }
     fillDestinationBox(sendTo_, mixer, true);
     sendTo_.setSelectedId(0, juce::dontSendNotification);
@@ -6850,11 +6995,12 @@ public:
     setContentNonOwned(&view, false);
     // Above the others while this program is in front, as the console's
     // floating windows are; not above anyone else's.
+    getProperties().set(kFollowsFront, true);
     if (kLiveOnTop) startTimer(250);
   }
   ~StripWindow() override { stopTimer(); }
   void timerCallback() override {
-    const bool front = juce::Process::isForegroundProcess();
+    const bool front = floatsNow();
     if (isVisible() && isAlwaysOnTop() != front) setAlwaysOnTop(front);
   }
   void closeButtonPressed() override {
@@ -7023,10 +7169,7 @@ MixerPanel::MixerPanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(par
   // note, and the rank routing list sends ranks where they belong (#1245).
   addAndMakeVisible(reset_);
   reset_.setTooltip(TRANS("Every rank loses its own route and plays through the default"));
-  reset_.onClick = [this] {
-    std::fill(rankDest_.begin(), rankDest_.end(), kDefaultItem);
-    pushRouting();
-  };
+  reset_.onClick = [this] { sendRanks([](size_t) { return true; }, kDefaultItem); };
   addAndMakeVisible(narrow_);
   narrow_.setToggleState(proc_.narrowStrips(), juce::dontSendNotification);
   narrow_.setTooltip(TRANS("More strips in view: the scales keep their ticks, without numbers"));
@@ -7233,7 +7376,9 @@ void MixerPanel::faderMidiMenu(Fader& f) {
   for (size_t t = 0; t < (isMaster(f) ? size_t{1} : targets.size()); ++t) {
     menu.addSectionHeader(names[t]);
     const auto existing = map.bindingsFor(targets[t].first, targets[t].second);
-    if (existing.empty()) menu.addItem(-1, TRANS("Not mapped"), false);
+    const auto sendsAndKeys = MidiEventDialog::sendAndKeyLines(map, targets[t].first, targets[t].second);
+    const bool mapped = !existing.empty() || !sendsAndKeys.isEmpty();
+    if (!mapped) menu.addItem(-1, TRANS("Not mapped"), false);
     for (const MidiBinding* b : existing) {
       juce::String what = MidiEventDialog::describeBinding(*b);
       const int lo = std::min(b->lowValue, b->highValue), hi = std::max(b->lowValue, b->highValue);
@@ -7243,6 +7388,7 @@ void MixerPanel::faderMidiMenu(Fader& f) {
                             .replace("%2", juce::String(b->invert ? lo : hi));
       menu.addItem(-1, what, false);
     }
+    for (const auto& line : sendsAndKeys) menu.addItem(-1, line, false);
     const int base = 1 + static_cast<int>(t) * 2;
     menu.addItem(base, t == 0 ? TRANS("Learn: move the knob or pedal") : TRANS("Learn: press the button"));
     // The pedal's travel, as on a swell shoe: from where it stands, or typed.
@@ -7252,7 +7398,7 @@ void MixerPanel::faderMidiMenu(Fader& f) {
       menu.addItem(kPedalRange, TRANS("Range..."), !existing.empty());
       menu.addItem(kPedalWhole, TRANS("Use the pedal's whole travel"), !existing.empty());
     }
-    menu.addItem(base + 1, TRANS("Clear mapping"), !existing.empty());
+    menu.addItem(base + 1, TRANS("Clear mapping"), mapped);
   }
   juce::Component::SafePointer<MixerPanel> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&f.strip->midi),
@@ -7279,8 +7425,7 @@ void MixerPanel::faderMidiMenu(Fader& f) {
                        if ((choice - 1) % 2 == 0) {
                          self->proc_.beginLearn(kind, id, false);
                        } else {
-                         self->proc_.editMidiMap([k = kind, i = id](MidiMap& map) { map.unbindTarget(k, i); });
-                         self->proc_.saveMidiMap();
+                         self->proc_.clearObjectMapping(kind, id);
                        }
                      });
 }
@@ -7300,12 +7445,12 @@ void MixerPanel::timerCallback() {
       ChannelStrip& strip = *f.strip;
       if (!strip.isVisible()) continue;
       if (isMaster(f)) {
-        // The loudest output after the master volume, and the top bar's
-        // fader where it stands.
+        // The loudest output, whose lamp is after the master volume already
+        // (#1047), and the top bar's fader where it stands.
         float loudest = 0.0f;
         for (int o = 0; o < juce::jmin(juce::jmax(1, proc_.mixBusCount()), LiveLevels::kMaxPairs); ++o)
           loudest = std::max(loudest, proc_.stripLevel(LiveLevels::Strip::Pair, o));
-        strip.setMeter(loudest * LiveLevels::gainOf(faderLevel(f)));
+        strip.setMeter(loudest);
         if (!strip.fader.isMouseButtonDown()) strip.setLevel(faderLevel(f));
         const auto& map = proc_.midiMap();
         const bool learning = map.learning() && map.learningKind() == f.kind;
@@ -7376,7 +7521,7 @@ void MixerPanel::routesChanged() {
   rankDest_.resize(rankIds_.size());
   for (size_t i = 0; i < rankIds_.size(); ++i) rankDest_[i] = destinationItem(rankIds_[i]);
   fillGroupPairs();
-  pushRouting();
+  showRouting();
 }
 
 void MixerPanel::fillDestinations(juce::ComboBox& box) const {
@@ -7387,21 +7532,29 @@ void MixerPanel::fillDestinations(juce::ComboBox& box) const {
 }
 
 int MixerPanel::destinationItem(Id rankId) const {
-  const auto& mixer = proc_.mixer();
-  const auto routed = mixer.rankRoutings.find(rankId);
-  if (routed == mixer.rankRoutings.end()) return kDefaultItem;
-  const auto& dest = routed->second.perspectives[0].dest;
-  if (const int* g = std::get_if<int>(&dest))
-    return mixer.group(*g) != nullptr ? kGroupItem + *g : 1;
-  const int pair = std::get<BusId>(dest).value;
-  return pair >= 1 && pair <= juce::jmax(1, proc_.mixBusCount()) ? pair : 1;
+  const auto* const routed = proc_.mixer().routeOf(rankId);
+  if (routed == nullptr) return kDefaultItem;
+  const auto& dest = routed->perspectives[0].dest;
+  if (const int* g = std::get_if<int>(&dest)) return kGroupItem + *g;
+  return std::get<BusId>(dest).value;
 }
 
 void MixerPanel::sendRanks(const std::function<bool(size_t)>& which, int item) {
   if (item <= 0) return;
-  for (size_t i = 0; i < rankIds_.size() && i < rankDest_.size(); ++i)
-    if (which(i)) rankDest_[i] = item;
-  pushRouting();
+  // These ranks alone: the others keep what the organ has for them, also a
+  // route to an output that is not there today (D#1909).
+  std::vector<std::pair<Id, std::variant<BusId, int>>> routes;
+  std::vector<Id> toDefault;
+  for (size_t i = 0; i < rankIds_.size() && i < rankDest_.size(); ++i) {
+    if (!which(i)) continue;
+    rankDest_[i] = item;
+    if (item == kDefaultItem) toDefault.push_back(rankIds_[i]);
+    else if (item > kGroupItem) routes.emplace_back(rankIds_[i], item - kGroupItem);
+    else routes.emplace_back(rankIds_[i], BusId{item});
+  }
+  proc_.setRankRoutes(routes);
+  proc_.followDefault(toDefault);
+  showRouting();
 }
 
 void MixerPanel::fillGroupPairs() {
@@ -7502,23 +7655,13 @@ void MixerPanel::showGroupPairs() {
     show(*mixDests_[m], [this, m](size_t i) { return rankInMix(i, mixIdOf_[m]); });
 }
 
-void MixerPanel::pushRouting() {
-  std::vector<std::pair<Id, std::variant<BusId, int>>> routes;
-  std::vector<Id> toDefault;
-  routes.reserve(rankIds_.size());
-  for (size_t i = 0; i < rankIds_.size() && i < rankDest_.size(); ++i) {
-    const int item = rankDest_[i];
-    if (item == kDefaultItem || item <= 0) toDefault.push_back(rankIds_[i]);
-    else if (item > kGroupItem) routes.emplace_back(rankIds_[i], item - kGroupItem);
-    else routes.emplace_back(rankIds_[i], BusId{item});
-  }
-  proc_.setRankRoutes(routes);
-  proc_.followDefault(toDefault);
+void MixerPanel::showRouting() {
+  const auto routed = std::count_if(rankDest_.begin(), rankDest_.end(), [](int item) { return item != kDefaultItem; });
   const auto& mixer = proc_.mixer();
   const auto d = validateMixer(proc_.organModel(), mixer);
   juce::String text = TRANS("%1 ranks, %2 routed by hand")
                           .replace("%1", juce::String(static_cast<int>(rankIds_.size())))
-                          .replace("%2", juce::String(static_cast<int>(routes.size())));
+                          .replace("%2", juce::String(static_cast<int>(routed)));
   if (!d.ranksRoutedToMissingBus.empty())
     text += "  -  " + TRANS("%1 stale").replace("%1", juce::String((int)d.ranksRoutedToMissingBus.size()));
   status_.setText(text, juce::dontSendNotification);
@@ -7685,7 +7828,7 @@ void MixerPanel::refresh() {
   busCount_.setSelectedId(buses, juce::dontSendNotification);
 
   mixesChanged();
-  pushRouting();
+  showRouting();
   fillSourceTabs();
   resized();
   // Last: it names the ranks too, listed only now. Taken before them it never
@@ -8170,6 +8313,11 @@ void LogPanel::exportDiagnostics() {
 
 RemotePanel::RemotePanel(MasterpieceProcessor& p) : proc_(p) {
   const auto& s = proc_.remoteSettings();
+  addChildComponent(more_);
+  more_.onShow = [this] {
+    resized();
+    if (auto* page = findParentComponentOfClass<ScrollHost>()) page->fit();
+  };
   addAndMakeVisible(heading_);
   styleLabel(heading_, TRANS("Remote control"));
   addAndMakeVisible(enable_);
@@ -8260,22 +8408,17 @@ void RemotePanel::apply() {
 void RemotePanel::timerCallback() {
   status_.setText(proc_.remoteStatus ? proc_.remoteStatus() : juce::String(), juce::dontSendNotification);
   open_.setEnabled(proc_.remoteSettings().enabled);
-  if (proc_.simpleMode() != shownSimple_) {
-    resized();
-    if (auto* page = findParentComponentOfClass<ScrollHost>()) page->fit();
-  }
+  if (proc_.displayMode() != shownMode_) more_.onShow();
 }
 
-int RemotePanel::contentHeight() const { return open_.getBottom() + 16; }
+int RemotePanel::contentHeight() const { return (more_.isVisible() ? more_ : open_).getBottom() + 16; }
 
 void RemotePanel::resized() {
   // Simple mode keeps the web console in the browser; MIDI and OSC are for
   // Advanced (#634). Quitting and shutting down stay: Simple mode learns the
   // console's power buttons, and their notice sends the player here (#1368).
-  shownSimple_ = proc_.simpleMode();
-  for (juce::Component* c : std::initializer_list<juce::Component*>{&local_, &sysex_, &osc_, &oscPort_,
-                                                                     &oscPortLabel_})
-    c->setVisible(!shownSimple_);
+  shownMode_ = proc_.displayMode();
+  more_.apply({{{}, {}, {&local_, &sysex_, &osc_, &oscPort_, &oscPortLabel_}}});
   auto r = getLocalBounds().reduced(16);
   r.setHeight(1 << 20);
   heading_.setBounds(r.removeFromTop(28));
@@ -8283,11 +8426,9 @@ void RemotePanel::resized() {
   enable_.setBounds(r.removeFromTop(28));
   write_.setBounds(r.removeFromTop(28));
   power_.setBounds(r.removeFromTop(28));
-  if (!shownSimple_) {
+  if (local_.isVisible()) {
     local_.setBounds(r.removeFromTop(28));
     sysex_.setBounds(r.removeFromTop(28));
-  }
-  if (!shownSimple_) {
     auto oscRow = r.removeFromTop(28);
     oscPort_.setBounds(oscRow.removeFromRight(90).reduced(0, 2));
     oscPortLabel_.setBounds(oscRow.removeFromRight(50));
@@ -8303,6 +8444,7 @@ void RemotePanel::resized() {
   r.removeFromTop(10);
   status_.setBounds(r.removeFromTop(70));
   open_.setBounds(r.removeFromTop(30).removeFromLeft(200).reduced(0, 1));
+  more_.place(r, 28);
   r.removeFromTop(12);
 }
 
@@ -8646,21 +8788,24 @@ void LanguagePanel::saveStyleAs() {
                              TRANS("Name"));
   namePrompt_->addButton(TRANS("Save"), 1, juce::KeyPress(juce::KeyPress::returnKey));
   namePrompt_->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
-  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([this](int result) {
-    if (result == 1 && namePrompt_ != nullptr) {
-      const auto name = namePrompt_->getTextEditorContents("name").trim();
-      if (name.isNotEmpty()) {
-        const auto parts = chosenParts();
-        proc_.saveStyle(name, parts.fullString());
-        const auto& saved = proc_.savedStyles();
-        int id = 0;
-        for (size_t i = 0; i < saved.size(); ++i)
-          if (saved[i].first == name) id = kSavedStyle + static_cast<int>(i);
-        showParts(parts, id);
-      }
-    }
-    namePrompt_.reset();
+  // The window can close under the question: a load closes it.
+  juce::Component::SafePointer<LanguagePanel> self(this);
+  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([self](int result) {
+    if (self == nullptr) return;
+    if (result == 1 && self->namePrompt_ != nullptr) self->saveStyle(self->namePrompt_->getTextEditorContents("name").trim());
+    self->namePrompt_.reset();
   }));
+}
+
+void LanguagePanel::saveStyle(const juce::String& name) {
+  if (name.isEmpty()) return;
+  const auto parts = chosenParts();
+  proc_.saveStyle(name, parts.fullString());
+  const auto& saved = proc_.savedStyles();
+  int id = 0;
+  for (size_t i = 0; i < saved.size(); ++i)
+    if (saved[i].first == name) id = kSavedStyle + static_cast<int>(i);
+  showParts(parts, id);
 }
 
 void LanguagePanel::resized() {
@@ -9051,7 +9196,7 @@ SettingsWindow::~SettingsWindow() {
   // Posted, not called: the window is still being torn down here.
   if (onClosed) {
     juce::MessageManager::callAsync(std::move(onClosed));
-  } else if (onReload && loading_.panel().cacheRebuildPending()) {
+  } else if (onReload && !closingForLoad() && loading_.panel().cacheRebuildPending()) {
     // A change that rebuilds the cache: asked now, once, for all of them.
     juce::MessageManager::callAsync(
         [reload = std::move(onReload), reopen = std::move(onReopen)] { askCacheRebuild(reload, reopen); });

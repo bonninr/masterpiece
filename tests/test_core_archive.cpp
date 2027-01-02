@@ -1,4 +1,5 @@
 #include "test_core.h"
+#include "TestPackage.h"
 
 #ifdef MP_TEST_HAS_AUDIO
 #endif
@@ -166,6 +167,9 @@ public:
              "a played keyboard stands for itself");
     MP_CHECK(flow.inputKeyboardFor(11) == 1, "the drawn pedal is the pedal, fed from it");
     MP_CHECK(flow.inputKeyboardFor(12) == 2, "the drawn manual is manual I, feeding it");
+    MP_CHECK(flow.midiKeyboardFor(11) == 1, "MIDI taught on a picture the pedal moves is the pedal's");
+    MP_CHECK(flow.midiKeyboardFor(12) == 12 && flow.midiKeyboardFor(2) == 2,
+             "a drawn manual that plays manual I keeps its own, as every played one does");
   }
 };
 static DrawnKeyboardInputTest g_drawnKeyboardInput;
@@ -567,7 +571,7 @@ public:
     const mp::MidiAction up = map.actionFor({K::ControlChange, 2, 20, 0}, 0);
     MP_CHECK(down.valid() && down.targetId == mixture && down.engage, "the press flips the Mixture on");
     MP_CHECK(up.valid() && up.targetId == mixture && !up.engage, "the release flips it off");
-    MP_CHECK(!map.actionFor({K::ControlChange, 2, 20, 0}, 64).valid(), "a value between does nothing");
+    MP_CHECK(!map.actionFor({K::ControlChange, 2, 20, 0}, 40).valid(), "a value between does nothing");
 
     // The swell on NRPN 25.
     const mp::MidiAction shoe = map.actionFor({K::Nrpn, 1, 25, 0}, 64);
@@ -606,6 +610,81 @@ public:
   }
 };
 static GrandOrgueMidiPanelImportTest g_grandOrgueMidiPanelImport;
+
+// Two events of one stop on one controller. A console that sends a value for
+// each tab, and another one when the tab goes up: both count. And a stop
+// learned with an event for the way down and one for the way up flips at both.
+class GrandOrgueMidiTwoValuesTest final : public mp::test::Test {
+public:
+  GrandOrgueMidiTwoValuesTest() : Test("functional.midi.grandorgue-import-two-values", Category::Functional) {}
+  void run() override {
+    std::string organ =
+        "[Organ]\nChurchName=Test\nHasPedals=N\nNumberOfManuals=1\nNumberOfWindchestGroups=1\nNumberOfRanks=1\n"
+        "[WindchestGroup001]\nName=Main\n"
+        "[Rank001]\nName=Principal 8\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=1\n"
+        "WindchestGroup=1\nPipe001=P8.wav\n"
+        "[Manual001]\nName=Great\nNumberOfLogicalKeys=1\nFirstAccessibleKeyMIDINoteNumber=36\n"
+        "NumberOfAccessibleKeys=1\nNumberOfStops=3\nStop001=1\nStop002=2\nStop003=3\n";
+    for (const char* stop : {"001]\nName=Principal 8\n", "002]\nName=Octave 4\n", "003]\nName=Mixture\n"})
+      organ += std::string("[Stop") + stop + "NumberOfRanks=1\nRank001=1\nFirstAccessiblePipeLogicalKeyNumber=1\n"
+               "NumberOfAccessiblePipes=1\n";
+    const mp::GrandOrgueImportReport rep = mp::convertGrandOrgueText(organ);
+    MP_CHECK(rep.ok, "conversion failed: " + rep.error);
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(rep.xml, "test.organ", o, m, d), "converted definition must load");
+    const mp::Id principal = m.grandOrgueObjects.at("stop001").id;
+    const mp::Id octave = m.grandOrgueObjects.at("stop002").id;
+    const mp::Id mixture = m.grandOrgueObjects.at("stop003").id;
+
+    // Tabs on controller 20: 1 and 2 draw the first two, 65 and 66 push them
+    // in. The Mixture on controller 21, which also lists one event twice.
+    const auto tab = [](const char* stop, int value) {
+      return std::string("[Stop") + stop + "]\nMIDIChannel001=1\nMIDIChannel002=1\n"
+             "MIDIEventType001=ControlChangeFixedOn\nMIDIEventType002=ControlChangeFixedOff\n"
+             "MIDIKey001=20\nMIDIKey002=20\nMIDIUpperLimit001=" + std::to_string(value) +
+             "\nMIDILowerLimit002=" + std::to_string(value + 64) + "\nNumberOfMIDIEvents=2\n";
+    };
+    const std::string cmb = tab("001", 1) + tab("002", 2) +
+        "[Stop003]\nMIDIChannel001=1\nMIDIChannel002=1\nMIDIChannel003=1\nMIDIEventType001=ControlChangeOn\n"
+        "MIDIEventType002=ControlChangeOff\nMIDIEventType003=ControlChangeOn\nMIDIKey001=21\nMIDIKey002=21\n"
+        "MIDIKey003=21\nMIDIUpperLimit001=100\nMIDILowerLimit002=10\nMIDIUpperLimit003=100\nNumberOfMIDIEvents=3\n"
+        "[Organ]\nChurchName=Test\n";
+    mp::MidiMap map;
+    const mp::GrandOrgueMidiReport r = mp::importGrandOrgueMidi(cmb, m, map);
+    MP_CHECK(r.ok, "a GrandOrgue settings file");
+    MP_CHECK(r.bindings == 6 && r.leftOut == 1,
+             "every event but the repeated one: " + std::to_string(r.bindings) + " taken, " + std::to_string(r.leftOut) +
+                 " left out");
+
+    using K = mp::MidiSourceKind;
+    mp::MidiMap again;
+    MP_CHECK(again.fromText(map.toText()), "the map reads back");
+    for (const mp::MidiMap* each : {&map, &again}) {
+      // The first control of the controller answers, with the others beside it.
+      const auto at = [&](int controller, int value) {
+        const mp::MidiAction first = each->actionFor({K::ControlChange, 1, controller, 0}, value);
+        if (!first.idle || first.alsoDrives == nullptr) return first;
+        for (const auto& other : *first.alsoDrives)
+          if (const mp::MidiAction more = each->switchAction(other, value); more.valid()) return more;
+        return mp::MidiAction{};
+      };
+      MP_CHECK(at(20, 1).valid() && at(20, 1).targetId == principal && at(20, 1).engage, "1 draws the Principal");
+      MP_CHECK(at(20, 65).valid() && at(20, 65).targetId == principal && !at(20, 65).engage, "65 pushes it in");
+      MP_CHECK(at(20, 2).valid() && at(20, 2).targetId == octave && at(20, 2).engage, "2 draws the Octave");
+      MP_CHECK(at(20, 66).valid() && at(20, 66).targetId == octave && !at(20, 66).engage, "66 pushes it in");
+      const mp::MidiAction down = at(21, 110);
+      const mp::MidiAction between = at(21, 50);
+      const mp::MidiAction up = at(21, 5);
+      MP_CHECK(down.valid() && down.targetId == mixture && down.engage, "the way down flips the Mixture on");
+      MP_CHECK(!between.valid(), "a value between does nothing");
+      MP_CHECK(up.valid() && up.targetId == mixture && !up.engage, "the way up flips it off");
+    }
+  }
+};
+static GrandOrgueMidiTwoValuesTest g_grandOrgueMidiTwoValues;
 
 // GrandOrgue's key codes in the program's words.
 class GrandOrgueKeyNamesTest final : public mp::test::Test {
@@ -776,6 +855,60 @@ public:
   }
 };
 static GrandOrgueNotSwitchTest g_grandOrgueNotSwitch;
+
+// A Bass coupler carries the lowest key held, a Melody coupler the highest,
+// and any other every key.
+class GrandOrgueBassMelodyTest final : public mp::test::Test {
+public:
+  GrandOrgueBassMelodyTest() : Test("functional.odf.grandorgue-bass-and-melody-couplers", Category::Functional) {}
+  void run() override {
+    std::string organ =
+        "[Organ]\nChurchName=T\nHasPedals=N\nNumberOfManuals=2\nNumberOfRanks=1\nNumberOfWindchestGroups=1\n"
+        "[WindchestGroup001]\nName=W\n"
+        "[Rank001]\nName=P\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=3\n"
+        "Pipe001=p.wav\nPipe002=p.wav\nPipe003=p.wav\n"
+        "[Manual001]\nName=Great\nNumberOfLogicalKeys=3\nNumberOfAccessibleKeys=3\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfCouplers=3\nCoupler001=1\nCoupler002=2\nCoupler003=3\n"
+        "[Manual002]\nName=Swell\nNumberOfLogicalKeys=3\nNumberOfAccessibleKeys=3\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfStops=1\nStop001=1\n"
+        "[Stop001]\nName=Principal\nNumberOfRanks=1\nRank001=1\nNumberOfAccessiblePipes=3\n";
+    const char* const types[] = {"Bass", "Melody", "Normal"};
+    for (int n = 1; n <= 3; ++n) {
+      const std::string type = types[n - 1];
+      organ += "[Coupler00" + std::to_string(n) + "]\nName=" + type + "\nDestinationManual=2\nCouplerType=" + type + "\n";
+    }
+    const auto rep = mp::convertGrandOrgueText(organ);
+    MP_CHECK(rep.ok, rep.error);
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(rep.xml, "t.organ", o, m, d), "converted definition must load");
+
+    mp::Id great = 0, swell = 0;
+    for (const auto& [id, k] : m.keyboards) (k.name == "Great" ? great : swell) = id;
+    mp::CouplerMatrix flow;
+    flow.reset(m);
+    mp::KeyFlowScratch scratch;
+    // Whether the coupler takes the middle key to the other manual, as the
+    // one of the keys held that `extreme` says.
+    const auto carries = [&](const std::string& coupler, int extreme) {
+      std::unordered_set<mp::Id> drawn;
+      for (const auto& [id, sw] : m.switches)
+        if (sw.name == coupler) drawn.insert(id);
+      std::vector<mp::ExpandedNote> out;
+      flow.expandInto(great, 37, 1.0f, drawn, scratch, out, extreme);
+      return std::any_of(out.begin(), out.end(), [&](const mp::ExpandedNote& n) { return n.divisionId == swell; });
+    };
+    using M = mp::CouplerMatrix;
+    MP_CHECK(carries("Bass", M::kLowestHeld) && !carries("Bass", 0) && !carries("Bass", M::kHighestHeld),
+             "the bass coupler carries the lowest key");
+    MP_CHECK(carries("Melody", M::kHighestHeld) && !carries("Melody", 0) && !carries("Melody", M::kLowestHeld),
+             "the melody coupler the highest");
+    MP_CHECK(carries("Normal", 0) && carries("Normal", M::kLowestHeld), "and the other every key");
+  }
+};
+static GrandOrgueBassMelodyTest g_grandOrgueBassMelody;
 
 // A GrandOrgue set's GCState, as GODrawstop::Reset reads it: a general cancel
 // puts a drawstop off by default, draws it at 1 and leaves it alone at -1.
@@ -1497,6 +1630,54 @@ public:
       MP_CHECK(why(name(1).c_str()).find("part 7") != std::string::npos,
                "the missing one is named: " + why(name(1).c_str()));
     }
+    // --- volumes that differ in a number alone, each form in a folder ---
+    {
+      const auto folder = [&](const std::string& name) {
+        fs::create_directories(dir / name);
+        return dir / name;
+      };
+      const auto add = [](const fs::path& file, const std::string& bytes) { std::ofstream(file, std::ios::binary) << bytes; };
+      const auto found = [](const fs::path& file, std::string& error) {
+        mp::OrganArchive a;
+        std::vector<std::string> names;
+        error.clear();
+        if (a.discover(file.string(), error) && a.inspect(error) && a.archives().size() == 1)
+          for (const auto& v : a.archives().front()) names.push_back(fs::path(v).filename().string());
+        return names;
+      };
+      std::string error;
+      const std::pair<const char*, const char*> alike[] = {{"", ".rar"},
+                                                           {"Hall.", ".rar"},
+                                                           {"Dome", ".CompPkg.Hauptwerk.rar"},
+                                                           {"Nave 2015 v1.36 vol", " HW8.rar"}};
+      for (size_t form = 0; form < std::size(alike); ++form)
+        for (const bool five : {false, true}) {
+          const fs::path in = folder("numbers" + std::to_string(form) + (five ? "r5" : "r4"));
+          const auto name = [&](int n) { return alike[form].first + std::to_string(n) + alike[form].second; };
+          std::vector<std::string> all;
+          for (int n = 1; n <= 12; ++n) {
+            add(in / name(n), five ? rar5(1, n == 1 ? 0x1 : 0x3) : rar4(n == 1 ? 0x0101 : 0x0001, 0));
+            all.push_back(name(n));
+          }
+          add(in / "Another organ.rar", rar4(0, 0));
+          for (const int chosen : {1, 3, 12})
+            MP_CHECK(found(in / name(chosen), error) == all, name(chosen) + ": the 12 volumes in order. " + error);
+          fs::remove(in / name(2), ec);
+          MP_CHECK(found(in / name(1), error).empty() && error.find("part 2 is") != std::string::npos,
+                   name(1) + ": the missing one is named: " + error);
+        }
+      // Whole packages numbered so are each their own, and two sets side by
+      // side, each with a first volume, do not run into one another.
+      const fs::path whole = folder("whole");
+      add(whole / "1.rar", rar4(0, 0));
+      add(whole / "2.rar", rar4(0, 0));
+      MP_CHECK(found(whole / "1.rar", error) == std::vector<std::string>{"1.rar"}, "a whole package stands alone: " + error);
+      const fs::path two = folder("two");
+      add(two / "Hall1.rar", rar4(0x0101, 0));
+      add(two / "Hall2.rar", rar4(0x0101, 0));
+      MP_CHECK(found(two / "Hall1.rar", error).empty() && error.find("other volumes are not beside it") != std::string::npos,
+               "two first volumes are two sets: " + error);
+    }
     put("01_Whole.rar", rar4(0, 0));
     put("02_Whole.rar", rar4(0, 0));
     {
@@ -1947,19 +2128,22 @@ public:
     const std::string sized = vint(static_cast<uint32_t>(body.size())) + body;
     return T::le(T::crc32(sized), 4) + sized;
   }
-  static std::string rar5(const std::vector<File>& files, bool solid) {
+  // `main`, `each` and `last`: more flags for the archive, its files and its
+  // end, as a volume has them.
+  static std::string rar5(const std::vector<File>& files, bool solid, uint32_t main = 0, uint32_t each = 0,
+                          uint32_t last = 0) {
     std::string b("Rar!\x1a\x07\x01\x00", 8);
-    b += block(vint(1) + vint(0) + vint(solid ? 4 : 0));
+    b += block(vint(1) + vint(0) + vint((solid ? 4 : 0) | main));
     for (const auto& f : files) {
       // Type, flags (data follows), data size, file flags (checksum given),
       // size, attributes, checksum, method (stored; an empty file of a solid
       // archive is marked compressed), system (Unix), name.
-      b += block(vint(2) + vint(2) + vint(static_cast<uint32_t>(f.data.size())) + vint(4) + vint(f.size) + vint(0100644) +
+      b += block(vint(2) + vint(2 | each) + vint(static_cast<uint32_t>(f.data.size())) + vint(4) + vint(f.size) + vint(0100644) +
                  T::le(f.crc, 4) + vint(solid && f.data.empty() ? 3 << 7 : 0) + vint(1) +
                  vint(static_cast<uint32_t>(f.name.size())) + f.name);
       b += f.data;
     }
-    return b + block(vint(5) + vint(0) + vint(0));
+    return b + block(vint(5) + vint(0) + vint(last));
   }
   void run() override {
     namespace fs = std::filesystem;
@@ -2032,6 +2216,54 @@ public:
   }
 };
 static StoredRar5Test g_storedRar5;
+
+// A single file marked as the first volume of a set: whole, it opens; with a
+// file that goes on, or an end that names another volume, it is refused.
+class LoneVolumeTest final : public mp::test::Test {
+public:
+  LoneVolumeTest() : Test("functional.archive.lone-volume", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    using Five = StoredRar5Test;
+    const fs::path dir = fs::temp_directory_path() / "mp-lone-volume";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string definition = "OrganDefinitions/Tiny.Organ_Hauptwerk_xml";
+    const std::string sample = "OrganInstallationPackages/000123/pipe1.wav";
+    const std::string xml = "<Hauptwerk>tiny</Hauptwerk>\n", tone = SolidRar4Test::pattern(3, 90000);
+    for (const bool five : {false, true}) {
+      const std::string label = five ? "RAR 5: " : "RAR 4: ";
+      const auto pack = [&](uint32_t main, uint32_t each, uint32_t last) {
+        return five ? Five::rar5({Five::file(definition, xml), Five::file(sample, tone)}, false, main, each, last)
+                    : mp::test::rar4({{definition, xml}, {sample, tone}}, false, main, each, last);
+      };
+      const auto opens = [&](const std::string& name, const std::string& bytes) {
+        const fs::path rar = dir / ((five ? "five-" : "four-") + name + ".rar");
+        std::ofstream(rar, std::ios::binary) << bytes;
+        mp::OrganArchive a;
+        std::string error;
+        if (!a.discover(rar.string(), error) || !a.inspect(error) || !a.index(error)) return error;
+        return std::string(a.find(definition) != nullptr && a.find(sample) != nullptr ? "(opened)" : "(a file is missing)");
+      };
+      // The first volume of a set; in RAR 4 a flag of its own says first.
+      const uint32_t first = five ? 0x1 : 0x0101, later = five ? 0x3 : 0x0001;
+      const uint32_t goesOn = five ? 0x10 : 0x0002, began = five ? 0x08 : 0x0001;
+      MP_CHECK(opens("whole", pack(first, 0, 0)) == "(opened)", label + "whole, it opens: " + opens("whole", pack(first, 0, 0)));
+      const auto refused = [&](const std::string& name, const std::string& bytes) {
+        return opens(name, bytes).find("other volumes are not beside it") != std::string::npos;
+      };
+      MP_CHECK(refused("goes-on", pack(first, goesOn, 0)), label + "a file goes on in the next volume");
+      MP_CHECK(refused("began", pack(first, began, 0)), label + "a file began in the one before");
+      MP_CHECK(refused("more", pack(first, 0, 1)), label + "its end names a further volume");
+      MP_CHECK(refused("later", pack(later, 0, 0)), label + "a later volume is never whole");
+      const std::string cut = pack(first, 0, 0);
+      MP_CHECK(refused("cut", cut.substr(0, cut.size() - 40000)), label + "a download cut short");
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static LoneVolumeTest g_loneVolume;
 
 // A checksum error from libarchive on a RAR 4 archive that is not solid sends
 // the archive to unarr, once: libarchive's own RAR 4 decoding fails some
@@ -2129,6 +2361,91 @@ public:
   }
 };
 static Rar4ChecksumRetryTest g_rar4ChecksumRetry;
+
+// Two threads read one package, each its share, and each stops on a file the
+// first reader cannot decode: both go on with the second one.
+class Rar4RetrySideBySideTest final : public mp::test::Test {
+public:
+  Rar4RetrySideBySideTest() : Test("functional.archive.rar4-retry-side-by-side", Category::Functional) {}
+  using T = SolidRar4Test;
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-rar4-side-by-side";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string packed("\x00\x90\xff\x10\x7f\xe4\xb9\xfc\x27\x83\x30\x3d\x2e\x1c\xd2", 15);
+    std::string b("Rar!\x1a\x07\x00", 7);
+    b += T::header(std::string("\x73", 1) + T::le(0, 2) + T::le(13, 2) + std::string(6, '\0'));
+    for (int i = 0; i < 2; ++i) {
+      const std::string whole = T::pattern(i, 20000), n = std::to_string(i);
+      b += Rar4ChecksumRetryTest::entry("P\\whole" + n + ".wav", whole, 20000, T::crc32(whole), 0x8000, '\x14', '\x30');
+      b += Rar4ChecksumRetryTest::entry("P\\bad" + n + ".wav", packed, 16, 1, 0x8020, '\x1d', '\x33');
+    }
+    b += T::header(std::string("\x7b", 1) + T::le(0x4000, 2) + T::le(7, 2));
+    std::ofstream(dir / "Twice.rar", std::ios::binary) << b;
+    mp::OrganArchive a;
+    std::string error;
+    MP_CHECK(a.open((dir / "Twice.rar").string(), error), "opened: " + error);
+
+    // Both have read their whole file before either comes to its bad one.
+    std::atomic<int> begun{0};
+    std::string why[2];
+    std::vector<std::thread> readers;
+    for (int i = 0; i < 2; ++i)
+      readers.emplace_back([&, i] {
+        const std::string n = std::to_string(i) + ".wav";
+        a.read(0, {mp::OrganArchive::key("P/whole" + n), mp::OrganArchive::key("P/bad" + n)},
+               [&begun](const std::string&, std::vector<char>&&) {
+                 ++begun;
+                 for (int waits = 0; begun < 2 && waits < 1000; ++waits)
+                   std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                 return true;
+               },
+               why[i]);
+      });
+    for (auto& t : readers) t.join();
+    MP_CHECK(begun == 2, "each whole file arrives once: " + std::to_string(begun.load()));
+    for (const auto& text : why)
+      MP_CHECK(text.find("does not decompress") != std::string::npos, "read again with the second reader: " + text);
+    fs::remove_all(dir, ec);
+  }
+};
+static Rar4RetrySideBySideTest g_rar4RetrySideBySide;
+
+// Two packages of one set with the same small file: the first one's copy is
+// unpacked, and every small file of the second one that is its own.
+class FirstCopyStaysTest final : public mp::test::Test {
+public:
+  FirstCopyStaysTest() : Test("functional.archive.first-copy-stays", Category::Functional) {}
+  using T = SolidRar4Test;
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-first-copy";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string in = "OrganInstallationPackages\\000123\\";
+    std::ofstream(dir / "01_Copies.rar", std::ios::binary) << T::rar4({{in + "info.xml", "first"}, {in + "a.png", "a"}}, false);
+    std::ofstream(dir / "02_Copies.rar", std::ios::binary)
+        << T::rar4({{in + "info.xml", "second"}, {in + "b.png", "b"}, {in + "c.png", "c"}}, false);
+    mp::OrganArchive a;
+    std::string error;
+    std::vector<std::string> damaged;
+    MP_CHECK(a.open((dir / "01_Copies.rar").string(), error) && a.archives().size() == 2, "both open: " + error);
+    MP_CHECK(a.unpackSmallFiles((dir / "out").string(), error, damaged) && damaged.empty(), "unpacked: " + error);
+    const fs::path out = dir / "out" / "OrganInstallationPackages" / "000123";
+    const std::vector<std::pair<std::string, std::string>> wanted = {
+        {"info.xml", "first"}, {"a.png", "a"}, {"b.png", "b"}, {"c.png", "c"}};
+    for (const auto& [name, text] : wanted) {
+      std::ifstream file(out / name, std::ios::binary);
+      const std::string got(std::istreambuf_iterator<char>(file), {});
+      MP_CHECK(got == text, name + " holds \"" + got + "\"");
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static FirstCopyStaysTest g_firstCopyStays;
 
 // A RAR 4 package whose names are stored in Unicode, read in the C locale, as
 // a program started from the macOS Finder is (#565, Kdousov): every file is
@@ -2526,6 +2843,128 @@ public:
   }
 };
 static ArchiveReadStopsTest g_archiveReadStops;
+
+// A package is read by as many threads as processors, each with a share of its
+// files; a solid one by one thread, which begins before the others. Every file
+// arrives once, with its own bytes.
+class ArchiveSharesTest final : public mp::test::Test {
+public:
+  ArchiveSharesTest() : Test("functional.archive.shares", Category::Functional) {}
+  using T = SolidRar4Test;
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-shares";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    std::vector<std::pair<std::string, std::string>> loose, chained;
+    std::map<std::string, std::string> all;
+    for (int i = 0; i < 30; ++i) {
+      loose.push_back({"Loose\\P" + std::to_string(i) + ".wav", T::pattern(i, 1000 + 700 * (i % 7))});
+      if (i < 12) chained.push_back({"Chained\\P" + std::to_string(i) + ".wav", T::pattern(50 + i, 9000)});
+    }
+    for (const auto* files : {&loose, &chained})
+      for (const auto& [name, bytes] : *files) all[mp::OrganArchive::key(name)] = bytes;
+    std::ofstream(dir / "01_Shared.rar", std::ios::binary) << T::rar4(loose, false);
+    std::ofstream(dir / "02_Shared.rar", std::ios::binary) << T::rar4(chained, true);
+
+    mp::OrganArchive arc;
+    std::string error;
+    MP_CHECK(arc.open((dir / "01_Shared.rar").string(), error) && arc.archives().size() == 2, "both packages open: " + error);
+    std::vector<std::unordered_set<std::string>> wanted(2);
+    for (const auto& e : arc.entries()) wanted[e.archive].insert(mp::OrganArchive::key(e.path));
+    const size_t solid = mp::inspectArchive(arc.archives()[0].front()).solid ? 0 : 1;
+
+    for (const size_t threads : {size_t(1), size_t(4), size_t(16), size_t(100)}) {
+      const std::string label = std::to_string(threads) + " threads: ";
+      const auto shares = arc.shares(wanted, threads);
+      size_t ofSolid = 0, ofLoose = 0, names = 0;
+      std::set<std::string> different;
+      for (const auto& s : shares) {
+        ++(s.archive == solid ? ofSolid : ofLoose);
+        names += s.wanted.size();
+        different.insert(s.wanted.begin(), s.wanted.end());
+        int64_t bytes = 0;
+        for (const auto& name : s.wanted) bytes += static_cast<int64_t>(all.at(name).size());
+        MP_CHECK(bytes == s.bytes && !s.wanted.empty(), label + "a share knows its size");
+      }
+      MP_CHECK(names == all.size() && different.size() == all.size(), label + "every file is in one share: " + std::to_string(names));
+      MP_CHECK(ofSolid == 1, label + "the solid package is one share");
+      MP_CHECK(ofLoose <= threads && 2 * ofLoose >= std::min(threads, loose.size()), label + "the other is cut in " + std::to_string(ofLoose));
+      MP_CHECK(std::is_sorted(shares.begin(), shares.end(), [](const auto& x, const auto& y) { return x.bytes > y.bytes; }),
+               label + "the largest comes first");
+
+      std::mutex lock;
+      std::map<std::string, std::string> got;
+      std::atomic<size_t> next{0};
+      std::atomic<int> twice{0}, bad{0};
+      std::vector<std::thread> pool;
+      for (int t = 0; t < 4; ++t)
+        pool.emplace_back([&] {
+          for (size_t s; (s = next++) < shares.size();) {
+            std::string why;
+            if (!arc.read(shares[s].archive, shares[s].wanted,
+                          [&](const std::string& name, std::vector<char>&& bytes) {
+                            const std::lock_guard<std::mutex> hold(lock);
+                            if (!got.emplace(name, std::string(bytes.begin(), bytes.end())).second) ++twice;
+                            return true;
+                          },
+                          why))
+              ++bad;
+          }
+        });
+      for (auto& t : pool) t.join();
+      MP_CHECK(bad == 0 && twice == 0 && got == all, label + "every file arrives once, with its own bytes");
+    }
+    wanted[1 - solid].clear();
+    MP_CHECK(arc.shares(wanted, 8).size() == 1 && arc.shares({}, 8).empty(), "a package with nothing wanted has no share");
+    fs::remove_all(dir, ec);
+  }
+};
+static ArchiveSharesTest g_archiveShares;
+
+// The checksum of a package's files is taken sixteen bytes at a time. It is
+// right for every length, and one changed bit anywhere is still noticed.
+class ArchiveChecksumTest final : public mp::test::Test {
+public:
+  ArchiveChecksumTest() : Test("functional.archive.checksum", Category::Functional) {}
+  using T = SolidRar4Test;
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-checksum";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    // The files of a package that arrive without a word against them.
+    const auto sound = [&](const std::string& package) {
+      std::ofstream(dir / "Checked.rar", std::ios::binary) << package;
+      mp::OrganArchive arc;
+      std::string error;
+      size_t files = 0;
+      if (!arc.open((dir / "Checked.rar").string(), error)) return files;
+      std::unordered_set<std::string> wanted;
+      for (const auto& e : arc.entries()) wanted.insert(mp::OrganArchive::key(e.path));
+      arc.read(0, wanted, [&](const std::string&, std::vector<char>&&) { return ++files > 0; }, error);
+      return files;
+    };
+    std::vector<std::pair<std::string, std::string>> files;
+    for (int n = 1; n <= 70; ++n) files.push_back({"L" + std::to_string(n) + ".wav", T::pattern(n, n)});
+    for (int n : {65535, 65536, 65537, 200003}) files.push_back({"L" + std::to_string(n) + ".wav", T::pattern(n, n)});
+    MP_CHECK(sound(T::rar4(files, false)) == files.size(), "files of every length have the checksum their package gives");
+
+    const std::string one = T::pattern(7, 37);
+    const std::string package = T::rar4({{"One.wav", one}}, false);
+    const size_t at = package.find(one);
+    MP_CHECK(at != std::string::npos && sound(package) == 1, "one file, whole");
+    for (size_t i = 0; i < one.size(); ++i) {
+      std::string damaged = package;
+      damaged[at + i] = static_cast<char>(damaged[at + i] ^ (1 << (i % 8)));
+      MP_CHECK(sound(damaged) == 0, "a bit changed in byte " + std::to_string(i) + " is noticed");
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static ArchiveChecksumTest g_archiveChecksum;
 
 // A volume of the right size with a bad stretch inside: its headers stop
 // making sense partway through. The files after that point are lost, and the
@@ -3326,15 +3765,17 @@ public:
       return error.toStdString();
     };
 
-    const auto encrypted =
-        open("Old.Organ.CompPkg.Hauptwerk.rar",
-             {{"OrganDefinitions\\Old-Evaluation.Organ.Hauptwerk.hbx", std::string(64, 'x')},
-              {"OrganInstallationPackages\\000958\\PackageID000958.InstallationPackageDefinition.Hauptwerk.xml",
-               "<Hauptwerk/>"}});
-    MP_CHECK(encrypted.find("is encrypted (Old-Evaluation.Organ.Hauptwerk.hbx)") != std::string::npos,
-             "the encrypted definition is named: " + encrypted);
-    MP_CHECK(encrypted.find("no organ definition file") == std::string::npos,
-             "and not reported missing: " + encrypted);
+    for (const std::string name : {"Old-Evaluation.Organ.Hauptwerk.hbx", "Evaluation.Organ_Hauptwerk_hbx"}) {
+      const auto encrypted =
+          open("Old.Organ.CompPkg.Hauptwerk.rar",
+               {{"OrganDefinitions\\" + name, std::string(64, 'x')},
+                {"OrganInstallationPackages\\000958\\PackageID000958.InstallationPackageDefinition.Hauptwerk.xml",
+                 "<Hauptwerk/>"}});
+      MP_CHECK(encrypted.find("is encrypted (" + name + ")") != std::string::npos,
+               "the encrypted definition is named: " + encrypted);
+      MP_CHECK(encrypted.find("no organ definition file") == std::string::npos,
+               "and not reported missing: " + encrypted);
+    }
 
     const auto none = open("Samples.Organ.CompPkg.Hauptwerk.rar",
                            {{"OrganInstallationPackages\\000959\\Principal\\036-C.wav", std::string(64, 'x')}});
@@ -3347,7 +3788,8 @@ static EncryptedDefinitionTest g_encryptedDefinition;
 // A GrandOrgue definition kept in a Hauptwerk package's sample folder
 // (Norrfjarden, #637): its root is that folder, two below the one the package
 // was unpacked into, and it names its samples from there. Opened from the
-// package, it read none of them and every stop was silent.
+// package, it read none of them and every stop was silent. Nor did it find one
+// written "./Principal/036-C.wav", which a disk opens as it stands.
 class GrandOrgueInPackageFolderTest final : public mp::test::Test {
 public:
   GrandOrgueInPackageFolderTest()
@@ -3377,15 +3819,19 @@ public:
     const std::string organ =
         "[Organ]\r\nChurchName=T\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
         "NumberOfWindchestGroups=1\r\n[WindchestGroup001]\r\nName=W\r\n"
-        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=3\r\n"
         "Pipe001=Principal\\036-C.wav\r\n"
-        "[Manual001]\r\nName=I\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "Pipe002=./Principal/037-C#.wav\r\n"
+        "Pipe003=..\\900291\\.\\Principal\\038-D.wav\r\n"
+        "[Manual001]\r\nName=I\r\nNumberOfLogicalKeys=3\r\nNumberOfAccessibleKeys=3\r\n"
         "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=1\r\nStop001=1\r\n"
-        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n";
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=3\r\n";
     const fs::path archive = base / "Nested.Organ.CompPkg.Hauptwerk.rar";
     std::ofstream(archive, std::ios::binary) << SolidRar4Test::rar4(
         {{"OrganInstallationPackages\\900291\\Nested.organ", organ},
-         {"OrganInstallationPackages\\900291\\Principal\\036-C.wav", tone}},
+         {"OrganInstallationPackages\\900291\\Principal\\036-C.wav", tone},
+         {"OrganInstallationPackages\\900291\\Principal\\037-C#.wav", tone},
+         {"OrganInstallationPackages\\900291\\Principal\\038-D.wav", tone}},
         false);
 
     mp::MasterpieceProcessor proc;
@@ -3399,8 +3845,8 @@ public:
       const juce::File unpacked = definitions[0].getParentDirectory().getParentDirectory().getParentDirectory();
       proc.settingsFileFor(definitions[0]).deleteFile();
       MP_CHECK(r.ok, "the definition loads: " + r.error);
-      MP_CHECK(r.samples.loaded == 1 && r.samples.missing == 0,
-               "and plays its sample from the package: " + std::to_string(r.samples.loaded) + " loaded, " +
+      MP_CHECK(r.samples.loaded == 3 && r.samples.missing == 0,
+               "and plays its samples from the package: " + std::to_string(r.samples.loaded) + " loaded, " +
                    std::to_string(r.samples.missing) + " missing");
       if (unpacked.getChildFile("masterpiece-archive.txt").existsAsFile()) unpacked.deleteRecursively();
     }

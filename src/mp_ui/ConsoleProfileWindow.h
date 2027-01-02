@@ -134,6 +134,7 @@ private:
   ConsoleProfile profile_;
   juce::Array<juce::File> files_;
   int learning_ = -1;
+  int listen_ = 0;
 
   juce::Label chooserLabel_;
   juce::ComboBox chooser_;

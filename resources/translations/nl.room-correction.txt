@@ -27,6 +27,7 @@
 "A named EQ for the speaker on this pair, the same on every organ. Each change to the EQ changes the profile, on every pair that follows it." = "Een EQ met een naam voor de luidspreker op dit paar, op elk orgel dezelfde. Elke wijziging van de EQ wijzigt het profiel, op elk paar dat het volgt."
 "Keep this EQ as a profile, by name, for this pair and any other" = "Deze EQ als profiel bewaren, met een naam, voor dit paar en elk ander"
 "Delete the profile; the pairs that follow it keep its EQ as their own" = "Het profiel verwijderen; de paren die het volgen houden zijn EQ als hun eigen"
+"There is a profile %1 already. Replace its EQ with this one? It changes on every output that follows it." = "Er is al een profiel %1. De EQ ervan door deze vervangen? Die verandert op elke uitgang die het volgt."
 "No profile" = "Geen profiel"
 "Save as profile" = "Opslaan als profiel"
 "A name for this EQ, such as the speaker's." = "Een naam voor deze EQ, zoals die van de luidspreker."

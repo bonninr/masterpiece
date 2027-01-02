@@ -192,13 +192,15 @@ Layer layerOf(pugi::xml_node n) {
     l.fontSize = std::max(1, f.child("size").text().as_int(12));
   }
   if (auto c = n.child("color")) {
-    const std::string hex = c.text().as_string();
+    // "rrggbb", in some skins after a '#'. Anything else leaves it black.
+    std::string hex = c.text().as_string();
+    hex = hex.substr(std::min(hex.size(), hex.find_first_not_of("# \t\r\n")), 6);
     if (c.child("red")) {
       l.colour = juce::Colour(static_cast<juce::uint8>(c.child("red").text().as_int()),
                               static_cast<juce::uint8>(c.child("green").text().as_int()),
                               static_cast<juce::uint8>(c.child("blue").text().as_int()));
-    } else if (hex.size() >= 6) {
-      l.colour = juce::Colour(static_cast<juce::uint32>(0xff000000u | std::stoul(hex.substr(0, 6), nullptr, 16)));
+    } else if (hex.size() == 6 && hex.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
+      l.colour = juce::Colour(static_cast<juce::uint32>(0xff000000u | std::stoul(hex, nullptr, 16)));
     }
   }
   return l;

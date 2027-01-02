@@ -175,6 +175,13 @@ public:
     stop(3, 3, {5});
     MP_CHECK((mp::MasterpieceProcessor::pedalAndNoiseRanks(model) == std::set<mp::Id>{1, 4}),
              "the pedal's own rank and the noise; a rank a manual shares stays stereo");
+    // A pedal stop's recordings with the tremulant, and the ranks behind its pallets.
+    for (mp::Id id = 6; id <= 8; ++id) model.ranks[id].rankId = id;
+    model.stops[1].ranks.front().alternateRankId = 6;
+    model.stops[1].palletRanks = {7, 8};
+    model.stops[2].palletRanks = {8};
+    MP_CHECK((mp::MasterpieceProcessor::pedalAndNoiseRanks(model) == std::set<mp::Id>{1, 4, 6, 7}),
+             "every rank the pedal alone sounds");
   }
 };
 static PedalRanksTest g_pedalRanks;

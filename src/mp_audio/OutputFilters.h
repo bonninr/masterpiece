@@ -78,18 +78,29 @@ public:
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
   };
 
-  // Message thread, before the audio runs: the filters' figures and the
-  // delay's memory are made here.
+  // Message thread, before the audio runs or under the audio lock: the
+  // filters' figures and the delay's memory are made here. Made again while it
+  // plays, it keeps the memory of filters of the same kind and the sound in a
+  // delay of the same length.
   void prepare(const BusFilters& s, double sampleRate) {
+    const BusFilters was = settings_;
+    const double rateWas = rate_;
+    const int delayWas = delayFrames_;
     settings_ = s.clamped();
     rate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
     sections_ = design(settings_, rate_);
-    state_.assign(static_cast<size_t>(kMaxChannels) * sections_.size(), {0.0, 0.0});
+    const bool sameKind = rate_ == rateWas && (settings_.highPassHz > 0.0f) == (was.highPassHz > 0.0f) &&
+                          (settings_.lowPassHz > 0.0f) == (was.lowPassHz > 0.0f) &&
+                          settings_.highPassType == was.highPassType && settings_.lowPassType == was.lowPassType;
+    const size_t states = static_cast<size_t>(kMaxChannels) * sections_.size();
+    if (!sameKind || state_.size() != states) state_.assign(states, {0.0, 0.0});
     delayFrames_ = static_cast<int>(std::lround(settings_.delayMs * 0.001 * rate_));
+    if (delayFrames_ == delayWas && rate_ == rateWas) return;
     for (auto& line : delay_) line.assign(delayFrames_ > 0 ? static_cast<size_t>(delayFrames_) : 0, 0.0f);
     write_ = 0;
   }
   const BusFilters& settings() const { return settings_; }
+  double rate() const { return rate_; }
   int delayFrames() const { return delayFrames_; }
 
   // Audio thread: `channels` filtered in place, at most a pair.

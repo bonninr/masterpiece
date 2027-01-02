@@ -27,6 +27,7 @@
 "A named EQ for the speaker on this pair, the same on every organ. Each change to the EQ changes the profile, on every pair that follows it." = "Un ecualizador con nombre para el altavoz de este par, el mismo en cada órgano. Cada cambio del ecualizador cambia el perfil, en cada par que lo sigue."
 "Keep this EQ as a profile, by name, for this pair and any other" = "Guardar este ecualizador como perfil, con un nombre, para este par y cualquier otro"
 "Delete the profile; the pairs that follow it keep its EQ as their own" = "Eliminar el perfil; los pares que lo siguen conservan su ecualizador como propio"
+"There is a profile %1 already. Replace its EQ with this one? It changes on every output that follows it." = "Ya hay un perfil %1. ¿Reemplazar su ecualizador por este? Cambia en todas las salidas que lo siguen."
 "No profile" = "Sin perfil"
 "Save as profile" = "Guardar como perfil"
 "A name for this EQ, such as the speaker's." = "Un nombre para este ecualizador, como el del altavoz."

@@ -52,6 +52,9 @@ public:
   // MIDI learn for the switch drawn at a point, as a long press on the
   // console offers it. `name` comes back as the switch's name.
   Error learnAt(int page, int layout, juce::Point<int> at, juce::String& name);
+  // Lets go of every press held for kHeldMs, on a page nobody asks for any
+  // more too. On the server's timer.
+  void releaseStale(juce::uint32 now = juce::Time::getMillisecondCounter());
 
   // Pages kept drawn at once; the one longest unused makes room.
   static constexpr int kMaxViews = 4;
@@ -66,7 +69,7 @@ public:
 private:
   View* view(int page, int layout, Error& error);
   bool current(Error& error);
-  void releaseStale(View& v);
+  static void release(View& v);
 
   MasterpieceProcessor& proc_;
   int builtFor_ = -1;

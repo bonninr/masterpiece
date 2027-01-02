@@ -4,6 +4,7 @@
 #include "../mp_ui/Console.h"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace mp::api {
@@ -151,13 +152,14 @@ ConsolePages::View* ConsolePages::view(int page, int layout, Error& error) {
   const juce::uint32 now = juce::Time::getMillisecondCounter();
   if (auto it = views_.find(key); it != views_.end()) {
     it->second->used = now;
-    releaseStale(*it->second);
+    releaseStale(now);
     return it->second.get();
   }
   if (static_cast<int>(views_.size()) >= kMaxViews) {
     auto oldest = views_.begin();
     for (auto it = views_.begin(); it != views_.end(); ++it)
       if (it->second->used < oldest->second->used) oldest = it;
+    release(*oldest->second);
     views_.erase(oldest);
   }
   auto v = std::make_unique<View>();
@@ -167,7 +169,6 @@ ConsolePages::View* ConsolePages::view(int page, int layout, Error& error) {
   auto& c = *v->console;
   c.setTouchInput(false, false);
   c.setLayout(layout);
-  c.rebuild();
   c.setPage(page);
   v->art = c.artworkBounds();
   c.setBounds(0, 0, v->art.getRight(), v->art.getBottom());
@@ -183,11 +184,14 @@ ConsolePages::View* ConsolePages::view(int page, int layout, Error& error) {
   return raw;
 }
 
-void ConsolePages::releaseStale(View& v) {
-  if (v.held && juce::Time::getMillisecondCounter() - v.heldSince > kHeldMs) {
-    v.console->releaseAt(v.heldAt);
-    v.held = false;
-  }
+void ConsolePages::release(View& v) {
+  if (std::exchange(v.held, false)) v.console->releaseAt(v.heldAt);
+}
+
+void ConsolePages::releaseStale(juce::uint32 now) {
+  if (proc_.organLoading()) return;
+  for (auto& [key, v] : views_)
+    if (v->held && now - v->heldSince > kHeldMs) release(*v);
 }
 
 juce::Image ConsolePages::picture(int page, int layout, juce::Rectangle<int> part, int64_t& serial, Error& error) {
@@ -276,6 +280,7 @@ Error ConsolePages::learnAt(int page, int layout, juce::Point<int> at, juce::Str
   if (v == nullptr) return error;
   const Id id = v->console->switchAt(at + v->art.getPosition());
   if (id == 0) return Error::OutOfRange;
+  if (proc_.settingsLock().closed()) return Error::NotAllowed;
   const auto& model = proc_.organModel();
   const auto it = model.switches.find(id);
   // A drawstop toggles, a piston fires while held, as the console's menu.

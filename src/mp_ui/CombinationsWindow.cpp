@@ -102,6 +102,45 @@ void PistonButton::mouseUp(const juce::MouseEvent& e) {
 
 juce::String describeBinding(const MidiBinding& b) { return describe(b); }
 
+// ------------------------------------------------------------ their numbers
+
+int pistonCount(const MasterpieceProcessor& p, Pistons kind) {
+  const auto& pc = p.playerCombinations();
+  switch (kind) {
+    case Pistons::Generals: return pc.generalCount();
+    case Pistons::Divisionals: return pc.divisionalCount();
+    case Pistons::Reversibles: return pc.reversibleCount();
+    case Pistons::Scoped: return pc.scopedCount();
+    case Pistons::Frames: break;
+  }
+  return p.frameButtons();
+}
+
+int mostPistons(Pistons kind) {
+  return kind == Pistons::Generals      ? PlayerCombinations::kMaxGenerals
+         : kind == Pistons::Divisionals ? PlayerCombinations::kMaxDivisionals
+         : kind == Pistons::Reversibles ? PlayerCombinations::kMaxReversibles
+         : kind == Pistons::Scoped      ? PlayerCombinations::kMaxScoped
+                                        : 100;
+}
+
+void stepPistonCount(MasterpieceProcessor& p, Pistons kind, int direction) {
+  const int now = pistonCount(p, kind), tens = (now + direction * 10) / 10 * 10;
+  const auto& pc = p.playerCombinations();
+  switch (kind) {
+    case Pistons::Generals:
+      p.setPlayerPistonCounts(PlayerCombinations::steppedGeneralCount(now, direction), pc.divisionalCount());
+      break;
+    case Pistons::Divisionals: p.setPlayerPistonCounts(pc.generalCount(), now + direction); break;
+    case Pistons::Reversibles: p.setReversibleCount(tens); break;
+    case Pistons::Scoped: p.setScopedCount(tens); break;
+    case Pistons::Frames: p.setFrameButtons(tens); return;
+  }
+  // Kept with an organ's combinations. Chosen with none loaded, the numbers
+  // are every organ's: they have nowhere else to stay (#1910).
+  if (p.loadedOrganFile() == juce::File()) p.setSharedPistonCounts(true);
+}
+
 // ------------------------------------------------------- CombinationsPanel
 
 CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
@@ -219,14 +258,14 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   for (auto* b : {&fewerFrames_, &moreFrames_}) addAndMakeVisible(*b);
   fewerFrames_.setTooltip(TRANS("Show ten frames fewer"));
   moreFrames_.setTooltip(TRANS("Show ten frames more"));
-  fewerFrames_.onClick = [this] {
-    proc_.setFrameButtons(proc_.frameButtons() - 10);
-    rebuild();
+  const auto step = [this](Pistons kind, int direction) {
+    return [this, kind, direction] {
+      stepPistonCount(proc_, kind, direction);
+      rebuild();
+    };
   };
-  moreFrames_.onClick = [this] {
-    proc_.setFrameButtons(proc_.frameButtons() + 10);
-    rebuild();
-  };
+  fewerFrames_.onClick = step(Pistons::Frames, -1);
+  moreFrames_.onClick = step(Pistons::Frames, 1);
   addAndMakeVisible(stepBack100_);
   stepBack100_.setTooltip(TRANS("A hundred frames back"));
   stepBack100_.onClick = [this] { proc_.stepperJump(-100); };
@@ -260,14 +299,8 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   moreGenerals_.setTooltip(TRANS("Show more generals"));
   fewerDivisionals_.setTooltip(TRANS("Show fewer divisionals on each division"));
   moreDivisionals_.setTooltip(TRANS("Show more divisionals on each division"));
-  auto changeCounts = [this](int dg, int dd) {
-    const auto& pc = proc_.playerCombinations();
-    proc_.setPlayerPistonCounts(PlayerCombinations::steppedGeneralCount(pc.generalCount(), dg),
-                                pc.divisionalCount() + dd);
-    rebuild();
-  };
-  fewerGenerals_.onClick = [changeCounts] { changeCounts(-1, 0); };
-  moreGenerals_.onClick = [changeCounts] { changeCounts(1, 0); };
+  fewerGenerals_.onClick = step(Pistons::Generals, -1);
+  moreGenerals_.onClick = step(Pistons::Generals, 1);
   addChildComponent(readyMade_);
   readyMade_.setTooltip(TRANS("PP, P, MF, F, Plein jeu and Tutti, built from this organ's stop names, in the "
                               "generals not yet set"));
@@ -317,8 +350,8 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
         }));
   };
 
-  fewerDivisionals_.onClick = [changeCounts] { changeCounts(0, -1); };
-  moreDivisionals_.onClick = [changeCounts] { changeCounts(0, 1); };
+  fewerDivisionals_.onClick = step(Pistons::Divisionals, -1);
+  moreDivisionals_.onClick = step(Pistons::Divisionals, 1);
 
   addAndMakeVisible(divisionalsLabel_);
   styleHeading(divisionalsLabel_, TRANS("Divisionals"));
@@ -328,25 +361,15 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   for (auto* b : {&fewerReversibles_, &moreReversibles_}) addAndMakeVisible(*b);
   fewerReversibles_.setTooltip(TRANS("Show ten reversibles fewer"));
   moreReversibles_.setTooltip(TRANS("Show ten reversibles more"));
-  const auto stepReversibles = [this](int d) {
-    const int now = proc_.playerCombinations().reversibleCount();
-    proc_.setReversibleCount((now + d * 10) / 10 * 10);
-    rebuild();
-  };
-  fewerReversibles_.onClick = [stepReversibles] { stepReversibles(-1); };
-  moreReversibles_.onClick = [stepReversibles] { stepReversibles(1); };
+  fewerReversibles_.onClick = step(Pistons::Reversibles, -1);
+  moreReversibles_.onClick = step(Pistons::Reversibles, 1);
   addAndMakeVisible(scopedLabel_);
   styleHeading(scopedLabel_, TRANS("Scoped pistons"));
   for (auto* b : {&fewerScoped_, &moreScoped_}) addAndMakeVisible(*b);
   fewerScoped_.setTooltip(TRANS("Show ten scoped pistons fewer"));
   moreScoped_.setTooltip(TRANS("Show ten scoped pistons more"));
-  const auto stepScoped = [this](int d) {
-    const int now = proc_.playerCombinations().scopedCount();
-    proc_.setScopedCount((now + d * 10) / 10 * 10);
-    rebuild();
-  };
-  fewerScoped_.onClick = [stepScoped] { stepScoped(-1); };
-  moreScoped_.onClick = [stepScoped] { stepScoped(1); };
+  fewerScoped_.onClick = step(Pistons::Scoped, -1);
+  moreScoped_.onClick = step(Pistons::Scoped, 1);
   for (auto* b : {&showScope_, &setScope_}) {
     addAndMakeVisible(*b);
     b->setClickingTogglesState(true);
@@ -386,29 +409,34 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
     setPrompt_->addButton(TRANS("Save"), 1);
     setPrompt_->addButton(TRANS("Cancel"), 0);
     setPrompt_->enterModalState(
-        true, juce::ModalCallbackFunction::create([this](int result) {
+        true, juce::ModalCallbackFunction::create([safe = SafePointer<CombinationsPanel>(this)](int result) {
+          if (safe == nullptr) return;
           const juce::String name =
-              result == 1 && setPrompt_ != nullptr
-                  ? setPrompt_->getTextEditorContents("name").trim()
+              result == 1 && safe->setPrompt_ != nullptr
+                  ? safe->setPrompt_->getTextEditorContents("name").trim()
                   : juce::String();
-          setPrompt_.reset();
-          if (name.isEmpty()) return;
-          // The player carries on in the new set, rather than having made a
-          // backup and kept editing the old one.
-          proc_.copyCombinationSetTo(name.toStdString());
-          proc_.switchCombinationSet(name.toStdString());
-          proc_.saveSettings();
-          refreshSets();
+          safe->setPrompt_.reset();
+          if (name.isNotEmpty()) safe->saveSetAs(name, false);
         }));
   };
   addAndMakeVisible(setDelete_);
   setDelete_.onClick = [this] {
     const std::string live = proc_.combinationSetName();
     if (live.empty()) return;  // the default set cannot be deleted
-    proc_.switchCombinationSet("");
-    proc_.deleteCombinationSet(live);
-    proc_.saveSettings();
-    refreshSets();
+    juce::AlertWindow::showOkCancelBox(
+        juce::MessageBoxIconType::QuestionIcon, TRANS("Delete set"),
+        TRANS("Delete the set %1 and every registration in it?").replace("%1", juce::String(live)), TRANS("Delete"),
+        TRANS("Cancel"), this,
+        juce::ModalCallbackFunction::create(
+            [safe = SafePointer<CombinationsPanel>(this), live, loads = proc_.organLoads()](int result) {
+              // Another organ may have a set of that name.
+              if (result != 1 || safe == nullptr || safe->proc_.organLoads() != loads) return;
+              auto& proc = safe->proc_;
+              if (proc.combinationSetName() == live) proc.switchCombinationSet("");
+              proc.deleteCombinationSet(live);
+              proc.saveSettings();
+              safe->refreshSets();
+            }));
   };
   // What stores, empties or renames waits for the code while the lock covers
   // the combinations (#1843); recalling them stays free.
@@ -624,7 +652,10 @@ void CombinationsPanel::rebuild() {
     l->setEditable(false, true, false);
     l->setColour(juce::Label::textColourId, juce::Colour(0xffb9c2d0));
     l->setTooltip(TRANS("A label for this row: double-click to write it"));
-    l->onTextChange = [this, row, raw = l.get()] { proc_.setScopedRowName(row, raw->getText()); };
+    l->onTextChange = [this, row, raw = l.get()] {
+      // Held by the lock, the next look puts the label back.
+      if (!combinationsHeld(proc_)) proc_.setScopedRowName(row, raw->getText());
+    };
     addChildComponent(*l);
     scopedRowNames_.push_back(std::move(l));
   }
@@ -783,6 +814,7 @@ int CombinationsPanel::preferredWidth() const {
 }
 
 void CombinationsPanel::resized() {
+  if (proc_.organLoading()) return;  // laid out again once the load ends (rebuild)
   pistonLook_.percent = scaled(100);
   auto r = getLocalBounds().reduced(kMargin, 0);
   r.removeFromTop(kMargin);
@@ -1007,6 +1039,7 @@ void CombinationsPanel::timerCallback() {
     return;
   }
   if (getTimerInterval() >= 250) startTimerHz(10);
+  if (proc_.organLoading()) return;  // its pistons are the loader's until the load ends
   refreshState();
 }
 
@@ -1124,7 +1157,6 @@ void CombinationsPanel::refreshState() {
                  juce::dontSendNotification);
   stepPrev_.setEnabled(pc.frame() > 1);
   stepNext_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
-  stepFirst_.setEnabled(pc.frame() != 1 || !pc.frameRecalled());
   stepOff_.setEnabled(pc.frame() > 0);
   stepBack10_.setEnabled(levels_ ? pc.frame() > perLevel : pc.frame() > 1);
   stepForward10_.setEnabled(levels_ ? (std::max(pc.frame(), 1) - 1) / perLevel * perLevel + perLevel < PlayerCombinations::kMaxFrames
@@ -1143,7 +1175,7 @@ void CombinationsPanel::refreshState() {
     crescendoFill_.setEnabled(pc.crescendoSetCount() == 0);
   }
 
-  stepLast_.setEnabled(last > 0 && pc.frame() != last);
+  stepLast_.setEnabled(last > 0);
   stepAgain_.setEnabled(pc.frame() >= 1);
   deleteFrame_.setEnabled(pc.frame() >= 1 && last > 0);
   setDelete_.setEnabled(!proc_.combinationSetName().empty());
@@ -1166,6 +1198,27 @@ void CombinationsPanel::refreshState() {
                 juce::dontSendNotification);
 }
 
+void CombinationsPanel::saveSetAs(const juce::String& name, bool replace) {
+  // Another set of that name holds registrations of its own.
+  const auto there = proc_.combinationSetCalled(name.toStdString());
+  if (!replace && there && *there != proc_.combinationSetName()) {
+    juce::AlertWindow::showOkCancelBox(
+        juce::MessageBoxIconType::QuestionIcon, TRANS("Save as new set"),
+        TRANS("%1 already has registrations. Replace them with the ones in use?").replace("%1", juce::String(*there)),
+        TRANS("Replace"), TRANS("Cancel"), this,
+        juce::ModalCallbackFunction::create(
+            [safe = SafePointer<CombinationsPanel>(this), name, loads = proc_.organLoads()](int result) {
+              if (result == 1 && safe != nullptr && safe->proc_.organLoads() == loads) safe->saveSetAs(name, true);
+            }));
+    return;
+  }
+  // The player carries on in the new set, rather than having made a backup and
+  // kept editing the old one.
+  if (!proc_.saveCombinationSetAs(name.toStdString())) return;
+  proc_.saveSettings();
+  refreshSets();
+}
+
 void CombinationsPanel::refreshSets() {
   setNames_ = proc_.combinationSets();
   if (std::find(setNames_.begin(), setNames_.end(), std::string()) == setNames_.end())
@@ -1182,9 +1235,10 @@ void CombinationsPanel::refreshSets() {
 
 void askForFrame(MasterpieceProcessor& p) {
   // One at a time, and gone with its answer.
-  static std::unique_ptr<juce::AlertWindow> prompt;
+  static juce::Component::SafePointer<juce::AlertWindow> open;
+  delete open.getComponent();
   // Every frame is there (#1245): any of them, set or not.
-  prompt = std::make_unique<juce::AlertWindow>(
+  auto* prompt = new juce::AlertWindow(
       TRANS("Go to a frame"),
       TRANS("A frame number, 000 to %1:")
           .replace("%1", juce::String::formatted("%03d", PlayerCombinations::shownNumber(PlayerCombinations::kMaxFrames))),
@@ -1196,17 +1250,20 @@ void askForFrame(MasterpieceProcessor& p) {
   }
   prompt->addButton(TRANS("Go"), 1, juce::KeyPress(juce::KeyPress::returnKey));
   prompt->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
-  prompt->enterModalState(true, juce::ModalCallbackFunction::create([&p](int result) {
+  open = prompt;
+  const auto asked = open;
+  prompt->enterModalState(true, juce::ModalCallbackFunction::create([&p, asked, alive = p.aliveToken()](int result) {
+    // A host can take the plug-in away with the question open.
+    const auto there = alive.lock();
+    if (result != 1 || asked == nullptr || there == nullptr || !there->load()) return;
     // Typed as shown, from 000.
-    const juce::String text =
-        result == 1 && prompt != nullptr ? prompt->getTextEditorContents("frame").trim() : juce::String();
-    prompt.reset();
+    const juce::String text = asked->getTextEditorContents("frame").trim();
     if (text.isEmpty()) return;
     const int typed = text.getIntValue() + 1;
     const int to = juce::jmin(typed, PlayerCombinations::kMaxFrames);
     // With Set on, the frame shown is stored into, as its digit does.
     if (to >= 1 && (p.captureMode() || to != p.playerCombinations().frame())) p.stepperGoto(to);
-  }));
+  }), true);
 }
 
 void showFrameMenu(MasterpieceProcessor& p, juce::Component& readout) {
@@ -1288,13 +1345,16 @@ void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,
     menu.addSeparator();
     menu.addItem(14, TRANS("Name..."));
     menu.addItem(12, TRANS("Empty"), pc.scopeSet(n) || !pc.scopedName(n).empty());
-  } else if (kind == MidiTargetKind::StepperDigit) {
+  }
+  Id digitFrame = 0;  // the level can move while the menu is open
+  if (kind == MidiTargetKind::StepperDigit) {
     // This one general of the level shown on its own button, whatever level
     // is shown later (#1408): a console with more buttons than a level.
     const int perLevel = proc_.levelStep();
     const int base = PlayerCombinations::shownNumber(std::max(proc_.playerCombinations().frame(), 1)) / perLevel * perLevel;
     const int frame = base + static_cast<int>(targetId) + 1;
-    const auto own = map.bindingsFor(MidiTargetKind::StepperFrame, static_cast<Id>(frame));
+    digitFrame = static_cast<Id>(frame);
+    const auto own = map.bindingsFor(MidiTargetKind::StepperFrame, digitFrame);
     menu.addSeparator();
     for (const MidiBinding* binding : own) menu.addSectionHeader(describe(*binding));
     menu.addItem(10, TRANS("Learn level %1").replace("%1", juce::String(base / perLevel + 1)),
@@ -1305,13 +1365,13 @@ void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,
   const juce::String name = b.getButtonText();
   showMenu(menu,
       juce::PopupMenu::Options().withTargetComponent(&b),
-      [this, kind, targetId, name](int choice) {
-        if (choice == 10 || choice == 11) {
-          const int perLevel = proc_.levelStep();
-          const int base = PlayerCombinations::shownNumber(std::max(proc_.playerCombinations().frame(), 1)) / perLevel * perLevel;
-          const Id frame = static_cast<Id>(base + static_cast<int>(targetId) + 1);
-          if (choice == 10) proc_.beginLearnAs(MidiTargetKind::StepperFrame, frame, MidiTrigger::Momentary);
-          else proc_.clearObjectMapping(MidiTargetKind::StepperFrame, frame);
+      [this, kind, targetId, name, digitFrame](int choice) {
+        if (choice == 10) {
+          proc_.beginLearnAs(MidiTargetKind::StepperFrame, digitFrame, MidiTrigger::Momentary);
+          return;
+        }
+        if (choice == 11) {
+          proc_.clearObjectMapping(MidiTargetKind::StepperFrame, digitFrame);
           return;
         }
         switch (choice) {
@@ -1419,14 +1479,10 @@ void CombinationsPanel::nameGeneral(int n) {
   namePrompt_->addTextEditor("name", now, TRANS("Name"));
   namePrompt_->addButton(TRANS("Save"), 1);
   namePrompt_->addButton(TRANS("Cancel"), 0);
-  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([this, n](int result) {
-    if (result == 1 && namePrompt_ != nullptr) {
-      proc_.setGeneralName(n, namePrompt_->getTextEditorContents("name"));
-      if (static_cast<size_t>(n) <= generals_.size()) labelGeneral(*generals_[static_cast<size_t>(n) - 1], n);
-      relayout();
-    }
-    namePrompt_.reset();
-  }));
+  answerName([this, n](const juce::String& name) {
+    proc_.setGeneralName(n, name);
+    if (static_cast<size_t>(n) <= generals_.size()) labelGeneral(*generals_[static_cast<size_t>(n) - 1], n);
+  });
 }
 
 bool CombinationsPanel::namedReversibles() const {
@@ -1473,14 +1529,23 @@ void CombinationsPanel::askName(const juce::String& title, const juce::String& h
   namePrompt_->addTextEditor("name", juce::String(juce::CharPointer_UTF8(now.c_str())), TRANS("Name"));
   namePrompt_->addButton(TRANS("Save"), 1);
   namePrompt_->addButton(TRANS("Cancel"), 0);
-  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([this, save = std::move(save)](int result) {
-    if (result == 1 && namePrompt_ != nullptr) {
-      save(namePrompt_->getTextEditorContents("name"));
-      refreshState();
-      relayout();
-    }
-    namePrompt_.reset();
-  }));
+  answerName([this, save = std::move(save)](const juce::String& name) {
+    save(name);
+    refreshState();
+  });
+}
+
+void CombinationsPanel::answerName(std::function<void(const juce::String&)> save) {
+  // A host can take the plug-in's window away with the question open.
+  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create(
+                                         [safe = SafePointer<CombinationsPanel>(this), save = std::move(save)](int result) {
+                                           if (safe == nullptr) return;
+                                           if (result == 1 && safe->namePrompt_ != nullptr) {
+                                             save(safe->namePrompt_->getTextEditorContents("name"));
+                                             safe->relayout();
+                                           }
+                                           safe->namePrompt_.reset();
+                                         }));
 }
 
 void CombinationsPanel::relayout() {
@@ -1527,14 +1592,10 @@ void CombinationsPanel::nameDivisional(Id divisionId, int n) {
   namePrompt_->addTextEditor("name", now, TRANS("Name"));
   namePrompt_->addButton(TRANS("Save"), 1);
   namePrompt_->addButton(TRANS("Cancel"), 0);
-  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([this, divisionId, n](int result) {
-    if (result == 1 && namePrompt_ != nullptr) {
-      proc_.setDivisionalName(divisionId, n, namePrompt_->getTextEditorContents("name"));
-      refreshState();
-      relayout();
-    }
-    namePrompt_.reset();
-  }));
+  answerName([this, divisionId, n](const juce::String& name) {
+    proc_.setDivisionalName(divisionId, n, name);
+    refreshState();
+  });
 }
 
 // ------------------------------------------------------ CombinationsWindow
@@ -1630,7 +1691,7 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
 void CombinationsWindow::resized() {
   juce::DocumentWindow::resized();
   const int visible = viewport_.getMaximumVisibleWidth();
-  if (visible > 0) {
+  if (visible > 0 && !proc_.organLoading()) {
     const int w = std::max(visible, panel_->preferredWidth());
     panel_->setSize(w, panel_->preferredHeight(w));
   }

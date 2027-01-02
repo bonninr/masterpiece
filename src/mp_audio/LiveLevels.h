@@ -114,17 +114,6 @@ public:
     dirty_.store(false, std::memory_order_relaxed);
   }
 
-  // Divisions for ranks found in none at configure(): a set that plays its
-  // pipes through pallets names its stops' ranks only once the load knows
-  // which pipes it ships (#1054). A rank with a division keeps it, and the
-  // faders keep their levels. Called at load, while the audio is held.
-  void addRankDivisions(const std::vector<int>& rankDivision) {
-    for (size_t i = 0; i < rankDivision_.size() && i < rankDivision.size(); ++i)
-      if (rankDivision_[i] < 0 && rankDivision[i] >= 0 && rankDivision[i] < divisionCount())
-        rankDivision_[i] = rankDivision[i];
-    dirty_.store(true, std::memory_order_release);
-  }
-
   int rankCount() const { return static_cast<int>(rankDivision_.size()); }
   // A rank's division index, or -1 for a rank in none or out of range.
   int rankDivision(int i) const { return i >= 0 && i < rankCount() ? rankDivision_[static_cast<size_t>(i)] : -1; }
@@ -154,6 +143,27 @@ public:
   int group(int i) const { return get(groupSet_.get(), groupCount(), i); }
   int pair(int i) const { return get(pairSet_.get(), kMaxPairs, i); }
   int mix(int i) const { return get(mixSet_.get(), kMaxMixes, i); }
+
+  // The outputs there are, and the mixes the player has made, a bit each. A
+  // strip that goes takes its mute and its solo with it, and one that is not
+  // there takes neither: a solo nobody could see left everything else silent.
+  // An output's fader waits for it, as its EQ and its room do. A mix's goes:
+  // the next mix with its number is another.
+  void setPairsThere(int count) {
+    const int now = std::clamp(count, 1, kMaxPairs);
+    const int was = pairsThere_.exchange(now, std::memory_order_acq_rel);
+    for (int i = now; i < was; ++i) pairSw_[static_cast<size_t>(i)].store(0, std::memory_order_relaxed);
+    dirty_.store(true, std::memory_order_release);
+  }
+  void setMixesThere(uint32_t which) {
+    const uint32_t changed = mixesThere_.exchange(which, std::memory_order_acq_rel) ^ which;
+    for (int i = 0; i < kMaxMixes; ++i) {
+      if (((changed >> i) & 1u) == 0) continue;
+      mixSet_[static_cast<size_t>(i)].store(kFull, std::memory_order_relaxed);
+      mixSw_[static_cast<size_t>(i)].store(0, std::memory_order_relaxed);
+    }
+    dirty_.store(true, std::memory_order_release);
+  }
 
   // Mute and solo, a mixing desk's two buttons on every strip. They leave the
   // fader where it is. A muted strip is silent. A solo on a rank, a division
@@ -308,8 +318,13 @@ private:
   int switches(Strip s, int i) const {
     return i >= 0 && i < count(s) ? switchTable(s)[i].load(std::memory_order_relaxed) : 0;
   }
+  bool there(Strip s, int i) const {
+    if (s == Strip::Pair) return i < pairsThere_.load(std::memory_order_acquire);
+    if (s == Strip::Mix) return ((mixesThere_.load(std::memory_order_acquire) >> i) & 1u) != 0;
+    return true;
+  }
   void setSwitch(Strip s, int i, int bit, bool on) {
-    if (i < 0 || i >= count(s)) return;
+    if (i < 0 || i >= count(s) || !there(s, i)) return;
     if (on) switchTable(s)[i].fetch_or(bit, std::memory_order_relaxed);
     else switchTable(s)[i].fetch_and(~bit, std::memory_order_relaxed);
     dirty_.store(true, std::memory_order_release);
@@ -328,6 +343,9 @@ private:
   std::vector<float> rankNow_, divisionNow_, groupNow_, pairNow_, mixNow_, rankGain_, rankOpen_;
   std::vector<float> pairSoloNow_;
   std::array<std::atomic<uint64_t>, (kMaxPairs + 63) / 64> sendSources_{};
+  // All of them until the mixer says which.
+  std::atomic<int> pairsThere_{kMaxPairs};
+  std::atomic<uint32_t> mixesThere_{~uint32_t{0}};
   bool active_ = false;
   bool moving_ = false;
   std::atomic<bool> dirty_{false};

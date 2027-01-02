@@ -19,9 +19,9 @@ juce::File SplitKeyboardHost::sharedFile() {
       .getChildFile("split-keyboard.txt");
 }
 
-void SplitKeyboardHost::attach(int ownDevice, std::function<void()> mapChanged) {
+void SplitKeyboardHost::attach(int ownDevice, EditMap editMap) {
   ownDevice_ = ownDevice;
-  mapChanged_ = std::move(mapChanged);
+  editMap_ = std::move(editMap);
   map_.setExclusiveDevice(ownDevice);
   scratch_.reserve(1024);
   scratchOffsets_.reserve(1024);
@@ -234,25 +234,28 @@ Id SplitKeyboardHost::keyboardFor(split::Role role) const {
 void SplitKeyboardHost::setKeyboardFor(split::Role role, Id keyboardId) {
   const int channel = split::channelOf(role);
   if (channel == 0 || ownDevice_ == 0) return;
-  // The split's own lines only: what it maps, it maps alone.
-  std::vector<MidiMap::KeyboardBinding> keep;
-  for (const auto& b : map_.keyboardBindings())
-    if (!(b.deviceId == ownDevice_ && b.channel == channel)) keep.push_back(b);
-  if (keep.size() != map_.keyboardBindings().size()) {
-    std::vector<Id> ids;
-    for (const auto& b : map_.keyboardBindings())
-      if (std::find(ids.begin(), ids.end(), b.keyboardId) == ids.end()) ids.push_back(b.keyboardId);
-    for (Id id : ids) map_.removeKeyboardBindingsFor(id);
-    for (const auto& b : keep) map_.addKeyboardBinding(b);
-  }
-  if (keyboardId != 0) {
-    MidiMap::KeyboardBinding b;
-    b.deviceId = ownDevice_;
-    b.channel = channel;
-    b.keyboardId = keyboardId;
-    map_.addKeyboardBinding(b);
-  }
-  if (mapChanged_) mapChanged_();
+  const auto edit = [this, channel, keyboardId](MidiMap& map) {
+    // The split's own lines only: what it maps, it maps alone.
+    std::vector<MidiMap::KeyboardBinding> keep;
+    for (const auto& b : map.keyboardBindings())
+      if (!(b.deviceId == ownDevice_ && b.channel == channel)) keep.push_back(b);
+    if (keep.size() != map.keyboardBindings().size()) {
+      std::vector<Id> ids;
+      for (const auto& b : map.keyboardBindings())
+        if (std::find(ids.begin(), ids.end(), b.keyboardId) == ids.end()) ids.push_back(b.keyboardId);
+      for (Id id : ids) map.removeKeyboardBindingsFor(id);
+      for (const auto& b : keep) map.addKeyboardBinding(b);
+    }
+    if (keyboardId != 0) {
+      MidiMap::KeyboardBinding b;
+      b.deviceId = ownDevice_;
+      b.channel = channel;
+      b.keyboardId = keyboardId;
+      map.addKeyboardBinding(b);
+    }
+  };
+  if (editMap_) editMap_(edit);
+  else edit(map_);
 }
 
 Id SplitKeyboardHost::proposedKeyboard(const OrganModel& model, const std::vector<Id>& keyboards,

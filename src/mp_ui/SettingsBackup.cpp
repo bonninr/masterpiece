@@ -1,7 +1,7 @@
 // Back up and restore, from the Settings menu: this organ's settings or all
-// of them to one file and back, and parts of another organ's settings copied
-// to this one. The files themselves are SettingsArchive's; this is the
-// asking, and reading in what was written.
+// of them to one file and back, parts of another organ's settings copied to
+// this one, and this one's cleared. The files themselves are
+// SettingsArchive's; this is the asking, and reading in what was written.
 #include "Ui.h"
 
 #include "Mobile.h"
@@ -167,7 +167,8 @@ void MasterpieceEditor::copySettingsFrom() {
         }
         for (const auto& lib : proc_.sampleLibraries())
           for (const auto& f : lib.getChildFile("OrganDefinitions")
-                                   .findChildFiles(juce::File::findFiles, false, "*.Organ_Hauptwerk_xml")) {
+                                   .findChildFiles(juce::File::findFiles, false,
+                                                   "*.Organ_Hauptwerk_xml;*.Organ.Hauptwerk.xml")) {
             std::string name;
             const auto k = juce::String(MasterpieceProcessor::organKeyFor(f, &name));
             known.emplace(k, std::make_pair(juce::String::fromUTF8(name.c_str()), f));
@@ -250,6 +251,27 @@ void MasterpieceEditor::copySettingsFrom() {
       }));
 }
 
+void MasterpieceEditor::clearOrganSettings() {
+  const juce::String key(proc_.organKey()), name = juce::String::fromUTF8(proc_.organModel().organName.c_str());
+  juce::Component::SafePointer<MasterpieceEditor> self(this);
+  juce::AlertWindow::showOkCancelBox(
+      juce::MessageBoxIconType::QuestionIcon, TRANS("Clear organ settings"),
+      TRANS("%1 opens as new. Its MIDI, combinations, voicing, speakers, loading choices and panels go; a copy is "
+            "saved in the backups folder first. The program's own settings, the other organs and the sample cache stay.")
+          .replace("%1", name.isNotEmpty() ? name : key),
+      TRANS("Clear"), TRANS("Cancel"), nullptr, juce::ModalCallbackFunction::create([self, key](int choice) {
+        if (self == nullptr || choice != 1) return;
+        self->proc_.saveEverythingPending();
+        juce::File backup;
+        juce::String error;
+        const bool ok = sa::clear(MasterpieceProcessor::settingsRoot(), key, sa::programVersion(), backup, error);
+        // Also after a file that would not go: the others are gone.
+        self->adoptRestoredSettings(true, false);
+        tell(ok ? TRANS("Settings cleared") : TRANS("Settings not cleared"),
+             (ok ? TRANS("The organ opens as new.") : error) + savedIn(backup), !ok);
+      }));
+}
+
 void MasterpieceEditor::adoptRestoredSettings(bool loadedOrganTouched, bool globalTouched) {
   if (!loadedOrganTouched && !globalTouched) return;
   // What is in memory is older than the files now: nothing of it may be
@@ -260,6 +282,8 @@ void MasterpieceEditor::adoptRestoredSettings(bool loadedOrganTouched, bool glob
     reloadOrgan();
     return;
   }
+  // A settings window open beside the console shows what was set before.
+  closeModelessDialogs(true, &proc_);
   proc_.loadGlobalDefaults();
   proc_.releaseSaves();
 }

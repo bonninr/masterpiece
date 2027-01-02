@@ -1,6 +1,7 @@
 #include "Mobile.h"
 #include "Console.h"
 #include "LockUi.h"
+#include "../mp_core/InParallel.h"
 #include "../mp_core/Utf8Path.h"
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
@@ -17,6 +18,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -114,6 +117,27 @@ constexpr int64_t cacheKey(Id setId, int index) {
   return (static_cast<int64_t>(setId) << 20) ^ static_cast<int64_t>(index);
 }
 
+// "Hauptwerk Standard Components", which ship with Hauptwerk.
+constexpr bool isStandardPackage(Id packageId) { return packageId > 0 && packageId <= 10; }
+
+// The element of a frame. Some sets declare a single one with no index, which
+// serves rather than none.
+const ImageSetElement* elementFor(const ImageSet& set, int index) {
+  for (const auto& el : set.elements)
+    if (el.index == index) return &el;
+  return !set.elements.empty() && index <= 1 ? &set.elements.front() : nullptr;
+}
+
+// The stops by number: of several on one knob the first names it, on every
+// system. The model's tables have no order of their own.
+std::vector<Id> stopsInOrder(const OrganModel& model) {
+  std::vector<Id> ids;
+  ids.reserve(model.stops.size());
+  for (const auto& [id, stop] : model.stops) ids.push_back(id);
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
 } // namespace
 
 void ConsoleControl::accessibleToggle() {
@@ -132,31 +156,62 @@ ConsoleView::ConsoleView(MasterpieceProcessor& p) : proc_(p) {
   rebuild();
 }
 
+ConsoleView::~ConsoleView() {
+  // Closed under a finger: what it holds is let go, in the organ it was
+  // pressed in.
+  if (!proc_.organLoading() && picturesOf_ == proc_.loadedOrganFile()) cancelPress();
+}
+
 void ConsoleView::freeze() {
   if (frozen_.isValid()) return;
   stopTimer();
-  heldKey_ = -1;
-  heldButton_ = 0;
-  heldControl_ = 0;
+  // Let go while the organ they belong to is still here.
+  cancelPress();
   // The model is about to be replaced: the controls that named its stops
   // would say the wrong thing.
   controls_.clear();
-  // Painted now, while the model is still the one these items came from.
-  frozen_ = getWidth() > 0 && getHeight() > 0
+  // Painted now, while the model is still the one these items came from. A
+  // console with nothing on it has nothing to keep: its one line names an
+  // organ that is going.
+  frozen_ = hasArtwork_ && getWidth() > 0 && getHeight() > 0
                 ? createComponentSnapshot(getLocalBounds(), false)
                 : juce::Image(juce::Image::RGB, 1, 1, true);
+  forgetPictures();
 }
 
 void ConsoleView::rebuild() {
+  forgetPictures();
+  if (!proc_.organLoading()) layOutPage();  // the pages are the loader's until the load ends
+}
+
+void ConsoleView::forgetPictures() {
+  cache_.clear();
+  generatedWood_.clear();
+}
+
+void ConsoleView::keepPictures() {
+  size_t bytes = 0;
+  for (const auto& [key, image] : cache_)
+    bytes += 4 * static_cast<size_t>(image.getWidth()) * static_cast<size_t>(image.getHeight());
+  // 128 MB, or 1/64 of a small computer's memory; a phone keeps none.
+  const size_t most = kMobile ? 0
+                              : std::min<size_t>(size_t{128} << 20,
+                                                 static_cast<size_t>(juce::SystemStats::getMemorySizeInMegabytes()) << 14);
+  if (bytes > most || picturesOf_ != proc_.loadedOrganFile()) forgetPictures();
+}
+
+void ConsoleView::layOutPage() {
+  // The keys go with the page they are drawn on: one held is let go.
+  for (Press& press : presses_) holdKey(press, press.channel, -1);
   frozen_ = juce::Image();
   items_.clear();
   texts_.clear();
   keys_.clear();
   drawnKeys_.clear();
-  heldKey_ = -1;
   routingTick_ = kRoutingEvery;  // the new keys are routed on the next look
   pageIds_.clear();
-  cache_.clear();
+  picturesOf_ = proc_.loadedOrganFile();
+  picturesRead_ = false;
   glows_.clear();
   hasArtwork_ = false;
   extent_ = {};
@@ -169,7 +224,10 @@ void ConsoleView::rebuild() {
   std::unordered_map<Id, const Switch*> switchByInstance;
   for (const auto& [id, sw] : model.switches) {
     (void)id;
-    if (sw.dispInstanceId != 0) switchByInstance[sw.dispInstanceId] = &sw;
+    if (sw.dispInstanceId == 0) continue;
+    // Of two on one picture the lower number has it, on every system.
+    auto& at = switchByInstance[sw.dispInstanceId];
+    if (at == nullptr || sw.switchId < at->switchId) at = &sw;
   }
 
   // And which continuous control owns which. An organ declares a control for
@@ -178,8 +236,12 @@ void ConsoleView::rebuild() {
   std::unordered_map<Id, const ContinuousControl*> controlByInstance;
   for (const auto& [id, c] : model.continuousControls) {
     (void)id;
-    if (c.imageSetInstanceId != 0) controlByInstance[c.imageSetInstanceId] = &c;
-    for (const Id other : c.otherInstanceIds) controlByInstance[other] = &c;
+    const auto has = [&controlByInstance, &c](Id instance) {
+      auto& at = controlByInstance[instance];
+      if (at == nullptr || c.controlId < at->controlId) at = &c;
+    };
+    if (c.imageSetInstanceId != 0) has(c.imageSetInstanceId);
+    for (const Id other : c.otherInstanceIds) has(other);
   }
 
   for (const auto& [pageId, page] : model.displayPages) {
@@ -212,6 +274,15 @@ void ConsoleView::rebuild() {
       if (t.hasLayout(layout_)) declared = true;
     if (!declared) drawLayout_ = 0;
   }
+
+  // Where a set declares no sizes, its pictures say them: read together.
+  std::vector<std::pair<Id, int>> unsized;
+  for (const auto& inst : pageIt->second.instances)
+    if (const auto set = model.imageSets.find(inst.imageSetFor(drawLayout_));
+        set != model.imageSets.end() && (set->second.widthPx <= 0 || set->second.heightPx <= 0) &&
+        !inst.tilesFor(drawLayout_))
+      unsized.emplace_back(set->first, inst.defaultImageIndex > 0 ? inst.defaultImageIndex : 1);
+  readPictures(unsized);
 
   for (const auto& inst : pageIt->second.instances) {
     const auto setIt = model.imageSets.find(inst.imageSetFor(drawLayout_));
@@ -430,10 +501,10 @@ void ConsoleView::rebuild() {
 // standard components write black labels meant for these buttons.
 void ConsoleView::labelControls(const OrganModel& model) {
   std::unordered_map<Id, juce::String> stopNames;
-  for (const auto& [stopId, stop] : model.stops) {
-    (void)stopId;
+  for (const Id stopId : stopsInOrder(model)) {
+    const Stop& stop = model.stops.at(stopId);
     const Id knob = proc_.playerSwitchFor(stop.controllingSwitchId);
-    if (knob != 0 && !stop.name.empty()) stopNames[knob] = juce::String::fromUTF8(stop.name.c_str());
+    if (knob != 0 && !stop.name.empty()) stopNames.emplace(knob, juce::String::fromUTF8(stop.name.c_str()));
   }
   for (auto& item : items_) {
     item.fallbackLabel = {};
@@ -459,15 +530,14 @@ void ConsoleView::buildControls(const OrganModel& model) {
   // The stops' drawstops, and the division each is in: the name a screen
   // reader reads.
   std::unordered_map<Id, juce::String> stopNames;
-  for (const auto& [stopId, stop] : model.stops) {
-    (void)stopId;
+  for (const Id stopId : stopsInOrder(model)) {
+    const Stop& stop = model.stops.at(stopId);
     const Id knob = proc_.playerSwitchFor(stop.controllingSwitchId);
-    if (knob == 0) continue;
+    if (knob == 0 || stop.name.empty()) continue;
     const auto div = model.divisions.find(stop.divisionId);
     const juce::String division =
         div != model.divisions.end() ? juce::String(div->second.name) : juce::String();
-    stopNames[knob] = juce::String(stop.name) +
-                      (division.isNotEmpty() ? ", " + division : juce::String());
+    stopNames.emplace(knob, juce::String(stop.name) + (division.isNotEmpty() ? ", " + division : juce::String()));
   }
 
   for (const auto& item : items_) {
@@ -546,6 +616,18 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
   for (const auto& inst : pageIt->second.instances)
     byId[inst.instanceId] = &inst;
 
+#if JUCE_LINUX
+  // What stands in for a face this machine does not have, found once. JUCE
+  // searches the whole list of fonts for it at each label and each draw: with
+  // 2,900 fonts a page of 250 labels in Arial took a second to draw.
+  std::map<std::pair<juce::String, int>, std::optional<juce::Font>> standIns;
+  const auto present = [&standIns](const juce::Font& font, const juce::String& text) {
+    const auto [it, fresh] = standIns.try_emplace({font.getTypefaceName(), font.getStyleFlags()});
+    if (fresh && font.getTypefacePtr() == nullptr) it->second = font.findSuitableFontForText("A");
+    return it->second ? it->second->withHeight(font.getHeight()).findSuitableFontForText(text) : font;
+  };
+#endif
+
   for (const auto& t : pageIt->second.texts) {
     const std::string& text = t.textFor(drawLayout_);
     if (text.empty()) continue;
@@ -577,6 +659,9 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
     if (style.italic) flags |= juce::Font::italic;
     if (style.underline) flags |= juce::Font::underlined;
     item.font = juce::Font(juce::FontOptions(face, height, flags));
+#if JUCE_LINUX
+    item.font = present(item.font, item.text);
+#endif
     item.colour = juce::Colour(static_cast<juce::uint8>(style.red),
                                static_cast<juce::uint8>(style.green),
                                static_cast<juce::uint8>(style.blue));
@@ -886,7 +971,7 @@ bool ConsoleView::lookForChanges() {
     // and the hands are seen playing rather than a still keyboard.
     const double now = juce::Time::getMillisecondCounterHiRes();
     for (auto& k : keys_) {
-      const bool held = heldKey_ >= 0 && k.midiNote == heldKey_ && k.channel == heldChannel_;
+      const bool held = keyHeld(k.channel, k.midiNote);
       bool down = held || (showKeys && (proc_.keyStruckOnKeyboard(k.keyboardId, k.midiNote) ||
                                         proc_.keyDownOnKeyboard(k.keyboardId, k.midiNote) ||
                                         proc_.keyCoupledOnKeyboard(k.keyboardId, k.midiNote)));
@@ -962,7 +1047,8 @@ void ConsoleView::setLayout(int layout) {
   if (layout < 0 || layout == layout_) return;
   layout_ = layout;
   if (frozen_.isValid()) return;  // drawn so by the rebuild that ends the load
-  rebuild();
+  keepPictures();
+  layOutPage();
   repaint();
 }
 
@@ -989,7 +1075,8 @@ void ConsoleView::setPage(int index) {
   if (index < 0 || index >= static_cast<int>(pageIds_.size())) return;
   pageIndex_ = index;
   if (frozen_.isValid()) return;
-  rebuild();
+  keepPictures();
+  layOutPage();
   repaint();
 }
 
@@ -1116,69 +1203,25 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
   }
 
   const ImageSet& set = setIt->second;
-  const ImageSetElement* element = nullptr;
-  for (const auto& el : set.elements)
-    if (el.index == index) { element = &el; break; }
-  // Some sets declare a single frame with no index; use it rather than fail.
-  if (element == nullptr && !set.elements.empty() && index <= 1)
-    element = &set.elements.front();
-
+  const ImageSetElement* element = elementFor(set, index);
   if (element == nullptr || element->bitmapFile.empty()) {
     cache_[key] = juce::Image();
     return nullptr;
   }
 
-  // The organ's root first, then the places its other packages were found in.
-  const auto locate = [&](const std::string& fileName) {
-    const auto own = resolveIgnoringCase(resolveBitmap(organRoot_, fileName, set.packageId));
-    std::error_code ec;
-    if (proc_.artworkRoots().empty() || std::filesystem::exists(own, ec)) return own;
-    for (const auto& root : proc_.artworkRoots()) {
-      const auto there = resolveIgnoringCase(resolveBitmap(root, fileName, set.packageId));
-      if (std::filesystem::exists(there, ec)) return there;
-    }
-    return own;
-  };
-  const auto path = standardComponent(locate(element->bitmapFile), element->bitmapFile, set.packageId);
-  juce::Image img = loadConsoleImage(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str())));
-
-  // Hauptwerk predates transparent bitmaps: a set that ships BMPs carries a
-  // separate mask image instead, black where the artwork shows and white where
-  // the console behind it must show through. Without this a round drawstop is
-  // drawn as the square it is stored as.
-  if (img.isValid() && !set.transparencyMaskFile.empty()) {
-    const auto maskPath = locate(set.transparencyMaskFile);
-    juce::Image mask = loadConsoleImage(juce::File(juce::String::fromUTF8(mp::utf8Of(maskPath).c_str())));
-    if (mask.isValid()) {
-      img = img.convertedToFormat(juce::Image::ARGB);
-      const int w = std::min(img.getWidth(), mask.getWidth());
-      const int h = std::min(img.getHeight(), mask.getHeight());
-      juce::Image::BitmapData dst(img, juce::Image::BitmapData::readWrite);
-      const juce::Image::BitmapData src(mask, juce::Image::BitmapData::readOnly);
-      for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-          // Brightness, not one channel: masks are authored greyscale but not
-          // always stored that way, and a colour cast must not shift the edge.
-          const auto m = src.getPixelColour(x, y);
-          const auto p = dst.getPixelColour(x, y);
-          const float keep = 1.0f - m.getBrightness();
-          dst.setPixelColour(x, y, p.withMultipliedAlpha(keep));
-        }
-      }
-    }
-  }
+  juce::Image img = readPicture(set, element->bitmapFile);
 
   // Anything else from those components -- dials, needles, expression shoes,
   // list items -- has a stand-in of the same name, drawn by
   // tools/gen-standard.py, so the controls the set wired to them can be seen
   // moving and the labels written for them have something to sit on.
-  if (!img.isValid() && set.packageId > 0 && set.packageId <= 10)
+  if (!img.isValid() && isStandardPackage(set.packageId))
     img = standardStandIn(element->bitmapFile);
 
   // Wood the set expected from Hauptwerk's own components and could not find:
   // one of ours instead, drawn as a repeating fill, so the page keeps its
   // panels rather than showing black.
-  if (!img.isValid() && set.packageId > 0 && set.packageId <= 10) {
+  if (!img.isValid() && isStandardPackage(set.packageId)) {
     const std::string& name =
         element->bitmapFile.find_first_of("0123456789") != std::string::npos
             ? element->bitmapFile
@@ -1196,11 +1239,59 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
   return img.isValid() ? &cache_[key] : nullptr;
 }
 
+void ConsoleView::readPictures(const std::vector<std::pair<Id, int>>& frames) {
+  struct Picture {
+    int64_t key = 0;
+    const ImageSet* set = nullptr;
+    const ImageSetElement* element = nullptr;
+    juce::Image image;
+  };
+  std::vector<Picture> wanted;
+  std::set<int64_t> seen;
+  const auto& sets = proc_.organModel().imageSets;
+  for (const auto& [setId, index] : frames) {
+    const int64_t key = cacheKey(setId, index);
+    const auto set = sets.find(setId);
+    if (set == sets.end() || cache_.count(key) != 0 || !seen.insert(key).second) continue;
+    // The standard components have stand-ins, which imageFor draws.
+    const ImageSetElement* element = elementFor(set->second, index);
+    if (element != nullptr && !element->bitmapFile.empty() && !isStandardPackage(set->second.packageId))
+      wanted.push_back({key, &set->second, element, {}});
+  }
+  // No more than eight: the organ may be playing.
+  inParallel(wanted.size(), std::min(8, loadingThreads()),
+             [&](size_t i) { wanted[i].image = readPicture(*wanted[i].set, wanted[i].element->bitmapFile); });
+  for (auto& picture : wanted) cache_[picture.key] = std::move(picture.image);
+}
+
+juce::Image ConsoleView::readPicture(const ImageSet& set, const std::string& bitmapFile) const {
+  const auto read = [](const std::filesystem::path& path) {
+    return loadConsoleImage(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str())));
+  };
+  juce::Image picture = read(standardComponent(locate(bitmapFile, set.packageId), bitmapFile, set.packageId));
+  // Without its mask a round drawstop is drawn as the square it is stored as.
+  if (picture.isValid() && !set.transparencyMaskFile.empty())
+    picture = maskedImage(picture, read(locate(set.transparencyMaskFile, set.packageId)));
+  return picture;
+}
+
+// The organ's root first, then the places its other packages were found in.
+std::filesystem::path ConsoleView::locate(const std::string& fileName, Id packageId) const {
+  const auto own = resolveIgnoringCase(resolveBitmap(organRoot_, fileName, packageId));
+  std::error_code ec;
+  if (proc_.artworkRoots().empty() || std::filesystem::exists(own, ec)) return own;
+  for (const auto& root : proc_.artworkRoots()) {
+    const auto there = resolveIgnoringCase(resolveBitmap(root, fileName, packageId));
+    if (std::filesystem::exists(there, ec)) return there;
+  }
+  return own;
+}
+
 std::filesystem::path ConsoleView::standardComponent(const std::filesystem::path& found,
                                                      const std::string& fileName,
                                                      Id packageId) const {
   std::error_code ec;
-  if (packageId <= 0 || packageId > 10 || std::filesystem::exists(found, ec))
+  if (!isStandardPackage(packageId) || std::filesystem::exists(found, ec))
     return found;
   // A Hauptwerk installation keeps these packages beside its sample sets, and
   // the libraries the player has loaded from are remembered.
@@ -1224,6 +1315,17 @@ void ConsoleView::paint(juce::Graphics& g) {
     g.drawText(TRANS("This organ ships no console artwork on this page."),
                getLocalBounds(), juce::Justification::centred);
     return;
+  }
+
+  // The page's pictures together, before the first of them is drawn: one
+  // after another they kept a page of a hundred waiting.
+  if (!picturesRead_) {
+    picturesRead_ = true;
+    std::vector<std::pair<Id, int>> frames;
+    for (const auto& item : items_) frames.emplace_back(item.imageSetId, frameIndexFor(item));
+    for (const auto& k : keys_)
+      if (!k.synthetic) frames.emplace_back(k.imageSetId, k.shownDown ? k.engagedIndex : k.disengagedIndex);
+    readPictures(frames);
   }
 
   int drawn = 0, missing = 0;
@@ -1410,30 +1512,39 @@ void ConsoleView::mouseDown(const juce::MouseEvent& e) {
   if (frozen_.isValid()) return;
   if (e.mods.isPopupMenu()) {
     longPress_.end();
-    tappedStop_ = 0;
     openMenuAt(e.getPosition(), true);
     return;
   }
-  pressAt(e.getPosition(), true);
+  // A finger that left the screen unseen holds nothing any more.
+  for (size_t i = presses_.size(); i-- > 0;)
+    if (const int finger = presses_[i].finger; finger != fingerOf(e) && !fingerDown(finger)) endPress(finger);
+  pressAt(e.getPosition(), true, fingerOf(e));
 }
 
-void ConsoleView::pressAt(juce::Point<int> where, bool keys) {
+void ConsoleView::pressAt(juce::Point<int> where, bool keys, int finger) {
   if (frozen_.isValid()) return;
-  // A second finger ends the first one's wait: Set held while a piston is
-  // pressed is two presses, and neither is a long press.
-  longPress_.end();
-  tappedStop_ = 0;
+  // A press whose release never came ends here.
+  endPress(finger);
+  Press press;
+  press.finger = finger;
   // A drawn manual is playable: clicking a key sounds it. The click goes
   // through MidiKeyboardState, which is the same path a physical console
   // takes, so stops and couplers apply to it identically. A key held is a
   // note held, on a touch screen too.
   int channel = 1;
   const int note = keys ? keyAt(where, &channel) : -1;
+  // What another finger is on is pressed already: some screens report one
+  // finger as two.
+  if (const Id at = note < 0 ? switchAt(where) : 0; at != 0)
+    if (std::any_of(presses_.begin(), presses_.end(),
+                    [at](const Press& p) { return p.button == at || p.tappedStop == at || p.dragStop == at; }))
+      return;
+  // A second finger ends the first one's wait: Set held while a piston is
+  // pressed is two presses, and neither is a long press.
+  longPress_.end();
   if (note >= 0) {
-    heldKey_ = note;
-    heldChannel_ = channel;
-    sendKey(channel, note, true);
-    repaint(keysBounds());
+    holdKey(press, channel, note);
+    presses_.push_back(press);
     return;
   }
 
@@ -1441,6 +1552,7 @@ void ConsoleView::pressAt(juce::Point<int> where, bool keys) {
   if (touch_ && holdMenus_) {
     if (!longPress_.onHeld) longPress_.onHeld = [this] { onLongPress(); };
     longPress_.begin(where, this);
+    longPressFinger_ = finger;
   }
 
   // Topmost first: the controls are painted last, so they are hit first.
@@ -1454,12 +1566,12 @@ void ConsoleView::pressAt(juce::Point<int> where, bool keys) {
     // means and what stops a stray click from throwing a setting across its
     // range.
     if (it->controlId != 0) {
-      heldControl_ = it->controlId;
-      heldControlBounds_ = it->hitBounds;
-      heldControlHigherIsMore_ = it->controlHigherIsMore;
-      heldControlStartY_ = where.getY();
-      heldControlStartX_ = where.getX();
-      heldControlStartValue_ = proc_.continuousControlValue(it->controlId);
+      press.control = it->controlId;
+      press.bounds = it->hitBounds;
+      press.higherIsMore = it->controlHigherIsMore;
+      press.start = where;
+      press.startValue = proc_.continuousControlValue(it->controlId);
+      presses_.push_back(press);
       return;
     }
 
@@ -1474,18 +1586,21 @@ void ConsoleView::pressAt(juce::Point<int> where, bool keys) {
       if (const auto* why = proc_.unavailableFor(it->switchId);
           why != nullptr && why->noPipes && !proc_.shownSwitchEngaged(it->switchId))
         return;
-      heldButton_ = it->switchId;
-      heldButtonBounds_ = it->bounds;
+      press.button = it->switchId;
+      press.bounds = it->bounds;
+      presses_.push_back(press);
       proc_.setSwitchEngaged(it->switchId, true);
       repaint(it->bounds);
     } else if (touch_) {
       // Drawn as the finger lifts, so a finger held on it opens its menu
       // and leaves it as it was.
-      tappedStop_ = it->switchId;
-      tappedStopBounds_ = it->bounds.getUnion(it->hitBounds);
+      press.tappedStop = it->switchId;
+      press.bounds = it->bounds.getUnion(it->hitBounds);
+      presses_.push_back(press);
     } else {
-      dragStops_ = proc_.shownSwitchEngaged(it->switchId) ? 0 : 1;
-      dragStop_ = it->switchId;
+      press.dragStops = proc_.shownSwitchEngaged(it->switchId) ? 0 : 1;
+      press.dragStop = it->switchId;
+      presses_.push_back(press);
       toggleStop(it->switchId, it->bounds);
     }
     return;
@@ -1506,13 +1621,7 @@ void ConsoleView::toggleStop(Id switchId, juce::Rectangle<int> bounds) {
 void ConsoleView::onLongPress() {
   // The finger stays where it pressed: what it holds is let go, a stop is
   // left as it was, and the menu opens.
-  tappedStop_ = 0;
-  heldControl_ = 0;
-  if (heldButton_ != 0) {
-    proc_.setSwitchEngaged(heldButton_, false);
-    repaint(heldButtonBounds_);
-    heldButton_ = 0;
-  }
+  endPress(longPressFinger_);
   openMenuAt(longPress_.where(), false);
 }
 
@@ -1540,7 +1649,9 @@ void ConsoleView::openMenuAt(juce::Point<int> p, bool keys) {
     } else {
       const auto bounds = it->bounds;
       showControlMidiMenu(proc_, it->controlId, localAreaToGlobal(bounds),
-                          [this, bounds] { repaint(bounds); });
+                          [safe = juce::Component::SafePointer<ConsoleView>(this), bounds] {
+                            if (safe != nullptr) safe->repaint(bounds);
+                          });
     }
     return;
   }
@@ -1709,9 +1820,7 @@ double ConsoleView::controlDragSteps(int dx, int dy, int width, int height) {
   return dy * 0.5;
 }
 
-void ConsoleView::setControlFromMouse(juce::Point<int> p) {
-  if (heldControl_ == 0) return;
-
+void ConsoleView::moveControl(const Press& press, juce::Point<int> to) {
   // Vertical, always, and RELATIVE to where the value already was.
   //
   // Nancy prints the rule on its own settings page: "To change numeric value
@@ -1733,59 +1842,56 @@ void ConsoleView::setControlFromMouse(juce::Point<int> p) {
   // up with the hand across its length. A control drawn upright, a swell
   // pedal among them, goes by its height on both axes, so a drag across it
   // is no faster than a drag down it (#871).
-  double delta = controlDragSteps(p.getX() - heldControlStartX_, heldControlStartY_ - p.getY(),
-                                  heldControlBounds_.getWidth(), heldControlBounds_.getHeight());
-  if (!heldControlHigherIsMore_) delta = -delta;
-  const int v = juce::jlimit(0, 127, heldControlStartValue_ + juce::roundToInt(delta));
+  double delta = controlDragSteps(to.getX() - press.start.getX(), press.start.getY() - to.getY(),
+                                  press.bounds.getWidth(), press.bounds.getHeight());
+  if (!press.higherIsMore) delta = -delta;
+  const int v = juce::jlimit(0, 127, press.startValue + juce::roundToInt(delta));
 
-  if (v == proc_.continuousControlValue(heldControl_)) return;
-  proc_.setContinuousControl(heldControl_, v);
-  repaint(heldControlBounds_);
+  if (v == proc_.continuousControlValue(press.control)) return;
+  proc_.setContinuousControl(press.control, v);
+  repaint(press.bounds);
 }
 
-void ConsoleView::mouseDrag(const juce::MouseEvent& e) { dragTo(e.getPosition()); }
+void ConsoleView::mouseDrag(const juce::MouseEvent& e) { dragTo(e.getPosition(), fingerOf(e)); }
 
-void ConsoleView::dragTo(juce::Point<int> where) {
+void ConsoleView::dragTo(juce::Point<int> where, int finger) {
   if (frozen_.isValid()) return;
   // A finger that moves is sliding or scrolling: no long press, and a stop
   // slid off is left alone.
-  if (!longPress_.moved(where) && !tappedStopBounds_.contains(where))
-    tappedStop_ = 0;
-  if (heldControl_ != 0) {
+  const bool still = finger == longPressFinger_ && longPress_.moved(where);
+  const auto press = pressOf(finger);
+  if (press == presses_.end()) return;
+  if (!still && !press->bounds.contains(where)) press->tappedStop = 0;
+  if (press->control != 0) {
     // Deliberately not clamped to the image: a hand that slides off the side
     // of a shoe while pushing it is still pushing it, and the position
     // saturates at the end of the travel rather than jumping.
-    setControlFromMouse(where);
+    moveControl(*press, where);
     return;
   }
-  if (dragStops_ >= 0) {
+  if (press->dragStops >= 0) {
     // One drag across a row of stops draws or retires them all (#637).
     for (auto it = items_.rbegin(); it != items_.rend(); ++it) {
       if (!it->clickable || it->switchId == 0 || it->controlId != 0) continue;
       if (!it->hitBounds.contains(where)) continue;
       const auto sw = proc_.organModel().switches.find(it->switchId);
       if (sw == proc_.organModel().switches.end() || !sw->second.latching) break;
-      if (std::exchange(dragStop_, it->switchId) == it->switchId) break;
-      if (proc_.shownSwitchEngaged(it->switchId) != (dragStops_ == 1)) toggleStop(it->switchId, it->bounds);
+      if (std::exchange(press->dragStop, it->switchId) == it->switchId) break;
+      if (proc_.shownSwitchEngaged(it->switchId) != (press->dragStops == 1)) toggleStop(it->switchId, it->bounds);
       break;
     }
     return;
   }
-  if (heldKey_ < 0) return;
+  if (press->key < 0) return;
   // Sliding along the manual plays it, the way a hand does. Dragging from one
   // manual onto another switches channel with the key, which is what actually
   // happens when a hand crosses between them.
-  int channel = heldChannel_;
+  int channel = press->channel;
   const int note = keyAt(where, &channel);
-  if (note == heldKey_ && channel == heldChannel_) return;
-  sendKey(heldChannel_, heldKey_, false);
-  heldKey_ = note;
-  heldChannel_ = channel;
-  if (note >= 0) sendKey(channel, note, true);
-  repaint(keysBounds());
+  holdKey(*press, channel, note);
 }
 
-void ConsoleView::mouseUp(const juce::MouseEvent& e) { releaseAt(e.getPosition()); }
+void ConsoleView::mouseUp(const juce::MouseEvent& e) { releaseAt(e.getPosition(), fingerOf(e)); }
 
 // A drawn manual's channel, or minus its keyboard when no channel reaches it
 // (a console without a pedal, #1319): its keys still play, directly.
@@ -1803,31 +1909,51 @@ void ConsoleView::sendKey(int channel, int note, bool on) {
   }
 }
 
-void ConsoleView::releaseAt(juce::Point<int> where) {
-  if (frozen_.isValid()) return;
-  longPress_.end();
-  if (tappedStop_ != 0) {
-    const Id stop = std::exchange(tappedStop_, 0);
-    if (!longPress_.held() && tappedStopBounds_.contains(where))
-      toggleStop(stop, tappedStopBounds_);
-  }
-  heldControl_ = 0;
-  dragStops_ = -1;
-  dragStop_ = 0;
-  if (heldButton_ != 0) {
-    proc_.setSwitchEngaged(heldButton_, false);
-    repaint(heldButtonBounds_);
-    heldButton_ = 0;
-  }
-  if (heldKey_ < 0) return;
-  sendKey(heldChannel_, heldKey_, false);
-  heldKey_ = -1;
+std::vector<ConsoleView::Press>::iterator ConsoleView::pressOf(int finger) {
+  return std::find_if(presses_.begin(), presses_.end(), [finger](const Press& p) { return p.finger == finger; });
+}
+
+bool ConsoleView::keyHeld(int channel, int key) const {
+  return std::any_of(presses_.begin(), presses_.end(),
+                     [&](const Press& p) { return p.key == key && p.channel == channel; });
+}
+
+void ConsoleView::holdKey(Press& press, int channel, int key) {
+  if (key == press.key && (key < 0 || channel == press.channel)) return;
+  // One that another finger holds too stays down, and is not struck again.
+  const int before = std::exchange(press.key, -1);
+  if (before >= 0 && !keyHeld(press.channel, before)) sendKey(press.channel, before, false);
+  if (key >= 0 && !keyHeld(channel, key)) sendKey(channel, key, true);
+  press.key = key;
+  press.channel = channel;
   repaint(keysBounds());
 }
 
+void ConsoleView::endPress(int finger) {
+  const auto at = pressOf(finger);
+  if (at == presses_.end()) return;
+  Press press = *at;
+  presses_.erase(at);
+  if (press.button != 0) {
+    proc_.setSwitchEngaged(press.button, false);
+    repaint(press.bounds);
+  }
+  holdKey(press, press.channel, -1);
+}
+
+void ConsoleView::releaseAt(juce::Point<int> where, int finger) {
+  if (frozen_.isValid()) return;
+  const bool timed = finger == longPressFinger_;
+  if (timed) longPress_.end();
+  if (const auto press = pressOf(finger); press != presses_.end() && press->tappedStop != 0 &&
+                                          !(timed && longPress_.held()) && press->bounds.contains(where))
+    toggleStop(press->tappedStop, press->bounds);
+  endPress(finger);
+}
+
 void ConsoleView::cancelPress() {
-  tappedStop_ = 0;
-  releaseAt({});
+  longPress_.end();
+  while (!presses_.empty()) endPress(presses_.back().finger);
 }
 
 void ConsoleView::resized() {}

@@ -173,7 +173,8 @@ std::unique_ptr<juce::Component> TopBarExtras::make(const std::string& key) {
     auto b = std::make_unique<PadlockButton>(proc_);
     b->onClosed = [this] {
       proc_.setCaptureMode(false);
-      closeModelessDialogs();
+      closeModelessDialogs(false, &proc_);
+      if (onLocked) onLocked();
       if (onStatus) onStatus(TRANS("Settings locked"));
     };
     return b;

@@ -78,8 +78,9 @@ enum Switch { None = 0, Table = 1, ShortGain = 2, Staccato = 4 };
 // The key let go at `at`, `after` frames rendered past it, in 256-frame blocks.
 // `tailMs` sets the live release tail just before the key is let go, while
 // the note sounds.
+// `cutoff` ends a tail that stays below it; `vector` off reads frame by frame.
 Take play(Rig& rig, int switches, int64_t at, int64_t after, bool align = true, int tailMs = 0,
-          int rankTailMs = 0) {
+          int rankTailMs = 0, float cutoff = 0.0f, bool vector = true) {
   auto provider = [&](mp::Id id) -> const mp::SampleBuffer* {
     return id == 1 ? &rig.attack : id == 2 ? &rig.tail : nullptr;
   };
@@ -91,6 +92,8 @@ Take play(Rig& rig, int switches, int64_t at, int64_t after, bool align = true, 
   eng.setReleaseShortNoteGain((switches & ShortGain) != 0);
   eng.setReleaseStaccatoFade((switches & Staccato) != 0);
   eng.setReleaseLogging(true);
+  eng.setReleaseCutoff(cutoff);
+  eng.setSimd(vector);
   mp::VoiceStart start;
   start.pipe = &rig.pipe;
   start.layer = &rig.pipe.layers[0];
@@ -220,5 +223,72 @@ public:
   }
 };
 static ReleaseTailLiveTest g_releaseTailLive;
+
+// A release on its way to silence goes down smoothly: with the same steady
+// value under the key and after it, no frame lies further from the one before
+// than the crossfade and the fall move it.
+class ReleaseFallsSmoothlyTest final : public mp::test::Test {
+public:
+  ReleaseFallsSmoothlyTest() : Test("functional.voice.release-falls-smoothly", Category::Functional) {}
+  void run() override {
+    Rig rig;
+    std::fill(rig.attack.frames.begin(), rig.attack.frames.end(), 0.5f);
+    std::fill(rig.tail.frames.begin(), rig.tail.frames.end(), 0.5f);
+    const int64_t at = 24000, fall = 4800;  // 100 ms, nineteen blocks
+    std::vector<float> first;
+    for (const bool vector : {true, false}) {
+      const std::string how = vector ? " (runs)" : " (frame by frame)";
+      const Take t = play(rig, None, at, fall + 2400, false, 100, 0, 0.0f, vector);
+      float step = 0.0f;
+      for (int64_t i = at; i < at + fall + 2400; ++i)
+        step = std::max(step, std::fabs(t.y[static_cast<size_t>(i)] - t.y[static_cast<size_t>(i - 1)]));
+      MP_CHECK(step < 0.004f, "no step in its level: " + std::to_string(step) + how);
+      const float mid = t.y[static_cast<size_t>(at + fall / 2)];
+      MP_CHECK(std::fabs(mid - 0.25f) < 0.005f, "half way down half way through: " + std::to_string(mid) + how);
+      MP_CHECK(t.voicesAtEnd == 0 && t.y.back() == 0.0f, "and silent at the end" + how);
+      if (first.empty()) first = t.y;
+      float apart = 0.0f;
+      for (size_t i = 0; i < first.size(); ++i) apart = std::max(apart, std::fabs(first[i] - t.y[i]));
+      MP_CHECK(apart < 1.0e-5f, "the same either way: " + std::to_string(apart) + how);
+    }
+    // Under the crossfade the sound of the key fades as without a fall.
+    std::fill(rig.tail.frames.begin(), rig.tail.frames.end(), 0.0f);
+    for (const bool vector : {true, false}) {
+      const Take with = play(rig, None, at, 960, false, 100, 0, 0.0f, vector);
+      const Take alone = play(rig, None, at, 960, false, 0, 0, 0.0f, vector);
+      float apart = 0.0f;
+      for (size_t i = 0; i < with.y.size(); ++i) apart = std::max(apart, std::fabs(with.y[i] - alone.y[i]));
+      MP_CHECK(apart < 1.0e-4f, "the key's own sound is left alone: " + std::to_string(apart) +
+                                    (vector ? " (runs)" : " (frame by frame)"));
+    }
+  }
+};
+static ReleaseFallsSmoothlyTest g_releaseFallsSmoothly;
+
+// The tail cutoff fades a release out from the level it has: one lowered for a
+// short note came back to its recorded level for that fade.
+class ReleaseCutoffLoweredTest final : public mp::test::Test {
+public:
+  ReleaseCutoffLoweredTest() : Test("functional.voice.release-cutoff-lowered", Category::Functional) {}
+  void run() override {
+    Rig rig;
+    std::fill(rig.attack.frames.begin(), rig.attack.frames.end(), 0.01f);
+    std::fill(rig.tail.frames.begin(), rig.tail.frames.end(), 0.01f);
+    // Held 5 ms of a 306 ms attack: the release at 0.226 of its level, which
+    // is below the cutoff from its start.
+    const int64_t at = 240;
+    for (const bool vector : {true, false}) {
+      const std::string how = vector ? " (runs)" : " (frame by frame)";
+      const Take t = play(rig, ShortGain, at, 24000, false, 0, 0, 0.005f, vector);
+      const float low = t.y[static_cast<size_t>(at + 1200)];
+      MP_CHECK(low > 0.0020f && low < 0.0025f, "the release is lowered: " + std::to_string(low) + how);
+      float peak = 0.0f;
+      for (size_t i = static_cast<size_t>(at + 1200); i < t.y.size(); ++i) peak = std::max(peak, std::fabs(t.y[i]));
+      MP_CHECK(peak < low * 1.01f, "and never rises again: " + std::to_string(peak) + how);
+      MP_CHECK(t.voicesAtEnd == 0, "the cutoff ends it" + how);
+    }
+  }
+};
+static ReleaseCutoffLoweredTest g_releaseCutoffLowered;
 
 }  // namespace

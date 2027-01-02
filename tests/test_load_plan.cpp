@@ -6,6 +6,8 @@
 #include "../src/mp_core/LoadPlan.h"
 
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -109,6 +111,49 @@ public:
   }
 };
 static LoadPlanTest g_loadPlan;
+
+// Stops that play through pallets name no rank but the noise of their action;
+// a coupler has no rank at all, and a tremulant swaps in recordings of its own.
+class StopsThroughPalletsTest final : public mp::test::Test {
+public:
+  StopsThroughPalletsTest() : Test("functional.loader.stops-through-pallets", Category::Functional) {}
+  void run() override {
+    mp::OrganModel m;
+    for (const mp::Id id : {1, 2, 3, 20, 21, 30}) {
+      m.ranks[id].rankId = id;
+      m.ranks[id].name = "Rank " + std::to_string(id);
+    }
+    const auto stop = [&m](mp::Id id, mp::Id rank, mp::Id tremmed, std::vector<mp::Id> behindPallets) {
+      auto& s = m.stops[id];
+      s.stopId = id;
+      if (rank != 0) {
+        s.ranks.emplace_back();
+        s.ranks.back().rankId = rank;
+        s.ranks.back().alternateRankId = tremmed;
+      }
+      s.palletRanks = std::move(behindPallets);
+    };
+    stop(10, 1, 0, {20, 21});
+    stop(11, 2, 0, {21});
+    stop(12, 3, 30, {});
+    stop(13, 0, 0, {});
+
+    auto p = mp::planLoad(m, {}, {10}, {});
+    MP_CHECK(ids(p.onlyRanks) == " 2 3 21 30" && ids(p.unloadedStops) == " 10",
+             "left out, its pipes stay out but for the rank another stop plays:" + ids(p.onlyRanks));
+    p = mp::planLoad(m, {}, {12}, {});
+    MP_CHECK(ids(p.onlyRanks) == " 1 2 20 21" && ids(p.unloadedStops) == " 12",
+             "the tremulant's recordings go with their stop:" + ids(p.onlyRanks));
+    p = mp::planLoad(m, {}, {13}, {});
+    MP_CHECK(ids(p.onlyRanks) == " 1 2 3 20 21 30" && p.unloadedStops.empty() && !p.readsNothing,
+             "a coupler has nothing to leave out, and works:" + ids(p.unloadedStops));
+    p = mp::planLoad(m, {}, {}, {20, 21});
+    MP_CHECK(ids(p.unloadedStops) == " 10 11", "the noises alone make no stop:" + ids(p.unloadedStops));
+    p = mp::planLoad(m, {}, {}, {1, 2});
+    MP_CHECK(p.unloadedStops.empty(), "and the pipes without them do:" + ids(p.unloadedStops));
+  }
+};
+static StopsThroughPalletsTest g_stopsThroughPallets;
 
 // Each rank's perspective, for the rank routing list's choices of a division
 // and a perspective (#1341).

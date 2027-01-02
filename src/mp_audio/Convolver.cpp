@@ -92,16 +92,24 @@ void Convolver::prepare(const juce::dsp::ProcessSpec& spec) {
   current_ = build();
   fadeLeft_ = 0;
   settled_.store(current_ != nullptr);
+  // A room in place is heard from the first block. One still to come arrives
+  // while the organ sounds.
+  mixTo_ = current_ != nullptr ? -1.0f : 0.0f;
+  wetNow_ = 0.0f;
+  dryNow_ = 1.0f;
+  glide_ = 0;
   prepared_ = true;
 }
 
+void Convolver::empty() {
+  for (auto* room : {current_.get(), previous_.get()})
+    if (room != nullptr) room->reset();
+}
+
 void Convolver::reset() {
-  if (current_ != nullptr) current_->reset();
-  previous_.reset();
-  if (fadeLeft_ > 0) {
-    fadeLeft_ = 0;
-    settled_.store(current_ != nullptr);
-  }
+  empty();
+  mixTo_ = -1.0f;
+  glide_ = 0;
 }
 
 std::unique_ptr<PartitionedConvolver> Convolver::build() const {
@@ -256,15 +264,20 @@ void Convolver::settleOffline(int numSamples, int maxMs) {
     std::fill(right.begin(), right.end(), 0.0f);
     processWet(left.data(), right.data(), numSamples);
   }
+  mixTo_ = -1.0f;
+  glide_ = 0;
 }
 
 void Convolver::process(juce::AudioBuffer<float>& buffer) {
-  if (!enabled_ || !loaded_ || !prepared_) return;
-
   const int numCh = buffer.getNumChannels();
   const int numSamples = buffer.getNumSamples();
-  if (numCh <= 0 || numSamples <= 0) return;
-  if (mix_ <= 0.0f) return;
+  if (!prepared_ || numCh <= 0 || numSamples <= 0) return;
+  const float mix = enabled_ && loaded_ ? mix_.load() : 0.0f;
+  if (mix <= 0.0f && mixTo_ <= 0.0f && glide_ == 0) {
+    mixTo_ = wetNow_ = 0.0f;
+    dryNow_ = 1.0f;
+    return;
+  }
 
   // Hold the dry signal aside. The buffers were sized at prepare(); a host
   // handing us a larger block than it promised falls back to bypass rather
@@ -291,14 +304,38 @@ void Convolver::process(juce::AudioBuffer<float>& buffer) {
   // Equal-power crossfade: the room arrives spread over seconds and adds in
   // power with the dry, so the level holds at every mix (#1053). An
   // equal-gain crossfade lost 2 dB at the default mix and 3 dB at half.
-  const float wet = std::sin(mix_ * juce::MathConstants<float>::halfPi);
-  const float dryGain = std::cos(mix_ * juce::MathConstants<float>::halfPi);
+  const float wet = std::sin(mix * juce::MathConstants<float>::halfPi);
+  const float dryGain = std::cos(mix * juce::MathConstants<float>::halfPi);
+  // A change goes in a line from where the gains stand: a step between two
+  // blocks is a click.
+  if (mix != mixTo_) {
+    glide_ = mixTo_ < 0.0f ? 0 : fadeLength_;
+    mixTo_ = mix;
+  }
+  const int gliding = juce::jmin(glide_, numSamples);
+  const float wetStep = gliding > 0 ? (wet - wetNow_) / static_cast<float>(glide_) : 0.0f;
+  const float dryStep = gliding > 0 ? (dryGain - dryNow_) / static_cast<float>(glide_) : 0.0f;
   for (int ch = 0; ch < numCh; ++ch) {
     float* out = buffer.getWritePointer(ch);
     const float* d = dry_.getReadPointer(ch);
-    for (int i = 0; i < numSamples; ++i)
+    for (int i = 0; i < gliding; ++i) {
+      const auto at = static_cast<float>(i + 1);
+      out[i] = out[i] * (wetNow_ + wetStep * at) + d[i] * (dryNow_ + dryStep * at);
+    }
+    for (int i = gliding; i < numSamples; ++i)
       out[i] = out[i] * wet + d[i] * dryGain;
   }
+  glide_ -= gliding;
+  if (glide_ > 0) {
+    wetNow_ += wetStep * static_cast<float>(gliding);
+    dryNow_ += dryStep * static_cast<float>(gliding);
+    return;
+  }
+  wetNow_ = wet;
+  dryNow_ = dryGain;
+  // The dry organ alone from here on. What the room holds would be heard
+  // whenever it is back.
+  if (mix <= 0.0f) empty();
 }
 
 } // namespace mp

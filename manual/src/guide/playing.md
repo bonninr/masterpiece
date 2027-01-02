@@ -50,9 +50,9 @@ the bench. Off by default. See [MIDI and consoles](midi.md#echo-playing-and-lear
 
 A tremulant shakes the pipes only when the engine runs its detailed path. The
 **Tremulants** box in **Settings > Sample loading...** is on by
-default, and the **Bypass all effects** box on the same tab bypasses tremulants together with
-the wind model, enclosure shading and voicing. Both boxes are shown in the
-**Advanced** display mode.
+default. **Standard** and **Advanced** show it. The **Bypass all effects** box
+on the same tab bypasses tremulants together with the wind model, enclosure
+shading and voicing. **Advanced** shows it.
 
 A stop that was left out of the load, and a locked stop of a demo set, are
 described under [Stops that make no sound](window.md#stops-that-make-no-sound).
@@ -209,6 +209,7 @@ shown, so they match the settings in force.
 | **Ready-made...** | Fills the generals not yet set with PP, P, MF, F, Plein jeu and Tutti, built from the organ's stop names, each named. After the question **Ready-made registrations**, **Fill** stores them; generals already set stay as they are. |
 | **Divisionals** with **-** and **+** | One row per division, with one button per divisional and a **0** at the end of the row that cancels the division. **-** and **+** show one fewer or one more on every division. |
 | **Reversibles** with **-** and **+** | The player's reversible pistons, numbered from 1, ten to a row. **-** and **+** show ten fewer or ten more (**Show ten reversibles fewer**, **Show ten reversibles more**). See [Reversibles](#reversibles). Hidden in the **Simple** display mode. |
+| **Scoped pistons** with **-** and **+**, **Show scope**, **Set scope** | Pistons that move only the controls you choose, numbered from 1, ten to a row. See [Scoped pistons](#scoped-pistons). Hidden in the **Simple** display mode. |
 | **Pedal with** *manual* | The Pedal combinations coupler, the French *combinaison* coupler. While it is lit, each divisional of the manual it names also recalls the Pedal divisional of the same number, **Set** stores both, and the manual's **0** cancels the Pedal too. The manual is the division named as the Great (Great, Grand Orgue, Hauptwerk, Hoofdwerk, Huvudverk, Hovedværk, Grand'Organo, Gran Órgano, G.O.), wherever it sits among the manuals, and the first manual on an organ with none of these. Shown when the organ has a Pedal and such a manual with divisionals. Off by default; kept for every organ in the global settings file (`pedalcombinationscoupled 1`). A right-click maps it to a console button, held or toggling, like **Set**; the control API sets it too. |
 | **Crescendo** with **<**, the step, **>**, **Clear step**, **Ready-made...** | The player's crescendo, on an organ with no crescendo of its own. See [The player's crescendo](#the-players-crescendo). |
 | **Set in use**, **Save as...**, **Delete** | The combination sets. See [Combination sets](#combination-sets). |
@@ -218,6 +219,7 @@ shown, so they match the settings in force.
 | Generals | 10 | 1 to 10 in steps of 1, then up to 100 in steps of 10 |
 | Divisionals per division | 5 | 1 to 20 |
 | Reversibles | 0 | 0 to 100 in steps of 10 |
+| Scoped pistons | 0 | 0 to 100 in steps of 10 |
 | Frames of the sequencer | none stored | 000 to 998 |
 | Numbered frame buttons | 0 | 0 to 100 in steps of 10; the same on every organ, kept in `settings.mpglobal` as `framebuttons` |
 
@@ -226,7 +228,9 @@ section on a click (**Click to fold or open**); an arrow before the heading
 shows whether it is open (▾) or folded (▸). The folding is kept for every organ
 in `settings.mpglobal` (`combinationsfolded`).
 
-The counts are saved with the combination set. **Same combination buttons on
+The counts are saved with the combination set. **Settings > MIDI > Combination
+buttons** has the same **-** and **+**, also before you load the first organ.
+**Same combination buttons on
 every organ** (**Settings > MIDI > Combination buttons...**, off by default) keeps the numbers of
 generals, divisionals and reversibles the same on every organ, so a console's
 pistons are set up once; a change on one organ is every organ's. It is kept in
@@ -314,6 +318,28 @@ The organ has none until the player asks for them with **+** on the
 The count and the groups are saved with the combination set
 (`player reversiblecount` and `player reversible` lines).
 
+### Scoped pistons
+
+A scoped piston moves the stops, couplers and tremulants you choose for it and
+leaves every other one as it is, as an *Appel Anches* does. The organ has none
+until you ask for them with **+** on the **Scoped pistons** row of the
+Combinations window or on **Settings > MIDI > Combination buttons**, ten at a
+time, up to 100.
+
+1. Draw every control the piston may move. Press **Set scope**, then the piston.
+2. Draw the ones you want on. Press **Set**, then the piston.
+
+A press then puts the controls of the scope as you stored them.
+
+- **Show scope**: while it is lit, a press draws the piston's scope and puts
+  every other control off. Your registration comes back when you turn it off.
+- **Name...** on the right-click menu gives the piston a name. A double-click
+  beside a row of ten writes a label for the row.
+- **Empty** on the same menu clears the scope and what the piston holds.
+
+The combination set keeps the count, the scopes and the registrations
+(`player scopedcount`, `player scope` and `player scoped` lines).
+
 ### The sequencer and its frames
 
 The sequencer holds 999 frames, numbered 000 to 998, each a registration of the
@@ -323,27 +349,28 @@ for the pistons of a piece: one press, no looking.
 - The frame readout in the top bar shows the current frame alone, **003**,
   large in pale orange, and **---** before the first frame. The one in the
   Combinations window reads **Frame 003 of 012**: the second number is the last
-  frame that holds anything, or the current frame if that is higher. With no
-  frame current it reads **No frames** when none is stored, and **- of 012**
-  otherwise.
-- Stepping forward stops at the last frame that holds anything, and stepping
-  back stops at frame 000. It never wraps. The first step forward with no frame
-  current goes to frame 000.
-- With **Set** on, stepping captures what is drawn into the frame it lands on,
-  and may run past the last frame up to frame 998. Keep **Set** on, walk forwards
-  and set each frame as you go: that is how a sequence for a piece is built.
+  frame that holds anything. A frame that holds nothing reads **Frame 013,
+  empty**. With no frame current it reads **No frames** when none is stored, and
+  **- of 012** otherwise.
+- Every frame is there, set or not. Stepping forward stops at frame 998, and
+  stepping back stops at frame 000. It never wraps. The first step forward with
+  no frame current goes to frame 000.
+- A frame that holds nothing leaves the stops as they are. With **Empty
+  combinations clear the stops** on, it cancels them.
+- With **Set** on, stepping captures what is drawn into the frame it lands on.
+  Keep **Set** on, walk forwards and set each frame as you go: that is how a
+  sequence for a piece is built.
 - **--** goes back before frame 000 and leaves the stops as they are. **>** then
   recalls frame 000.
-- **\|<** goes to frame 000, **>\|** to the last frame that holds anything,
-  **-10** and **+10** move by ten frames and stop at the ends.
+- **\|<** goes to frame 000, **>\|** to the last frame that holds anything.
+  Pressed there again, they recall it again.
+  **-10** and **+10** move by ten frames and stop at frames 000 and 998.
 - The digits **0** to **9** pick among the ten frames the current one belongs
   to, by the last figure of the number: from frame 012, **5** goes to frame 015
-  and **0** to frame 010. Outside capture they stop at the last frame that holds
-  anything. With **Set** on, the digit goes to its frame and stores what is
-  drawn into it, the digit of the current frame included.
+  and **0** to frame 010. With **Set** on, the digit goes to its frame and stores
+  what is drawn into it, the digit of the current frame included.
 - A click on the readout, in either place, asks for a frame number of up to 3
-  digits (**Go to a frame**, **A frame number, 000 to 012:**). A number past the
-  last frame goes to the last frame, unless **Set** is on.
+  digits (**Go to a frame**, **A frame number, 000 to 998:**).
 - A program change can choose the frame: see
   [Frame numbers from an app](midi.md#frame-numbers-from-an-app).
 - **Insert** copies the current frame into a new one just after it, and the
@@ -395,13 +422,14 @@ chooses **Levels from 1** or **Levels from 0**; the
 ### Combination sets
 
 A combination set is a whole registration book: a recital's, a service's. An
-organ has the default set and any number of named sets.
+organ has the default set and any number of named sets. **Set** turns off when
+the set in use changes.
 
 | Control | What it does |
 |---|---|
 | **Set in use** | Chooses the set. The set being left is saved first. The default set is listed as **(default)**. The choice is kept for the organ. |
-| **Save as...** | Asks for a name (**A name for this registration set:**), writes a copy of the live registrations under it and switches to it. |
-| **Delete** | Deletes the set in use and returns to the default set. The default set cannot be deleted. |
+| **Save as...** | Asks for a name (**A name for this registration set:**), writes a copy of the live registrations under it and switches to it. Masterpiece asks first when a set has that name already. |
+| **Delete** | Deletes the set in use, after a question, and returns to the default set. The default set cannot be deleted. |
 
 A set holds the organ's own pistons that were captured, the player's generals,
 divisionals, reversibles and frames, and the counts of generals,
@@ -522,7 +550,7 @@ the console's crescendo pedal moves the player's.
 - **Kept** with the combination set in use. A GrandOrgue settings file brings
   its crescendo's bank A; banks B to D are left out.
 - **The console display** shows the step, as for an organ's own crescendo.
-- The row is shown in the **Advanced** display mode.
+- The **Standard** and **Advanced** display modes show the row.
 
 ## Transposer, temperament and pitch
 
@@ -801,8 +829,8 @@ it records. Its close button hides it.
 | **Play** | Plays the take from the start through the organ. Pressed again, it starts over. Disabled with an empty take. |
 | **Stop** | Stops recording and playback. |
 | **Save MIDI...** | Writes the take to a `.mid` file; asks before overwriting. Disabled with an empty take. |
-| **Load MIDI...** | Reads a `.mid` or `.midi` file and replaces the take. The file's tempo events time the notes; meta events (tempo, names) are not kept in the take. |
-| **Clear** | Discards the take. |
+| **Load MIDI...** | Reads a `.mid` or `.midi` file and replaces the take. Masterpiece asks first before it drops an unsaved take. The file's tempo events time the notes; meta events (tempo, names) are not kept in the take. |
+| **Clear** | Discards the take. Masterpiece asks first before it drops an unsaved take. |
 | **Save for a sequencer...** | Writes the take as a `.mid` file for a sequencer or a notation program. See [A file for other programs](#a-file-for-other-programs). |
 | **Write the registration as markers** | With **Save for a sequencer...**: each stop or coupler change as a marker named after it. On by default. |
 | **MIDI...** | **Record** and **Play**, each with **Learn** and **Clear**: a button on the console for each. |
@@ -936,7 +964,7 @@ opens a score straight away.
 | **Manuals...** | One row per staff (**Staff 1**, with the part's name when the score gives one): the manual that staff plays, or **None**, and **Mute**. |
 | **Mark...** | Adds a mark on the note the cursor marks; see [Marks](#marks). |
 | **<**, registration name, **>** | The registration or combination mark before and the next one, set at once. |
-| **View...** | **Pages** or **One line, scrolling with the playing**; **Two pages** side by side; **Invert**, the page light on dark. With the panel detached, also **Keep this window on top**. |
+| **View...** | **Pages** or **One line, scrolling with the playing**; **Two pages** side by side; **Invert**, the page light on dark; **Hold fermatas**, off to play the fermatas and caesuras straight through. With the panel detached, also **Keep this window on top**. |
 | **Buttons...** | Console buttons for the score; see [Keys and console buttons](#keys-and-console-buttons). |
 | **Detach**, **Attach** | Moves the panel into a window of its own and back. Absent on phones and tablets. |
 
@@ -964,6 +992,12 @@ opens a score straight away.
   mordents and inverted mordents, turns and inverted turns. The neighbouring
   notes come from the key, or from an accidental over the sign. The ornament's
   notes are thirty-seconds of the score's beat, between 50 and 125 ms.
+- **Fermatas.** A note, a rest or a barline under a fermata lasts twice its
+  written length. The angled signs are shorter (1.5 and 1.25 times), the square
+  ones longer (3 and 4 times). A voice that still moves under the sign arrives
+  first. In a piece with a D.C. or D.S. the fermata in the bar of the Fine is
+  held at the end alone.
+- **Caesuras.** One beat of silence after the note.
 - **A note already sounding** where the playing starts is struck at once.
 - **Manual changes in the score's text.** Staff text that names a manual moves
   the staff to that manual from that note: **Man. II** or **Manual 2** (the
@@ -984,7 +1018,7 @@ menu, or Ctrl+Z takes a change back.
 |---|---|---|
 | **Add a note here** | A yellow sticky note | Text of your own. An empty note is removed. |
 | **Add a registration here (the organ as it is now)** | A stop knob: orange when set now, blue when it holds this organ, grey when it holds only other organs | Holds the drawn stops and switches, the volume, the Organ EQ and the swell and crescendo pedals, one line per organ. The box offers **Set now**, **Store** (this organ's state now), **Forget organ** and **Delete**, and lists the other organs it is set for. |
-| **Add a combination here (a general or a sequencer step, for every organ)** | A square piston, **G** or **S**: orange when set now | Presses a general, or goes to a sequencer step, by number: the same on every organ. The box offers **General** or **Sequencer step**, the number, **Set now** and **Delete**. |
+| **Add a combination here (a general or a sequencer step, for every organ)** | A square piston, **G** or **S**: orange when set now | Presses a general, or goes to a sequencer step, by the number the sequencer shows: the same on every organ. The box offers **General** or **Sequencer step**, the number, **Set now** and **Delete**. |
 | **Add a jump mark here** | A green flag | A named place, **Jump 1** and on. The up and down keys go from one to the next. The box offers **Go there** and **Delete**. |
 | **Add a manual change here (each staff on the manual set now)** | A keyboard on a teal square | From that note on, each staff plays the manual chosen in its box (**From this note on**), on each pass of a repeat. The manual is kept by its place on the console, so the change works on another organ too. |
 
@@ -1016,7 +1050,7 @@ panel's page and a score app's page.
 The panel writes the marks and the score's settings into the score's own file,
 a second after each change and when the panel closes: the tempo when changed,
 each staff's manual (by its place on the console) and mute, the one-line view,
-two pages, the zoom and **Invert**. A `.mxl` file keeps them inside the same
+two pages, the zoom, **Invert** and **Hold fermatas**. A `.mxl` file keeps them inside the same
 zip. Other score programs show nothing extra. The file as it was before the
 first change is kept once beside it as `<file>.bak`. The file can also hold a
 cream paper (`paper cream`) and blue staff lines (`lines blue`); the panel has

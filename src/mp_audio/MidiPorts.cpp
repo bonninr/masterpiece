@@ -101,25 +101,27 @@ juce::StringArray midiPortLabels(const juce::Array<juce::MidiDeviceInfo>& ports,
 
 juce::Array<int> midiPortsForLabels(const juce::StringArray& wanted,
                                     const juce::Array<juce::MidiDeviceInfo>& ports,
-                                    const juce::StringArray& labels) {
+                                    const juce::StringArray& labels,
+                                    const std::function<juce::String(const juce::MidiDeviceInfo&)>& lasting) {
   juce::Array<int> chosen;
   juce::Array<int> taken;
-  // Labels first, so a bare name never takes the port a label names.
-  for (const auto& w : wanted) {
-    int i = labels.indexOf(w);
-    if (taken.contains(i)) i = -1;
-    if (i >= 0) taken.add(i);
-    chosen.add(i);
-  }
-  for (int k = 0; k < wanted.size(); ++k) {
-    if (chosen[k] >= 0) continue;
-    for (int i = 0; i < ports.size(); ++i)
-      if (ports[i].name == wanted[k] && !taken.contains(i)) {
-        chosen.set(k, i);
-        taken.add(i);
-        break;
-      }
-  }
+  chosen.insertMultiple(0, -1, wanted.size());
+  const auto take = [&](const auto& names) {
+    for (int k = 0; k < wanted.size(); ++k)
+      for (int i = 0; i < ports.size() && chosen[k] < 0; ++i)
+        if (!taken.contains(i) && names(wanted[k], i)) {
+          chosen.set(k, i);
+          taken.add(i);
+        }
+  };
+  take([&](const juce::String& w, int i) {
+    if (!w.startsWith(ports[i].name + " (USB ")) return false;
+    const auto socket = usbSocketOf(lasting(ports[i]));
+    return socket.isNotEmpty() && w == ports[i].name + " (USB " + socket + ")";
+  });
+  // Labels before names, so a bare name never takes the port a label names.
+  take([&](const juce::String& w, int i) { return w == labels[i]; });
+  take([&](const juce::String& w, int i) { return w == ports[i].name; });
   return chosen;
 }
 

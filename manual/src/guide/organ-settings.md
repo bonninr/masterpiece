@@ -14,6 +14,8 @@ The window opens by itself the first time an organ is loaded, when no settings f
 
 The window is titled **Organ settings**, opens at 900 x 600 pixels and can be resized; the Esc key closes it. The sections are the first row of tabs, and the pages of a section the second. The **?** button at the right end of the first row opens this manual at the page in front.
 
+In the standalone program the window stands beside the console once the organ has loaded. Stops and keys answer while it is open, on every screen. The window closes when an organ loads.
+
 ![The ? button at the end of the tab bar](../images/organ-help-button.png)
 
 | Section | Page | Content |
@@ -35,7 +37,7 @@ Every page has one **Save** at its top. Most changes are saved by themselves a m
 
 In the VST3, LV2 and AU plugins the window has no **Keyboards** page, because the host owns the MIDI ports.
 
-**Display mode** on the [General](general-settings.md#display-mode) page of Settings decides how much some pages show. The tables below mark the rows that only **Advanced** shows.
+**Display mode** on the [General](general-settings.md#display-mode) page of Settings decides how much some pages show. The tables below name the first mode that shows a row. **More** at the foot of a page shows the settings of the next mode there until you close the window.
 
 ## One organ, one set of settings
 
@@ -73,7 +75,7 @@ What is this organ's alone in how it loads, and the button that loads it. How sa
 
 **Sample loading** opens that page, the next tab of this window. The line beside it names the quality in use and whose settings they are, such as **Best  -  All organs** or **Compact  -  This organ's copy**.
 
-The rows below are shown in **Advanced**.
+**Standard** shows **Extra couplers**, **Notes loaded**, **Organ cache** and **Delete this organ's cache**. **Advanced** shows every row.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
@@ -86,7 +88,7 @@ The rows below are shown in **Advanced**.
 
 ### Readout
 
-A line under the controls reads **Resident samples: N MB (N samples, FORMAT, mono or stereo, RATE)**. With compression it adds **N held compressed**. When releases stream it adds **N streamed, N MB left on disk**. If the disk could not keep up it adds **DISK TOO SLOW: N underrun(s)**. It ends with **Voice pool: N voices, N MB**. The line updates twice a second. Shown in both modes.
+A line under the controls reads **Resident samples: N MB (N samples, FORMAT, mono or stereo, RATE)**. With compression it adds **N held compressed**. When releases stream it adds **N streamed, N MB left on disk**. If the disk could not keep up it adds **DISK TOO SLOW: N underrun(s)**. It ends with **Voice pool: N voices, N MB**. The line updates twice a second. Shown in every mode.
 
 ### Load the organ {#footer}
 
@@ -114,8 +116,8 @@ Each row has a tick box and, at the right, the memory it takes. A stop whose ran
 | Control | What it does | Default | Takes effect |
 |---|---|---|---|
 | **All stops** | Ticks every stop, including the effects and noises. | | At once |
-| **No stops** | Unticks every drawn stop. Effects and noises keep their state. | | At once |
-| **Only the stops drawn now** | Loads only the stops drawn on the console at this moment. Effects and noises keep their state. | | At once |
+| **No stops** | Unticks every drawn stop. Couplers, tremulants, effects and noises keep their state. | | At once |
+| **Only the stops drawn now** | Loads only the stops drawn on the console at this moment. Couplers, tremulants, effects and noises keep their state. | | At once |
 | Filter box | Shows only the perspectives, stops and ranks whose name holds the text, and the ranks of a division whose name holds it. The placeholder reads **Filter, for example: Rear, tremmed, Pedal**. Division headings are hidden while a filter is active. | Empty | At once |
 | **Load only shown ranks** | Ticks every rank in the filtered list and unticks every other rank: filter for `middle`, then this button, to load one perspective. | | At once |
 | **Load shown ranks** | Ticks every rank in the filtered list; the other ranks keep their state. | | At once |
@@ -125,7 +127,7 @@ Each row has a tick box and, at the right, the memory it takes. A stop whose ran
 | **Load the organ** | Loads the organ again with the choice. Highlighted when the choice differs from what is loaded. Closes the window. | | At once |
 | Total line | **About N for this choice**, with **(the limit is N)** appended; red when the figure exceeds the limit. Reads **Estimating the memory each stop takes...** until the sample files have been measured. The figure is worked out as the load works it out, at the settings of the Loading tab: a sample a loaded rank shares counts once. When every single rank left out would leave nothing to play, it adds **The ranks left out would leave nothing to play, so they load**. | | Updated twice a second |
 
-All stops are ticked by default. The keys work as follows: Space ticks or unticks the focused stop; Up and Down move to the previous and next stop shown; with Shift held, the arrows carry the focused stop's state onto each stop they reach. A press on a stop dragged across others gives them its new state.
+All stops are ticked by default. The keys work as follows: Space ticks or unticks the focused stop; Up and Down move to the previous and next stop shown; with Shift held, the arrows carry the focused stop's state onto each stop they reach. A press on a stop dragged across others gives them its new state. On a touch screen the finger scrolls a list longer than the window.
 
 **Stored.** In the organ file: `skipstop <stop id>`, `skipperspective <name>` and `skiprank <rank id>`, one line for each item left out. The file is written shortly after a change.
 
@@ -162,7 +164,9 @@ The faders are kept: an output's with the machine's outputs, for every organ, an
 
 Where each rank of this organ plays. No sample set declares an audio routing, so the routing is the player's.
 
-A list of the ranks, each with a tick box and where it plays. A box at the top narrows the list to a division (**Every division** by default), or to one perspective of every division or of one, and a filter box narrows it by name (**Filter, for example: Rear, tremmed**). A grid of divisions by perspectives (microphone positions) shows each cell's rank count; ticking a cell selects every rank of that division and position. **Select shown ranks** and **Deselect all** set the boxes; a right-click on a rank offers **Select whole stop** and **Deselect whole stop**. **Send selected ranks to...** sends them to an output, a speaker group or the default. **Add selected ranks to mix...** puts them in a mix: **New mix**, an existing mix, or **No mix**. A mix is a set of ranks with a fader of its own on the mixer; a rank is in one mix at most. The line under the heading reads **A rank with no route of its own plays through the default destination.**
+A list of the ranks, each with a tick box and where it plays. A box at the top narrows the list to a division (**Every division** by default), to the noises of the organ (**Noises**), or to one perspective of every division or of one, and a filter box narrows it by name (**Filter, for example: Rear, tremmed**). A grid of divisions by perspectives (microphone positions) shows each cell's rank count; ticking a cell selects every rank of that division and position. **Select shown ranks** and **Deselect all** set the boxes; a right-click on a rank offers **Select whole stop** and **Deselect whole stop**. **Send selected ranks to...** sends them to an output, a speaker group or the default. **Add selected ranks to mix...** puts them in a mix: **New mix**, an existing mix, or **No mix**. A mix is a set of ranks with a fader of its own on the mixer; a rank is in one mix at most. The line under the heading reads **A rank with no route of its own plays through the default destination.**
+
+To play the stop clicks, the blower and the noises of the keys on a speaker of their own, choose **Noises**, press **Select shown ranks** and pick the output under **Send selected ranks to...**.
 
 A rank is routed when a note starts, so notes already sounding keep the output they began on. The output of a rank is independent of its enclosure: a Swell rank stays behind the Swell shades whichever output carries it.
 
@@ -233,7 +237,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division, a windchest, a perspective or the whole organ at once. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **By windchest** is offered on an organ with two windchests or more, and **By perspective** on a set recorded from several places. | **One rank** | **One rank**, **By stop**, **By division**, **By windchest**, **By perspective**, **All ranks** | At once |
+| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division, a windchest, a perspective or the whole organ at once. A stop's ranks include the recordings its tremulant plays. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **By windchest** is offered on an organ with two windchests or more, and **By perspective** on a set recorded from several places. | **One rank** | **One rank**, **By stop**, **By division**, **By windchest**, **By perspective**, **All ranks** | At once |
 | Rank box | The rank, stop, division, windchest or perspective, with the ranks it reaches. Ranks left out of the load are not offered. | The first | The items of the loaded organ | At once |
 | **Test note** | A key plays what is chosen here alone; another key moves it there, and the same key again stops it. The keys drawn on screen sound it on every manual. It switches off when you leave the **Voicing** page. | Off | On, off | At once |
 | **Keys choose the note** | A key played chooses its pipe, with the test note or without it. Off, the pipe chosen stays, and the test note plays its neighbours beside it. Cleared when **Applies to** leaves **One pipe**. | Off | On, off | At once |
@@ -252,7 +256,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **Copy to other** | Copies the live slot to the other, so that B starts as a variation of A. | | | At once |
 | **Reset this** | Returns the selected rank or pipe to 0 dB and 0 cents, and a rank's EQ to its two shelves at 0 dB. | | | On the next note |
 | **Reset everything** | Clears every adjustment in the live slot. | | | On the next note |
-| **Copy to ranks...** | Gives the rank shown, with each of its pipes, to the ranks chosen: **Every other rank** or one rank by name. Each pipe goes to the pipe on the same key; a key the target lacks is skipped, and a target pipe on a key the source lacks returns to neutral. With more than one rank chosen above, it asks for one. | | | At once |
+| **Copy to ranks...** | Gives the rank shown, with each of its pipes and their EQ, to the ranks chosen: **Every other rank** or one rank by name. Each pipe goes to the pipe on the same key; a key the target lacks is skipped, and a target pipe on a key the source lacks returns to neutral. With more than one rank chosen above, it asks for one. | | | At once |
 | **Rank EQ...** | The parametric EQ of each rank chosen: **On**, the bands, and **Flat** (a bass shelf and a brightness shelf at 0 dB, as the EQ comes). Its two shelves are **Bass** and **Brightness**. Heard at once, on the pipes sounding too. | Two shelves at 0 dB | | At once |
 | **Pipe EQ...** | A parametric EQ of the chosen pipe's own, on its attack, sustain and release: **On**, the bands, and **Flat** (two bands at 0 dB, as the pipe's EQ comes). Heard at once on the pipe sounding. On a rank it opens for the pipe at the note in **MIDI note**. | Off | | At once |
 | **Tremulant rate...** | The rate of each tremulant that Masterpiece makes itself: the tremulant, its rate on a slider or as a number, the original rate of the definition, and **Reset** to return to it. The rate is the same in both slots, and is saved with the organ. Shown on an organ with such a tremulant; a tremulant recorded in the samples keeps its own rate. | The definition's | 1.0 to 10.0 Hz in steps of 0.1 | At once, on the pipes sounding too |
@@ -281,11 +285,12 @@ The keyboards of the loaded organ.
 
 | Control | What it does | Takes effect and storage | Shown in |
 |---|---|---|---|
-| **Keyboards** heading, then one row for each playable keyboard of the loaded organ | The keyboard's name, what plays it, one line per entry (`Any device  ch 2  keys C2 (36) to C7 (96)`), or **No MIDI device plays it**, and **MIDI window...**, which opens the [dialog for the manual](midi.md#the-dialog-for-one-manual). In a plugin a keyboard with no entry reads **Default (channel N)**. | | Both |
-| Shared line | When two keyboards answer one channel, a line **Shared -- Channel N: name, name** names them. One keyboard can play two divisions this way. When a keyboard's channel already plays another, a line says which channel to choose to play both. | | Both |
+| **Keyboards** heading, then one row for each playable keyboard of the loaded organ | The keyboard's name, what plays it, one line per entry (`Any device  ch 2  keys C2 (36) to C7 (96)`), or **No MIDI device plays it**, and **MIDI window...**, which opens the [dialog for the manual](midi.md#the-dialog-for-one-manual). In a plugin a keyboard with no entry reads **Default (channel N)**. | | All |
+| Shared line | When two keyboards answer one channel, a line **Shared -- Channel N: name, name** names them. One keyboard can play two divisions this way. When a keyboard's channel already plays another, a line says which channel to choose to play both. | | All |
+| Line under the rows, with **Use default** | Where the channels come from: **The default channels: Settings > MIDI > Keyboards**, or **Channels of its own, saved with this organ**. **Use default** puts the keyboards back on the [default channels](midi.md#default-channels), which they follow from then on. | At once | All |
 | **Manual buttons** | The controls that bring a manual to another keyboard, one line each, or **No controls yet.** **Learn manual buttons...** lists the manuals; choosing one opens its dialog at the **Controls** tab. | At once. Saved with the organ's MIDI mapping. | Advanced |
-| **Clear all mappings** | Removes this organ's own mapping: its keyboards, pedals, stops and controls. What the console does on every organ stays. | At once | Advanced |
-| **From GrandOrgue...** | Reads GrandOrgue's settings file for this organ and brings over its MIDI, registrations, voicing, swells and temperament. The organ must be loaded from its GrandOrgue `.organ` file. See [Bringing an organ over from GrandOrgue](midi.md#bringing-an-organ-over-from-grandorgue). | At once | Both |
+| **Clear all mappings** | Removes this organ's own mapping: its keyboards, pedals, stops and controls. The keyboards go back to the default channels. What the console does on every organ stays. | At once | Advanced |
+| **From GrandOrgue...** | Reads GrandOrgue's settings file for this organ and brings over its MIDI, registrations, voicing, swells and temperament. The organ must be loaded from its GrandOrgue `.organ` file. See [Bringing an organ over from GrandOrgue](midi.md#bringing-an-organ-over-from-grandorgue). | At once | All |
 
 ### Expression pedals {#expression-pedals}
 
@@ -317,9 +322,9 @@ Every stop, coupler, tremulant, piston and other control of the organ in a list,
 | **Mapped only** | Shows only what has a mapping. |
 | **Learn** | The row chosen waits for a control of the console: press it, or move it. The button reads **Stop** while it waits. A double-click on a row does the same. |
 | **Learn in turn** | Learns the rows one after another from the row chosen: press the first control, then the next. **Skip** leaves a row as it is and goes on. |
-| **Clear** | Removes the mapping of the row chosen. |
+| **Clear** | Removes the mapping of the row chosen. Its computer key and its Send events go too. |
 | **MIDI window...** | Opens the row's [MIDI window](midi.md), with every choice for one mapping. |
-| **Clear all** | Removes the mappings of every row of the list. |
+| **Clear all** | Removes the mappings of every row of the list. Their computer keys and Send events go too. |
 
 A control already in use elsewhere asks before it moves or is shared.
 
@@ -360,7 +365,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `releases` | `0` all, `1` longest, `2` shortest, `3` none | **Releases** |
 | `releaselength` | Milliseconds, `0` for whole | **Release length** |
 | `releasecutoff` | dB, `0` for never | **Tail cutoff** |
-| `releaseshortgain` | `1` while scaled | **Short note release** |
+| `releaseshortgain` | `1` scaled, `2` scaled and faded | **Short note release** |
 | `releasebuffer` | The release buffer in seconds, two decimals: `0.00` for automatic, `0.25`, `0.50`, `1.00`, `2.00` | **Release buffer** |
 | `reverb` | `<on> <wet> <path>` | The **Reverb** page |
 | `rate` | Hz, `0` as recorded | **Sample rate** |

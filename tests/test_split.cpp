@@ -298,6 +298,35 @@ public:
 };
 static SplitFollowTest g_splitFollow;
 
+// The split the hands moved is theirs and that keyboard's: switched on again,
+// or on another keyboard, the split begins at the player's own point.
+class SplitFollowAfreshTest final : public mp::test::Test {
+public:
+  SplitFollowAfreshTest() : Test("functional.split.follows-afresh", Category::Functional) {}
+  void run() override {
+    constexpr int kOther = 3;
+    Layout l = twoManuals();  // split at 60
+    l.followHands = true;
+    for (const bool off : {true, false}) {
+      Rig r(l);
+      r.on(50);
+      r.on(80);  // the split is at 66
+      if (off) {
+        r.sk.setEnabled(false);
+        r.block();
+        r.sk.setEnabled(true);
+      } else {
+        r.sk.setDevices(kOther, kOwn);
+      }
+      r.block(10000.0);
+      const auto o = r.on(63, off ? kSource : kOther);
+      MP_CHECK(o == std::vector<Out>({{kUpper, 63, true}}),
+               std::string(off ? "switched on again" : "another keyboard") + ", 63 is above the split: " + show(o));
+    }
+  }
+};
+static SplitFollowAfreshTest g_splitFollowAfresh;
+
 class SplitOnOffTest final : public mp::test::Test {
 public:
   SplitOnOffTest() : Test("functional.split.on-off-and-inputs", Category::Functional) {}
@@ -383,6 +412,101 @@ public:
   }
 };
 static SplitPresetsTest g_splitPresets;
+
+// A chord held while the layout changes: the melody goes to its highest key at
+// once, and no other key speaks on the solo for an instant.
+class SplitMelodyOnceTest final : public mp::test::Test {
+public:
+  SplitMelodyOnceTest() : Test("functional.split.melody-once", Category::Functional) {}
+  void run() override {
+    Layout l = twoManuals();
+    l.melody = {true, 60, false};
+    Rig r(l);
+    for (const int key : {60, 64, 67}) r.on(key);
+    l.transpose = 2;
+    r.sk.setLayout(l);
+    const auto o = r.block();
+    std::vector<Out> struck;
+    for (const auto& m : o)
+      if (m.on) struck.push_back(m);
+    MP_CHECK(struck == std::vector<Out>({{kUpper, 62, true}, {kSolo, 69, true}, {kUpper, 66, true}}),
+             "two keys on the manual and one on the solo: " + show(struck));
+  }
+};
+static SplitMelodyOnceTest g_splitMelodyOnce;
+
+// Keys that went down beside the split -- it was off, or read another
+// keyboard -- and what becomes of them when that changes.
+class SplitKeysBesideTest final : public mp::test::Test {
+public:
+  SplitKeysBesideTest() : Test("functional.split.keys-beside", Category::Functional) {}
+  void run() override {
+    constexpr int kOther = 3;
+    {
+      // Held on one keyboard with the split off; then the split reads another.
+      Rig r(twoManuals(), false);
+      r.on(60);
+      r.sk.setDevices(kOther, kOwn);
+      r.block();
+      r.off(60);
+      MP_CHECK(!r.taken, "the first keyboard's release passes on");
+      r.on(62);
+      r.sk.setDevices(kSource, kOwn);
+      r.sk.setDevices(kOther, kOwn);
+      r.sk.setEnabled(true);
+      r.block();
+      r.on(62, kOther);
+      const auto o = r.off(62, kOther);
+      MP_CHECK(r.taken && o == std::vector<Out>({{kUpper, 62, false}}),
+               "a key of the second lets go of what it sounded, held on the first or not: " + show(o));
+    }
+    {
+      // The keyboard the split reads next has a key down already.
+      Rig r(twoManuals());
+      r.on(50, kOther);
+      MP_CHECK(!r.taken, "it passes on");
+      r.sk.setDevices(kOther, kOwn);
+      r.block();
+      r.off(50, kOther);
+      MP_CHECK(!r.taken, "and so does its release");
+    }
+  }
+};
+static SplitKeysBesideTest g_splitKeysBeside;
+
+// A pedal learned for Next: one step each time it goes down, whatever values
+// it passes through; a button steps at each press.
+class SplitPedalControlTest final : public mp::test::Test {
+public:
+  SplitPedalControlTest() : Test("functional.split.pedal-on-a-control", Category::Functional) {}
+  void run() override {
+    Rig r(twoManuals());
+    const auto sends = [&r](std::initializer_list<int> values) {
+      for (const int v : values) {
+        r.send(0xB0, 4, v);
+        r.block(15.0);
+      }
+    };
+    const auto steps = [&r] {
+      mp::split::State st;
+      r.sk.learn(-1);  // has the state published
+      r.block();
+      r.sk.state(st);
+      return st.layoutChanges;
+    };
+    r.sk.learn(static_cast<int>(mp::split::Control::Next));
+    r.block();
+    sends({9, 30, 62, 95, 127});
+    MP_CHECK(steps() == 0, "the press it is learned by steps nowhere, got " + std::to_string(steps()));
+    sends({101, 55, 20, 0});
+    MP_CHECK(steps() == 0, "nor does its way back");
+    sends({14, 47, 88, 127, 127, 90, 33, 0});
+    MP_CHECK(steps() == 1, "down and up is one step, got " + std::to_string(steps()));
+    sends({127, 0, 127, 0});
+    MP_CHECK(steps() == 3, "a button's two presses are two, got " + std::to_string(steps()));
+  }
+};
+static SplitPedalControlTest g_splitPedalControl;
 
 // The lamps of the learned controls, as status, number and value.
 std::vector<std::vector<int>> lamps(SplitKeyboard& sk) {

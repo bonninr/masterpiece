@@ -97,6 +97,7 @@ public:
       hz_[i].setValue(eq.hz[i], juce::dontSendNotification);
       q_[i].setValue(eq.q[i], juce::dontSendNotification);
       type_[i].setSelectedId(1 + static_cast<int>(eq.type[i]), juce::dontSendNotification);
+      type_[i].setItemEnabled(kRemove, count_ > 1);  // an EQ has one band at least
       for (juce::Component* c : {static_cast<juce::Component*>(&bands_[i]), static_cast<juce::Component*>(&hz_[i]),
                                  static_cast<juce::Component*>(&q_[i]), static_cast<juce::Component*>(&type_[i])})
         c->setVisible(used);

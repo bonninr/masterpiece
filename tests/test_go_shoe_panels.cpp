@@ -109,6 +109,28 @@ public:
 };
 GrandOrgueShoePanelsTest g_goShoePanels;
 
+// A definition that counts no pictures for a shoe still loads.
+class GrandOrgueShoeWithoutPicturesTest final : public mp::test::Test {
+public:
+  GrandOrgueShoeWithoutPicturesTest() : Test("functional.grandorgue.shoe-with-no-pictures", Category::Functional) {}
+  void run() override {
+    const juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-shoe-none");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("none.organ");
+    file.replaceWithText(juce::String(newerFormat()).replace("BitmapCount=8", "BitmapCount=0"));
+    mp::MasterpieceProcessor proc;
+    const juce::File settings = proc.settingsFileFor(file);
+    MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+    int drawn = 0;
+    for (const auto& [id, c] : proc.organModel().continuousControls) drawn += c.imageSetInstanceId != 0 ? 1 : 0;
+    MP_CHECK(drawn == 1, "and its shoe is drawn, got " + std::to_string(drawn));
+    settings.deleteFile();
+    dir.deleteRecursively();
+  }
+};
+GrandOrgueShoeWithoutPicturesTest g_goShoeWithoutPictures;
+
 }  // namespace
 
 #endif  // MP_TEST_HAS_AUDIO

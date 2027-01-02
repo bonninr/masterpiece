@@ -3,6 +3,8 @@
 // (GrandOrgueMidi) and of everything else it holds (GrandOrgueSettings).
 #pragma once
 
+#include "../mp_core/PlainNumber.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -46,7 +48,7 @@ struct Section {
     const auto it = keys.find(key);
     if (it == keys.end() || it->second.empty()) return fallback;
     char* end = nullptr;
-    const double v = std::strtod(it->second.c_str(), &end);
+    const double v = readNumber(it->second.c_str(), &end);
     return end == it->second.c_str() ? fallback : v;
   }
   // GrandOrgue writes Y and N; a hand-edited file may say true or 1.

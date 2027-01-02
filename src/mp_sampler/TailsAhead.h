@@ -238,6 +238,88 @@ struct alignas(64) TailRun {
 };
 static_assert(sizeof(TailRun) == 64);
 
+// Tails that read at the same places between the frames of their samples, as
+// those of a chest do that were let go together: their frames are added up as
+// they are stored, and the sum is read between its frames once for them all.
+struct RunClock {
+  uint32_t step = 0, part = 0;  // as each run has them
+  int from = 0, to = 0, channels = 0;
+  bool open = false, any = false, tilted = false;
+  float* raw[2] = {};      // plain, and times each pipe's tilt; clear but for what the tails wrote
+  float* alone = nullptr;  // one tail's, where it goes into two sums
+  static constexpr int kBefore = kAdaptiveFrames;  // room for whole groups on either side
+  static constexpr uint32_t kMostStep = 1105954078;  // 1.03, as a run holds it
+  static constexpr size_t frames(size_t reach) { return reach + reach / 32 + 2 * kAdaptiveFrames + 112; }
+  // Fewer tails than this cost less one by one.
+  static constexpr int kFew = 4;
+  static bool fits(const TailRun& r) { return r.open() && r.step != 0 && r.step <= kMostStep; }
+  bool takes(const TailRun& r, int at, int until) const {
+    return open && r.step == step && r.part == part && r.channels == channels && at == from && until == to;
+  }
+};
+
+// The order a thread takes its visits in: those that read with one clock one
+// after another, the others first.
+struct ClockOrder {
+  static constexpr size_t kMost = 512, kPlaces = 1024;
+  struct Clock {
+    uint32_t step, part, span;
+    uint16_t channels, tails;
+  };
+  size_t clocks = 0;
+  Clock clock[kMost];
+  uint16_t place[kPlaces];       // the clocks by their hash, each plus one; 0 for none
+  uint16_t of[kMost];            // the clock of a visit, plus one, as the visits came
+  uint16_t at[kMost], runs[kMost];  // the visits in order, and the clock each reads with, plus one
+  void clear() {
+    clocks = 0;
+    std::fill(place, place + kPlaces, uint16_t{0});
+  }
+  // The visit `i` of those that came: with this run, or with none that shares.
+  void add(size_t i, const TailRun* r, uint32_t span) {
+    of[i] = 0;
+    if (r == nullptr) return;
+    uint64_t h = (uint64_t{r->step} << 32 | r->part) ^ (uint64_t{span} << 7) ^ r->channels;
+    h *= 0x9E3779B97F4A7C15ull;
+    for (size_t p = static_cast<size_t>(h >> 54);; p = (p + 1) % kPlaces) {
+      if (place[p] == 0) {
+        clock[clocks] = {r->step, r->part, span, r->channels, 1};
+        of[i] = place[p] = static_cast<uint16_t>(++clocks);
+        return;
+      }
+      Clock& c = clock[place[p] - 1];
+      if (c.step != r->step || c.part != r->part || c.span != span || c.channels != r->channels) continue;
+      ++c.tails;
+      of[i] = place[p];
+      return;
+    }
+  }
+  // Of `count` visits; whether any share.
+  bool sort(size_t count) {
+    // Where each clock's visits go, behind those that share none.
+    size_t next = count;
+    for (size_t k = clocks; k-- > 0;) {
+      Clock& c = clock[k];
+      if (c.tails < RunClock::kFew) {
+        c.channels = 0;
+        continue;
+      }
+      next -= c.tails;
+      c.tails = static_cast<uint16_t>(next);
+    }
+    const bool any = next < count;
+    size_t alone = 0;
+    for (size_t i = 0; i < count; ++i) {
+      const uint16_t k = of[i];
+      const bool shares = k != 0 && clock[k - 1].channels != 0;
+      const size_t to = shares ? clock[k - 1].tails++ : alone++;
+      at[to] = static_cast<uint16_t>(i);
+      runs[to] = shares ? k : uint16_t{0};
+    }
+    return any;
+  }
+};
+
 // What the runs of one thread add up before the channels are parted: samples of
 // two channels, left and right side by side, those of one by themselves, and
 // the same times each pipe's tilt. Clear outside [from, to).
@@ -249,8 +331,13 @@ struct RunSums {
   // What is read between the frames, unpacked first, a channel each.
   static constexpr int kHeld = 5 * kAdaptiveFrames, kHeldRoom = kHeld + 96, kHeldBefore = 8;
   float* held[2] = {};
-  static constexpr size_t floats(size_t reach) { return 12 * reach + 2 * (kHeldRoom + kHeldBefore); }
-  uint64_t frames = 0;  // played by runs, since they were last counted
+  RunClock clock;
+  bool between = false;  // a run was read between its frames, since the last list began
+  static constexpr size_t floats(size_t reach) {
+    return 12 * reach + 2 * (kHeldRoom + kHeldBefore) + 6 * RunClock::frames(reach);
+  }
+  uint64_t frames = 0;   // played by runs, since they were last counted
+  uint64_t byClock = 0;  // and of those by a clock they shared
   void wrote(int channels, bool tilted, int a, int b) { reached(channels - 1, tilted, a, b); }
   void wroteFlat(bool tilted, int a, int b) { reached(2, tilted, a, b); }
   void reached(int kind, bool tilted, int a, int b) {

@@ -256,6 +256,7 @@ void PlayerBar::showFrame(const FrameLabel& from) {
 }
 
 void PlayerBar::refresh() {
+  if (proc_.organLoading()) return;  // the pistons are the loader's until the load ends
   const auto& pc = proc_.playerCombinations();
   const bool levels = proc_.simpleMode() || proc_.stepperLevels();
   const int perLevel = proc_.levelStep();

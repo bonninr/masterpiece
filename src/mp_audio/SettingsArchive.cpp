@@ -198,10 +198,13 @@ bool backUp(const juce::File& root, const juce::StringArray& paths, Scope scope,
 
 juce::StringArray linesOf(const juce::String& text) { return juce::StringArray::fromLines(text); }
 
+// The lines of the mixer and the voicing in an organ's settings: every one the
+// Mixer, Rank routing and Voicing pages write there.
 bool isMixerOrVoicing(const juce::String& line) {
-  return line.startsWith("route ") || line.startsWith("voicingadj ") || line.startsWith("voicingslot ") ||
-         line.startsWith("voicingpipeeq ") || line.startsWith("voicingdiv ") || line.startsWith("voicingrankeq ") ||
-         line.startsWith("voicingdiveq ");
+  for (const char* key : {"routing ", "route ", "mix ", "livelevel ", "voicingadj ", "voicingslot ", "voicingpipeeq ",
+                          "voicingdiv ", "voicingrankeq ", "voicingdiveq ", "tremulantrate "})
+    if (line.startsWith(key)) return true;
+  return false;
 }
 
 }  // namespace
@@ -215,13 +218,14 @@ juce::String programVersion() {
 }
 
 bool allowedPath(const juce::String& path, Scope scope, const juce::String& key) {
-  if (path.isEmpty() || path.contains("..") || path.containsAnyOf("\\:*?\"<>|") || path.startsWithChar('/'))
-    return false;
+  if (path.isEmpty() || path.containsAnyOf("\\:*?\"<>|") || path.startsWithChar('/')) return false;
   for (int i = 0; i < path.length(); ++i)
     if (path[i] < 0x20) return false;
   if (scope == Scope::All)
     for (const char* g : kGlobal)
       if (path == g) return true;
+  // One of the organs' folders and a file in it that begins with an organ's
+  // key, so neither is "..". A combination set may have that inside its name.
   const juce::StringArray parts = juce::StringArray::fromTokens(path, "/", "");
   if (parts.size() != 2) return false;
   const juce::String k = keyOf(parts[0], parts[1]);
@@ -326,6 +330,18 @@ bool restore(const juce::File& zip, const juce::File& root, const juce::String& 
   return ok;
 }
 
+bool clear(const juce::File& root, const juce::String& key, const juce::String& program, juce::File& backup,
+           juce::String& error) {
+  auto paths = organFiles(root, key);
+  if (!backUp(root, paths, Scope::Organ, key, program, "before clear " + key, backup, error)) return false;
+  paths.addArray({"played/" + key + ".mpplayed", "consoles/organs/" + key + ".mpstamp"});
+  juce::StringArray left;
+  for (const auto& p : paths)
+    if (!fileAt(root, p).deleteFile()) left.add(p);
+  if (!left.isEmpty()) error = "could not delete " + left.joinIntoString(", ");
+  return left.isEmpty();
+}
+
 bool copy(const juce::File& root, const juce::String& from, const juce::String& to, int parts,
           const juce::String& program, juce::File& backup, juce::String& error) {
   backup = juce::File();
@@ -387,6 +403,9 @@ VoicingIds voicingIds(const juce::File& root, const juce::String& key) {
   for (const auto& l : linesOf(fileAt(root, "organs/" + key + ".mporgan").loadFileAsString())) {
     const auto t = juce::StringArray::fromTokens(l, " ", "");
     if (t.size() >= 2 && t[0] == "route") ids.ranks.addIfNotAlreadyThere(t[1].getLargeIntValue());
+    if (t.size() >= 3 && t[0] == "livelevel" && t[1] == "rank") ids.ranks.addIfNotAlreadyThere(t[2].getLargeIntValue());
+    if (t.size() >= 3 && t[0] == "voicingrankeq") ids.ranks.addIfNotAlreadyThere(t[2].getLargeIntValue());
+    if (t.size() >= 3 && t[0] == "voicingpipeeq") ids.pipes.addIfNotAlreadyThere(t[2].getLargeIntValue());
     if (t.size() >= 4 && t[0] == "voicingadj") {
       if (t[2] == "rank") ids.ranks.addIfNotAlreadyThere(t[3].getLargeIntValue());
       if (t[2] == "pipe") ids.pipes.addIfNotAlreadyThere(t[3].getLargeIntValue());

@@ -48,6 +48,9 @@ public:
   // under way instead, whatever object it is for.
   Error learn(Type type, int index);
   Error cancelLearn();
+  // While the settings lock is closed, what it covers in the program's own
+  // windows is refused as NotAllowed: voicing, routes, learning and the
+  // settings among the program's properties. Playing stays free.
   // Every value of a type in index order.
   juce::var dump(Type type, Error& error);
   // The program object, every property with its value.
@@ -138,6 +141,11 @@ private:
   std::vector<TremulantEntry> tremulants_;
   int controlIndex(int64_t controlId) const;
   std::vector<NamedEntry> divisionals_;  // id = the division's id, division = piston number
+  int divisionalsListed_ = 0;            // so many of each division
+  void listDivisionals();
+  // The keys this model holds down: a note's index, and the channel it went
+  // down on, 0 for the keyboard itself.
+  std::unordered_map<int, int> keysSent_;
   std::vector<std::string> temperaments_;  // "" is the organ's own
 
   // For poll(): the values last reported, per type.

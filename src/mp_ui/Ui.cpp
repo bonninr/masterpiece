@@ -13,6 +13,7 @@
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_audio/SystemMemory.h"
 
+#include "LaunchJob.h"
 #include "LoadingDialog.h"
 #include "OpenWindow.h"
 #include "InstallWindow.h"
@@ -207,6 +208,7 @@ StopJamb::StopJamb(MasterpieceProcessor& p) : proc_(p) { rebuild(); }
 void StopJamb::rebuild() {
   entries_.clear();
   headers_.clear();
+  if (proc_.organLoading()) return;  // the stops are the loader's until the load ends
 
   Id lastDivision = -1;
   for (const auto& s : proc_.stopList()) {
@@ -353,23 +355,19 @@ bool StopJamb::dragAcross(StopButton& from, const juce::MouseEvent& e) {
   // One drag across the list draws or retires every stop it passes (#637).
   // It takes over once it leaves the first stop: that one changes then, and
   // sets the way for the rest.
-  if (dragFrom_ != &from || dragStart_ != e.mouseDownTime) {
-    dragFrom_ = &from;
-    dragStart_ = e.mouseDownTime;
-    dragState_ = -1;
-    dragOn_ = &from;
-  }
+  auto& drag = from.drag;
+  if (drag.on == nullptr || drag.began != e.mouseDownTime) drag = {e.mouseDownTime, -1, &from};
   auto* under = dynamic_cast<StopButton*>(getComponentAt(e.getEventRelativeTo(this).getPosition()));
-  if (dragState_ < 0) {
-    if (under == nullptr || under == &from) return false;
-    dragState_ = from.getToggleState() ? 0 : 1;
-    if (from.isEnabled()) from.setToggleState(dragState_ == 1, juce::sendNotification);
+  if (drag.state < 0) {
+    if (under == nullptr || under == &from || scroll_->moved(e)) return false;
+    drag.state = from.getToggleState() ? 0 : 1;
+    if (from.isEnabled()) from.setToggleState(drag.state == 1, juce::sendNotification);
   }
   // Each stop is set once as the pointer enters it: the state shown lags a
   // moment behind a change.
-  if (under == nullptr || std::exchange(dragOn_, under) == under) return true;
-  if (under->isEnabled() && under->getToggleState() != (dragState_ == 1))
-    under->setToggleState(dragState_ == 1, juce::sendNotification);
+  if (under == nullptr || std::exchange(drag.on, under) == under) return true;
+  if (under->isEnabled() && under->getToggleState() != (drag.state == 1))
+    under->setToggleState(drag.state == 1, juce::sendNotification);
   return true;
 }
 
@@ -443,6 +441,7 @@ ExpressionBar::ExpressionBar(MasterpieceProcessor& p) : proc_(p) { rebuild(); }
 void ExpressionBar::rebuild() {
   shoes_.clear();
   labels_.clear();
+  if (proc_.organLoading()) return;  // as the stops above
 
   const auto& model = proc_.organModel();
   // One shoe per enclosure. Continuous controls that no enclosure uses are
@@ -500,14 +499,12 @@ void ExpressionBar::rebuild() {
         labels_.back()->setTooltip(full);
       }
     }
-    // Shoes start open: a console that boots with every box shut sounds broken.
-    slider->setValue(127.0, juce::dontSendNotification);
+    slider->setValue(proc_.continuousControlValue(controlId), juce::dontSendNotification);
     const Id id = controlId;
     auto* raw = slider.get();
     slider->onValueChange = [this, id, raw] {
       proc_.setContinuousControl(id, static_cast<int>(raw->getValue()));
     };
-    proc_.setContinuousControl(id, 127);
     addAndMakeVisible(*slider);
     shoes_.push_back(std::move(slider));
   }
@@ -1536,17 +1533,62 @@ private:
   std::array<std::function<void(int)>, kMenuCount> acts_;
 };
 
+KeyStrip::KeyStrip(MasterpieceProcessor& p)
+    : juce::MidiKeyboardComponent(p.keyboardState(), juce::MidiKeyboardComponent::horizontalKeyboard), proc_(p) {}
+
+void KeyStrip::play(Id keyboard) {
+  const int channel = proc_.clickChannelForKeyboard(keyboard);
+  const Id itself = channel > 0 ? 0 : keyboard;
+  if (itself != itself_) {
+    for (const auto& [finger, note] : pressed_) proc_.pressKeyDirect(itself_, note, false);
+    pressed_.clear();
+    itself_ = itself;
+  }
+  if (channel > 0) setMidiChannel(channel);
+}
+
+bool KeyStrip::pressItself(int note, int finger) {
+  if (itself_ == 0) return false;
+  const auto held = pressed_.find(finger);
+  if (held != pressed_.end() && held->second == note) return true;
+  if (held != pressed_.end()) proc_.pressKeyDirect(itself_, held->second, false);
+  pressed_[finger] = note;
+  proc_.pressKeyDirect(itself_, note, true);
+  return true;
+}
+
+bool KeyStrip::mouseDownOnKey(int note, const juce::MouseEvent& e) { return !pressItself(note, e.source.getIndex()); }
+
+bool KeyStrip::mouseDraggedToKey(int note, const juce::MouseEvent& e) { return !pressItself(note, e.source.getIndex()); }
+
+void KeyStrip::mouseUp(const juce::MouseEvent& e) {
+  juce::MidiKeyboardComponent::mouseUp(e);
+  const auto held = pressed_.find(e.source.getIndex());
+  if (held == pressed_.end()) return;
+  proc_.pressKeyDirect(itself_, held->second, false);
+  pressed_.erase(held);
+}
+
+// The letters play on a channel: with none they are the window's shortcuts.
+bool KeyStrip::keyPressed(const juce::KeyPress& key) {
+  return itself_ == 0 && juce::MidiKeyboardComponent::keyPressed(key);
+}
+
+bool KeyStrip::keyStateChanged(bool isKeyDown) {
+  return itself_ == 0 && juce::MidiKeyboardComponent::keyStateChanged(isKeyDown);
+}
+
 MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     : juce::AudioProcessorEditor(p),
       proc_(p),
+      openedInLoad_(p.organLoading()),
       top_(p),
       console_(p),
       jamb_(p),
       playerBar_(p),
       topBarExtras_(p, *this),
       expression_(p),
-      keyboard_(p.keyboardState(),
-                juce::MidiKeyboardComponent::horizontalKeyboard) {
+      keyboard_(p) {
   showingSwell_ = p.showExpressionPedals();
   // The sliders' track colour comes with the style (Styles.cpp, #486). The
   // app sets the style at startup; a plugin, with its first window.
@@ -1563,12 +1605,13 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // read (#164). The box belongs to the message thread, so it is shown there
   // and the load waits for the answer. A window gone, or a question never
   // answered because the program is closing, is a no. So is a load cancelled
-  // while it waits: the program closing waits for the load in turn.
-  proc_.licenceAsker = [this](const std::string& organ, const std::string& who) {
+  // while it waits: the program closing waits for the load in turn. A
+  // plugin's window can go in the middle of it: nothing here reads it then.
+  const juce::Component::SafePointer<MasterpieceEditor> me(this);
+  const auto* const progress = &proc_.loadProgress();
+  proc_.licenceAsker = [self = me, progress](const std::string& organ, const std::string& who) {
     auto answer = std::make_shared<std::promise<bool>>();
     auto future = answer->get_future();
-    const auto& progress = proc_.loadProgress();
-    juce::Component::SafePointer<MasterpieceEditor> self(this);
     juce::MessageManager::callAsync([self, answer, organ, who] {
       if (self == nullptr) {
         answer->set_value(false);
@@ -1578,7 +1621,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
                                [answer](bool yes) { answer->set_value(yes); });
     });
     while (future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
-      if (progress.isCancelled()) return false;
+      if (progress->isCancelled()) return false;
     try {
       return future.get();
     } catch (const std::future_error&) {
@@ -1587,14 +1630,12 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   };
   // Part of the set encrypted (#1775), asked the same way. Unanswered, the
   // box loads the rest after its countdown, as loads did before it asked.
-  proc_.encryptedAsker = [this](const std::string& organ, int encrypted, int wanted,
-                                const std::vector<std::string>& ranks) {
+  proc_.encryptedAsker = [self = me, progress](const std::string& organ, int encrypted, int wanted,
+                                               const std::vector<std::string>& ranks) {
     auto answer = std::make_shared<std::promise<bool>>();
     auto future = answer->get_future();
-    const auto& progress = proc_.loadProgress();
     juce::StringArray names;
     for (const auto& r : ranks) names.add(juce::String::fromUTF8(r.c_str()));
-    juce::Component::SafePointer<MasterpieceEditor> self(this);
     juce::MessageManager::callAsync([self, answer, organ, encrypted, wanted, names] {
       if (self == nullptr) {
         answer->set_value(true);
@@ -1604,7 +1645,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
                                  [answer](bool yes) { answer->set_value(yes); });
     });
     while (future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
-      if (progress.isCancelled()) return false;
+      if (progress->isCancelled()) return false;
     try {
       return future.get();
     } catch (const std::future_error&) {
@@ -1613,12 +1654,10 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   };
   // The package question, asked the same way: a composite plays a package
   // that was not found beside it, and the player may point to it.
-  proc_.packageAsker = [this](const std::string& package, const std::string& name,
-                              const std::string& start) -> std::string {
+  proc_.packageAsker = [self = me, progress](const std::string& package, const std::string& name,
+                                             const std::string& start) -> std::string {
     auto answer = std::make_shared<std::promise<std::string>>();
     auto future = answer->get_future();
-    const auto& progress = proc_.loadProgress();
-    juce::Component::SafePointer<MasterpieceEditor> self(this);
     juce::MessageManager::callAsync([self, answer, package, name, start] {
       if (self == nullptr) {
         answer->set_value({});
@@ -1629,7 +1668,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
                           [answer](const juce::String& path) { answer->set_value(path.toStdString()); });
     });
     while (future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
-      if (progress.isCancelled()) return {};
+      if (progress->isCancelled()) return {};
     try {
       return future.get();
     } catch (const std::future_error&) {
@@ -1769,12 +1808,9 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // The sequencer. Held with "Set", stepping CAPTURES the frame it lands on,
   // which is how a registration is built for a piece.
   addChildComponent(manual_);
-  manual_.onChange = [this] {
-    // The item is a keyboard; the channel it plays on is looked up, so the two
-    // cannot drift apart.
-    keyboard_.setMidiChannel(
-        proc_.channelForKeyboard(static_cast<Id>(manual_.getSelectedId())));
-  };
+  // The item is a keyboard; the channel it plays on is looked up, so the two
+  // cannot drift apart.
+  manual_.onChange = [this] { keyboard_.play(static_cast<Id>(manual_.getSelectedId())); };
 
   addAndMakeVisible(setter_);
   setter_.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffb0402c));
@@ -1806,6 +1842,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   openPlayerBar_.onClick = [showBar] { showBar(true); };
   playerBar_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
   topBarExtras_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
+  topBarExtras_.onLocked = [this] { endSetup(); };
   topBarExtras_.onMinimise = [this] {
     if (onMinimise) onMinimise();
   };
@@ -1834,6 +1871,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // Panic from a piston (#1776): what it is mapped to, Learn, Clear and the
   // MIDI window, as a piston's own menu has. A right-click used to press it.
   panicButton_.onRightClick = [this] {
+    if (settingsHeld(proc_)) return;
     const auto& map = std::as_const(proc_).midiMap();
     // A right-click while a learn is armed backs out of it.
     if (map.learning()) {
@@ -1866,9 +1904,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     top_.setStatus(proc_.saveEverything() ? TRANS("All settings saved") : TRANS("Could not save"));
   };
 
-  combinations_ = std::make_unique<CombinationsWindow>(proc_);
-  // Shortcuts work while the combinations window has the focus too (#1510).
-  combinations_->addKeyListener(this);
+  makeCombinations();
 
   addAndMakeVisible(tuningButton_);
   tuningButton_.setTooltip(TRANS("Temperament, pitch and transposer for this organ"));
@@ -1876,7 +1912,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     // Opened from the Organ menu while the bar does not hold the button: by
     // the menu itself.
     const auto& from = tuningButton_.getBounds().isEmpty() ? organMenu_ : static_cast<juce::Button&>(tuningButton_);
-    popUp(std::make_unique<TuningPanel>(proc_), from.getScreenBounds());
+    popUp(std::make_unique<TuningPanel>(proc_), from.getScreenBounds(), &proc_);
   };
 
 
@@ -1931,6 +1967,13 @@ void MasterpieceEditor::WheelFocus::mouseWheelMove(const juce::MouseEvent& e, co
 }
 
 MasterpieceEditor::~MasterpieceEditor() {
+  // A panel open over this window writes to it as it closes.
+  closeCallOutsOf(&proc_);
+  if (perfCheckWindow_ != nullptr) static_cast<PerformanceCheckWindow&>(*perfCheckWindow_).stop();
+  // What was set, learned or moved in the last moment, which the timer has
+  // not written yet.
+  if (!proc_.organLoading()) proc_.saveEverythingPending();
+  proc_.saveGlobalIfDirty();
   proc_.setAskOnLearnConflict(false);
   proc_.resolveLearnConflict(MasterpieceProcessor::LearnChoice::Cancel);
 #if JUCE_MAC
@@ -1945,14 +1988,23 @@ MasterpieceEditor::~MasterpieceEditor() {
   proc_.packageAsker = nullptr;
   if (keyWindow_ != nullptr) keyWindow_->removeKeyListener(this);
   if (combinations_ != nullptr) combinations_->removeKeyListener(this);
-  // Where the page windows are, for the next time; then they go, before the
-  // console they share a processor with. The panels' windows too: one moved
-  // a moment before quitting has not written its place yet.
-  rememberPageWindows();
-  for (size_t i = 0; i < panelWindows_.size(); ++i)
-    if (panelWindows_[i] != nullptr) savePanelPlace(static_cast<int>(i));
-  proc_.saveSettingsIfDirty();
+  if (loading_) {
+    // In the middle of a load, which goes on when this is a plugin's window.
+    // The pages' windows were put away for it, and their places written: the
+    // organ coming in has its own. The loading window goes with this one.
+    loading_ = false;
+    delete loadWindow_.getComponent();
+  } else {
+    // Where the page windows are, for the next time; then they go, before the
+    // console they share a processor with. The panels' windows too: one moved
+    // a moment before quitting has not written its place yet.
+    rememberPageWindows();
+    for (size_t i = 0; i < panelWindows_.size(); ++i)
+      if (panelWindows_[i] != nullptr) savePanelPlace(static_cast<int>(i));
+  }
   pageWindows_.clear();
+  if (proc_.organLoading()) return;
+  proc_.saveSettingsIfDirty();
   // A level moved in the last second before quitting.
   proc_.saveRememberedStateIfPending();
 }
@@ -2126,15 +2178,24 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
   // take time. Show the same dialog used later for loading its samples.
   if (mp::isOrganArchive(odf.getFullPathName().toStdString())) {
     loading_ = true;
-    proc_.beginPackageLoad();
+    proc_.beginPackageLoad(odf);
     top_.setStatus(TRANS("Opening %1...").replace("%1", odf.getFileName()));
-    showLoadingDialog(odf);
-    juce::Component::SafePointer<MasterpieceEditor> self(this);
+    showLoadingDialog(odf.getFileName());
+    const juce::Component::SafePointer<MasterpieceEditor> began(this);
     auto* processor = &proc_;
-    juce::Thread::launch([self, processor, odf, graphicsOnly, settingsFirst] {
+    launchJob([began, processor, alive = proc_.aliveToken(), odf, graphicsOnly, settingsFirst] {
       juce::String error;
-      const auto definitions = processor->openPackagedOrgan(odf, error);
-      juce::MessageManager::callAsync([self, odf, graphicsOnly, settingsFirst, definitions, error] {
+      juce::Array<juce::File> definitions;
+      // As for a load: what throws here ends it as a failed one.
+      try {
+        definitions = processor->openPackagedOrgan(odf, error);
+      } catch (const std::bad_alloc&) {
+        error = "out of memory: the system refused memory while opening this archive";
+      } catch (const std::exception& e) {
+        error = juce::String::fromUTF8(e.what());
+      }
+      juce::MessageManager::callAsync([began, processor, alive, odf, graphicsOnly, settingsFirst, definitions, error] {
+        const juce::Component::SafePointer<MasterpieceEditor> self(loadEndsIn(began, *processor, alive));
         if (self == nullptr) return;
         self->loading_ = false;
         if (self->loadWindow_ != nullptr) {
@@ -2198,13 +2259,22 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
   startLoad(odf, graphicsOnly);
 }
 
-void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
+void MasterpieceEditor::loadFromAfar(const juce::File& odf) {
+  if (loading_) return;
+  juce::ModalComponentManager::getInstance()->cancelAllModalComponents();
+  // Once what it closed is gone.
+  juce::MessageManager::callAsync([self = juce::Component::SafePointer<MasterpieceEditor>(this), odf] {
+    if (self != nullptr) self->loadOrgan(odf);
+  });
+}
+
+void MasterpieceEditor::showLoadingDialog(const juce::String& name) {
   // The load runs on its own thread and the message loop keeps running, so
   // the window paints and the Cancel button answers. Doing this work on the
   // message thread is what used to whiten the window for minutes and let
   // Windows offer to kill the program.
-  auto dialog = std::make_unique<LoadingDialog>(proc_, file.getFileName());
-  dialog->onCancel = [this] { proc_.cancelLoad(); };
+  auto dialog = std::make_unique<LoadingDialog>(proc_, name);
+  dialog->onCancel = [&proc = proc_] { proc.cancelLoad(); };
   // Closed while the load runs is a Cancel: the load ends as a cancelled one,
   // and its end finds no window left to close.
   juce::Component::SafePointer<MasterpieceEditor> self(this);
@@ -2222,32 +2292,52 @@ void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
   opts.escapeKeyTriggersCloseButton = false;
   opts.useNativeTitleBar = true;
   opts.resizable = false;
-  loadWindow_ = launchDialog(opts, true);
+  loadWindow_ = launchDialog(opts, true, &proc_);
   if (loadWindow_ != nullptr) loadWindow_->getProperties().set(kStaysOpen, true);
+}
 
+MasterpieceEditor* MasterpieceEditor::loadEndsIn(const juce::Component::SafePointer<MasterpieceEditor>& began,
+                                                 const MasterpieceProcessor& proc,
+                                                 const std::weak_ptr<std::atomic<bool>>& alive) {
+  if (began != nullptr) return began.getComponent();
+  const auto there = alive.lock();
+  if (there == nullptr || !there->load() || !proc.openWindow) return nullptr;
+  auto* window = dynamic_cast<MasterpieceEditor*>(proc.openWindow());
+  return window != nullptr && window->loading_ ? window : nullptr;
 }
 
 void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
   if (loading_) return;
+  // First: the stops a performance check drew are not the player's.
+  if (perfCheckWindow_ != nullptr) static_cast<PerformanceCheckWindow&>(*perfCheckWindow_).stop();
+  // What was set or learned a moment ago is the organ's being left: its files
+  // take it now, the tab Learn MIDI in turn waits for with the message it had.
+  // A question about a learned message goes with that organ.
+  if (learnInTurn_ != nullptr) learnInTurn_->panel().stop();
+  proc_.saveEverythingPending();
+  proc_.resolveLearnConflict(MasterpieceProcessor::LearnChoice::Cancel);
   loading_ = true;
   startScreen_.hide();
   closePageWindowsForLoad();
-  // Organ settings and the Every pipe window, open beside the console, show
-  // the organ being left.
-  closeModelessDialogs();
+  // The settings windows and the Every pipe window, open beside the console,
+  // show the organ being left.
+  closeModelessDialogs(true, &proc_);
+  for (const auto& panel : panels_) panel->letGo();
   console_.freeze();
   top_.setStatus(TRANS("Loading %1...").replace("%1", odf.getFileName()));
 
-  showLoadingDialog(odf);
+  showLoadingDialog(odf.getFileName());
 
-  juce::Component::SafePointer<MasterpieceEditor> self(this);
+  const juce::Component::SafePointer<MasterpieceEditor> began(this);
   auto& proc = proc_;
-  juce::Thread::launch([self, &proc, odf, graphicsOnly] {
+  proc.announceLoad();
+  launchJob([began, &proc, alive = proc.aliveToken(), odf, graphicsOnly] {
     // A load that throws ends as a failed one. JUCE catches what leaves this
     // thread, and the loading dialog then stayed open for good.
     MasterpieceProcessor::LoadResult result;
     try {
       result = proc.loadOrgan(odf, /*maxFramesPerSample*/ 0, graphicsOnly);
+      if (result.ok) proc.openSwellBoxes();
     } catch (const std::exception& e) {
       result.ok = false;
       result.error = e.what();
@@ -2255,9 +2345,9 @@ void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
     }
     // Everything past here touches components, so it belongs to the message
     // thread. The lambda copies what it needs; the loader thread ends here.
-    // The window may have closed during the load.
-    juce::MessageManager::callAsync([self, odf, graphicsOnly, result] {
-      if (self != nullptr) self->finishLoad(odf, graphicsOnly, result);
+    // The window may have closed during the load, and a plugin's opened again.
+    juce::MessageManager::callAsync([began, &proc, alive, odf, graphicsOnly, result] {
+      if (auto* window = loadEndsIn(began, proc, alive)) window->finishLoad(odf, graphicsOnly, result);
     });
   });
 }
@@ -2473,7 +2563,7 @@ void MasterpieceEditor::chooseDefinition(const juce::Array<juce::File>& definiti
   juce::PopupMenu menu;
   menu.addSectionHeader(TRANS("Which organ?"));
   for (int i = 0; i < order.size(); ++i)
-    menu.addItem(i + 1, order[i].getFileNameWithoutExtension() +
+    menu.addItem(i + 1, MasterpieceProcessor::organTitle(order[i]) +
                             (order[i] == last ? "  " + TRANS("(last opened)") : juce::String()));
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&top_),
@@ -2784,7 +2874,21 @@ void MasterpieceEditor::toggleVirtualDisplays() {
   showFloating(*virtualDisplaysWindow_, !virtualDisplaysWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
 
+void MasterpieceEditor::endSetup() {
+  proc_.cancelMidiCapture();
+  arrangeTopBar(false);
+  for (auto& p : panels_) p->stopEditing();
+  for (juce::DocumentWindow* w : std::initializer_list<juce::DocumentWindow*>{
+           controllersWindow_.get(), learnInTurn_.get(), consoleProfile_.get(), profileMatches_.get()})
+    if (w != nullptr && w->isVisible()) w->closeButtonPressed();
+}
+
 void MasterpieceEditor::toggleControllers() {
+  if (controllersWindow_ == nullptr || !controllersWindow_->isVisible())
+    if (settingsHeld(proc_, [safe = juce::Component::SafePointer<MasterpieceEditor>(this)] {
+          if (safe != nullptr) safe->toggleControllers();
+        }))
+      return;
   if (controllersWindow_ == nullptr) {
     controllersWindow_ = std::make_unique<ControllersWindow>(proc_);
     const auto b = getScreenBounds();
@@ -2943,7 +3047,24 @@ void MasterpieceEditor::offerConsoleProfile() {
 
 void MasterpieceEditor::reloadOrgan() {
   const juce::File odf = proc_.loadedOrganFile();
-  if (odf.existsAsFile()) loadOrgan(odf);
+  if (odf == juce::File()) return;
+  if (!odf.existsAsFile() && !MasterpieceProcessor::portableCopyFor(odf).existsAsFile()) {
+    // Its drive is away: a load would take the organ in memory too.
+    juce::AlertWindow::showMessageBoxAsync(
+        juce::MessageBoxIconType::WarningIcon, TRANS("Reload organ"),
+        TRANS("Not found: %1").replace("%1", odf.getFullPathName()) + "\n\n" +
+            TRANS("The organ goes on playing from memory. Connect its drive to load it again."));
+    return;
+  }
+  loadOrgan(odf);
+}
+
+void MasterpieceEditor::makeCombinations() {
+  // In the middle of a load its pistons are the loader's: made once it ends.
+  if (combinations_ != nullptr || proc_.organLoading()) return;
+  combinations_ = std::make_unique<CombinationsWindow>(proc_);
+  // Shortcuts work while the combinations window has the focus too (#1510).
+  combinations_->addKeyListener(this);
 }
 
 // The tabs, the panels, the manuals and the view of the organ now open: after
@@ -2952,6 +3073,13 @@ void MasterpieceEditor::takeInOrgan() {
   loadPanels();
   rebuildPageTabs();
   if (consoleProfile_ != nullptr) consoleProfile_->panel().reload();
+  if (profileMatches_ != nullptr) {
+    profileMatches_->panel().setNote({});
+    profileMatches_->panel().refresh();
+  }
+#if MP_HAS_SCORE
+  if (score_ != nullptr) score_->organLoaded();
+#endif
   addPopOutIcons();
   restorePageWindows();
 
@@ -2988,7 +3116,7 @@ void MasterpieceEditor::takeInOrgan() {
       if (manual_.indexOfItemId(static_cast<int>(def)) >= 0)
         best = static_cast<int>(def);
     manual_.setSelectedId(best, juce::dontSendNotification);
-    keyboard_.setMidiChannel(proc_.channelForKeyboard(static_cast<Id>(best)));
+    keyboard_.play(static_cast<Id>(best));
   }
 
   // The on-screen keyboard stays hidden on every organ, including the sets
@@ -3002,6 +3130,14 @@ void MasterpieceEditor::takeInOrgan() {
   // again if the player wants it. The tab strip shows the page drawn.
   underList_ = baseView();
   setView(baseView());
+  // Every organ on its stops, when the player wants it so: the first panel
+  // that is a tab here.
+  if (proc_.organsOpenOn() != OrgansOpenOn::Console)
+    for (size_t i = 0; i < panels_.size(); ++i)
+      if (panelWindows_[i] == nullptr && !panels_[i]->layout().tabHidden) {
+        setView({MainView::Kind::Panel, static_cast<int>(i)});
+        return;
+      }
   // The tab the player last used on this organ, as they left it (#1271).
   if (const auto last = proc_.lastTab(); last.isNotEmpty())
     if (const int tab = pageTabs_.getTabNames().indexOf(last); tab > 0 && pageTabs_.isVisible()) {
@@ -3011,18 +3147,36 @@ void MasterpieceEditor::takeInOrgan() {
 }
 
 void MasterpieceEditor::showOpenOrgan() {
-  if (loading_ || proc_.loadedOrganFile() == juce::File()) return;
-  consoleOdf_ = proc_.loadedOrganFile();
-  takeInOrgan();
-  const auto& m = proc_.organModel();
-  status_ = TRANS("%1 stops").replace("%1", juce::String(m.stops.size())) + ", " +
-            TRANS("%1 ranks").replace("%1", juce::String(m.ranks.size()));
-  top_.setStatus(status_);
+  if (loading_) return;
+  // Opened in the middle of a load: this window shows it, from its first tick
+  // on, and the organ once it ends (loadEndsIn).
+  const bool joins = proc_.loadUnderWay();
+  if (proc_.organLoading()) {
+    console_.freeze();  // the model is the loader's
+  } else {
+    if (openedInLoad_) {
+      // The load ended while this window was being made.
+      jamb_.rebuild();
+      expression_.rebuild();
+      console_.rebuild();
+      makeCombinations();
+    }
+    if (proc_.loadedOrganFile() != juce::File()) {
+      consoleOdf_ = proc_.loadedOrganFile();
+      takeInOrgan();
+      const auto& m = proc_.organModel();
+      status_ = TRANS("%1 stops").replace("%1", juce::String(m.stops.size())) + ", " +
+                TRANS("%1 ranks").replace("%1", juce::String(m.ranks.size()));
+      top_.setStatus(status_);
+    }
+  }
+  if (joins) loading_ = joinsLoad_ = true;
 }
 
 void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                                    const MasterpieceProcessor::LoadResult& result) {
   loading_ = false;
+  makeCombinations();
   updateNotice_.loadFinished();
   // Taken now so a failed load does not leave it waiting for the next one.
   auto then = std::move(afterLoad_);
@@ -3054,7 +3208,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                 "leave out perspectives or stops in the Organ menu, Loading, or in Settings > "
                 "Sample loading load 16-bit samples, hold samples compressed or stream the "
                 "release tails.")
-                  .replace("%1", odf.getFileNameWithoutExtension()) +
+                  .replace("%1", MasterpieceProcessor::organTitle(odf)) +
               memoryStopFigures(result));
     else if (result.outOfMemory)
       juce::AlertWindow::showMessageBoxAsync(
@@ -3065,7 +3219,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                 "stream the release tails, load in mono or preload less of each sample -- or "
                 "raise the memory limit in Settings > Performance, if this computer has the "
                 "memory to spare.")
-              .replace("%1", odf.getFileNameWithoutExtension())
+              .replace("%1", MasterpieceProcessor::organTitle(odf))
               .replace("%2", juce::String(proc_.memoryLimitBytes() / (1024.0 * 1024.0 * 1024.0), 1)) +
               memoryStopFigures(result));
     // The organ's console, without its audio, so the way out is on screen
@@ -3078,10 +3232,16 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
       loadOrgan(odf, true);
       return;
     }
-    // Whatever organ is left, or none: drawn from the model as it now is.
+    // Whatever organ is left, or none: drawn from the model as it now is. The
+    // one before plays on when the file could not be read, its pages on other
+    // screens with it.
     jamb_.rebuild();
     expression_.rebuild();
     console_.rebuild();
+    if (combinations_ != nullptr) combinations_->panel().rebuild();
+    if (couplersWindow_ != nullptr) couplersWindow_->panel().rebuild();
+    if (learnInTurn_ != nullptr) learnInTurn_->panel().rebuild();
+    if (proc_.loadedOrganFile() != juce::File()) restorePageWindows();
     return;
   }
   // A licence confirmed during this load is the organ's from now on: saved
@@ -3285,7 +3445,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
 
   if (onOrganLoaded)
     onOrganLoaded(m.organName.empty()
-                      ? odf.getFileNameWithoutExtension()
+                      ? MasterpieceProcessor::organTitle(odf)
                       : juce::String(m.organName));
   if (!graphicsOnly) MasterpieceProcessor::rememberDefinition(odf);
   if (!graphicsOnly && perfCheckAfterLoad_) {
@@ -3549,7 +3709,16 @@ void MasterpieceEditor::loadPanels() {
   // The panels are read again: none of them is on screen.
   if (view_.kind == MainView::Kind::Panel) view_ = baseView();
   if (underList_.kind == MainView::Kind::Panel) underList_ = baseView();
-  const auto layouts = loadPanelLayouts(proc_);
+  auto layouts = loadPanelLayouts(proc_);
+  // An organ with no panel gets one when every organ opens on its stops. It
+  // is written down once the player saves it.
+  const auto openOn = proc_.organsOpenOn();
+  juce::Rectangle<int> beside;
+  if (layouts.empty() && openOn != OrgansOpenOn::Console && proc_.loadedOrganFile() != juce::File()) {
+    if (openOn == OrgansOpenOn::TwoPanels && pagesCanFloat()) beside = besideScreen();
+    if (const auto sections = panelSections(proc_); !sections.empty())
+      layouts = openingPanels(sections, !beside.isEmpty());
+  }
   for (size_t i = 0; i < layouts.size(); ++i) {
     panels_.push_back(std::make_unique<PanelView>(proc_, static_cast<int>(i), layouts[i]));
     panelWindows_.emplace_back();
@@ -3558,7 +3727,17 @@ void MasterpieceEditor::loadPanels() {
     wirePanel(index);
     addChildComponent(*view);
     if (layouts[i].detached && !kMobile) setPanelDetached(index, true);
+    if (auto& w = panelWindows_[i]; w != nullptr && !beside.isEmpty()) w->setBounds(beside);
   }
+}
+
+juce::Rectangle<int> MasterpieceEditor::besideScreen() const {
+  const auto& displays = juce::Desktop::getInstance().getDisplays();
+  const auto* here = displays.getDisplayForRect(getScreenBounds());
+  // A title bar above it, and the frame at its edges.
+  for (const auto& d : displays.displays)
+    if (here != nullptr && &d != here) return d.userArea.reduced(8).withTrimmedTop(32);
+  return {};
 }
 
 void MasterpieceEditor::rebuildPageTabs() {
@@ -3631,7 +3810,8 @@ void MasterpieceEditor::savePanels() {
 }
 
 void MasterpieceEditor::savePanelPlace(int index) {
-  if (index < 0 || index >= static_cast<int>(panels_.size())) return;
+  // During a load the layouts are the next organ's.
+  if (loading_ || index < 0 || index >= static_cast<int>(panels_.size())) return;
   auto& window = panelWindows_[static_cast<size_t>(index)];
   if (window == nullptr) return;
   const auto b = window->getBounds();
@@ -3677,7 +3857,7 @@ void MasterpieceEditor::wirePanel(int index) {
 }
 
 void MasterpieceEditor::deletePanel(int index) {
-  if (index < 0 || index >= static_cast<int>(panels_.size())) return;
+  if (index < 0 || index >= static_cast<int>(panels_.size()) || settingsHeld(proc_)) return;
   panelWindows_[static_cast<size_t>(index)].reset();
   removeChildComponent(panels_[static_cast<size_t>(index)].get());
   panels_.erase(panels_.begin() + index);
@@ -3962,8 +4142,9 @@ void MasterpieceEditor::addPanelItems(juce::PopupMenu& menu) {
 }
 
 void MasterpieceEditor::panelItemChosen(int r) {
-  if (r == 1001) addPanel();
-  else if (r == 1002) {
+  if (r == 1001) {
+    if (!settingsHeld(proc_)) addPanel();
+  } else if (r == 1002) {
     // The plain list of an organ that draws no console, from a panel or the
     // score.
     setView(baseView());
@@ -4055,7 +4236,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::fileMenu() {
   if (versions.size() > 1) {
     juce::PopupMenu other;
     for (int i = 0; i < versions.size(); ++i)
-      other.addItem(100 + i, versions[i].getFileNameWithoutExtension(), versions[i] != loaded,
+      other.addItem(100 + i, MasterpieceProcessor::organTitle(versions[i]), versions[i] != loaded,
                     versions[i] == loaded);
     menu.addSubMenu(TRANS("Other versions of this organ"), other);
   }
@@ -4138,7 +4319,8 @@ static juce::StringArray addSections(juce::PopupMenu& menu,
 
 MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
   // The organ that is loaded: its settings, its tuning, its combinations.
-  const bool loaded = proc_.loadedOrganFile().existsAsFile();
+  // With its drive away the organ still plays from memory.
+  const bool loaded = proc_.loadedOrganFile() != juce::File();
   juce::PopupMenu menu;
   // Every tab of Organ settings, each opening it there (#844); no entry for
   // the window as such, as in the Settings menu (#1271).
@@ -4154,6 +4336,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
   menu.addItem(5, TRANS("Reload organ"), loaded);
   menu.addItem(12, TRANS("Save starting stops"), loaded);
   menu.addItem(6, TRANS("Copy settings from another organ..."), loaded && !kMobile);
+  menu.addItem(13, TRANS("Clear organ settings..."), loaded);
   // The console's tabs mapped one after another (#866).
   menu.addItem(9, TRANS("Learn MIDI in turn..."), loaded);
   menu.addItem(11, TRANS("Console profile..."));
@@ -4169,7 +4352,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this), organTabs](int c) {
                        if (safe == nullptr || c == 0) return;
                        // The entries that change the organ's setup.
-                       if ((c == 6 || (c >= 9 && c <= 12)) && settingsHeld(safe->proc_)) return;
+                       if ((c == 6 || (c >= 9 && c <= 13)) && settingsHeld(safe->proc_)) return;
                        if (c == 1 && safe->onOrganSettings) safe->onOrganSettings();
                        if (c >= 40 && c - 40 < organTabs.size() && safe->onOrganSettingsTab)
                          safe->onOrganSettingsTab(organTabs[c - 40]);
@@ -4180,6 +4363,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
                        if (c == 3) safe->toggleCombinations();
                        if (c == 5) safe->reloadOrgan();
                        if (c == 6) safe->copySettingsFrom();
+                       if (c == 13) safe->clearOrganSettings();
                        if (c == 9) safe->showLearnInTurn();
                        if (c == 10) safe->showProfileMatches();
                        if (c == 11) safe->showConsoleProfile();
@@ -4422,6 +4606,56 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::helpMenu() {
                      }};
 }
 
+// The entries of each menu that stand under a last entry More below a display
+// mode, by the numbers their handlers know; a submenu by its first entry's.
+// What is done once for an organ or for a console is there, what a player does
+// every day stays in the menu itself.
+static const std::map<int, DisplayMode>& menuLevels(size_t index) {
+  constexpr auto standard = DisplayMode::Standard, advanced = DisplayMode::Advanced;
+  static const std::map<int, DisplayMode> levels[] = {
+      // File: settings files.
+      {{20, standard}, {21, standard}, {22, standard}},
+      // Organ: another organ's settings, this one's cleared, MIDI in turn, the
+      // console's profile.
+      {{6, advanced}, {13, advanced}, {9, standard}, {11, advanced}, {10, advanced}},
+      // View: a panel's name, the keys' light, sizes, the top bar, the window.
+      {{1200, standard}, {13, standard}, {24, standard}, {28, standard}, {27, advanced}, {31, advanced},
+       {17, advanced}, {18, standard}, {21, advanced}},
+      // Settings: every page, as in its window.
+      {},
+      // Window: statistics, MIDI monitor, virtual displays, controllers.
+      {{24, advanced}, {28, standard}, {26, advanced}, {27, advanced}},
+      // Help.
+      {}};
+  return levels[std::min(index, std::size(levels) - 1)];
+}
+
+int MasterpieceEditor::foldMenu(juce::PopupMenu& menu, size_t index, DisplayMode mode) {
+  const auto& levels = menuLevels(index);
+  juce::PopupMenu kept, more;
+  int folded = 0;
+  for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
+    const auto& item = it.getItem();
+    if (item.isSeparator) {
+      kept.addSeparator();
+      continue;
+    }
+    int id = item.itemID;
+    if (item.subMenu != nullptr)
+      if (juce::PopupMenu::MenuItemIterator first(*item.subMenu); first.next()) id = first.getItem().itemID;
+    const auto level = levels.find(id);
+    const bool under = level != levels.end() && level->second > mode;
+    (under ? more : kept).addItem(item);
+    folded += under ? 1 : 0;
+  }
+  // For one or two entries More would save next to nothing.
+  if (folded < 3) return 0;
+  kept.addSeparator();
+  kept.addSubMenu(TRANS("More"), more);
+  menu = kept;
+  return folded;
+}
+
 MasterpieceEditor::MenuChoice MasterpieceEditor::topMenu(size_t index) {
   auto choice = index == 0   ? fileMenu()
                 : index == 1 ? organMenu()
@@ -4429,6 +4663,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::topMenu(size_t index) {
                 : index == 3 ? settingsMenu()
                 : index == 4 ? windowMenu()
                              : helpMenu();
+  foldMenu(choice.menu, index, proc_.displayMode());
   if (!macMenuBar_) fitMenu(choice.menu, roomBelowMenus(), getLookAndFeel());
   return choice;
 }
@@ -4555,6 +4790,11 @@ void MasterpieceEditor::changeListenerCallback(juce::ChangeBroadcaster* src) {
 }
 
 void MasterpieceEditor::timerCallback() {
+  if (std::exchange(joinsLoad_, false) && loading_ && loadWindow_ == nullptr) {
+    const auto name = juce::String::fromUTF8(proc_.loadingName().c_str());
+    top_.setStatus(TRANS("Loading %1...").replace("%1", name));
+    showLoadingDialog(name);
+  }
   // The model is the loader's until the load ends: nothing reads it here.
   if (loading_) return;
   // The console's display, set up on the Display tab: only lines whose text
@@ -4565,12 +4805,9 @@ void MasterpieceEditor::timerCallback() {
   // used to show only what was clicked in it.
   jamb_.refresh();
 
-  // The on-screen keyboard plays the chosen manual on that manual's channel,
-  // which the player can move in Settings while the organ is loaded.
-  if (manual_.getSelectedId() > 0) {
-    const int channel = proc_.channelForKeyboard(static_cast<Id>(manual_.getSelectedId()));
-    if (channel != keyboard_.getMidiChannel()) keyboard_.setMidiChannel(channel);
-  }
+  // The on-screen keyboard plays the chosen manual, whose channel the player
+  // can move in Settings while the organ is loaded.
+  if (manual_.getSelectedId() > 0) keyboard_.play(static_cast<Id>(manual_.getSelectedId()));
 
   // A MIDI learn that took (#1508): what was learned and the message that
   // came, brief, over the console and on the status line.
@@ -4780,7 +5017,7 @@ void MasterpieceEditor::timerCallback() {
     if (combinations_->isAlwaysOnTop() != front) combinations_->setAlwaysOnTop(front);
   }
   // Every other floating window, and the score kept on top (#1427).
-  followFront(juce::Process::isForegroundProcess(), combinations_.get());
+  followFront(floatsNow(), combinations_.get());
 
   // The swell strip follows a pedal moved over MIDI.
   if (expression_.isVisible()) expression_.refresh();
@@ -4926,7 +5163,7 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
   // device manager; here the host owns the devices, so General settings has
   // no Audio or MIDI tab and Organ settings no MIDI tab.
   auto* ed = new ui::MasterpieceEditor(*this);
-  auto launch = [](std::unique_ptr<juce::Component> panel, const juce::String& title) {
+  auto launch = [this](std::unique_ptr<juce::Component> panel, const juce::String& title) {
     juce::DialogWindow::LaunchOptions opts;
     opts.content.setOwned(panel.release());
     opts.dialogTitle = title;
@@ -4934,7 +5171,7 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
     opts.escapeKeyTriggersCloseButton = true;
     opts.useNativeTitleBar = true;
     opts.resizable = true;
-    ui::launchDialog(opts);
+    ui::launchDialog(opts, true, this);
   };
   // A host can close the editor while a settings window stays open.
   const juce::Component::SafePointer<ui::MasterpieceEditor> safe(ed);
@@ -4942,9 +5179,11 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
   editorLoader = [safe](const juce::File& organ) {
     auto* e = safe.getComponent();
     if (e == nullptr) return false;
-    e->loadOrgan(organ, false);
+    e->loadFromAfar(organ);
     return true;
   };
+  openWindow = [safe]() -> juce::AudioProcessorEditor* { return safe.getComponent(); };
+  closeWindows = [this] { ui::closeWindowsOf(this); };
   const auto again = [safe](std::function<void(const juce::String&)> ui::MasterpieceEditor::* open, juce::String tab) {
     return [safe, open, tab] {
       if (auto* e = safe.getComponent()) (e->*open)(tab);

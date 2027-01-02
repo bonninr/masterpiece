@@ -4,6 +4,7 @@
 #include <array>
 #include <functional>
 
+#include "LockUi.h"
 #include "Mobile.h"
 
 namespace mp::ui {
@@ -189,26 +190,33 @@ public:
   }
 
   void mouseDown(const juce::MouseEvent& e) override {
+    if (!finger_.down(e)) return;
     dragging_ = -1;
     float best = 8.0f;
     const auto keys = getLocalBounds().toFloat().withTrimmedTop(16.0f);
     const float w = keys.getWidth() / static_cast<float>(whiteCount());
     for (int i = 0; i < layout_.splitCount; ++i) {
-      const float x = keyRect(std::clamp(layout_.splits[i], kLowKey, kHighKey), keys, w).getX();
+      const float x = keyRect(std::clamp(splitAt(i), kLowKey, kHighKey), keys, w).getX();
       if (std::abs(x - static_cast<float>(e.x)) < best) {
         best = std::abs(x - static_cast<float>(e.x));
         dragging_ = i;
       }
     }
+    // A finger on a split point moves it, and the page stands still.
+    setViewportIgnoreDragFlag(dragging_ >= 0);
   }
   void mouseDrag(const juce::MouseEvent& e) override {
-    if (dragging_ < 0) return;
+    if (dragging_ < 0 || !finger_.has(e)) return;
     const int note = noteAt(static_cast<float>(e.x));
-    if (note != layout_.splits[dragging_] && onSplitMoved) onSplitMoved(dragging_, note);
+    if (note != splitAt(dragging_) && onSplitMoved) onSplitMoved(dragging_, note);
   }
-  void mouseUp(const juce::MouseEvent&) override { dragging_ = -1; }
+  void mouseUp(const juce::MouseEvent& e) override {
+    if (finger_.up(e)) dragging_ = -1;
+  }
 
 private:
+  // Where a split point is: the hands may have moved the first.
+  int splitAt(int i) const { return i == 0 && live_ ? state_.firstSplit : layout_.splits[i]; }
   static int whiteCount() {
     int c = 0;
     for (int n = kLowKey; n <= kHighKey; ++n)
@@ -241,6 +249,7 @@ private:
   Layout layout_;
   split::State state_;
   bool live_ = false;
+  OneFinger finger_;
   int dragging_ = -1;
 };
 
@@ -256,7 +265,11 @@ public:
     addAndMakeVisible(source_);
     source_.onChange = [this] {
       const int i = source_.getSelectedItemIndex();
-      host_.setSource(i <= 0 || i > sourceNames_.size() ? std::string() : sourceNames_[i - 1].toStdString());
+      const auto name = i <= 0 || i > sourceNames_.size() ? std::string() : sourceNames_[i - 1].toStdString();
+      asSetting([this, name] {
+        host_.setSource(name);
+        fillSources();
+      });
     };
 
     addAndMakeVisible(presetsHeading_);
@@ -476,9 +489,10 @@ public:
       addAndMakeVisible(roleKb_[ri]);
       roleKb_[ri].onChange = [this, r] {
         const int i = roleKb_[static_cast<size_t>(r)].getSelectedItemIndex();
-        host_.setKeyboardFor(static_cast<Role>(r + 1),
-                             i <= 0 || i > static_cast<int>(keyboardIds_.size()) ? Id(0)
-                                                                                 : keyboardIds_[static_cast<size_t>(i - 1)]);
+        const Id kb = i <= 0 || i > static_cast<int>(keyboardIds_.size()) ? Id(0) : keyboardIds_[static_cast<size_t>(i - 1)];
+        asSetting([this, r, kb, loads = host_.organLoads()] {
+          if (loads == host_.organLoads()) host_.setKeyboardFor(static_cast<Role>(r + 1), kb);
+        });
       };
     }
 
@@ -490,11 +504,13 @@ public:
       styleLabel(controlLabel_[ci], controlText(c));
       addAndMakeVisible(controlLearn_[ci]);
       controlLearn_[ci].setTooltip(TRANS("Click, then press a key, a button or a pedal on any MIDI input"));
-      controlLearn_[ci].onClick = [this, c] { host_.learn(host_.state().learning == c ? -1 : c); };
+      controlLearn_[ci].onClick = [this, c] {
+        asSetting([this, c] { proc_.learnSplitControl(host_.state().learning == c ? -1 : c); });
+      };
       addAndMakeVisible(controlClear_[ci]);
       controlClear_[ci].setButtonText("x");
       controlClear_[ci].setTooltip(TRANS("Forget this control"));
-      controlClear_[ci].onClick = [this, c] { host_.clearControl(c); };
+      controlClear_[ci].onClick = [this, c] { asSetting([this, c] { host_.clearControl(c); }); };
     }
 
 
@@ -504,6 +520,7 @@ public:
     setSize(760, 1080);
     startTimerHz(30);
   }
+  ~SplitKeyboardPanel() override { host_.learn(-1); }
 
   void resized() override {
     auto r = getLocalBounds().reduced(12);
@@ -629,8 +646,29 @@ public:
 
   void paint(juce::Graphics& g) override { g.fillAll(windowBackground()); }
 
+  // The window closes: nothing of it waits for a key any more.
+  void stopLearning() {
+    host_.learn(-1);
+    learningSplit_ = -1;
+    refreshLearnButtons();
+  }
+
 private:
+  // The layout is for playing, and free; what the split listens to and the
+  // manuals it plays are settings, and the lock covers those.
+  void asSetting(std::function<void()> change) {
+    if (settingsHeld(proc_, [safe = juce::Component::SafePointer<SplitKeyboardPanel>(this), change] {
+          if (safe != nullptr) change();
+        })) {
+      fillSources();
+      refresh(true);
+      return;
+    }
+    change();
+  }
+
   void timerCallback() override {
+    if (proc_.organLoading()) return;  // the manuals and the layout are the loader's
     host_.service();
     const auto& s = host_.state();
     // A split point set by pressing a key.
@@ -804,14 +842,17 @@ private:
     if (auto* c = prompt_->getComboBoxComponent("slot")) c->setSelectedItemIndex(slot - split::kFactoryPresets);
     prompt_->addButton(TRANS("Save"), 1, juce::KeyPress(juce::KeyPress::returnKey));
     prompt_->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    prompt_->enterModalState(true, juce::ModalCallbackFunction::create([this](int result) {
-      if (result == 1 && prompt_ != nullptr) {
-        const auto name = prompt_->getTextEditorContents("name").trim();
-        const int chosen = prompt_->getComboBoxComponent("slot")->getSelectedItemIndex() + split::kFactoryPresets;
-        host_.saveAsPreset(chosen, name.toStdString());
-        refresh(true);
+    juce::Component::SafePointer<SplitKeyboardPanel> safe(this);
+    prompt_->enterModalState(true, juce::ModalCallbackFunction::create([safe](int result) {
+      if (safe == nullptr) return;
+      auto& prompt = safe->prompt_;
+      if (result == 1 && prompt != nullptr) {
+        const auto name = prompt->getTextEditorContents("name").trim();
+        const int chosen = prompt->getComboBoxComponent("slot")->getSelectedItemIndex() + split::kFactoryPresets;
+        safe->host_.saveAsPreset(chosen, name.toStdString());
+        safe->refresh(true);
       }
-      prompt_.reset();
+      prompt.reset();
     }), false);
   }
 
@@ -871,6 +912,7 @@ public:
     viewport_.setBounds(getLocalBounds());
     panel_.setSize(std::max(getWidth() - viewport_.getScrollBarThickness(), 600), panel_.getHeight());
   }
+  void stopLearning() { panel_.stopLearning(); }
 
 private:
   SplitKeyboardPanel panel_;
@@ -888,5 +930,11 @@ SplitKeyboardWindow::SplitKeyboardWindow(MasterpieceProcessor& p)
 }
 
 void SplitKeyboardWindow::closeButtonPressed() { showFloating(*this, false, false); }
+
+void SplitKeyboardWindow::visibilityChanged() {
+  juce::DocumentWindow::visibilityChanged();
+  if (isVisible()) return;
+  if (auto* content = dynamic_cast<SplitKeyboardContent*>(getContentComponent())) content->stopLearning();
+}
 
 }  // namespace mp::ui

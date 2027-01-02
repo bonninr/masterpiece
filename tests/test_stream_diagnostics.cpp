@@ -3,11 +3,14 @@
 #include "MpTest.h"
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_core/Utf8Path.h"
 #include "../src/mp_sampler/VoiceEngine.h"
 
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <memory>
+#include <system_error>
 #include <thread>
 
 namespace {
@@ -166,6 +169,18 @@ public:
     const auto nested = dir.getChildFile("no-such-folder").getChildFile("Documents").getChildFile("out.zip");
     MP_CHECK(mp::MasterpieceProcessor::writeDiagnosticsZip(nested, "the report", files) && nested.existsAsFile(),
              "the .zip is written into a folder that did not exist");
+
+    // One file that cannot be read stays out; the rest is written.
+    const auto shut = dir.getChildFile("shut.log");
+    shut.replaceWithText("another log line\n");
+    std::error_code ec;
+    const auto shutPath = mp::pathOf(shut.getFullPathName().toStdString());
+    std::filesystem::permissions(shutPath, std::filesystem::perms::none, ec);
+    const auto rest = dir.getChildFile("rest.zip");
+    MP_CHECK(mp::MasterpieceProcessor::writeDiagnosticsZip(rest, "the report", {shut, settings}) &&
+                 juce::ZipFile(rest).getIndexOfFileName("settings.xml") >= 0,
+             "the .zip is written without a file that cannot be read");
+    std::filesystem::permissions(shutPath, std::filesystem::perms::owner_all, ec);
 
     juce::ZipFile read(zip);
     juce::StringArray names;
