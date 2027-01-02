@@ -1,31 +1,46 @@
 // Full screen on Linux (#1842). The program asks for the desktop's own full
 // screen, and while it lasts the dialogs, the alerts and the windows kept on
 // top are tied to the console: a desktop shows only those in front of a
-// full-screen window. JUCE does neither by itself
-// (cmake/JuceLinuxFullScreen.cmake).
+// full-screen window. The desktop alone sizes the console and puts it back.
+// JUCE does none of it by itself (cmake/JuceLinuxFullScreen.cmake).
 #if defined(__linux__) && !defined(__ANDROID__) && defined(MP_TEST_HAS_AUDIO)
+
+#include <functional>
 
 #include "MpTest.h"
 
 #define JUCE_GUI_BASICS_INCLUDE_XHEADERS 1
 #include <juce_gui_basics/juce_gui_basics.h>
 
+namespace juce::detail {
+bool dispatchNextMessageOnSystemQueue(bool returnIfNoPendingMessages);
+}
+
 using mp::test::Category;
 
 namespace {
-// A second connection to the screen. It hears what the program asks of the
-// root window, as the desktop does.
-struct Ear {
-  Ear() : display(x->xOpenDisplay(nullptr)) {
+// The part a desktop has in full screen, on a second connection to the
+// screen: it offers full screen, hears the request on the root window, and
+// gives the window its size and its state.
+struct Desk {
+  Desk() : display(x->xOpenDisplay(nullptr)) {
     if (display == nullptr) return;
-    x->xSelectInput(display, x->xRootWindow(display, x->xDefaultScreen(display)), SubstructureNotifyMask);
+    x->xSelectInput(display, root(), SubstructureNotifyMask);
     x->xSync(display, False);
   }
-  ~Ear() {
-    if (display != nullptr) x->xCloseDisplay(display);
+  ~Desk() {
+    if (display == nullptr) return;
+    x->xDeleteProperty(display, root(), atom("_NET_SUPPORTED"));
+    x->xCloseDisplay(display);
   }
 
-  Atom atom(const char* name) const { return x->xInternAtom(display, name, False); }
+  // A real one is running: this test would play it a second time.
+  bool taken() const { return property(root(), atom("_NET_SUPPORTING_WM_CHECK"), XA_WINDOW) != 0; }
+
+  void offerFullScreen(bool on) const {
+    const Atom one = on ? atom("_NET_WM_STATE_FULLSCREEN") : atom("_NET_WM_STATE");
+    set(root(), "_NET_SUPPORTED", one);
+  }
 
   // The last request about full screen for this window since the one before:
   // 1 on, 0 off, -1 none.
@@ -43,10 +58,32 @@ struct Ear {
     return asked;
   }
 
+  // Full screen's state on the window, or none.
+  void mark(const juce::Component& window, bool fullScreen) const {
+    set(handle(window), "_NET_WM_STATE", atom(fullScreen ? "_NET_WM_STATE_FULLSCREEN" : "_NET_WM_STATE_FOCUSED"));
+  }
+  void place(const juce::Component& window, juce::Rectangle<int> r) const {
+    x->xMoveResizeWindow(display, handle(window), r.getX(), r.getY(), (unsigned)r.getWidth(), (unsigned)r.getHeight());
+    x->xSync(display, False);
+  }
+  // Where the X server has the window now.
+  juce::Rectangle<int> placeOf(const juce::Component& window) const {
+    sync();
+    ::Window rootOf = 0;
+    int px = 0, py = 0;
+    unsigned w = 0, h = 0, border = 0, depth = 0;
+    x->xGetGeometry(display, handle(window), &rootOf, &px, &py, &w, &h, &border, &depth);
+    return {px, py, (int)w, (int)h};
+  }
+
   // The window this one is tied to, or 0.
-  ::Window tiedTo(const juce::Component& window) const { return (::Window)property(window, XA_WM_TRANSIENT_FOR, XA_WINDOW); }
+  ::Window tiedTo(const juce::Component& window) const {
+    sync();
+    return (::Window)property(handle(window), XA_WM_TRANSIENT_FOR, XA_WINDOW);
+  }
   bool isDialog(const juce::Component& window) const {
-    return property(window, atom("_NET_WM_WINDOW_TYPE"), XA_ATOM) == atom("_NET_WM_WINDOW_TYPE_DIALOG");
+    sync();
+    return property(handle(window), atom("_NET_WM_WINDOW_TYPE"), XA_ATOM) == atom("_NET_WM_WINDOW_TYPE_DIALOG");
   }
 
   static ::Window handle(const juce::Component& window) {
@@ -54,21 +91,39 @@ struct Ear {
     return peer != nullptr ? (::Window) reinterpret_cast<juce::pointer_sized_uint>(peer->getNativeHandle()) : 0;
   }
 
+  bool open() const { return display != nullptr; }
+
 private:
+  Atom atom(const char* name) const { return x->xInternAtom(display, name, False); }
+  ::Window root() const { return x->xRootWindow(display, x->xDefaultScreen(display)); }
   // Everything the program has sent is at the X server, and its answers here.
   void sync() const {
     x->xSync(juce::XWindowSystem::getInstance()->getDisplay(), False);
     x->xSync(display, False);
   }
-  unsigned long property(const juce::Component& window, Atom name, Atom type) const {
-    sync();
-    juce::XWindowSystemUtilities::GetXProperty prop(display, handle(window), name, 0, 1, false, type);
+  void set(::Window window, const char* list, Atom only) const {
+    x->xChangeProperty(display, window, atom(list), XA_ATOM, 32, PropModeReplace,
+                       reinterpret_cast<const unsigned char*>(&only), 1);
+    x->xSync(display, False);
+  }
+  unsigned long property(::Window window, Atom name, Atom type) const {
+    juce::XWindowSystemUtilities::GetXProperty prop(display, window, name, 0, 1, false, type);
     return prop.success && prop.numItems > 0 && prop.data != nullptr ? *reinterpret_cast<const unsigned long*>(prop.data) : 0;
   }
 
   juce::X11Symbols* x = juce::X11Symbols::getInstance();
   ::Display* display;
 };
+
+// The program's waiting events, for as long as the answer is not there.
+bool comes(const std::function<bool()>& there, int ms = 3000) {
+  const auto end = juce::Time::getMillisecondCounter() + (juce::uint32)ms;
+  while (!there()) {
+    if (juce::Time::getMillisecondCounter() > end) return false;
+    if (!juce::detail::dispatchNextMessageOnSystemQueue(true)) juce::Thread::sleep(2);
+  }
+  return true;
+}
 }  // namespace
 
 class LinuxFullScreenTest final : public mp::test::Test {
@@ -76,22 +131,25 @@ public:
   LinuxFullScreenTest() : Test("functional.ui.linux-full-screen", Category::Functional) {}
 
   struct Framed : juce::DocumentWindow {
-    explicit Framed(const juce::String& name) : DocumentWindow(name, juce::Colours::black, allButtons) {
+    Framed(const juce::String& name, juce::Rectangle<int> place) : DocumentWindow(name, juce::Colours::black, allButtons) {
       setUsingNativeTitleBar(true);
       setResizable(true, false);
-      setBounds(120, 90, 500, 320);
+      setBounds(place);
     }
   };
 
   void run() override {
     juce::MessageManager::getInstance();
-    if (juce::SystemStats::getEnvironmentVariable("DISPLAY", {}).isEmpty() ||
-        juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr)
-      return;
-    const Ear ear;
+    if (juce::SystemStats::getEnvironmentVariable("DISPLAY", {}).isEmpty()) return;
+    const auto* primary = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    const Desk desk;
+    if (primary == nullptr || !desk.open() || desk.taken()) return;
+    const auto screen = primary->logicalBounds.getSmallestIntegerContainer();
     auto& desktop = juce::Desktop::getInstance();
 
-    Framed console("Console"), page("Right jamb"), floating("Combinations"), settings("Settings");
+    const juce::Rectangle<int> before(120, 90, 500, 320), settingsAt(200, 140, 300, 200);
+    Framed console("Console", before), page("Right jamb", before), floating("Combinations", before),
+        settings("Settings", settingsAt);
     juce::DialogWindow dialog("Loading", juce::Colours::black, true, true);
     dialog.setUsingNativeTitleBar(true);
     floating.setAlwaysOnTop(true);
@@ -99,35 +157,68 @@ public:
     for (juce::Component* w : {(juce::Component*)&console, (juce::Component*)&page, (juce::Component*)&floating,
                                (juce::Component*)&settings, (juce::Component*)&dialog})
       w->setVisible(true);
-    const auto before = console.getBounds();
 
     const auto tied = [&](const juce::Component& w) {
-      return ear.tiedTo(w) == Ear::handle(console) && ear.isDialog(w);
+      return desk.tiedTo(w) == Desk::handle(console) && desk.isDialog(w);
     };
-    const auto free = [&](const juce::Component& w) { return ear.tiedTo(w) == 0 && !ear.isDialog(w); };
+    const auto free = [&](const juce::Component& w) { return desk.tiedTo(w) == 0 && !desk.isDialog(w); };
     MP_CHECK(tied(settings), "a window tied to the console is a dialog to the desktop");
     MP_CHECK(free(console) && free(page) && free(floating) && free(dialog), "the others are windows of their own");
-    (void)ear.fullScreenAsked(console);
 
+    // A desktop without full screen: the window gets the size of the screen.
+    desk.offerFullScreen(false);
+    (void)desk.fullScreenAsked(console);
     desktop.setKioskModeComponent(&console, false);
-    MP_CHECK(ear.fullScreenAsked(console) == 1, "the desktop is asked for its own full screen");
+    MP_CHECK(desk.fullScreenAsked(console) == -1, "a desktop without full screen is not asked for it");
+    MP_CHECK(desk.placeOf(console) == screen, "the window has the size of the screen");
+    desktop.setKioskModeComponent(nullptr, false);
+    MP_CHECK(desk.placeOf(console) == before && console.getBounds() == before, "and its own size back");
+
+    // One with full screen of its own.
+    desk.offerFullScreen(true);
+    desktop.setKioskModeComponent(&console, false);
+    MP_CHECK(desk.fullScreenAsked(console) == 1, "the desktop is asked for its full screen");
+    MP_CHECK(desk.placeOf(console) == before, "and sizes the window by itself");
     MP_CHECK(tied(floating) && tied(dialog) && tied(settings), "what belongs in front of the console is tied to it");
     MP_CHECK(free(page) && free(console), "a page in a window of its own is not");
+    desk.mark(console, true);
+    desk.place(console, screen);
+    MP_CHECK(comes([&] { return console.getBounds() == screen; }), "the console fills the screen");
     {
       juce::AlertWindow alert("The organ is locked", "Its samples play in Hauptwerk alone.", juce::MessageBoxIconType::InfoIcon);
       alert.setVisible(true);
       MP_CHECK(tied(alert), "an alert opened meanwhile");
-      Framed recorder("Recorder");
+      Framed recorder("Recorder", before);
       recorder.setAlwaysOnTop(true);
       recorder.setVisible(true);
       MP_CHECK(tied(recorder), "and a window on top opened meanwhile");
     }
 
     desktop.setKioskModeComponent(nullptr, false);
-    MP_CHECK(ear.fullScreenAsked(console) == 0, "full screen is given back");
+    MP_CHECK(desk.fullScreenAsked(console) == 0, "full screen is given back");
+    MP_CHECK(desk.placeOf(console) == screen, "and the desktop puts the window back by itself");
     MP_CHECK(free(floating) && free(dialog), "the windows are let go");
     MP_CHECK(tied(settings), "the one tied for good stays so");
-    MP_CHECK(console.getBounds() == before, "and the console is back where it was");
+    // The desktop does it in two steps, the second one a move alone.
+    desk.mark(console, false);
+    desk.place(console, before.withPosition(0, 0));
+    MP_CHECK(comes([&] { return console.getBounds() == before.withPosition(0, 0); }), "the size first");
+    desk.place(console, before);
+    MP_CHECK(comes([&] { return console.getBounds() == before; }), "then the place");
+    MP_CHECK(desk.placeOf(settings) == settingsAt, "the window beside it has not moved");
+
+    // The desktop ends full screen by itself: the window stays where it put it.
+    desktop.setKioskModeComponent(&console, false);
+    desk.mark(console, true);
+    desk.place(console, screen);
+    MP_CHECK(comes([&] { return console.getBounds() == screen; }), "full screen again");
+    juce::Thread::sleep(1050);
+    const juce::Rectangle<int> half(0, 0, 640, 480);
+    desk.mark(console, false);
+    desk.place(console, half);
+    MP_CHECK(comes([&] { return console.getBounds() == half; }), "the desktop takes it out");
+    desktop.setKioskModeComponent(nullptr, false);
+    MP_CHECK(desk.placeOf(console) == half && console.getBounds() == half, "the window stays there");
   }
 };
 static LinuxFullScreenTest g_linuxFullScreen;

@@ -70,7 +70,7 @@ jobs:
   windows:
     needs: program
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +82,7 @@ jobs:
           - { wm: mutter, package: mutter }
           - { wm: muffin, package: muffin cinnamon-desktop-data cinnamon-settings-daemon }
           - { wm: kwin, package: kwin-x11 kwin-style-breeze }
+          - { wm: wayland, package: mutter xwayland }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,7 +90,7 @@ jobs:
       - name: Desktop
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ${{ matrix.package }} xvfb zenity xdotool wmctrl x11-utils imagemagick python3-pil fonts-liberation fonts-dejavu-core libasound2t64 libxcursor1 libxinerama1 libxrandr2 dbus-x11 > apt.log 2>&1 || tail -20 apt.log
+          sudo apt-get install -y -qq --no-install-recommends ${{ matrix.package }} xvfb zenity xdotool wmctrl x11-utils x11-xserver-utils xserver-xorg-core xserver-xorg-video-dummy imagemagick python3-pil fonts-liberation fonts-dejavu-core libasound2t64 libxcursor1 libxinerama1 libxrandr2 dbus-x11 > apt.log 2>&1 || tail -20 apt.log
       - name: Programs and organ
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,7 +109,7 @@ jobs:
         run: |
           list=()
           while read -r name from; do [ -n "$name" ] && list+=("$name=$PWD/$(find $name -name Masterpiece -type f | head -1)"); done < .github/scripts/full.run
-          timeout 900 dbus-run-session -- bash .github/scripts/full.sh ${{ matrix.wm }} "${list[@]}"
+          timeout 1000 dbus-run-session -- bash .github/scripts/full.sh ${{ matrix.wm }} "${list[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
