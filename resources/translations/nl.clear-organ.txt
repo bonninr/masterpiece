@@ -1,0 +1,6 @@
+"Clear organ settings..." = "Orgelinstellingen wissen..."
+"Clear organ settings" = "Orgelinstellingen wissen"
+"%1 opens as new. Its MIDI, combinations, voicing, speakers, loading choices and panels go; a copy is saved in the backups folder first. The program's own settings, the other organs and the sample cache stay." = "%1 opent als nieuw. MIDI, combinaties, intonatie, luidsprekers, laadkeuzes en panelen worden gewist; eerst komt er een kopie in de back-upmap. De instellingen van het programma, de andere orgels en de samplecache blijven."
+"Settings cleared" = "Instellingen gewist"
+"Settings not cleared" = "Instellingen niet gewist"
+"The organ opens as new." = "Het orgel opent als nieuw."

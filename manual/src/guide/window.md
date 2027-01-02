@@ -85,6 +85,7 @@ is loaded.
 | **Combinations** | Shows or hides the Combinations window. Ticked while shown. See [The player's own combinations](playing.md#the-players-own-combinations). |
 | **Reload organ** | Loads the organ again from its files, with its current settings. |
 | **Copy settings from another organ...** | Copies the **MIDI map**, the **Combinations** or the **Mixer and voicing** of another organ that has settings saved, chosen under **From**, to this one. They replace this organ's own. Absent on phones and tablets. |
+| **Clear organ settings...** | Makes the organ loaded open as new. Its MIDI, combinations, voicing, speakers, loading choices and panels go; a copy goes to the `backups` folder first. The program's own settings, the other organs and the sample cache stay. |
 | **Learn MIDI in turn...** | Opens a window that asks for each tab of the console in the order of the stop list. See [Learning the tabs in turn](midi.md#learning-the-tabs-in-turn). |
 | **Console profile...** | Opens the console profile: the player's console written down once, for every organ. See [Console profiles](midi.md#console-profiles). |
 | **Map from console profile...** | Lists the matches between the profile in use and this organ, to tick and map. Disabled while no profile is in use. |

@@ -1,0 +1,6 @@
+"Clear organ settings..." = "Vymazat nastavení varhan..."
+"Clear organ settings" = "Vymazat nastavení varhan"
+"%1 opens as new. Its MIDI, combinations, voicing, speakers, loading choices and panels go; a copy is saved in the backups folder first. The program's own settings, the other organs and the sample cache stay." = "%1 se otevřou jako nové. Jejich MIDI, kombinace, intonace, reproduktory, volby načítání a panely se vymažou; kopie se nejdříve uloží do složky záloh. Nastavení programu, ostatní varhany a mezipaměť vzorků zůstanou."
+"Settings cleared" = "Nastavení vymazána"
+"Settings not cleared" = "Nastavení nebyla vymazána"
+"The organ opens as new." = "Varhany se otevřou jako nové."
