@@ -11,8 +11,13 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <random>
+#include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace {
 using namespace mp;
@@ -203,6 +208,92 @@ public:
   }
 };
 const ReleaseStartTest g_releaseStart;
+
+// The sums the match reads, four at a time, against the plain loop: the same
+// numbers to the bit, however a recording is held and wherever the reads go.
+// The frames end where the last read does, so that a load past them shows
+// under the address checker.
+class ReleaseSumsTest final : public mp::test::Test {
+public:
+  ReleaseSumsTest() : Test("functional.voice.release-sums", Category::Functional) {}
+  void run() override {
+    using namespace releasealign;
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> any(0.0, 1.0);
+    int compared = 0, held = 0, wrapped = 0;
+    for (int round = 0; round < 6000; ++round) {
+      const int channels = round % 7 == 0 ? 3 : 1 + static_cast<int>(rng() % 2);
+      const bool wide = rng() % 2 == 0, whole = rng() % 3 == 0, loops = rng() % 3 == 0, coded = rng() % 3 == 0;
+      const int n = 1 + static_cast<int>(rng() % kMostReads);
+      Path path;
+      path.step = (0.9 + 0.2 * any(rng)) * static_cast<double>(1 + rng() % 12);
+      path.pos = 200.0 * any(rng);
+      if (whole) path.step = std::ceil(path.step), path.pos = std::floor(path.pos);
+      auto frames = static_cast<int64_t>(path.pos + path.step * (n - 1)) + 2;
+      if (loops) {
+        const double len = std::ceil(path.step) + 2.0 + std::floor(400.0 * any(rng));
+        path.loopEnd = std::floor(path.pos) + 2.0 + std::floor(len * any(rng));
+        path.loopLen = std::min(len, path.loopEnd - 1.0);
+        if (path.loopEnd - 1.0 < path.pos + path.step * (n - 1)) ++wrapped;
+        frames = static_cast<int64_t>(path.loopEnd);
+      }
+      SampleBuffer b;
+      b.numChannels = channels;
+      b.numFrames = static_cast<int>(frames);
+      b.pcmScale = wide ? 1.0f / 8388608.0f : 1.0f / 32768.0f;
+      const size_t count = static_cast<size_t>(frames) * static_cast<size_t>(channels);
+      // Every count there is, the loudest two among them.
+      const auto any24 = [&] { return rng() % 9 == 0 ? (rng() % 2 == 0 ? 0x7FFFFFu : 0x800000u) : rng() & 0xFFFFFFu; };
+      for (size_t i = 0; i < count; ++i) {
+        const auto v = static_cast<uint32_t>(any24());
+        if (wide) b.pcm24.push_back(Pcm24{{static_cast<unsigned char>(v), static_cast<unsigned char>(v >> 8), static_cast<unsigned char>(v >> 16)}});
+        else b.pcm16.push_back(static_cast<int16_t>(static_cast<uint16_t>(v >> 8)));
+      }
+      b.pcm24.shrink_to_fit();
+      b.pcm16.shrink_to_fit();
+      std::vector<float> was(static_cast<size_t>(n)), is(static_cast<size_t>(n));
+      const auto plain = [&](size_t first, const Path& from) {
+        if (wide) sumsOf([p = b.pcm24.data() + first](size_t i) { return static_cast<float>(p[i]); }, channels, b.pcmScale, from, n, was.data());
+        else sumsOf([p = b.pcm16.data() + first](size_t i) { return p[i]; }, channels, b.pcmScale, from, n, was.data());
+      };
+      bool there = true;
+      if (coded) {
+        // A coded one is read from the frames a window holds of it.
+        Unpacked u;
+        u.wide = wide;
+        u.start = static_cast<int64_t>(path.pos * any(rng));
+        u.count = frames - u.start;
+        const auto first = static_cast<size_t>(u.start) * static_cast<size_t>(channels);
+        u.data = wide ? reinterpret_cast<const unsigned char*>(b.pcm24.data() + first) : reinterpret_cast<const unsigned char*>(b.pcm16.data() + first);
+        SampleBuffer c;
+        c.numChannels = channels;
+        c.numFrames = b.numFrames;
+        c.pcmScale = b.pcmScale;
+        c.coded = std::make_shared<SplitRiceStream>();
+        there = sumsOf(c, u, path, n, is.data());
+        MP_CHECK(there == holds(u, path, n), "a window that lacks a frame is refused");
+        if (there) {
+          ++held;
+          Path from = path;
+          from.pos -= static_cast<double>(u.start);
+          from.loopLen = 0.0;
+          plain(first, from);
+        }
+      } else {
+        MP_CHECK(sumsOf(b, {}, path, n, is.data()), "a plain one is always read");
+        plain(0, path);
+      }
+      if (!there) continue;
+      ++compared;
+      MP_CHECK(std::memcmp(was.data(), is.data(), was.size() * sizeof(float)) == 0,
+               std::to_string(n) + " reads, " + std::to_string(channels) + " channels, " + (wide ? "24" : "16") +
+                   " bits, a step of " + std::to_string(path.step) + (loops ? ", round a loop" : "") + ": the same numbers");
+    }
+    std::printf("    %d sides the same to the bit, %d of them from a window, %d round a loop\n", compared, held, wrapped);
+    MP_CHECK(compared > 4500 && held > 1000 && wrapped > 1000, "enough of every kind");
+  }
+};
+const ReleaseSumsTest g_releaseSums;
 
 // The flat set of ids against the standard one, moved the same way: taking an
 // id out has to leave every other one where a search still finds it.
