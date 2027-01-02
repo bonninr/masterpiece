@@ -27,6 +27,9 @@ public static class Hand {
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, uint flags);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PT at);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint what);
+  public static string At(int x, int y) { PT p; p.x = x; p.y = y; var s = new StringBuilder(300); GetWindowText(GetAncestor(WindowFromPoint(p), 2), s, 300); return s.ToString(); }
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Mode { [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string device; public ushort spec, driver, size, extra; public uint fields; public int px, py; public uint orientation, fixedOutput; public short color, duplex, yres, tt, collate; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string form; public ushort logPixels; public uint bits, w, h, flags, hz, a, b, c, d, e, f, g, i; }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string dev, int n, ref Mode m);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref Mode m, uint flags);
@@ -151,6 +154,18 @@ foreach ($how in 'mouse', 'finger') {
   $e = Ui 'Voicing...'; if (-not $e) { $e = Ui 'Voicing' }
   if ($e) { $m = Middle $e; [Hand]::Click($m[0], $m[1], $false); Start-Sleep -Milliseconds 900; [Hand]::Shot("$out\$Name-stop-voicing-$how.png"); Press 'a stop''s Voicing, 1st press' 'page' $how; Press 'a stop''s Voicing, 2nd press' 'page' $how } else { Write-Host "no Voicing in the stop's menu"; [Hand]::Shot("$out\$Name-stop-menu.png") }
 }
+# The main window over the whole screen: its menus come with the mouse at the top edge.
+[Hand]::Close($page.Handle); [Hand]::Front($main.Handle); [System.Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep -Milliseconds 1500
+$w = Win 'Masterpiece*'; Write-Host "full screen: $($w.ToString())"
+foreach ($kind in @(@('Settings', 'Settings', @('Settings', 'General...')), @('Organ settings', 'Organ settings', $(if ($Name -like 'v0.11*') { 'Organ', 'Voicing...' } else { 'Organ', 'Audio', 'Voicing...' })))) {
+  [Hand]::Point(250, 300); [Hand]::Point(250, 0); Start-Sleep -Milliseconds 700
+  $null = Menu $kind[2]; $null = Opened $kind[0] "full screen, $($kind[0])"
+  $at = [Hand]::Find(210, 30, 30); if ($at.Count -eq 0) { Write-Host 'the knob is not on the full screen'; [Hand]::Shot("$out\$Name-full-lost.png"); continue }
+  $knobs.main.x = $at[0]; $knobs.main.y = $at[1]; [Hand]::Shot("$out\$Name-full-$($kind[0] -replace ' ', '-').png")
+  foreach ($how in 'mouse', 'finger') { Press "full screen, $($kind[0])" 'main' $how; Write-Host "full screen, $($kind[0]), after the $how at $($at[0]),$($at[1]): in front at the window's place lies '$([Hand]::At(1430, 400))'" }
+  $w = Win $kind[0]; if ($w) { [Hand]::Close($w.Handle) }
+}
+[Hand]::Front($main.Handle); [System.Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep -Milliseconds 1200; Write-Host "back: $((Win 'Masterpiece*').ToString())"
 Write-Host ($table | Format-Table -AutoSize | Out-String -Width 160)
 $table | Export-Csv -NoTypeInformation "$out\$Name.csv"
 Write-Host '--- the log'
