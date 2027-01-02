@@ -630,7 +630,6 @@ public:
       // Channels set for the default console, as the keyboard step asked
       // after an upgrade sets them, play the organ loaded now.
       proc.setDefaultConsoleChannel(1, 2);  // the first manual's role, II here
-      proc.applyDefaultConsoleNow();
       proc.pushMidi(keystation, juce::MidiMessage::noteOn(2, 36, 0.8f));
       for (int i = 0; i < 4; ++i) block({});
       MP_CHECK(proc.voiceStats().activeVoices == 2,

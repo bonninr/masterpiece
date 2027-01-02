@@ -1,0 +1,5 @@
+"Use default" = "Použít výchozí"
+"This organ's keyboards go back to the default channels, and follow them from then on" = "Klaviatury těchto varhan se vrátí na výchozí kanály a dál se jimi řídí"
+"The organ loaded has channels of its own: Organ > MIDI > Keyboards" = "Načtené varhany mají vlastní kanály: Varhany > MIDI > Klaviatury"
+"Channels of its own, saved with this organ" = "Vlastní kanály, uložené s těmito varhanami"
+"The default channels: Settings > MIDI > Keyboards" = "Výchozí kanály: Nastavení > MIDI > Klaviatury"
