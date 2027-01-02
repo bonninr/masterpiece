@@ -33,6 +33,9 @@ def press(scene, t):
     if not at: return 'no stop in sight'
     run('./mouse', 'click', str(at[0]), str(at[1])); time.sleep(0.5); return 'yes' if drawn() else 'NO'
 
+# Each scene: its name, the menu, the item, the window's title, and the button that opens a file dialog, from the window's corner.
+SCENES = (('settings', 'Settings', 'General...', 'Settings', (418, 278)), ('organ-settings', 'Organ', 'Reverb...', 'Organ settings', (110, 148)))
+def menu_item(menu, item): return script('set frontmost to true\ndelay 0.3\nclick menu item "%s" of menu 1 of menu bar item "%s" of menu bar 1' % (item, menu))
 SCREEN = tuple(map(int, run('./mouse', 'size').split())); print('screen', SCREEN, run('sw_vers', '-productVersion'))
 for a in sys.argv[1:]:
     N, program = a.split('=', 1); shutil.rmtree(DATA, ignore_errors=True); os.makedirs(DATA + '/organs')
@@ -48,21 +51,29 @@ for a in sys.argv[1:]:
     print(N, 'windows', [(w['title'], w['layer'], w['box']) for w in windows()]); half = SCREEN[0] // 2
     print(N, place('Masterpiece', 0, 30, half, SCREEN[1] // 2 - 30), place('Right jamb', 0, SCREEN[1] // 2 + 10, half, SCREEN[1] // 2 - 90))
     print('%s | nothing open | console %s | page window %s' % (N, press('alone', 'Masterpiece'), press('alone', 'Right jamb')))
-    for scene, menu, item, title, button in (('settings', 'Settings', 'General...', 'Settings', 'Choose...'), ('organ-settings', 'Organ', 'Reverb...', 'Organ settings', 'Load impulse response...')):
-        r = script('set frontmost to true\ndelay 0.3\nclick menu item "%s" of menu 1 of menu bar item "%s" of menu bar 1' % (item, menu)); time.sleep(1.5); w = window(title)
+    for scene, menu, item, title, button in SCENES:
+        r = menu_item(menu, item); time.sleep(1.5); w = window(title)
         if not w: print(N, '|', scene, '| no such window:', r[-200:]); shot('%s-%s-none' % (N, scene)); continue
         place(title, half + 10, 40, min(w['box'][2], half - 20), min(w['box'][3], SCREEN[1] - 130)); time.sleep(0.5)
         line = '%s | %s | console %s | page window %s' % (N, scene, press(scene, 'Masterpiece'), press(scene, 'Right jamb'))
         w = window(title); line += ' | on top: %s' % (w and w['layer'] > 0)
-        r = script('repeat with e in (entire contents of window "%s")\ntry\nif (class of e is button) and ((name of e is "%s") or (description of e is "%s")) then\nset q to position of e\nset z to size of e\nreturn ((item 1 of q) + (item 1 of z) / 2 as text) & " " & ((item 2 of q) + (item 2 of z) / 2 as text)\nend if\nend try\nend repeat\nreturn "none"' % (title, button, button))
-        try: x, y = [float(v.replace(',', '.')) for v in r.split()]
-        except ValueError: print(line, '| no button:', r[-200:]); x = None
-        if x is not None:
+        x, y = w['box'][0] + button[0], w['box'][1] + button[1]
+        if True:
             run('./mouse', 'click', str(x), str(y)); time.sleep(3); shot('%s-%s-dialog' % (N, scene))
             order = [(q['owner'], q['title'], q['layer']) for q in windows(False)][:5]
             print(line, '| front to back:', order); script('key code 53'); time.sleep(1)
         script('click (first button of window "%s" whose subrole is "AXCloseButton")' % title); time.sleep(1)
         if window(title): print(N, '|', scene, '| the window did not close')
+    # The console in the system's own full screen, in a space of its own.
+    r = script('set value of attribute "AXFullScreen" of (first window whose name starts with "Masterpiece") to true'); time.sleep(4); w = window('Masterpiece'); shot(N + '-full')
+    print(N, '| full screen | the window fills %s' % (w and w['box'],), r[-150:])
+    for scene, menu, item, title, button in SCENES:
+        r = menu_item(menu, item); time.sleep(2.5); w = window(title); shot('%s-full-%s' % (N, scene))
+        if not w: print(N, '| full', scene, '| no such window:', r[-200:]); continue
+        line = '%s | full %s | console %s' % (N, scene, press('full-' + scene, 'Masterpiece')); time.sleep(0.5); shot('%s-full-%s-pressed' % (N, scene))
+        order = [(q['owner'], q['title'], q['layer']) for q in windows(False) if q['layer'] < 20][:4]; print(line, '| front to back:', order)
+        script('click (first button of window "%s" whose subrole is "AXCloseButton")' % title); time.sleep(1)
+        if window(title): print(N, '| full', scene, '| the window did not close')
     p.terminate()
     try: p.wait(10)
     except sp.TimeoutExpired: p.kill(); print(N, 'did not end by itself')
