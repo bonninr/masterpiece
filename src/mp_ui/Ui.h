@@ -517,6 +517,9 @@ public:
   // release of the same click then chooses the item under the mouse (#1840).
   // Splits it into columns that fit; returns how many.
   static int fitMenu(juce::PopupMenu& menu, int room, juce::LookAndFeel& look);
+  // Puts the entries beyond the display mode under a last entry More, in the
+  // menu at `index` of the bar; returns how many. Each keeps its number.
+  static int foldMenu(juce::PopupMenu& menu, size_t index, DisplayMode mode);
   // What the update check says of the newest version, empty without an answer.
   static juce::String updateAnswer(const juce::String& latest);
   juce::Rectangle<int> updateNoticeBoundsForTest() const { return updateNotice_.getBounds(); }
@@ -803,6 +806,9 @@ private:
 #endif
 
   void loadPanels();
+  // The room for a window on the screen beside this window's; empty with one
+  // screen alone.
+  juce::Rectangle<int> besideScreen() const;
   void savePanels();
   // A detached panel's window place, written to the organ's panels on its
   // own: the rest of the layout waits for Save.

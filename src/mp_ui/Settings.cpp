@@ -152,6 +152,12 @@ SampleStorage storageOfItem(int id) {
 EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(part) {
   // Before a single control is wired: what Revert goes back to.
   capture();
+  addChildComponent(more_);
+  more_.onShow = [this] {
+    applyPart();
+    resized();
+    timerCallback();  // the tab around it takes the new height
+  };
   addAndMakeVisible(programCouplers_);
   programCouplers_.setToggleState(openProgramCouplers_, juce::dontSendNotification);
   programCouplers_.onClick = [this] {
@@ -554,12 +560,14 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(displayModeLabel_);
   styleLabel(displayModeLabel_, TRANS("Display mode"));
   addAndMakeVisible(displayMode_);
-  displayMode_.addItem(TRANS("Simple"), 1);
-  displayMode_.addItem(TRANS("Advanced"), 2);
-  displayMode_.setTooltip(TRANS("Simple: the main settings, with presets. Advanced: every setting."));
+  displayMode_.addItem(TRANS("Simple"), 1 + static_cast<int>(DisplayMode::Simple));
+  displayMode_.addItem(TRANS("Standard"), 1 + static_cast<int>(DisplayMode::Standard));
+  displayMode_.addItem(TRANS("Advanced"), 1 + static_cast<int>(DisplayMode::Advanced));
+  displayMode_.setTooltip(TRANS("Simple: the main settings, with presets. Standard: also the ones players change "
+                                "most. Advanced: every setting."));
   displayMode_.onChange = [this] {
-    const bool simple = displayMode_.getSelectedId() == 1;
-    if (simple != proc_.simpleMode()) proc_.setSimpleMode(simple);
+    const auto mode = static_cast<DisplayMode>(displayMode_.getSelectedId() - 1);
+    if (mode != proc_.displayMode()) proc_.setDisplayMode(mode);
   };
 
   addAndMakeVisible(organRootLabel_);
@@ -716,6 +724,17 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       TRANS("Off by default. On, the window opens in full screen: a console that starts by itself "
             "comes up ready to play. F11 or Escape leaves full screen."));
   fullScreenStart_.onClick = [this] { proc_.setStartFullScreen(fullScreenStart_.getToggleState()); };
+  addAndMakeVisible(openOnLabel_);
+  styleLabel(openOnLabel_, TRANS("Open organs on"));
+  addAndMakeVisible(openOn_);
+  openOn_.addItem(TRANS("Console"), 1 + static_cast<int>(OrgansOpenOn::Console));
+  openOn_.addItem(TRANS("Panel"), 1 + static_cast<int>(OrgansOpenOn::Panel));
+  // A phone or a tablet has one window.
+  if (!kMobile) openOn_.addItem(TRANS("Two panels"), 1 + static_cast<int>(OrgansOpenOn::TwoPanels));
+  openOn_.setSelectedId(1 + static_cast<int>(proc_.organsOpenOn()), juce::dontSendNotification);
+  openOn_.setTooltip(TRANS("What the window shows when an organ has loaded. Panel: every stop, in a column for each "
+                           "division. Two panels: half of the columns here and half on the next screen."));
+  openOn_.onChange = [this] { proc_.setOrgansOpenOn(static_cast<OrgansOpenOn>(openOn_.getSelectedId() - 1)); };
   addAndMakeVisible(stopGlow_);
   stopGlow_.setToggleState(proc_.stopGlow(), juce::dontSendNotification);
   stopGlow_.setTooltip(TRANS("A bright outline round every stop, coupler and tremulant that is on, in the shape of its "
@@ -1224,7 +1243,7 @@ bool EnginePanel::loadingChanged() const {
 void EnginePanel::timerCallback() {
   // Always there while an organ is loaded (#134), and marked when a change
   // here is waiting for it.
-  if (shownSimple_ != proc_.simpleMode()) {
+  if (shownMode_ != proc_.displayMode()) {
     applyPart();
     resized();
   }
@@ -1243,7 +1262,8 @@ void EnginePanel::timerCallback() {
   }
   // A change made in Settings since the organ loaded waits for it as well.
   const bool pending = offer && (loadingChanged() || proc_.cacheChoicesChangedSinceLoad() || (alsoPending && alsoPending()));
-  const bool rebuild = (part_ == Part::Loading || part_ == Part::Organ) && !proc_.simpleMode() && cacheRebuildPending();
+  const bool rebuild = (part_ == Part::Loading || part_ == Part::Organ) && more_.shown() != DisplayMode::Simple &&
+                       cacheRebuildPending();
   if (part_ == Part::Organ) {
     syncProfile();
     sampleLoadingNow_.setText(
@@ -1522,56 +1542,62 @@ void EnginePanel::layoutFooter(juce::Rectangle<int> footer) {
 }
 
 void EnginePanel::applyPart() {
-  shownSimple_ = proc_.simpleMode();
-  const bool simple = shownSimple_;
-  using List = std::initializer_list<juce::Component*>;
-  const List loading{&simpleWav_, &wind_, &bellows_, &tremulant_, &enclosure_, &voicing_, &originalPitch_,
-                     &profileLabel_, &profile_, &preloadLabel_, &preload_, &storageLabel_, &storage_,
-                     &rateLabel_, &rate_, &releasesLabel_, &releases_,
-                     &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_, &releaseXfadeLabel_,
-                     &releaseXfade_, &releaseCurveLabel_, &releaseCurve_, &releaseCutoffLabel_, &releaseCutoff_,
-                     &releaseTailLabel_, &releaseTail_, &stream_, &streamHead_, &releaseBufferLabel_, &releaseBuffer_,
-                     &soundLabel_, &sound_, &shortReleases_, &compress_, &compressLevel_, &appliesNote_};
-  const List loadingSimple{&profileLabel_, &profile_, &soundLabel_, &sound_, &stream_, &shortReleases_, &appliesNote_};
-  const List organ{&sampleLoading_, &sampleLoadingNow_, &sparseLabel_, &sparse_, &programCouplers_, &portable_,
-                   &organCacheLabel_, &organCache_, &organCacheDelete_, &organRootLabel_, &organRootValue_,
-                   &organRootChoose_, &organRootDefault_, &memory_};
-  const List organSimple{&sampleLoading_, &sampleLoadingNow_, &memory_};
-  const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &bindThreads_, &quickSleep_, &fullClock_, &renderThreadsLabel_, &renderThreads_,
-                         &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_, &polyphonyLabel_,
-                         &polyphony_, &autoVoices_};
-  const List performanceSimple{&performanceLabel_, &performance_};
-  const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &loadTicks_, &cacheDirLabel_,
-                     &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
-                     &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
-                     &cacheWhenLabel_, &cacheWhen_, &playWhileLoading_, &playTradeoff_, &memoryFullLabel_, &memoryFull_, &loadFirstLabel_, &loadFirst_, &forgetPlayed_, &countPlayed_, &showLoaded_};
-  // The cache's choices too: the first load of a large organ waits on it (#565).
-  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &cacheLabel_, &cache_,
-                           &cacheWhenLabel_, &cacheWhen_};
-  displayMode_.setSelectedId(simple ? 1 : 2, juce::dontSendNotification);
-  const List& mine = part_ == Part::Loading ? loading
-                     : part_ == Part::Organ ? organ
-                     : part_ == Part::Performance ? performance
-                                                  : general;
-  const List& few = part_ == Part::Loading ? loadingSimple
-                    : part_ == Part::Organ ? organSimple
-                    : part_ == Part::Performance ? performanceSimple
-                                                 : generalSimple;
-  const auto in = [](const List& l, juce::Component* c) { return std::find(l.begin(), l.end(), c) != l.end(); };
-  for (auto* c : getChildren()) {
-    // The timer shows these two when they apply.
-    if (c == &reload_ || c == &rebuildNote_) continue;
-    bool show = in(mine, c) && (!simple || in(few, c));
-    if (c == &realtime_) show = show && MasterpieceProcessor::realtimeThreadsSupported();
-    if (c == &bindThreads_) show = show && MasterpieceProcessor::bindThreadsSupported();
-    if (c == &fullClock_) show = show && MasterpieceProcessor::fullClockSupported();
-    c->setVisible(show);
-  }
-  // Simple mode hides the controls that Custom stands for, so there Custom
-  // names settings that match no preset and cannot be chosen.
-  profile_.setItemEnabled(kCustomMemory, !simple);
-  performance_.setItemEnabled(6, !simple);
+  shownMode_ = proc_.displayMode();
+  // What each display mode adds to the one before it: Simple has the presets,
+  // Standard what most players change, Advanced the rest.
+  const DisplayLevels loading{{
+      {&profileLabel_, &profile_, &soundLabel_, &sound_, &stream_, &shortReleases_, &appliesNote_},
+      {&wind_, &tremulant_, &originalPitch_, &preloadLabel_, &preload_, &storageLabel_, &storage_, &releasesLabel_,
+       &releases_, &releaseLengthLabel_, &releaseLength_},
+      {&simpleWav_, &bellows_, &enclosure_, &voicing_, &compress_, &compressLevel_, &streamHead_, &rateLabel_, &rate_,
+       &releaseCutoffLabel_, &releaseCutoff_, &releaseTailLabel_, &releaseTail_, &releaseShortLabel_, &releaseShort_,
+       &releaseXfadeLabel_, &releaseXfade_, &releaseCurveLabel_, &releaseCurve_, &releaseBufferLabel_,
+       &releaseBuffer_},
+  }};
+  const DisplayLevels organ{{
+      {&sampleLoading_, &sampleLoadingNow_, &memory_},
+      {&sparseLabel_, &sparse_, &programCouplers_, &organCacheLabel_, &organCache_, &organCacheDelete_},
+      {&portable_, &organRootLabel_, &organRootValue_, &organRootChoose_, &organRootDefault_},
+  }};
+  const DisplayLevels performance{{
+      {&performanceLabel_, &performance_},
+      {&polyphonyLabel_, &polyphony_, &autoVoices_},
+      {&faster_, &realtime_, &everyProcessor_, &bindThreads_, &quickSleep_, &fullClock_, &renderThreadsLabel_,
+       &renderThreads_, &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_},
+  }};
+  // The cache's choices from Simple on: the first load of a large organ waits
+  // on it (#565).
+  const DisplayLevels general{{
+      {&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &cacheLabel_, &cache_,
+       &cacheWhenLabel_, &cacheWhen_},
+      {&openOnLabel_, &openOn_, &cacheDirLabel_, &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_,
+       &playWhileLoading_, &playTradeoff_, &memoryFullLabel_, &memoryFull_},
+      {&loadTicks_, &packageDirLabel_, &packageDirValue_, &packageDirChoose_, &packageDirClear_, &loadFirstLabel_,
+       &loadFirst_, &forgetPlayed_, &countPlayed_, &showLoaded_},
+  }};
+  displayMode_.setSelectedId(1 + static_cast<int>(shownMode_), juce::dontSendNotification);
+  const DisplayLevels& mine = part_ == Part::Loading       ? loading
+                              : part_ == Part::Organ       ? organ
+                              : part_ == Part::Performance ? performance
+                                                           : general;
+  const auto here = [&mine](const juce::Component* c) {
+    return std::any_of(mine.begin(), mine.end(), [c](const auto& l) { return std::find(l.begin(), l.end(), c) != l.end(); });
+  };
+  // The timer shows the button that loads and the note on the cache when they
+  // apply.
+  for (auto* c : getChildren())
+    if (c != &reload_ && c != &rebuildNote_ && !here(c)) c->setVisible(false);
+  more_.apply(mine, [this](const juce::Component* c) {
+    if (c == &realtime_) return MasterpieceProcessor::realtimeThreadsSupported();
+    if (c == &bindThreads_) return MasterpieceProcessor::bindThreadsSupported();
+    if (c == &fullClock_) return MasterpieceProcessor::fullClockSupported();
+    return true;
+  });
+  // Simple hides the controls that Custom stands for, so there Custom names
+  // settings that match no preset and cannot be chosen.
+  const bool custom = more_.shown() != DisplayMode::Simple;
+  profile_.setItemEnabled(kCustomMemory, custom);
+  performance_.setItemEnabled(6, custom);
 }
 
 int EnginePanel::contentHeight() const {
@@ -1641,7 +1667,7 @@ void EnginePanel::resized() {
       r.removeFromTop(2);
     }
   }
-  if (simpleWav_.isVisible()) r.removeFromTop(kGap);
+  if (wind_.isVisible()) r.removeFromTop(kGap);
   pair(profileLabel_, profile_, 380);
   if (profile_.isVisible()) r.removeFromTop(4);
   // What the memory preset sets, under it.
@@ -1691,7 +1717,7 @@ void EnginePanel::resized() {
   // The cache note's row is kept while the organ's rows show, so nothing
   // jumps when it appears.
   if (appliesNote_.isVisible()) appliesNote_.setBounds(r.removeFromTop(kRow));
-  if ((part_ == Part::Loading || part_ == Part::Organ) && !proc_.simpleMode())
+  if ((part_ == Part::Loading || part_ == Part::Organ) && more_.shown() != DisplayMode::Simple)
     rebuildNote_.setBounds(r.removeFromTop(kRow));
   if (memory_.isVisible()) {
     r.removeFromTop(kGap);
@@ -1725,6 +1751,7 @@ void EnginePanel::resized() {
   line(stopGlow_);
   line(loadTicks_);
   if (reopen_.isVisible()) r.removeFromTop(4);
+  pair(openOnLabel_, openOn_, 300);
   folder(cacheDirLabel_, cacheDirValue_, {{&cacheDirChoose_, 90}, {&cacheDirDefault_, 80}, {&cacheDelete_, 130}});
   folder(packageDirLabel_, packageDirValue_, {{&packageDirChoose_, 90}, {&packageDirClear_, 80}});
   pair(cacheLabel_, cache_, 300);
@@ -1745,6 +1772,7 @@ void EnginePanel::resized() {
   }
   line(countPlayed_);
   line(showLoaded_);
+  more_.place(r, kRow);
 }
 
 void EnginePanel::showLoadFirst() {
@@ -2465,6 +2493,11 @@ void RecorderPanel::resized() {
 
 MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices, Part part)
     : proc_(p), devices_(devices), part_(part) {
+  addChildComponent(more_);
+  more_.onShow = [this] {
+    applyPart();
+    resized();
+  };
   addAndMakeVisible(inputsLabel_);
   styleLabel(inputsLabel_, TRANS("MIDI inputs"));
   addAndMakeVisible(outputsLabel_);
@@ -2907,13 +2940,17 @@ void MidiPanel::applyPart() {
   for (auto& v : keyboardSummaries_) organ.push_back(v.get());
   for (auto& v : keyboardMore_) organ.push_back(v.get());
   for (auto& v : pistonLines_) organ.push_back(v.get());
-  // What Simple mode leaves out: the console builder's settings.
-  const std::vector<juce::Component*> professional{
-      &cancelResets_, &leaveHeld_, &noiseFilter_, &archive_, &archiveSilence_, &archiveSize_, &archiveAge_,
-      &consoleHeading_, &learnPagePrev_, &learnPageNext_,
-      &learnLayout_, &learnStopList_, &learnKeyboard_, &learnCombinations_,
-      &keyboardsHeading_, &learnManuals_, &noPistons_, &useAsDefault_, &clearDefault_, &defaultNote_};
-  shownSimple_ = proc_.simpleMode();
+  if (part_ == Part::Console) console.push_back(&clearMap_);
+  if (part_ == Part::Organ) organ.push_back(&clearMap_);
+  // Standard adds the console taken from an organ and what General Cancel
+  // does; Advanced the console builder's settings.
+  const std::vector<juce::Component*> standard{&cancelResets_, &useAsDefault_, &clearDefault_, &defaultNote_};
+  std::vector<juce::Component*> advanced{
+      &leaveHeld_, &noiseFilter_, &archive_, &archiveSilence_, &archiveSize_, &archiveAge_, &consoleHeading_,
+      &learnPagePrev_, &learnPageNext_, &learnLayout_, &learnStopList_, &learnKeyboard_, &learnCombinations_,
+      &keyboardsHeading_, &learnManuals_, &noPistons_, &clearMap_};
+  for (auto& v : pistonLines_) advanced.push_back(v.get());
+  shownMode_ = proc_.displayMode();
   const auto& mine = part_ == Part::Console  ? console
                      : part_ == Part::Pedals ? pedals
                      : part_ == Part::Organ  ? organ
@@ -2922,14 +2959,16 @@ void MidiPanel::applyPart() {
        std::initializer_list<const std::vector<juce::Component*>*>{&console, &pedals, &organ, &events})
     if (list != &mine)
       for (auto* c : *list) c->setVisible(false);
-  for (auto* c : mine)
-    c->setVisible(!shownSimple_ || std::find(professional.begin(), professional.end(), c) == professional.end());
-  // The pistons' lines go with their heading, and "none yet" only when none.
-  for (auto& v : pistonLines_) v->setVisible(part_ == Part::Organ && !shownSimple_);
-  noPistons_.setVisible(part_ == Part::Organ && !shownSimple_ && pistonLines_.empty());
+  const auto in = [](const std::vector<juce::Component*>& l, const juce::Component* c) {
+    return std::find(l.begin(), l.end(), c) != l.end();
+  };
+  DisplayLevels levels;
+  for (auto* c : mine) levels[in(advanced, c) ? 2 : in(standard, c) ? 1 : 0].push_back(c);
+  if (part_ != Part::Console && part_ != Part::Organ) clearMap_.setVisible(false);
+  // "None yet" under the manual buttons only when there is none.
+  more_.apply(levels, [this](const juce::Component* c) { return c != &noPistons_ || pistonLines_.empty(); });
   useAsDefault_.setEnabled(proc_.loadedOrganFile() != juce::File());
   powerOffNeeds_.setVisible(part_ == Part::Events && !powerOffAllowed());
-  clearMap_.setVisible(!shownSimple_ && (part_ == Part::Console || part_ == Part::Organ));
   fromGrandOrgue_.setVisible(part_ == Part::Organ);
   bluetooth_.setVisible(part_ == Part::Console && juce::BluetoothMidiDevicePairingDialogue::isAvailable());
 }
@@ -3472,7 +3511,7 @@ void MidiPanel::timerCallback() {
   }
   if (part_ == Part::Organ || part_ == Part::Console) showChannelsFrom();
   // The permission is set in another tab: the line follows it.
-  if (proc_.simpleMode() != shownSimple_ ||
+  if (proc_.displayMode() != shownMode_ ||
       (part_ == Part::Events && powerOffNeeds_.isVisible() == powerOffAllowed())) {
     applyPart();
     resized();
@@ -3546,7 +3585,7 @@ void MidiPanel::resized() {
       }
       r.removeFromTop(2);
     }
-    if (!shownSimple_) {
+    if (useAsDefault_.isVisible()) {
       auto defRow = r.removeFromTop(kRow).reduced(12, 0);
       useAsDefault_.setBounds(defRow.removeFromLeft(juce::jmax(170, useAsDefault_.getBestWidthForHeight(kRow))).reduced(0, 1));
       defRow.removeFromLeft(6);
@@ -3596,7 +3635,7 @@ void MidiPanel::resized() {
     channelsFrom_.setBounds(row);
     sharedNote_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     // The pistons that move a keyboard to another manual (#90).
-    if (!shownSimple_) {
+    if (keyboardsHeading_.isVisible()) {
       r.removeFromTop(4);
       row = r.removeFromTop(kRow);
       keyboardsHeading_.setBounds(row.removeFromLeft(120));
@@ -3617,8 +3656,8 @@ void MidiPanel::resized() {
     holdEcho_.setBounds(r.removeFromTop(kRow));
     sustain_.setBounds(r.removeFromTop(kRow));
   }
-  if (part_ == Part::Console && !shownSimple_) {
-    cancelResets_.setBounds(r.removeFromTop(kRow));
+  if (part_ == Part::Console && cancelResets_.isVisible()) cancelResets_.setBounds(r.removeFromTop(kRow));
+  if (part_ == Part::Console && leaveHeld_.isVisible()) {
     leaveHeld_.setBounds(r.removeFromTop(kRow));
     noiseFilter_.setBounds(r.removeFromTop(kRow));
     layAcross(r.removeFromTop(kRow).reduced(0, 1), 4,
@@ -3676,7 +3715,7 @@ void MidiPanel::resized() {
     // Console actions: things a physical console's thumb pistons do that the
     // organ file never mentions. Advanced mode only, as they were on the MIDI
     // tab.
-    if (!shownSimple_) {
+    if (consoleHeading_.isVisible()) {
       r.removeFromTop(4);
       row = r.removeFromTop(kRow);
       consoleHeading_.setBounds(row.removeFromLeft(names));
@@ -3724,6 +3763,7 @@ void MidiPanel::resized() {
     row.removeFromLeft(kGap);
   }
   mapStatus_.setBounds(row);
+  more_.place(r, kRow);
   r.removeFromTop(kGap);
   const int needed = r.getY() + 12;
   if (needed != contentHeight_) {
@@ -8198,6 +8238,11 @@ void LogPanel::exportDiagnostics() {
 
 RemotePanel::RemotePanel(MasterpieceProcessor& p) : proc_(p) {
   const auto& s = proc_.remoteSettings();
+  addChildComponent(more_);
+  more_.onShow = [this] {
+    resized();
+    if (auto* page = findParentComponentOfClass<ScrollHost>()) page->fit();
+  };
   addAndMakeVisible(heading_);
   styleLabel(heading_, TRANS("Remote control"));
   addAndMakeVisible(enable_);
@@ -8288,22 +8333,17 @@ void RemotePanel::apply() {
 void RemotePanel::timerCallback() {
   status_.setText(proc_.remoteStatus ? proc_.remoteStatus() : juce::String(), juce::dontSendNotification);
   open_.setEnabled(proc_.remoteSettings().enabled);
-  if (proc_.simpleMode() != shownSimple_) {
-    resized();
-    if (auto* page = findParentComponentOfClass<ScrollHost>()) page->fit();
-  }
+  if (proc_.displayMode() != shownMode_) more_.onShow();
 }
 
-int RemotePanel::contentHeight() const { return open_.getBottom() + 16; }
+int RemotePanel::contentHeight() const { return (more_.isVisible() ? more_ : open_).getBottom() + 16; }
 
 void RemotePanel::resized() {
   // Simple mode keeps the web console in the browser; MIDI and OSC are for
   // Advanced (#634). Quitting and shutting down stay: Simple mode learns the
   // console's power buttons, and their notice sends the player here (#1368).
-  shownSimple_ = proc_.simpleMode();
-  for (juce::Component* c : std::initializer_list<juce::Component*>{&local_, &sysex_, &osc_, &oscPort_,
-                                                                     &oscPortLabel_})
-    c->setVisible(!shownSimple_);
+  shownMode_ = proc_.displayMode();
+  more_.apply({{{}, {}, {&local_, &sysex_, &osc_, &oscPort_, &oscPortLabel_}}});
   auto r = getLocalBounds().reduced(16);
   r.setHeight(1 << 20);
   heading_.setBounds(r.removeFromTop(28));
@@ -8311,11 +8351,9 @@ void RemotePanel::resized() {
   enable_.setBounds(r.removeFromTop(28));
   write_.setBounds(r.removeFromTop(28));
   power_.setBounds(r.removeFromTop(28));
-  if (!shownSimple_) {
+  if (local_.isVisible()) {
     local_.setBounds(r.removeFromTop(28));
     sysex_.setBounds(r.removeFromTop(28));
-  }
-  if (!shownSimple_) {
     auto oscRow = r.removeFromTop(28);
     oscPort_.setBounds(oscRow.removeFromRight(90).reduced(0, 2));
     oscPortLabel_.setBounds(oscRow.removeFromRight(50));
@@ -8331,6 +8369,7 @@ void RemotePanel::resized() {
   r.removeFromTop(10);
   status_.setBounds(r.removeFromTop(70));
   open_.setBounds(r.removeFromTop(30).removeFromLeft(200).reduced(0, 1));
+  more_.place(r, 28);
   r.removeFromTop(12);
 }
 

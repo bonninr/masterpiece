@@ -18,7 +18,7 @@ The settings on this page are in these places.
 
 The **Diagnostics** tab of the settings window (also **Help > Diagnostics...**) reports the cache folder and the cache files.
 
-The **Display mode** box on the General tab decides how much of this is shown. In **Simple** mode the Sample loading page shows **Memory**, **Sound**, **Releases from disk** and **Short releases**, the Performance tab shows the **Performance** box, and the General tab shows **Sample cache** and **Cache saving**; **Custom** in the **Memory** and **Performance** boxes is greyed out. **Advanced** shows every setting, each one that a preset sets indented under it.
+The **Display mode** box on the General tab decides how much of this is shown. In **Simple** mode the Sample loading page shows **Memory**, **Sound**, **Releases from disk** and **Short releases**, the Performance tab shows the **Performance** box, and the General tab shows **Sample cache** and **Cache saving**; **Custom** in the **Memory** and **Performance** boxes is greyed out. **Standard** adds the settings players change most, **Advanced** shows every one, each setting of a preset indented under it. **More** at the foot of a page shows the settings of the next mode there.
 
 ![The Sample loading page](../images/general-sample-loading.png)
 

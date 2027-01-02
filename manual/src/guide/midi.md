@@ -29,7 +29,7 @@ MIDI is set in three places:
 | **Settings > MIDI > Console MIDI...**, another page of it | The console's own buttons, the ready lamp, the messages on organ load and unload, and the score page turns. See [Settings](general-settings.md#messages-to-the-console). |
 | **Organ > MIDI > Keyboards...**, **Expression pedals...**, **Stops and controls...** | What belongs to the organ loaded: the **Keyboards** rows, the default console, **Learn manual buttons...** and **From GrandOrgue...**. |
 
-The three tabs exist in the standalone program; in a plug-in the host owns the MIDI devices. In the **Simple** display mode (**Settings > General...**, **Display mode**) the Keyboards page shows the inputs, the outputs, **Send stop changes on the MIDI output**, the sustain pedal, the default channels and **Bluetooth MIDI...**; **Advanced** shows every row described on this page. The organ's tab shows the **Keyboards** rows in both modes. The tabs scroll when the window is shorter than their rows.
+The three tabs exist in the standalone program; in a plug-in the host owns the MIDI devices. In the **Simple** display mode (**Settings > General...**, **Display mode**) the Keyboards page shows the inputs, the outputs, **Send stop changes on the MIDI output**, the sustain pedal, the default channels and **Bluetooth MIDI...**. **Standard** adds **Copy from this organ**, **Clear default** and what General Cancel does to the keyboards. **Advanced** shows every row described on this page. The organ's tab shows the **Keyboards** rows in every mode. The tabs scroll when the window is shorter than their rows.
 
 ![The Keyboards page of the Settings window](../images/general-midi.png)
 

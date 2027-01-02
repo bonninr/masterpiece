@@ -37,7 +37,7 @@ Every page has one **Save** at its top. Most changes are saved by themselves a m
 
 In the VST3, LV2 and AU plugins the window has no **Keyboards** page, because the host owns the MIDI ports.
 
-**Display mode** on the [General](general-settings.md#display-mode) page of Settings decides how much some pages show. The tables below mark the rows that only **Advanced** shows.
+**Display mode** on the [General](general-settings.md#display-mode) page of Settings decides how much some pages show. The tables below name the first mode that shows a row. **More** at the foot of a page shows the settings of the next mode there until you close the window.
 
 ## One organ, one set of settings
 
@@ -75,7 +75,7 @@ What is this organ's alone in how it loads, and the button that loads it. How sa
 
 **Sample loading** opens that page, the next tab of this window. The line beside it names the quality in use and whose settings they are, such as **Best  -  All organs** or **Compact  -  This organ's copy**.
 
-The rows below are shown in **Advanced**.
+**Standard** shows **Extra couplers**, **Notes loaded**, **Organ cache** and **Delete this organ's cache**. **Advanced** shows every row.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
@@ -88,7 +88,7 @@ The rows below are shown in **Advanced**.
 
 ### Readout
 
-A line under the controls reads **Resident samples: N MB (N samples, FORMAT, mono or stereo, RATE)**. With compression it adds **N held compressed**. When releases stream it adds **N streamed, N MB left on disk**. If the disk could not keep up it adds **DISK TOO SLOW: N underrun(s)**. It ends with **Voice pool: N voices, N MB**. The line updates twice a second. Shown in both modes.
+A line under the controls reads **Resident samples: N MB (N samples, FORMAT, mono or stereo, RATE)**. With compression it adds **N held compressed**. When releases stream it adds **N streamed, N MB left on disk**. If the disk could not keep up it adds **DISK TOO SLOW: N underrun(s)**. It ends with **Voice pool: N voices, N MB**. The line updates twice a second. Shown in every mode.
 
 ### Load the organ {#footer}
 
@@ -283,12 +283,12 @@ The keyboards of the loaded organ.
 
 | Control | What it does | Takes effect and storage | Shown in |
 |---|---|---|---|
-| **Keyboards** heading, then one row for each playable keyboard of the loaded organ | The keyboard's name, what plays it, one line per entry (`Any device  ch 2  keys C2 (36) to C7 (96)`), or **No MIDI device plays it**, and **MIDI window...**, which opens the [dialog for the manual](midi.md#the-dialog-for-one-manual). In a plugin a keyboard with no entry reads **Default (channel N)**. | | Both |
-| Shared line | When two keyboards answer one channel, a line **Shared -- Channel N: name, name** names them. One keyboard can play two divisions this way. When a keyboard's channel already plays another, a line says which channel to choose to play both. | | Both |
-| Line under the rows, with **Use default** | Where the channels come from: **The default channels: Settings > MIDI > Keyboards**, or **Channels of its own, saved with this organ**. **Use default** puts the keyboards back on the [default channels](midi.md#default-channels), which they follow from then on. | At once | Both |
+| **Keyboards** heading, then one row for each playable keyboard of the loaded organ | The keyboard's name, what plays it, one line per entry (`Any device  ch 2  keys C2 (36) to C7 (96)`), or **No MIDI device plays it**, and **MIDI window...**, which opens the [dialog for the manual](midi.md#the-dialog-for-one-manual). In a plugin a keyboard with no entry reads **Default (channel N)**. | | All |
+| Shared line | When two keyboards answer one channel, a line **Shared -- Channel N: name, name** names them. One keyboard can play two divisions this way. When a keyboard's channel already plays another, a line says which channel to choose to play both. | | All |
+| Line under the rows, with **Use default** | Where the channels come from: **The default channels: Settings > MIDI > Keyboards**, or **Channels of its own, saved with this organ**. **Use default** puts the keyboards back on the [default channels](midi.md#default-channels), which they follow from then on. | At once | All |
 | **Manual buttons** | The controls that bring a manual to another keyboard, one line each, or **No controls yet.** **Learn manual buttons...** lists the manuals; choosing one opens its dialog at the **Controls** tab. | At once. Saved with the organ's MIDI mapping. | Advanced |
 | **Clear all mappings** | Removes this organ's own mapping: its keyboards, pedals, stops and controls. The keyboards go back to the default channels. What the console does on every organ stays. | At once | Advanced |
-| **From GrandOrgue...** | Reads GrandOrgue's settings file for this organ and brings over its MIDI, registrations, voicing, swells and temperament. The organ must be loaded from its GrandOrgue `.organ` file. See [Bringing an organ over from GrandOrgue](midi.md#bringing-an-organ-over-from-grandorgue). | At once | Both |
+| **From GrandOrgue...** | Reads GrandOrgue's settings file for this organ and brings over its MIDI, registrations, voicing, swells and temperament. The organ must be loaded from its GrandOrgue `.organ` file. See [Bringing an organ over from GrandOrgue](midi.md#bringing-an-organ-over-from-grandorgue). | At once | All |
 
 ### Expression pedals {#expression-pedals}
 
