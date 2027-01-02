@@ -52,7 +52,7 @@ jobs:
         run: |
           list=()
           while read -r name from; do [ -n "$name" ] && list+=("$name=$PWD/$(find $name -name Masterpiece -type f | head -1)"); done < .github/scripts/linux.run
-          timeout 600 dbus-run-session -- bash .github/scripts/linux.sh ${{ matrix.wm }} "${list[@]}"
+          timeout 600 dbus-run-session -- bash .github/scripts/diag.sh ${{ matrix.wm }} "${list[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
