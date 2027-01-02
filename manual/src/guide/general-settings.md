@@ -33,7 +33,15 @@ Each page has a **Save** button at its top. Most settings act and are saved as t
 
 ### Display mode
 
-**Display mode** on the **General** page chooses how much the window shows. **Simple** shows the main settings, with the **Memory**, **Sound** and **Performance** lists; **Advanced** shows every setting. The tables below mark the rows that only **Advanced** shows. In **Simple**, **Custom** is greyed in both preset boxes: a preset is chosen whole, and the settings under it are set one by one in **Advanced**.
+**Display mode** on the **General** page chooses how much the window shows:
+
+- **Simple** shows the main settings, with the **Memory**, **Sound** and **Performance** lists.
+- **Standard** adds the settings players change most.
+- **Advanced** shows every setting.
+
+**More** at the foot of a page shows the settings of the next mode on that page until you close the window. On the **General** page it stands above **Language**. With every setting in sight it reads **Less** and goes back. The display mode stays as it is.
+
+The **Shown in** column names the first mode that shows a row, and **All** stands for the three of them. **Simple** greys **Custom** in both preset boxes, because there you choose a preset whole.
 
 ## General
 
@@ -41,18 +49,19 @@ Each page has a **Save** button at its top. Most settings act and are saved as t
 
 | Control | What it does | Default | Range or options | Takes effect | Shown in |
 |---|---|---|---|---|---|
-| **Display mode** | How much the Settings and Organ settings windows show. | **Simple** | **Simple**, **Advanced** | At once | Both |
-| **Reopen the last organ when Masterpiece starts** | Loads, at start, the organ that last loaded completely, after an unexpected close too. | Off | On, off | At the next start | Both |
-| **Start Masterpiece in full screen** | Opens the window in full screen, so a console that starts with the computer comes up ready to play. F11 or Escape leaves full screen. Windows, macOS and Linux. | Off | On, off | At the next start | Both |
-| **Glow on drawn stops** | A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, on the console of every organ. For players who find the pictures hard to tell apart. | Off | On, off | At once. Global file key `stopglow`, written only while on. | Both |
+| **Display mode** | How much the Settings and Organ settings windows show. | **Simple** | **Simple**, **Standard**, **Advanced** | At once | All |
+| **Reopen the last organ when Masterpiece starts** | Loads, at start, the organ that last loaded completely, after an unexpected close too. | Off | On, off | At the next start | All |
+| **Start Masterpiece in full screen** | Opens the window in full screen, so a console that starts with the computer comes up ready to play. F11 or Escape leaves full screen. Windows, macOS and Linux. | Off | On, off | At the next start | All |
+| **Glow on drawn stops** | A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, on the console of every organ. For players who find the pictures hard to tell apart. | Off | On, off | At once. Global file key `stopglow`, written only while on. | All |
 | **Click at each 10% while loading** | Plays a short tap at each 10% of a load, so a large set can be followed by ear. | Off | On, off | At the next load | Advanced |
-| **Cache folder** | Where the sample cache is written, and where organs unpacked from their archives are kept (`Packaged/`). A folder that cannot be created is replaced by the default for that load. | **Default**, the `cache` folder in the data folder | **Choose...** opens a folder chooser; **Default** returns to the default folder | At the next load | Advanced |
-| **Delete all caches** | Deletes the sample cache in the folder shown. Each organ then reads its samples again at its next load. The tooltip gives the size, or **No sample cache in this folder**. | | | At once | Advanced |
+| **Open organs on** | What the window shows when an organ has loaded. **Console**: the organ's own pictures. **Panel**: every stop, in a column for each division, the same way for every organ. **Two panels**: half of the columns in the window and half in a second one on the next screen. An organ with a [panel](window.md#panels) of your own opens on that one. | **Console** | **Console**, **Panel**, **Two panels** | At the next load | Standard |
+| **Cache folder** | Where the sample cache is written, and where organs unpacked from their archives are kept (`Packaged/`). A folder that cannot be created is replaced by the default for that load. | **Default**, the `cache` folder in the data folder | **Choose...** opens a folder chooser; **Default** returns to the default folder | At the next load | Standard |
+| **Delete all caches** | Deletes the sample cache in the folder shown. Each organ then reads its samples again at its next load. The tooltip gives the size, or **No sample cache in this folder**. | | | At once | Standard |
 | **Package folder** | Where the player keeps packages. A composite organ looks here, and in the folders directly in it, for the organs it plays. | **None** | **Choose...** opens a folder chooser; **Clear** removes it | At the next load | Advanced |
-| **Sample cache** | Whether organs keep a cache of their decoded samples on disk, so the next load of the same organ is a read. **On**: each organ keeps one cache, rebuilt in place when its loading settings change. An organ's own setting, **Organ cache** on [Organ settings > Loading](organ-settings.md#loading), can turn its cache on or off. | **On** | **On**, **Off** | At the next load | Both |
-| **Cache saving** | When the cache of a new load is written. **Before playing**: the first load takes longer and nothing competes with the sound. **During silences**: the organ plays at once and the samples are saved whenever nothing sounds; until they are, the next load reads them again. | **Before playing** | **Before playing**, **During silences** | At the next load | Both |
-| **Play while loading** | Whether an organ opens after its first pipes, with the others coming in while it plays. See [Sample loading and memory](memory.md). | Off | On, off | At the next load | Advanced |
-| **When memory is full** | **Load the most used**: the most played pipes stay in memory and another one is read from the disk when a key asks for it. **Stop loading**: the pipes not loaded stay silent. | **Load the most used** | **Load the most used**, **Stop loading** | At the next load | Advanced |
+| **Sample cache** | Whether organs keep a cache of their decoded samples on disk, so the next load of the same organ is a read. **On**: each organ keeps one cache, rebuilt in place when its loading settings change. An organ's own setting, **Organ cache** on [Organ settings > Loading](organ-settings.md#loading), can turn its cache on or off. | **On** | **On**, **Off** | At the next load | All |
+| **Cache saving** | When the cache of a new load is written. **Before playing**: the first load takes longer and nothing competes with the sound. **During silences**: the organ plays at once and the samples are saved whenever nothing sounds; until they are, the next load reads them again. | **Before playing** | **Before playing**, **During silences** | At the next load | All |
+| **Play while loading** | Whether an organ opens after its first pipes, with the others coming in while it plays. See [Sample loading and memory](memory.md). | Off | On, off | At the next load | Standard |
+| **When memory is full** | **Load the most used**: the most played pipes stay in memory and another one is read from the disk when a key asks for it. **Stop loading**: the pipes not loaded stay silent. | **Load the most used** | **Load the most used**, **Stop loading** | At the next load | Standard |
 | **Load first** | Which pipes come first. These are the pipes of the last session, the most played ones, the main manual and the pedal, or whole ranks. **Forget** deletes the record of the pipes played. | **Last session** | **Last session**, **Most played**, **Main manual**, **Whole ranks** | At the next load | Advanced |
 | **Count played notes** | Whether the pipes played are counted for **Load first**. The count stays on this computer. | On | On, off | At once | Advanced |
 | **Show loaded stops** | Whether a glow on the console shows how much of each stop is ready while an organ loads. | On | On, off | At once | Advanced |
@@ -249,7 +258,7 @@ How the audio engine uses the processor, and how many pipes sound at once. Every
 
 | Control | What it does | Default | Range or options | Takes effect | Shown in |
 |---|---|---|---|---|---|
-| **Performance** | Sets the audio engine's threads and the number of voices together. Start with **Balanced**. If the sound crackles in a full chord, move down the list until it plays clean. **Steady** helps when other programs run beside the organ. Reads **Custom** when the four settings below match no preset. | **Balanced (default)** | The presets below, and **Custom** | At once | Both |
+| **Performance** | Sets the audio engine's threads and the number of voices together. Start with **Balanced**. If the sound crackles in a full chord, move down the list until it plays clean. **Steady** helps when other programs run beside the organ. Reads **Custom** when the four settings below match no preset. | **Balanced (default)** | The presets below, and **Custom** | At once | All |
 | **Faster audio engine** | Renders several samples at a time with the processor's vector unit. The sound is the same, with more polyphony to spare. The label reads **Faster audio engine: using AVX2** (or SSE2, NEON) when the unit is found. | On | On, off | At once | Advanced |
 | **Real-time render threads** | Makes the threads that render the organ real-time threads, so the system runs them first, on the fastest cores: MMCSS on Windows, SCHED_FIFO or rtkit on Linux, the audio workgroup on macOS, audio priority on Android. The label says what it found: **Real-time render threads: using ...**. | On | On, off | At once | Advanced |
 | **Render on every logical processor** | Renders the organ on every logical processor, with none kept for the interface, disk streaming and the system: more polyphony on a machine doing nothing else. Off: every processor but one, eight at most. Greyed out while **Render threads** has a number. | On | On, off | At once | Advanced |
@@ -257,8 +266,8 @@ How the audio engine uses the processor, and how many pipes sound at once. Every
 | **Quick sleep** | Render threads with no work left sleep at once and wake on a signal. Gives far more voices on some Macs. The performance check tries it. | Off | On, off | At once | Advanced |
 | **Full processor speed** | Keeps the processor at full speed while audio blocks take 45% of their time or more. Linux leaves many Intel processors at their lowest speed between two blocks. Threads of idle priority keep the processor busy, and other programs keep about 97% of their speed. The processor rests again ten seconds after the heavy playing. Uses more power meanwhile. Under Android the system gives the program the speed it needs, from the time each block takes. Linux on Intel and AMD processors, Android 13 and later. | On | On, off | At once | Advanced |
 | **Render threads** | How many threads render the organ, the audio thread included. **Automatic** follows **Render on every logical processor** and shows the count it gives. | **Automatic: N** | **Automatic**, or 1 to the number of logical processors | At once | Advanced |
-| **Polyphony limit** | The most pipes that sound at once. Past it, a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take, which is larger with release streaming on. A lower number keeps a small computer from falling behind on a full organ. A number can be typed in the box. | **Default: N voices (N MB)**: 1,450 voices for each logical processor, at least 1,536, at most 65,536; 1,536 while releases stream | 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240, 16384, 32768, 65536, 131072, 262144 voices, or a number typed, from 64 to 262,144 | At once | Advanced |
-| **Automatic limit** | When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up, to the polyphony limit. The status line shows **limit N, N held in time** while it is lowered. | Off | On, off | At once | Advanced |
+| **Polyphony limit** | The most pipes that sound at once. Past it, a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take, which is larger with release streaming on. A lower number keeps a small computer from falling behind on a full organ. A number can be typed in the box. | **Default: N voices (N MB)**: 1,450 voices for each logical processor, at least 1,536, at most 65,536; 1,536 while releases stream | 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240, 16384, 32768, 65536, 131072, 262144 voices, or a number typed, from 64 to 262,144 | At once | Standard |
+| **Automatic limit** | When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up, to the polyphony limit. The status line shows **limit N, N held in time** while it is lowered. | Off | On, off | At once | Standard |
 | **Memory limit** | The most the samples and the voice pool of one organ may take. What happens to a larger organ is under [The memory limit](memory.md#the-memory-limit). | **Default: 95% (N GB)** | **Default: 95% of memory**, **50%**, **60%**, **70%** and **90% of memory**, each with its size; a size set in the file shows as itself | At the next load | Advanced |
 | **Memory kept free (MB)** | A load stops when the free memory of the computer falls to this many megabytes, so the system and other programs keep room. A lower number loads more of a large organ. A number that is too low makes the system move samples to disk. The sound then breaks up. | Empty: 300 MB, or a tenth of the memory when that is less | A number of megabytes, from 50 to half the memory. Global file key `memreserve`, written only when a number is set | At the next load | Advanced |
 
@@ -288,13 +297,13 @@ The console: its keyboards, its pedals, its buttons, its messages and displays. 
 
 | Control | What it does | Default | Range or options | Takes effect and storage | Shown in |
 |---|---|---|---|---|---|
-| **MIDI inputs** | One tick box per MIDI input device, plus inputs Masterpiece opens itself (the JACK MIDI port on Linux, the port made by `--virtual-midi`). A device another program holds is shown as **NAME  -  in use by another program; opened when it is free** and stays ticked; Masterpiece opens it when it is released. | All inputs ticked | Each input on or off | At once. Unticked inputs are kept in the global file as `midiinputoff <name>`. | Both |
-| **Bluetooth MIDI...** | Opens the system's pairing dialog for a Bluetooth MIDI device. Shown where the system offers it. | | | At once | Both |
-| **MIDI outputs** | A tick box per output port, beside the inputs (under them in a narrow window): the ports that light a console's drawstops and receive the console display and the messages of the Console MIDI page. Ticked ports stay listed while disconnected. Reads **None** when the system has no output. | None ticked | Each output port of the system | At once. Global file key `midioutput <name>`, a line per ticked port. | Both |
-| **Default channels** | One box for the pedal and one for each of manuals 1 to 5: the channel each keyboard of an organ comes in on, for organs with no channels saved for them, each with a box for the device it comes from (**Any device**: every device sending on the channel plays it). An organ's own choice keeps it. | **-** (none), **Any device** | **-**, 1 to 16; **Any device** and each device known | At the next organ load; set in the first-run wizard, at once on the organ already loaded unless it has channels of its own. Global file key `consolechannel <role> <channel> [<device>]`, with role 0 for the pedal and 1 onward for the manuals. | Both |
-| **Copy from this organ** | Takes the channels of the organ loaded as the default channels. The line beside it names the defaults, such as **Default for organs with no channels saved: Pedal 1; Manual 1 2**. | | | At once. | Advanced |
-| **Clear default** | Removes the default channels. | | | At once. | Advanced |
-| **Ignore velocity on newly mapped manuals** | A manual mapped from now on plays every key at the same strength, on every organ. Turn it off for velocity-sensitive keyboards. Manuals already mapped keep their own setting, in their MIDI window. | On | On, off | At once, for manuals mapped afterwards. Global file key `newkeyboardsignorevelocity 0`, written only while off. | Both |
+| **MIDI inputs** | One tick box per MIDI input device, plus inputs Masterpiece opens itself (the JACK MIDI port on Linux, the port made by `--virtual-midi`). A device another program holds is shown as **NAME  -  in use by another program; opened when it is free** and stays ticked; Masterpiece opens it when it is released. | All inputs ticked | Each input on or off | At once. Unticked inputs are kept in the global file as `midiinputoff <name>`. | All |
+| **Bluetooth MIDI...** | Opens the system's pairing dialog for a Bluetooth MIDI device. Shown where the system offers it. | | | At once | All |
+| **MIDI outputs** | A tick box per output port, beside the inputs (under them in a narrow window): the ports that light a console's drawstops and receive the console display and the messages of the Console MIDI page. Ticked ports stay listed while disconnected. Reads **None** when the system has no output. | None ticked | Each output port of the system | At once. Global file key `midioutput <name>`, a line per ticked port. | All |
+| **Default channels** | One box for the pedal and one for each of manuals 1 to 5: the channel each keyboard of an organ comes in on, for organs with no channels saved for them, each with a box for the device it comes from (**Any device**: every device sending on the channel plays it). An organ's own choice keeps it. | **-** (none), **Any device** | **-**, 1 to 16; **Any device** and each device known | At the next organ load; set in the first-run wizard, at once on the organ already loaded unless it has channels of its own. Global file key `consolechannel <role> <channel> [<device>]`, with role 0 for the pedal and 1 onward for the manuals. | All |
+| **Copy from this organ** | Takes the channels of the organ loaded as the default channels. The line beside it names the defaults, such as **Default for organs with no channels saved: Pedal 1; Manual 1 2**. | | | At once. | Standard |
+| **Clear default** | Removes the default channels. | | | At once. | Standard |
+| **Ignore velocity on newly mapped manuals** | A manual mapped from now on plays every key at the same strength, on every organ. Turn it off for velocity-sensitive keyboards. Manuals already mapped keep their own setting, in their MIDI window. | On | On, off | At once, for manuals mapped afterwards. Global file key `newkeyboardsignorevelocity 0`, written only while off. | All |
 
 > [!NOTE]
 > The processor holds the MIDI output ports, so lamps, key echo and the console display work with any window open or none. The ports open again at the next start. A port that is not plugged in keeps its name and its tick.
@@ -303,11 +312,11 @@ The console: its keyboards, its pedals, its buttons, its messages and displays. 
 
 | Control | What it does | Default | Range or options | Takes effect and storage | Shown in |
 |---|---|---|---|---|---|
-| **Send stop changes on the MIDI output** | Sends each stop change on the MIDI outputs, on the message the stop was learned on, so that lit drawstops or a pad controller follow the screen. Off by default because a console that echoes what it just received can latch itself into a loop. | Off | On, off | At once. Global file key `midifeedback 1`, written only while on. | Both |
-| **Lit**, **Unlit** | The velocity sent to a button when its stop comes on (on a pad grid it picks the colour), and what it is sent when the stop goes off: a Note Off, or a velocity for a dimmer colour. | 127; **Note Off** | 1 to 127; **Note Off**, 0 to 127 | At once. Global file key `midifeedbackvalues <lit> <unlit>`, `-1` for Note Off, written when not the defaults. | Both |
-| **Send events leave out a console's own message** | For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message. | Off | On, off | At once. Global file key `midisendsholdecho 1`. | Both |
-| **Sustain pedal: controller 64 holds the notes let go** | For directing a choir. While controller 64 is held down, the keys you let go keep sounding, and they stop when it is lifted. The controller works on any channel. A controller 64 learned for something else keeps doing this. | Off | On, off | At once. Global file key `sustainpedal`, written only while on. | Both |
-| **General Cancel also puts the keyboards back on their own manuals** | After controls have moved a keyboard to another manual, General Cancel returns every keyboard to the manual it started on. | Off | On, off | At once. Global file key `cancelresetskeyboards`, written only while on. | Advanced |
+| **Send stop changes on the MIDI output** | Sends each stop change on the MIDI outputs, on the message the stop was learned on, so that lit drawstops or a pad controller follow the screen. Off by default because a console that echoes what it just received can latch itself into a loop. | Off | On, off | At once. Global file key `midifeedback 1`, written only while on. | All |
+| **Lit**, **Unlit** | The velocity sent to a button when its stop comes on (on a pad grid it picks the colour), and what it is sent when the stop goes off: a Note Off, or a velocity for a dimmer colour. | 127; **Note Off** | 1 to 127; **Note Off**, 0 to 127 | At once. Global file key `midifeedbackvalues <lit> <unlit>`, `-1` for Note Off, written when not the defaults. | All |
+| **Send events leave out a console's own message** | For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message. | Off | On, off | At once. Global file key `midisendsholdecho 1`. | All |
+| **Sustain pedal: controller 64 holds the notes let go** | For directing a choir. While controller 64 is held down, the keys you let go keep sounding, and they stop when it is lifted. The controller works on any channel. A controller 64 learned for something else keeps doing this. | Off | On, off | At once. Global file key `sustainpedal`, written only while on. | All |
+| **General Cancel also puts the keyboards back on their own manuals** | After controls have moved a keyboard to another manual, General Cancel returns every keyboard to the manual it started on. | Off | On, off | At once. Global file key `cancelresetskeyboards`, written only while on. | Standard |
 | **Stop changes leave the notes already held alone** | Off, a stop or coupler moved while keys are held sounds or stops on those notes at once, as on a console with electric action. On, the held notes keep the pipes they started with until their keys are let go, and only keys pressed afterwards play the new registration. | Off | On, off | At once. Global file key `stopsleaveheldnotes`, written only while on. | Advanced |
 | **Debounce: when learning, a key counts once held a quarter second** | For a console whose contacts send stray notes: a shorter note is not learned. Controllers and program changes are learned at once. Leave it off for pistons that send only a short note. | Off | On, off | At once. Global file key `learnnoisefilter`, written only while on. | Advanced |
 | **Archive everything played** | Records every MIDI message played into files of their own, one for each stretch of playing. Three boxes beside it: **ends after 10 s of silence**, **30 s**, **1 min**, **2 min**, **5 min** or **10 min** (default 30 s); **up to 100 MB**, **250 MB**, **500 MB**, **1 GB**, **2 GB** or **5 GB** (default 500 MB); **kept 7 days**, **30**, **90** or **365 days** (default 90). Each stretch is a standard MIDI file in `Documents/Masterpiece/Recordings/Archive`, by date. The oldest files go first when the folder passes its size or age. | Off | On, off | At once. Global file keys `archive`, `archivesilence`, `archivemb`, `archivedays`. | Advanced |
@@ -356,12 +365,12 @@ The console's power buttons, and the messages Masterpiece sends to the console. 
 
 | Row | Controls | What each does | Shown in |
 |---|---|---|---|
-| **Power** | **Learn quit**, **Learn power off** | Quit Masterpiece, or quit and shut the computer down, for a console with no screen. Obeyed once Masterpiece has run two minutes, and only on a button held for three seconds; a button whose message has no release is pressed twice within two seconds. Masterpiece saves before it quits. Power off also needs **Allow quitting Masterpiece and shutting the computer down** on the Remote control tab; while it is off a line under the row says so. | Both |
-| **Ready lamp** | **Off**, **Note** or **Controller**; a channel 1 to 16; a number 0 to 127 | A message that lights a lamp once the organ is ready, blinks once a second while one loads and four times a second while a quit or power-off button is held, and goes out with no organ. | Both |
-| | **Lit: hex messages**, **Dark: hex messages** | MIDI messages in hex sent when the lamp lights and when it goes dark, as well as the one above; several are separated by commas (`90 3C 7F, B0 14 7F`). | Both |
-| **On organ load** | Hex messages, **Send now** | Sent each time an organ loads, before any stop moves or lamp lights: for a controller that needs a mode set first, such as a pad grid's programmer layout. Empty sends nothing. **Send now** sends them at once, to try them. | Both |
-| **On organ unload** | Hex messages, **Send now** | Sent when an organ unloads: before the next organ loads, and when the program quits. For a relay that turns the speakers off. | Both |
-| **Score app** | **Learn score page -**, **Learn score page +**, then **Sends**: message, channel and two numbers | A piston learned here turns the page in a score app on a tablet or another program: it sends the message chosen (**Note**, **Controller** or **Program change**) on the MIDI outputs, the first number for the next page and the second for the page before. Default: notes 127 and 126 on channel 16. Teach the same message to the score app. The same buttons turn the page of the program's own score panel. | Both |
+| **Power** | **Learn quit**, **Learn power off** | Quit Masterpiece, or quit and shut the computer down, for a console with no screen. Obeyed once Masterpiece has run two minutes, and only on a button held for three seconds; a button whose message has no release is pressed twice within two seconds. Masterpiece saves before it quits. Power off also needs **Allow quitting Masterpiece and shutting the computer down** on the Remote control tab; while it is off a line under the row says so. | All |
+| **Ready lamp** | **Off**, **Note** or **Controller**; a channel 1 to 16; a number 0 to 127 | A message that lights a lamp once the organ is ready, blinks once a second while one loads and four times a second while a quit or power-off button is held, and goes out with no organ. | All |
+| | **Lit: hex messages**, **Dark: hex messages** | MIDI messages in hex sent when the lamp lights and when it goes dark, as well as the one above; several are separated by commas (`90 3C 7F, B0 14 7F`). | All |
+| **On organ load** | Hex messages, **Send now** | Sent each time an organ loads, before any stop moves or lamp lights: for a controller that needs a mode set first, such as a pad grid's programmer layout. Empty sends nothing. **Send now** sends them at once, to try them. | All |
+| **On organ unload** | Hex messages, **Send now** | Sent when an organ unloads: before the next organ loads, and when the program quits. For a relay that turns the speakers off. | All |
+| **Score app** | **Learn score page -**, **Learn score page +**, then **Sends**: message, channel and two numbers | A piston learned here turns the page in a score app on a tablet or another program: it sends the message chosen (**Note**, **Controller** or **Program change**) on the MIDI outputs, the first number for the next page and the second for the page before. Default: notes 127 and 126 on channel 16. Teach the same message to the score app. The same buttons turn the page of the program's own score panel. | All |
 
 A message field that does not read is outlined in red and keeps its last good value.
 
@@ -412,7 +421,7 @@ The engine switches act at once. The others take effect the next time an organ i
 
 ### Engine switches
 
-Shown in **Advanced**.
+**Standard** shows **Wind model**, **Tremulants** and **Play at the original organ's pitch**. **Advanced** shows every row.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
@@ -426,7 +435,7 @@ Shown in **Advanced**.
 
 ### Memory and sound
 
-Two lists and two switches, shown in both modes. Each takes effect at the next organ load, and any mix of them works.
+Two lists and two switches, shown in every mode. Each takes effect at the next organ load, and any mix of them works.
 
 **Memory** says how the samples are held, from the most memory to the least.
 
@@ -449,7 +458,7 @@ The two lists and the switches are explained in [Memory, loading and streaming](
 
 ### Memory details
 
-Shown in **Advanced**.
+**Standard** shows **Preload**, **Bits per sample** and **Releases**. **Advanced** shows every row.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
@@ -466,7 +475,7 @@ A change to a setting that decides what the sample cache holds (resident format,
 
 ### Releases
 
-Shown in **Advanced**.
+**Standard** shows **Release length**. **Advanced** shows every row.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
@@ -585,6 +594,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 |---|---|---|
 | `reopenlastorgan` | `1` or `0`. Always written. | **Reopen the last organ when Masterpiece starts** on the General page |
 | `startfullscreen` | `1` while the setting is on; absent while it is off. | **Start Masterpiece in full screen** on the General page |
+| `organsopenon` | `panel` or `twopanels`; absent for the console. | **Open organs on** on the General page |
 | `updatecheck` | `0` when the update check is off; absent while it is on. | **Check for updates daily** on the Diagnostics page |
 | `updatecheckedat` | Seconds since 1970 of the last update check. | The update check |
 | `api`, `apiport`, `apiwrite`, `apitoken`, `apipoweroff`, `apilocal`, `apisysex`, `apisysexunit`, `apiosc`, `apioscport` | The remote control settings. | The **Remote control** page |
@@ -633,7 +643,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `playerbar` | `0`. Written only while the bar is closed. | **View > Player bar** |
 | `topbar` | The controls of the top bar in their order, with commas between them: `volume`, `set`, `frame`, `tuning`, `save`, `panic`, `cancel`, `record`, `showscope`, `setscope`, `metronome`, `midi`, `fullscreen`, `space`; `none` for no control. Written only when not the standard bar. | **View > Arrange top bar...** |
 | `narrowstrips` | `1`. Written only while on. | **Narrow strips** on the Outputs and the Levels pages |
-| `displaymode` | `simple` or `professional`. Always written. | **Display mode** on the General page (`professional` is **Advanced**) |
+| `displaymode` | `simple`, `standard` or `professional`. Always written. | **Display mode** on the General page (`professional` is **Advanced**) |
 | `fasterengine`, `realtimethreads` (`audiopriority` on Android), `everyprocessor`, `bindthreads` | `1` or `0`. Always written. | The Performance page |
 | `renderthreads` | The number of render threads, `0` for automatic. Always written. | **Render threads** on the Performance page |
 | `midiinputoff` | A device name. One line per unticked input. | **MIDI inputs** |

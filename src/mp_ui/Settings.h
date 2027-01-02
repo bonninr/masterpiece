@@ -8,6 +8,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "DisplayLevels.h"
 #include "MixerStrip.h"
 #include "Scopes.h"
 #include "ScrollHost.h"
@@ -106,12 +107,14 @@ private:
       if (onResize) onResize();
     }
   } footer_;
-  // Shows the rows of this part, fewer in Simple mode (General > Display mode).
+  // Shows the rows of this part that the display mode has (General > Display
+  // mode), and the next one's after More.
   void applyPart();
 
   MasterpieceProcessor& proc_;
   const Part part_;
-  bool shownSimple_ = false;
+  MoreButton more_{proc_};
+  DisplayMode shownMode_ = DisplayMode::Simple;
   int fittedHeight_ = 0;
 
   // Settings here apply live, so leaving is not by itself a decision: the
@@ -220,8 +223,8 @@ private:
   juce::TextButton packageDirClear_{TRANS("Clear")};
   std::unique_ptr<juce::FileChooser> packageDirChooser_;
   void showPackageDir();
-  // Simple or Advanced, first on the General tab: it decides what every
-  // settings tab shows (#634).
+  // Simple, Standard or Advanced, first on the General tab: it decides what
+  // every settings tab shows (#634).
   juce::Label displayModeLabel_;
   juce::ComboBox displayMode_;
   juce::Label organRootLabel_;
@@ -258,6 +261,8 @@ private:
   juce::ToggleButton loadTicks_{TRANS("Click at each 10% while loading")};
   juce::ToggleButton reopen_{TRANS("Reopen the last organ when Masterpiece starts")};
   juce::ToggleButton fullScreenStart_{TRANS("Start Masterpiece in full screen")};
+  juce::Label openOnLabel_;
+  juce::ComboBox openOn_;
   juce::ToggleButton stopGlow_{TRANS("Glow on drawn stops")};
   juce::ToggleButton faster_{TRANS("Faster audio engine")};
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
@@ -439,9 +444,11 @@ private:
   MasterpieceProcessor& proc_;
   juce::AudioDeviceManager& devices_;
   const Part part_;
-  // Shows the rows of this part, in the display mode chosen in View.
+  // Shows the rows of this part that the display mode has, and the next one's
+  // after More.
   void applyPart();
-  bool shownSimple_ = false;
+  MoreButton more_{proc_};
+  DisplayMode shownMode_ = DisplayMode::Simple;
   int contentHeight_ = 0;
   juce::Label inputsLabel_, outputsLabel_, keyboardsLabel_;
   std::vector<std::unique_ptr<juce::ToggleButton>> inputs_;
@@ -923,7 +930,8 @@ private:
   juce::ToggleButton osc_{TRANS("Answer the same requests over OSC")};
   juce::TextEditor port_, token_, oscPort_;
   juce::TextButton open_{TRANS("Open in the browser")};
-  bool shownSimple_ = false;
+  MoreButton more_{proc_};
+  DisplayMode shownMode_ = DisplayMode::Simple;
 };
 
 class DisplayPanel : public juce::Component, private juce::Timer {

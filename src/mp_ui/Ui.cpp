@@ -3003,6 +3003,14 @@ void MasterpieceEditor::takeInOrgan() {
   // again if the player wants it. The tab strip shows the page drawn.
   underList_ = baseView();
   setView(baseView());
+  // Every organ on its stops, when the player wants it so: the first panel
+  // that is a tab here.
+  if (proc_.organsOpenOn() != OrgansOpenOn::Console)
+    for (size_t i = 0; i < panels_.size(); ++i)
+      if (panelWindows_[i] == nullptr && !panels_[i]->layout().tabHidden) {
+        setView({MainView::Kind::Panel, static_cast<int>(i)});
+        return;
+      }
   // The tab the player last used on this organ, as they left it (#1271).
   if (const auto last = proc_.lastTab(); last.isNotEmpty())
     if (const int tab = pageTabs_.getTabNames().indexOf(last); tab > 0 && pageTabs_.isVisible()) {
@@ -3550,7 +3558,16 @@ void MasterpieceEditor::loadPanels() {
   // The panels are read again: none of them is on screen.
   if (view_.kind == MainView::Kind::Panel) view_ = baseView();
   if (underList_.kind == MainView::Kind::Panel) underList_ = baseView();
-  const auto layouts = loadPanelLayouts(proc_);
+  auto layouts = loadPanelLayouts(proc_);
+  // An organ with no panel gets one when every organ opens on its stops. It
+  // is written down once the player saves it.
+  const auto openOn = proc_.organsOpenOn();
+  juce::Rectangle<int> beside;
+  if (layouts.empty() && openOn != OrgansOpenOn::Console && proc_.loadedOrganFile() != juce::File()) {
+    if (openOn == OrgansOpenOn::TwoPanels && pagesCanFloat()) beside = besideScreen();
+    if (const auto sections = panelSections(proc_); !sections.empty())
+      layouts = openingPanels(sections, !beside.isEmpty());
+  }
   for (size_t i = 0; i < layouts.size(); ++i) {
     panels_.push_back(std::make_unique<PanelView>(proc_, static_cast<int>(i), layouts[i]));
     panelWindows_.emplace_back();
@@ -3559,7 +3576,17 @@ void MasterpieceEditor::loadPanels() {
     wirePanel(index);
     addChildComponent(*view);
     if (layouts[i].detached && !kMobile) setPanelDetached(index, true);
+    if (auto& w = panelWindows_[i]; w != nullptr && !beside.isEmpty()) w->setBounds(beside);
   }
+}
+
+juce::Rectangle<int> MasterpieceEditor::besideScreen() const {
+  const auto& displays = juce::Desktop::getInstance().getDisplays();
+  const auto* here = displays.getDisplayForRect(getScreenBounds());
+  // A title bar above it, and the frame at its edges.
+  for (const auto& d : displays.displays)
+    if (here != nullptr && &d != here) return d.userArea.reduced(8).withTrimmedTop(32);
+  return {};
 }
 
 void MasterpieceEditor::rebuildPageTabs() {
@@ -4423,6 +4450,55 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::helpMenu() {
                      }};
 }
 
+// The entries of each menu that stand under a last entry More below a display
+// mode, by the numbers their handlers know; a submenu by its first entry's.
+// What is done once for an organ or for a console is there, what a player does
+// every day stays in the menu itself.
+static const std::map<int, DisplayMode>& menuLevels(size_t index) {
+  constexpr auto standard = DisplayMode::Standard, advanced = DisplayMode::Advanced;
+  static const std::map<int, DisplayMode> levels[] = {
+      // File: settings files.
+      {{20, standard}, {21, standard}, {22, standard}},
+      // Organ: another organ's settings, MIDI in turn, the console's profile.
+      {{6, advanced}, {9, standard}, {11, advanced}, {10, advanced}},
+      // View: a panel's name, the keys' light, sizes, the top bar, the window.
+      {{1200, standard}, {13, standard}, {24, standard}, {28, standard}, {27, advanced}, {31, advanced},
+       {17, advanced}, {18, standard}, {21, advanced}},
+      // Settings: every page, as in its window.
+      {},
+      // Window: statistics, MIDI monitor, virtual displays, controllers.
+      {{24, advanced}, {28, standard}, {26, advanced}, {27, advanced}},
+      // Help.
+      {}};
+  return levels[std::min(index, std::size(levels) - 1)];
+}
+
+int MasterpieceEditor::foldMenu(juce::PopupMenu& menu, size_t index, DisplayMode mode) {
+  const auto& levels = menuLevels(index);
+  juce::PopupMenu kept, more;
+  int folded = 0;
+  for (juce::PopupMenu::MenuItemIterator it(menu); it.next();) {
+    const auto& item = it.getItem();
+    if (item.isSeparator) {
+      kept.addSeparator();
+      continue;
+    }
+    int id = item.itemID;
+    if (item.subMenu != nullptr)
+      if (juce::PopupMenu::MenuItemIterator first(*item.subMenu); first.next()) id = first.getItem().itemID;
+    const auto level = levels.find(id);
+    const bool under = level != levels.end() && level->second > mode;
+    (under ? more : kept).addItem(item);
+    folded += under ? 1 : 0;
+  }
+  // For one or two entries More would save next to nothing.
+  if (folded < 3) return 0;
+  kept.addSeparator();
+  kept.addSubMenu(TRANS("More"), more);
+  menu = kept;
+  return folded;
+}
+
 MasterpieceEditor::MenuChoice MasterpieceEditor::topMenu(size_t index) {
   auto choice = index == 0   ? fileMenu()
                 : index == 1 ? organMenu()
@@ -4430,6 +4506,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::topMenu(size_t index) {
                 : index == 3 ? settingsMenu()
                 : index == 4 ? windowMenu()
                              : helpMenu();
+  foldMenu(choice.menu, index, proc_.displayMode());
   if (!macMenuBar_) fitMenu(choice.menu, roomBelowMenus(), getLookAndFeel());
   return choice;
 }

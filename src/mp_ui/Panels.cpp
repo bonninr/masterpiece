@@ -692,6 +692,25 @@ bool savePanelLayouts(const MasterpieceProcessor& p, const std::vector<PanelLayo
   return mp::writeTextFile(f, juce::String(text));
 }
 
+std::vector<PanelLayout> openingPanels(const std::vector<PanelSection>& sections, bool halves) {
+  PanelLayout here, beside;
+  here.fitToWindow = beside.fitToWindow = true;
+  beside.detached = true;
+  size_t total = 0;
+  for (const auto& s : sections) total += s.elements.size();
+  size_t cut = 0, before = 0, least = total;
+  for (size_t i = 0; i + 1 < sections.size(); ++i) {
+    before += sections[i].elements.size();
+    const size_t apart = before * 2 > total ? before * 2 - total : total - before * 2;
+    if (apart >= least) continue;
+    least = apart;
+    cut = i + 1;
+  }
+  if (!halves || cut == 0) return {here};
+  for (size_t i = 0; i < sections.size(); ++i) (i < cut ? beside : here).sectionsOff.insert(sections[i].key);
+  return {here, beside};
+}
+
 // ---- colours -----------------------------------------------------------------
 
 juce::StringArray panelSchemeNames() {

@@ -110,6 +110,12 @@ std::vector<PanelLayout> loadPanelLayouts(const MasterpieceProcessor& p);
 bool savePanelLayouts(const MasterpieceProcessor& p, const std::vector<PanelLayout>& panels);
 constexpr int kMaxPanels = 10;
 
+// What an organ with no panel of its own opens on (Settings > General): every
+// section on one panel, sized to the window; or, by halves, the first sections
+// there and the others on a second panel with a window of its own, cut where
+// the two hold the most equal number of elements. One section alone is not cut.
+std::vector<PanelLayout> openingPanels(const std::vector<PanelSection>& sections, bool halves);
+
 // Colours. In every scheme the text contrasts with its rectangle, lit or not.
 enum class PanelScheme { Dark = 0, Light = 1, HighContrast = 2, ByDivision = 3 };
 juce::StringArray panelSchemeNames();
