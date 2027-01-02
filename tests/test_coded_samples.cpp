@@ -291,10 +291,7 @@ void compareAs(const std::string& what, const Playing& plainPlaying, const Playi
     MP_CHECK(a.glances && b.glances, label + ": the table beside the voices says what they say");
     MP_CHECK(b.started == static_cast<int>(codedPlaying.ratios.size()),
              label + ": every coded voice starts");
-    // Adaptive ones unpack whole blocks in their loops alone.
-    const auto& attack = codedPlaying.attack->coded;
-    if (attack == nullptr || !mp::splitRiceIsAdaptive(*attack))
-      MP_CHECK(b.decoded > 0, label + ": the coded voices decode");
+    MP_CHECK(b.decoded > 0, label + ": the coded voices decode");
     MP_CHECK(rms(a.out) > 0.01, label + ": the note sounds");
     MP_CHECK(same(worst), label + ": coded plays what plain plays (worst difference " +
                               std::to_string(worst) + ")");

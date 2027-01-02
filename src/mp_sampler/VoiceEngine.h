@@ -1609,8 +1609,12 @@ public:
   // render threads up: that many wait for memory when a chord's blocks are
   // decoded whole. Fewer wait for their own arithmetic, and whole blocks take
   // less of it. The switch MP_FEAT_GROUP_READS=0 keeps it off.
-  // The sound is the same to the bit. Before playing starts. Adaptive samples
-  // are read so on any number (DecodeScratch::adaptiveReads).
+  // The sound is the same to the bit. Before playing starts.
+  // Adaptive samples are read so from this many on. With fewer, the memory
+  // keeps up with whole blocks: the streamer thread decodes them ahead, and
+  // they serve the next strike of the same pipe. By groups the render threads
+  // decode everything, and a chord of Friesach took a quarter more of four.
+  static constexpr size_t kAdaptiveReadThreads = 6;
   static constexpr int kGroupReadThreads = 17;
   void setGroupReads(bool on, bool tails = true);
   bool groupReads() const { return !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads; }
