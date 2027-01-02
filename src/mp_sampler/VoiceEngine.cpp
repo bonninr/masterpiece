@@ -417,7 +417,7 @@ void VoiceEngine::applyGroupReads() {
   const bool on = groupReads_ >= 0 ? groupReads_ == 1
                                    : lastThreads_ >= kGroupReadThreads && featureOn("group-reads", true);
   groupReadsNow_ = on;
-  adaptiveReadsNow_ = groupReads_ < 0 && lastThreads_ >= static_cast<int>(kAdaptiveReadThreads) && featureOn("adaptive-pieces", true);
+  adaptiveReadsNow_ = groupReads_ < 0 && featureOn("adaptive-pieces", true);
   for (auto& s : decodeScratch_)
     if (s != nullptr) {
       s->groupReads = on;

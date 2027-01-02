@@ -1601,10 +1601,8 @@ public:
   // render threads up: that many wait for memory when a chord's blocks are
   // decoded whole. Fewer wait for their own arithmetic, and whole blocks take
   // less of it. The switch MP_FEAT_GROUP_READS=0 keeps it off.
-  // The sound is the same to the bit. Before playing starts.
-  // Adaptive samples are read so from this many on: with fewer, the memory
-  // keeps up with whole blocks, which serve the next strike of the same pipe.
-  static constexpr size_t kAdaptiveReadThreads = 6;
+  // The sound is the same to the bit. Before playing starts. Adaptive samples
+  // are read so on any number (DecodeScratch::adaptiveReads).
   static constexpr int kGroupReadThreads = 17;
   void setGroupReads(bool on, bool tails = true);
   bool groupReads() const { return !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads; }

@@ -128,9 +128,11 @@ struct DecodeScratch {
   // an attack up to its loop, a tail. A loop's blocks come from the cache, as
   // they are read round after round.
   bool groupReads = true;
-  // Adaptive samples so whatever groupReads says. A struck chord unpacked a
-  // block of 4096 frames for each pipe's first few hundred.
-  bool adaptiveReads = false;
+  // Adaptive samples so whatever groupReads says, on every number of threads.
+  // A struck chord unpacked a block of 4096 frames for each pipe's first few
+  // hundred: on four threads a stroke of 384 pipes took up to ten times its
+  // time.
+  bool adaptiveReads = true;
   bool byGroups(const SplitRiceStream& s) const {
     return (groupReads || (adaptiveReads && splitRiceIsAdaptive(s))) && splitRiceHasGroups(s);
   }
