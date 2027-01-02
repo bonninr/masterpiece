@@ -3191,6 +3191,8 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
           setScopeArmed(action.toggled ? !scopeArmed() : action.engage);
           return true;
         case MidiTargetKind::PlayerDivisional:
+          // Named by its manual, with no organ loaded: nothing to press.
+          if (action.targetId < 0) return true;
           pressDivisional(playerDivisionalDivision(action.targetId),
                           playerDivisionalPiston(action.targetId));
           // The same piston on the other manuals it is learned for (#637).
@@ -3199,6 +3201,7 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
               pressDivisional(playerDivisionalDivision(b.targetId), playerDivisionalPiston(b.targetId));
           return true;
         case MidiTargetKind::PlayerDivisionalCancel:
+          if (action.targetId < 0) return true;
           pressDivisionalCancel(action.targetId);
           if (action.alsoDrives != nullptr)
             for (const auto& b : *action.alsoDrives) pressDivisionalCancel(b.targetId);
@@ -5274,6 +5277,11 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (sharedPistonCounts())
     text << "sharedpistoncounts " << sharedCounts_[0] << " " << sharedCounts_[1] << " " << sharedCounts_[2] << " "
          << sharedCounts_[3] << "\n";
+  if (!consoleDivisionals_.empty()) {
+    text << "consoledivisionals";
+    for (const int n : consoleDivisionals_) text << " " << n;
+    text << "\n";
+  }
   for (const auto& t : savedTemperaments_) text << "savedtemperament " << juce::String::fromUTF8(t.c_str()) << "\n";
   if (!updateCheck_) text << "updatecheck 0\n";
   if (updateCheckedAt_ > 0) text << "updatecheckedat " << updateCheckedAt_ << "\n";
@@ -5686,6 +5694,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   // Off unless the file keeps them (#1509).
   sharedCounts_[0] = sharedCounts_[1] = sharedCounts_[2] = 0;
   sharedCounts_[3] = -1;
+  consoleDivisionals_.clear();
   defaultWindRealism_ = 1;
   defaultOrganCache_ = OrganCache::AsProgram;
   startVolumeDb_ = 0.0f;
@@ -5737,6 +5746,9 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // The scoped pistons' count came later (#1774): a file without it
       // leaves each organ its own until the next change.
       sharedCounts_[3] = parts.size() > 3 ? std::max(0, parts[3].getIntValue()) : -1;
+    } else if (key == "consoledivisionals") {
+      for (const auto& n : juce::StringArray::fromTokens(val, " ", ""))
+        if (n.isNotEmpty() && n.containsOnly("0123456789")) consoleDivisionals_.insert(n.getIntValue());
     } else if (key == "savedtemperament") {
       const std::string choice = val.trim().toStdString();
       std::string name;
@@ -7040,6 +7052,14 @@ static juce::String consoleFileText(const MidiMap& console, const MidiMap& previ
   return text;
 }
 
+// A divisional by the console's manual as one number (consoleDivisionals_),
+// -1 for anything else.
+static int consoleDivisional(MidiTargetKind kind, Id byManual) {
+  if (byManual >= 0 || !MidiMap::isDivisionalPiston(kind)) return -1;
+  const Id code = -byManual - 1;
+  return static_cast<int>(kind == MidiTargetKind::PlayerDivisional ? code : code * 100);
+}
+
 // True when a console button works one of the player's own pistons there.
 static bool worksConsoleTarget(const MidiMap& map, const MidiSource& source) {
   const auto& rows = map.bindings();
@@ -7157,14 +7177,26 @@ bool MasterpieceProcessor::saveMidiMap() const {
       byManual[{b.targetKind, m}].push_back(c);
     }
     // What the console file held by manual for pistons this organ has none
-    // for: another organ's, kept.
+    // for: another organ's, kept. One of a piston it has, whose button works
+    // nothing here any more, was cleared, and came back at the next load.
     {
       std::map<Key, std::vector<MidiBinding>> kept;
+      const bool read = consoleMidiRead_.load(std::memory_order_acquire);
+      MidiMap here;
+      if (read && !ownButtons) here.fromText(all);
+      const auto cleared = [&](const MidiBinding& b) {
+        if (!read || (loadedOdf_ != juce::File() && divisionalFromManual(b.targetKind, b.targetId) == 0)) return false;
+        if (b.alongside) return true;  // in use here whatever else its button works
+        MidiSource source = b.source;
+        if (source.deviceId != MidiDeviceMap::kAnyDevice)
+          source.deviceId = here.devices().idFor(previous.devices().nameFor(b.source.deviceId),
+                                                 previous.devices().identifierFor(b.source.deviceId));
+        const auto& rows = here.bindings();
+        return std::none_of(rows.begin(), rows.end(), [&](const MidiBinding& h) { return h.source == source; });
+      };
+      std::map<Key, std::vector<MidiSource>> was, is;
       for (const auto& b : previous.bindings())
-        if (!ownButtons &&
-            (b.targetKind == MidiTargetKind::PlayerDivisional ||
-             b.targetKind == MidiTargetKind::PlayerDivisionalCancel) &&
-            b.targetId < 0 && byManual.count({b.targetKind, b.targetId}) == 0) {
+        if (!ownButtons && MidiMap::isDivisionalPiston(b.targetKind) && b.targetId < 0) {
           // Its device by name: the old file numbers its devices in its own
           // order, and the number alone names another device here (#1554).
           MidiBinding c = b;
@@ -7175,8 +7207,25 @@ bool MasterpieceProcessor::saveMidiMap() const {
           // the player's own: bound again here, it took the button back at
           // the next load (#1214).
           if (!c.alongside && worksConsoleTarget(console, c.source)) continue;
-          kept[{b.targetKind, b.targetId}].push_back(c);
+          const Key key{b.targetKind, b.targetId};
+          was[key].push_back(c.source);
+          if (byManual.count(key) == 0 && !cleared(b)) kept[key].push_back(c);
         }
+      // Learned or cleared with no organ loaded, a divisional is the
+      // console's from then on (consoleDivisionals_).
+      if (read && loadedOdf_ == juce::File()) {
+        for (const auto& [key, list] : byManual)
+          for (const auto& c : list) is[key].push_back(c.source);
+        const size_t before = consoleDivisionals_.size();
+        for (const auto* side : {&was, &is})
+          for (const auto& entry : *side) {
+            const auto& a = was[entry.first];
+            const auto& b = is[entry.first];
+            if (!std::is_permutation(a.begin(), a.end(), b.begin(), b.end()))
+              consoleDivisionals_.insert(consoleDivisional(entry.first.first, entry.first.second));
+          }
+        if (consoleDivisionals_.size() != before) writeGlobalFile();
+      }
       for (auto& [key, list] : kept) byManual.emplace(key, std::move(list));
     }
     // A button kept for both works both: the divisional beside the other.
@@ -7262,11 +7311,15 @@ void MasterpieceProcessor::applyConsoleMidi() {
     juce::Logger::writeToLog("midi: line " + juce::String(u.number) + " of " + cf.getFileName() +
                              " not read, kept in the file: " + juce::String::fromUTF8(u.text.c_str()));
   // An organ with combination buttons of its own takes none of the console's.
-  const bool ownButtons = organOwnsCombinationButtons_;
+  const bool ownButtons = organOwnsCombinationButtons_, noOrgan = loadedOdf_ == juce::File();
   MidiMap ownCombinations;
   if (ownButtons) {
     dropCombinationButtons(console);
     takeCombinationButtons(ownCombinations, midiMap_);
+  } else if (!noOrgan && !consoleDivisionals_.empty()) {
+    midiMap_.removeBindings([this](const MidiBinding& b) {
+      return consoleDivisionals_.count(consoleDivisional(b.targetKind, divisionalByManual(b.targetKind, b.targetId))) != 0;
+    });
   }
   // An organ's own file can still hold the player's generals and the like,
   // saved before they had a file of their own (#103). They stay beside the
@@ -7301,10 +7354,15 @@ void MasterpieceProcessor::applyConsoleMidi() {
     if (taken.count(b.source) == 0) midiMap_.bindFrom(own, b);
   // The console's divisional pistons by manual (#1259), on the division that
   // manual plays here, unless this organ maps that piston itself.
+  // With no organ loaded they stay by their manual, as the page in Settings
+  // lists them then (#1910).
+  std::set<std::pair<MidiTargetKind, Id>> mappedHere;
+  for (const auto& b : midiMap_.bindings())
+    if (MidiMap::isDivisionalPiston(b.targetKind)) mappedHere.insert({b.targetKind, b.targetId});
   for (const auto& b : console.bindings()) {
-    const Id id = divisionalFromManual(b.targetKind, b.targetId);
-    if (id == 0 || (taken.count(b.source) != 0 && !b.alongside) || !midiMap_.bindingsFor(b.targetKind, id).empty())
-      continue;
+    const Id id = noOrgan ? divisionalByManual(b.targetKind, std::min<Id>(b.targetId, 0))
+                          : divisionalFromManual(b.targetKind, b.targetId);
+    if (id == 0 || (taken.count(b.source) != 0 && !b.alongside) || mappedHere.count({b.targetKind, id}) != 0) continue;
     MidiBinding here = b;
     here.targetId = id;
     // A button this organ gives a stop of its own stays the stop's.
@@ -7348,13 +7406,13 @@ const std::vector<PlayerCombinations::Division>& MasterpieceProcessor::playedRow
 }
 
 Id MasterpieceProcessor::divisionalByManual(MidiTargetKind kind, Id targetId) const {
-  if (targetId <= 0) return 0;
+  if (targetId == 0 || !MidiMap::isDivisionalPiston(kind)) return 0;
+  if (targetId < 0) return targetId;  // learned with no organ loaded
   const bool piston = kind == MidiTargetKind::PlayerDivisional;
-  if (!piston && kind != MidiTargetKind::PlayerDivisionalCancel) return 0;
   const Id division = piston ? playerDivisionalDivision(targetId) : targetId;
   const int slot = PlayerCombinations::manualSlot(model_, playedRows(), division);
   if (slot < 0) return 0;
-  return piston ? -(1 + slot * 100 + playerDivisionalPiston(targetId)) : -(1 + slot);
+  return piston ? divisionalOnManual(slot, playerDivisionalPiston(targetId)) : divisionalCancelOnManual(slot);
 }
 
 Id MasterpieceProcessor::divisionalFromManual(MidiTargetKind kind, Id byManual) const {
@@ -7524,7 +7582,10 @@ void MasterpieceProcessor::setConsolePedalChoice(Id shoe, int n) {
 void MasterpieceProcessor::clearOrganMidi() {
   {
     const AudioLock audio(*this);
-    midiMap_.removeBindings([](const MidiBinding& b) { return !MidiMap::isConsoleTarget(b.targetKind); });
+    // The divisionals are the console's too, by their manual.
+    midiMap_.removeBindings([this](const MidiBinding& b) {
+      return !MidiMap::isConsoleTarget(b.targetKind) && divisionalByManual(b.targetKind, b.targetId) == 0;
+    });
     pedalsFromConsole_.clear();
     pedalChoices_.clear();
     pistonLamps_.clear();
@@ -7614,7 +7675,11 @@ void MasterpieceProcessor::clearDefaultConsole() {
 
 void MasterpieceProcessor::readConsoleMidi() {
   const AudioLock audio(*this);
-  if (loadedOdf_ != juce::File() || consoleMidiRead_.load(std::memory_order_acquire)) return;
+  if (loadedOdf_ != juce::File()) return;
+  applySharedPistonCounts();
+  if (consoleMidiRead_.load(std::memory_order_acquire)) return;
+  // What the last organ leaves when the next one does not load.
+  midiMap_.removeBindings([](const MidiBinding& b) { return !MidiMap::isConsoleTarget(b.targetKind); });
   const bool dirty = midiMapDirty_.load(std::memory_order_acquire);
   applyConsoleMidi();
   midiMapDirty_.store(dirty, std::memory_order_release);
@@ -10830,7 +10895,7 @@ void MasterpieceProcessor::applySharedPistonCounts() {
   player_.setDivisionalCount(sharedCounts_[1]);
   player_.setReversibleCount(sharedCounts_[2]);
   if (scoped) player_.setScopedCount(sharedCounts_[3]);
-  combinationsDirty_.store(true, std::memory_order_release);
+  if (loadedOdf_ != juce::File()) combinationsDirty_.store(true, std::memory_order_release);
 }
 
 void MasterpieceProcessor::clearReversible(int n) {
@@ -14619,6 +14684,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrgan(
       couplers_.reset(model_);
       pipeById_.clear();
       loadedOdf_ = juce::File();
+      consoleMidiRead_.store(false, std::memory_order_release);
+      readConsoleMidi();
     } catch (...) {
     }
     LoadResult r;
@@ -16017,6 +16084,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // the next save wrote that over the real one -- the stops left out came
     // back after a cancelled load (#129).
     loadedOdf_ = juce::File();
+    // Nor does the last organ's MIDI map belong to anything: the console's own
+    // buttons stay, as at a start with no organ.
+    consoleMidiRead_.store(false, std::memory_order_release);
+    readConsoleMidi();
     voices_.setSampleProvider(samples_.provider());
     loadProgress_.phase.store(outOfMemory ? LoadProgress::Phase::Failed
                                           : LoadProgress::Phase::Cancelled,

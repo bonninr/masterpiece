@@ -102,6 +102,45 @@ void PistonButton::mouseUp(const juce::MouseEvent& e) {
 
 juce::String describeBinding(const MidiBinding& b) { return describe(b); }
 
+// ------------------------------------------------------------ their numbers
+
+int pistonCount(const MasterpieceProcessor& p, Pistons kind) {
+  const auto& pc = p.playerCombinations();
+  switch (kind) {
+    case Pistons::Generals: return pc.generalCount();
+    case Pistons::Divisionals: return pc.divisionalCount();
+    case Pistons::Reversibles: return pc.reversibleCount();
+    case Pistons::Scoped: return pc.scopedCount();
+    case Pistons::Frames: break;
+  }
+  return p.frameButtons();
+}
+
+int mostPistons(Pistons kind) {
+  return kind == Pistons::Generals      ? PlayerCombinations::kMaxGenerals
+         : kind == Pistons::Divisionals ? PlayerCombinations::kMaxDivisionals
+         : kind == Pistons::Reversibles ? PlayerCombinations::kMaxReversibles
+         : kind == Pistons::Scoped      ? PlayerCombinations::kMaxScoped
+                                        : 100;
+}
+
+void stepPistonCount(MasterpieceProcessor& p, Pistons kind, int direction) {
+  const int now = pistonCount(p, kind), tens = (now + direction * 10) / 10 * 10;
+  const auto& pc = p.playerCombinations();
+  switch (kind) {
+    case Pistons::Generals:
+      p.setPlayerPistonCounts(PlayerCombinations::steppedGeneralCount(now, direction), pc.divisionalCount());
+      break;
+    case Pistons::Divisionals: p.setPlayerPistonCounts(pc.generalCount(), now + direction); break;
+    case Pistons::Reversibles: p.setReversibleCount(tens); break;
+    case Pistons::Scoped: p.setScopedCount(tens); break;
+    case Pistons::Frames: p.setFrameButtons(tens); return;
+  }
+  // Kept with an organ's combinations. Chosen with none loaded, the numbers
+  // are every organ's: they have nowhere else to stay (#1910).
+  if (p.loadedOrganFile() == juce::File()) p.setSharedPistonCounts(true);
+}
+
 // ------------------------------------------------------- CombinationsPanel
 
 CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
@@ -219,14 +258,14 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   for (auto* b : {&fewerFrames_, &moreFrames_}) addAndMakeVisible(*b);
   fewerFrames_.setTooltip(TRANS("Show ten frames fewer"));
   moreFrames_.setTooltip(TRANS("Show ten frames more"));
-  fewerFrames_.onClick = [this] {
-    proc_.setFrameButtons(proc_.frameButtons() - 10);
-    rebuild();
+  const auto step = [this](Pistons kind, int direction) {
+    return [this, kind, direction] {
+      stepPistonCount(proc_, kind, direction);
+      rebuild();
+    };
   };
-  moreFrames_.onClick = [this] {
-    proc_.setFrameButtons(proc_.frameButtons() + 10);
-    rebuild();
-  };
+  fewerFrames_.onClick = step(Pistons::Frames, -1);
+  moreFrames_.onClick = step(Pistons::Frames, 1);
   addAndMakeVisible(stepBack100_);
   stepBack100_.setTooltip(TRANS("A hundred frames back"));
   stepBack100_.onClick = [this] { proc_.stepperJump(-100); };
@@ -260,14 +299,8 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   moreGenerals_.setTooltip(TRANS("Show more generals"));
   fewerDivisionals_.setTooltip(TRANS("Show fewer divisionals on each division"));
   moreDivisionals_.setTooltip(TRANS("Show more divisionals on each division"));
-  auto changeCounts = [this](int dg, int dd) {
-    const auto& pc = proc_.playerCombinations();
-    proc_.setPlayerPistonCounts(PlayerCombinations::steppedGeneralCount(pc.generalCount(), dg),
-                                pc.divisionalCount() + dd);
-    rebuild();
-  };
-  fewerGenerals_.onClick = [changeCounts] { changeCounts(-1, 0); };
-  moreGenerals_.onClick = [changeCounts] { changeCounts(1, 0); };
+  fewerGenerals_.onClick = step(Pistons::Generals, -1);
+  moreGenerals_.onClick = step(Pistons::Generals, 1);
   addChildComponent(readyMade_);
   readyMade_.setTooltip(TRANS("PP, P, MF, F, Plein jeu and Tutti, built from this organ's stop names, in the "
                               "generals not yet set"));
@@ -317,8 +350,8 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
         }));
   };
 
-  fewerDivisionals_.onClick = [changeCounts] { changeCounts(0, -1); };
-  moreDivisionals_.onClick = [changeCounts] { changeCounts(0, 1); };
+  fewerDivisionals_.onClick = step(Pistons::Divisionals, -1);
+  moreDivisionals_.onClick = step(Pistons::Divisionals, 1);
 
   addAndMakeVisible(divisionalsLabel_);
   styleHeading(divisionalsLabel_, TRANS("Divisionals"));
@@ -328,25 +361,15 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   for (auto* b : {&fewerReversibles_, &moreReversibles_}) addAndMakeVisible(*b);
   fewerReversibles_.setTooltip(TRANS("Show ten reversibles fewer"));
   moreReversibles_.setTooltip(TRANS("Show ten reversibles more"));
-  const auto stepReversibles = [this](int d) {
-    const int now = proc_.playerCombinations().reversibleCount();
-    proc_.setReversibleCount((now + d * 10) / 10 * 10);
-    rebuild();
-  };
-  fewerReversibles_.onClick = [stepReversibles] { stepReversibles(-1); };
-  moreReversibles_.onClick = [stepReversibles] { stepReversibles(1); };
+  fewerReversibles_.onClick = step(Pistons::Reversibles, -1);
+  moreReversibles_.onClick = step(Pistons::Reversibles, 1);
   addAndMakeVisible(scopedLabel_);
   styleHeading(scopedLabel_, TRANS("Scoped pistons"));
   for (auto* b : {&fewerScoped_, &moreScoped_}) addAndMakeVisible(*b);
   fewerScoped_.setTooltip(TRANS("Show ten scoped pistons fewer"));
   moreScoped_.setTooltip(TRANS("Show ten scoped pistons more"));
-  const auto stepScoped = [this](int d) {
-    const int now = proc_.playerCombinations().scopedCount();
-    proc_.setScopedCount((now + d * 10) / 10 * 10);
-    rebuild();
-  };
-  fewerScoped_.onClick = [stepScoped] { stepScoped(-1); };
-  moreScoped_.onClick = [stepScoped] { stepScoped(1); };
+  fewerScoped_.onClick = step(Pistons::Scoped, -1);
+  moreScoped_.onClick = step(Pistons::Scoped, 1);
   for (auto* b : {&showScope_, &setScope_}) {
     addAndMakeVisible(*b);
     b->setClickingTogglesState(true);

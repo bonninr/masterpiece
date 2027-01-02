@@ -209,6 +209,7 @@ shown, so they match the settings in force.
 | **Ready-made...** | Fills the generals not yet set with PP, P, MF, F, Plein jeu and Tutti, built from the organ's stop names, each named. After the question **Ready-made registrations**, **Fill** stores them; generals already set stay as they are. |
 | **Divisionals** with **-** and **+** | One row per division, with one button per divisional and a **0** at the end of the row that cancels the division. **-** and **+** show one fewer or one more on every division. |
 | **Reversibles** with **-** and **+** | The player's reversible pistons, numbered from 1, ten to a row. **-** and **+** show ten fewer or ten more (**Show ten reversibles fewer**, **Show ten reversibles more**). See [Reversibles](#reversibles). Hidden in the **Simple** display mode. |
+| **Scoped pistons** with **-** and **+**, **Show scope**, **Set scope** | Pistons that move only the controls you choose, numbered from 1, ten to a row. See [Scoped pistons](#scoped-pistons). Hidden in the **Simple** display mode. |
 | **Pedal with** *manual* | The Pedal combinations coupler, the French *combinaison* coupler. While it is lit, each divisional of the manual it names also recalls the Pedal divisional of the same number, **Set** stores both, and the manual's **0** cancels the Pedal too. The manual is the division named as the Great (Great, Grand Orgue, Hauptwerk, Hoofdwerk, Huvudverk, Hovedværk, Grand'Organo, Gran Órgano, G.O.), wherever it sits among the manuals, and the first manual on an organ with none of these. Shown when the organ has a Pedal and such a manual with divisionals. Off by default; kept for every organ in the global settings file (`pedalcombinationscoupled 1`). A right-click maps it to a console button, held or toggling, like **Set**; the control API sets it too. |
 | **Crescendo** with **<**, the step, **>**, **Clear step**, **Ready-made...** | The player's crescendo, on an organ with no crescendo of its own. See [The player's crescendo](#the-players-crescendo). |
 | **Set in use**, **Save as...**, **Delete** | The combination sets. See [Combination sets](#combination-sets). |
@@ -218,6 +219,7 @@ shown, so they match the settings in force.
 | Generals | 10 | 1 to 10 in steps of 1, then up to 100 in steps of 10 |
 | Divisionals per division | 5 | 1 to 20 |
 | Reversibles | 0 | 0 to 100 in steps of 10 |
+| Scoped pistons | 0 | 0 to 100 in steps of 10 |
 | Frames of the sequencer | none stored | 000 to 998 |
 | Numbered frame buttons | 0 | 0 to 100 in steps of 10; the same on every organ, kept in `settings.mpglobal` as `framebuttons` |
 
@@ -226,7 +228,9 @@ section on a click (**Click to fold or open**); an arrow before the heading
 shows whether it is open (▾) or folded (▸). The folding is kept for every organ
 in `settings.mpglobal` (`combinationsfolded`).
 
-The counts are saved with the combination set. **Same combination buttons on
+The counts are saved with the combination set. **Settings > MIDI > Combination
+buttons** has the same **-** and **+**, also before you load the first organ.
+**Same combination buttons on
 every organ** (**Settings > MIDI > Combination buttons...**, off by default) keeps the numbers of
 generals, divisionals and reversibles the same on every organ, so a console's
 pistons are set up once; a change on one organ is every organ's. It is kept in
@@ -313,6 +317,28 @@ The organ has none until the player asks for them with **+** on the
 
 The count and the groups are saved with the combination set
 (`player reversiblecount` and `player reversible` lines).
+
+### Scoped pistons
+
+A scoped piston moves the stops, couplers and tremulants you choose for it and
+leaves every other one as it is, as an *Appel Anches* does. The organ has none
+until you ask for them with **+** on the **Scoped pistons** row of the
+Combinations window or on **Settings > MIDI > Combination buttons**, ten at a
+time, up to 100.
+
+1. Draw every control the piston may move. Press **Set scope**, then the piston.
+2. Draw the ones you want on. Press **Set**, then the piston.
+
+A press then puts the controls of the scope as you stored them.
+
+- **Show scope**: while it is lit, a press draws the piston's scope and puts
+  every other control off. Your registration comes back when you turn it off.
+- **Name...** on the right-click menu gives the piston a name. A double-click
+  beside a row of ten writes a label for the row.
+- **Empty** on the same menu clears the scope and what the piston holds.
+
+The combination set keeps the count, the scopes and the registrations
+(`player scopedcount`, `player scope` and `player scoped` lines).
 
 ### The sequencer and its frames
 

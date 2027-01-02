@@ -4,6 +4,7 @@
 #include "Mobile.h"
 #include "../mp_audio/MidiPorts.h"
 #include "Scopes.h"
+#include "SettingsPages.h"
 #include "Styles.h"
 
 #include <optional>
@@ -41,7 +42,11 @@ juce::String objectName(const MasterpieceProcessor& p, MidiTargetKind kind, Id i
       return juce::String(mp::readableName(it->second.name));
     return TRANS("Control %1").replace("%1", juce::String(static_cast<int>(id)));
   }
-  return juce::String(p.keyboardName(id));
+  if (kind == MidiTargetKind::Keyboard) return juce::String(p.keyboardName(id));
+  if (kind == MidiTargetKind::RouteKeyboard) return juce::String(p.keyboardName(routedKeyboard(id)));
+  // A button of the program by its own name: "Learned:" gave it the name of
+  // the manual with the same number (#1910).
+  return programButtonName(p, kind, id);
 }
 
 // The parameters, received (#921), sit past the controller's own forms.

@@ -14,6 +14,8 @@
 
 namespace mp::ui {
 
+enum class Pistons : int;  // CombinationsWindow.h
+
 // Tabs in two rows: sections, and in a section the pages it holds. A section
 // can be a page itself. Pages are named once in a window, so a page is found
 // by its name alone.
@@ -137,8 +139,13 @@ public:
   void clear(int row);
   void clearAll();
   void choosePedal(int row, int pedal) const;
+  // One kind of combination button, a step fewer or more.
+  void step(Pistons kind, int direction);
   int learningRow() const { return armed_; }
   void poll();
+  // The console's manuals listed before an organ is loaded, as many as its
+  // default channels have (Settings > MIDI > Keyboards).
+  static constexpr int kManualsWithNoOrgan = 5;
 
 private:
   void timerCallback() override;
@@ -163,6 +170,15 @@ private:
   juce::ToggleButton mappedOnly_{TRANS("Mapped only")};
   // The numbers of combination buttons kept from organ to organ.
   juce::ToggleButton sameCounts_{TRANS("Same combination buttons on every organ")};
+  // How many of each there are, as the Combinations window shows them (#1910).
+  struct Count {
+    Pistons kind;
+    juce::String name;
+    juce::Label label;
+    juce::TextButton fewer{"-"}, more{"+"};
+  };
+  std::vector<std::unique_ptr<Count>> counts_;
+  void showCounts();
   // The step of the master volume's buttons and the levels they stop at.
   static int itemOf(float db) { return 1000 + juce::roundToInt(db * 10.0f); }
   juce::Label volumeLabel_;
