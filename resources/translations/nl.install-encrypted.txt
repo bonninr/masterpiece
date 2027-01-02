@@ -1,4 +1,0 @@
-# src/mp_ui/InstallWindow.cpp
-"Encrypted package" = "Versleuteld pakket"
-"Its organ definition is encrypted for another program. Masterpiece cannot open this organ." = "De orgeldefinitie is versleuteld voor een ander programma. Masterpiece kan dit orgel niet openen."
-"%1 of its %2 samples are encrypted for another program. Masterpiece cannot play them." = "%1 van de %2 samples zijn versleuteld voor een ander programma. Masterpiece kan ze niet afspelen."

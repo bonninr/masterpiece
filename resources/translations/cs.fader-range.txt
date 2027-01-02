@@ -1,3 +1,0 @@
-"Range..." = "Rozsah..."
-"Range" = "Rozsah"
-"The values the pedal sends at its two ends, 0 to 127." = "Hodnoty, které pedál posílá v krajních polohách, 0 až 127."

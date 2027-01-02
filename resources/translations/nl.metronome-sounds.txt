@@ -1,4 +1,0 @@
-"Sound" = "Geluid"
-"Electronic beep" = "Elektronische piep"
-"Wood block" = "Houtblok"
-"Pendulum" = "Slinger"

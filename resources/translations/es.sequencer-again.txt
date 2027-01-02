@@ -1,2 +1,0 @@
-"Again" = "De nuevo"
-"The current frame again: its registration back after a change by hand" = "El paso actual de nuevo: su registración tras un cambio a mano"

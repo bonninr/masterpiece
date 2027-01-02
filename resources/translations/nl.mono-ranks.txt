@@ -1,6 +1,0 @@
-# Single ranks in mono, in Organ settings
-"Shown ranks mono" = "Getoonde rijen mono"
-"Shown ranks stereo" = "Getoonde rijen stereo"
-"Hold every rank in the list as it is filtered now in mono" = "Elke rij in de nu gefilterde lijst in mono laden"
-"Hold every rank in the list as it is filtered now in stereo, as recorded" = "Elke rij in de nu gefilterde lijst in stereo laden, zoals opgenomen"
-"Holds this rank in mono: about half the memory, and the sound in the middle. A sample file that a stereo rank also plays stays stereo." = "Laadt deze rij in mono: ongeveer de helft van het geheugen en de klank in het midden. Een bestand dat ook een stereorij speelt, blijft stereo."

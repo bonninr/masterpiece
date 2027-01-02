@@ -1,0 +1,61 @@
+name: linux-windows
+# Opens the settings windows of the program beside its console on Linux
+# desktops, a file dialog from each, and presses a stop. Starts on a push to
+# this branch alone and publishes nothing.
+on:
+  push:
+    branches: [ci/linux-windows]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: linux-windows
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { wm: xfwm4, package: xfwm4 }
+          - { wm: openbox, package: openbox }
+          - { wm: metacity, package: metacity }
+          - { wm: marco, package: marco }
+          - { wm: mutter, package: mutter }
+          - { wm: muffin, package: muffin }
+          - { wm: kwin, package: kwin-x11 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Desktop
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ${{ matrix.package }} xvfb zenity xdotool wmctrl x11-utils imagemagick python3-pil fonts-liberation fonts-dejavu-core libasound2t64 libxcursor1 libxinerama1 libxrandr2 dbus-x11 > apt.log 2>&1 || tail -20 apt.log
+      - name: Programs and organ
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/mkorgan.py two
+          while read -r name from; do
+            [ -z "$name" ] && continue
+            mkdir -p $name
+            case "$from" in
+              https*) curl -sSfL "$from" | tar xz -C $name ;;
+              *) gh run download "$from" -R "$GITHUB_REPOSITORY" -n masterpiece-linux-x86_64 -D $name; for t in $(find $name -name '*.tar.gz'); do tar xzf $t -C $name; done ;;
+            esac
+            find $name -name Masterpiece -type f -exec chmod +x {} + -exec ls -la {} +
+          done < .github/scripts/linux.run
+      - name: Windows
+        run: |
+          list=()
+          while read -r name from; do [ -n "$name" ] && list+=("$name=$PWD/$(find $name -name Masterpiece -type f | head -1)"); done < .github/scripts/linux.run
+          timeout 600 dbus-run-session -- bash .github/scripts/linux.sh ${{ matrix.wm }} "${list[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-${{ matrix.wm }}
+          path: out
+          retention-days: 5

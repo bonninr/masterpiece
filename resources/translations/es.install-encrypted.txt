@@ -1,4 +1,0 @@
-# src/mp_ui/InstallWindow.cpp
-"Encrypted package" = "Paquete cifrado"
-"Its organ definition is encrypted for another program. Masterpiece cannot open this organ." = "Su definición de órgano está cifrada para otro programa. Masterpiece no puede abrir este órgano."
-"%1 of its %2 samples are encrypted for another program. Masterpiece cannot play them." = "%1 de sus %2 muestras están cifradas para otro programa. Masterpiece no puede reproducirlas."

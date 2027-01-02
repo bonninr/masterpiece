@@ -1,3 +1,0 @@
-"Console pedal" = "Pédale de console"
-"By order" = "Dans l'ordre"
-"Which of the console's pedals moves the box chosen, on this organ" = "Quelle pédale de la console actionne la boîte choisie, sur cet orgue"

@@ -1,2 +1,0 @@
-"Adaptive compression" = "Kompresja adaptacyjna"
-"Medium compression" = "Średnia kompresja"

@@ -1,4 +1,0 @@
-"Minimise" = "Minimalizuj"
-"Masterpiece goes to the taskbar and keeps playing" = "Masterpiece przechodzi na pasek zadań i gra dalej"
-"Held for three seconds, it saves everything and quits Masterpiece" = "Przytrzymany przez trzy sekundy zapisuje wszystko i zamyka Masterpiece"
-"Held for three seconds, it saves everything and shuts the computer down" = "Przytrzymany przez trzy sekundy zapisuje wszystko i wyłącza komputer"
