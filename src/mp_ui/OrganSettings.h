@@ -13,6 +13,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "Mobile.h"
 #include "Settings.h"
 #include "EqBandStrip.h"
 #include "TuningPanel.h"
@@ -87,6 +88,7 @@ private:
   void mouseDown(const juce::MouseEvent& e) override;
   void mouseDrag(const juce::MouseEvent& e) override;
   void mouseUp(const juce::MouseEvent& e) override;
+  juce::SharedResourcePointer<FingerScroll> scroll_;
   bool dragging_ = false;
   // The keyboard (#136): space ticks the focused stop, the arrows move to the
   // next or previous one shown, and with shift they carry the focused stop's

@@ -383,6 +383,7 @@ private:
   // The Record button. A take that was never saved is worth keeping, so the
   // player is asked what to do with it before it is thrown away.
   void askBeforeRecording();
+  void askBeforeLosingTake(const juce::String& title, const juce::String& yes, std::function<void()> then);
 
   // One row of buttons, each as wide as its own text. A row that is wider
   // than the panel wraps to a second line; the height it took is returned.
@@ -504,6 +505,7 @@ private:
   std::array<juce::Label, kPedalRows> pedalNames_, pedalSources_;
   std::array<juce::TextButton, kPedalRows> pedalLearn_, pedalClosed_, pedalOpen_, pedalClear_;
   int pedalLearning_ = 0;  // the pedal a learn waits for, its number; 0 none
+  int pedalListen_ = 0;
   void showPedals();
   int pedalNameWidth() const;
   void followPedalLearn();

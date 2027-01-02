@@ -128,6 +128,9 @@ public:
 
   // Build again from the organ, after a load.
   void rebuild();
+  // An organ is about to load: a piston held on the panel is let go in the
+  // one it belongs to, which stays when the new one cannot be opened.
+  void letGo();
   const PanelLayout& layout() const { return layout_; }
   // For the tests: where the cells are, in the panel's body, and the size of
   // the part of it the window shows.
@@ -140,6 +143,8 @@ public:
   juce::Rectangle<int> viewAreaForTest() const {
     return {viewport_.getMaximumVisibleWidth(), viewport_.getMaximumVisibleHeight()};
   }
+  // Out of edit mode, as its button does; what was changed waits for Save.
+  void stopEditing();
   // For a test: edit mode, as the Edit button sets it.
   void setEditingForTest(bool on) { setEditing(on); }
   void setScaleForTest(int at) { setScale(at); }
@@ -214,12 +219,7 @@ private:
   bool relayingOut_ = false;  // layoutSections, once more for a view that changed
   int editScale_ = 100;       // the fitted size kept through edit mode
   bool touch_ = touchInput();
-  // A drag that began on a stop or switch: each one it passes over is set the
-  // way the first went (1 on, 0 off, -1 no drag).
-  int dragState_ = -1;
-  // The element the drag is on: set once as the pointer enters it, since the
-  // state shown lags a moment behind a change.
-  const juce::Component* dragOn_ = nullptr;
+  juce::SharedResourcePointer<FingerScroll> scroll_;
   // Edit mode: the element whose place the one being dragged would take.
   juce::Component::SafePointer<juce::Component> dropOn_;
   void setDropOn(juce::Component* c);

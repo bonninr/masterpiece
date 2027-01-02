@@ -12,22 +12,17 @@
 
 namespace mp {
 
-namespace {
-
-// The division a keyboard plays: the file's hint, or failing that the division
-// that lists the keyboard as its own.
-Id divisionOfKeyboard(const OrganModel& model, int keyboardId) {
-  const auto it = model.keyboards.find(keyboardId);
+Id divisionOfKeyboard(const OrganModel& model, Id keyboard) {
+  const auto it = model.keyboards.find(keyboard);
   if (it != model.keyboards.end() && it->second.primaryDivisionHint != 0)
     return it->second.primaryDivisionHint;
+  Id lowest = 0;
   for (const auto& [id, div] : model.divisions)
-    if (std::find(div.keyboardIds.begin(), div.keyboardIds.end(), keyboardId) !=
-        div.keyboardIds.end())
-      return id;
-  return 0;
+    if ((lowest == 0 || id < lowest) &&
+        std::find(div.keyboardIds.begin(), div.keyboardIds.end(), keyboard) != div.keyboardIds.end())
+      lowest = id;
+  return lowest;
 }
-
-}  // namespace
 
 // The division a player plays a division from. A set may split one manual's
 // pipework over several divisions to wire its ventils: Caen's Grand Orgue is
@@ -127,7 +122,9 @@ std::vector<PlayerCombinations::Selector> PlayerCombinations::selectors(const Or
   std::unordered_set<Id> knobs;
   for (const auto& [id, stop] : model.stops) {
     if (stop.controllingSwitchId == 0 || isEffect(model, stop)) continue;
-    works.emplace(stop.controllingSwitchId, id);
+    // Of several on one switch the lowest, on every system.
+    const auto [at, first] = works.emplace(stop.controllingSwitchId, id);
+    if (!first) at->second = std::min(at->second, id);
     knobs.insert(stop.controllingSwitchId);
     knobs.insert(player(stop.controllingSwitchId));
   }
@@ -595,6 +592,19 @@ void PlayerCombinations::reset(std::vector<Element> elements,
   litDivisional_.assign(divisions_.size(), 0);
   litLevel_.assign(divisions_.size(), 1);
   clearAll();
+}
+
+PlayerCombinations PlayerCombinations::emptyTwin() const {
+  PlayerCombinations twin;
+  twin.reset(elements_, divisions_);
+  twin.ownLevels_ = ownLevels_;
+  twin.levelSource_ = levelSource_;
+  twin.emptyCancels_ = emptyCancels_;
+  twin.leaveBassAndMelody_ = leaveBassAndMelody_;
+  twin.keepLit_ = keepLit_;
+  // A flash under way keeps what was lit before it: no longer true here.
+  twin.litMoves_ = litMoves_ + 1;
+  return twin;
 }
 
 void PlayerCombinations::clearAll() {

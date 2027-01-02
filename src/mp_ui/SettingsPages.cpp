@@ -651,7 +651,7 @@ void MidiListPanel::clear(int row) {
   if (row < 0 || row >= getNumRows()) return;
   stopLearning();
   const auto& r = shown_[static_cast<size_t>(row)];
-  proc_.setObjectBindings(r.kind, r.id, {});
+  proc_.clearObjectMapping(r.kind, r.id);
   list_.repaint();
   showState();
 }
@@ -684,15 +684,16 @@ void MidiListPanel::askPedal() {
 
 void MidiListPanel::clearAll() {
   stopLearning();
-  if (of_ == Of::OrganPedals) {
-    // Every box, the ones without a pedal too: a pedal let go of by one box
-    // would go to the next by order.
+  // Every box, the ones without a pedal too: a pedal let go of by one box
+  // would go to the next by order.
+  if (of_ == Of::OrganPedals)
     for (const auto& r : all_) proc_.setConsolePedalChoice(r.id, 0);
-    refilter();
-    return;
-  }
-  proc_.editMidiMap([this](MidiMap& map) {
-    for (const auto& r : all_) map.unbindTarget(r.kind, r.id);
+  proc_.editMidiMapKeepingSent([this](MidiMap& map) {
+    for (const auto& r : all_) {
+      if (of_ != Of::OrganPedals) map.unbindTarget(r.kind, r.id);
+      map.setSendsFor(r.kind, r.id, {});
+      map.setShortcutsFor(r.kind, r.id, {});
+    }
   });
   refilter();
 }
@@ -811,19 +812,45 @@ void MidiListPanel::resized() {
     }
     r.removeFromTop(6);
   }
-  // The buttons on one row, or two in a narrow window.
-  std::vector<std::pair<juce::TextButton*, int>> buttons = {{&learn_, 90}, {&turn_, 130}, {&skip_, 80},
-                                                            {&clear_, 90}, {&window_, 140}, {&clearAll_, 100}};
-  if (pedal_.isVisible()) buttons.insert(buttons.begin() + 3, {&pedal_, roomFor(pedal_, 130, kRow - 2)});
-  int wanted = 0;
-  for (const auto& b : buttons) wanted += b.second + 6;
-  const bool two = wanted > r.getWidth();
-  auto foot = r.removeFromBottom(two ? 2 * kRow + 4 : kRow);
-  auto line = foot.removeFromTop(kRow);
-  for (size_t i = 0; i < buttons.size(); ++i) {
-    if (two && i == 3) line = foot.removeFromBottom(kRow);
-    buttons[i].first->setBounds(line.removeFromLeft(buttons[i].second).reduced(0, 1));
-    line.removeFromLeft(6);
+  // The buttons, each as wide as its words: on one row, or in a narrow window
+  // those that learn on the first and the others under them.
+  struct Button {
+    juce::TextButton* button;
+    int width;
+    int row = 0;
+  };
+  constexpr int kTall = kRow - 2, kApart = 6, kUnder = 4;
+  std::vector<Button> buttons = {{&learn_, roomFor(learn_, 90, kTall, TRANS("Learn"))},
+                                 {&turn_, roomFor(turn_, 130, kTall, TRANS("Learn in turn"))},
+                                 {&skip_, roomFor(skip_, 80, kTall)}};
+  const size_t learning = buttons.size();
+  if (pedal_.isVisible()) buttons.push_back({&pedal_, roomFor(pedal_, 130, kTall)});
+  buttons.push_back({&clear_, roomFor(clear_, 90, kTall)});
+  buttons.push_back({&window_, roomFor(window_, 140, kTall)});
+  buttons.push_back({&clearAll_, roomFor(clearAll_, 100, kTall)});
+  int across = -kApart;
+  for (const auto& b : buttons) across += b.width + kApart;
+  int rows = 1;
+  if (across > r.getWidth()) {
+    int x = 0;
+    for (size_t i = 0; i < buttons.size(); ++i) {
+      if (i == learning || (x > 0 && x + buttons[i].width > r.getWidth())) {
+        ++rows;
+        x = 0;
+      }
+      buttons[i].row = rows - 1;
+      x += buttons[i].width + kApart;
+    }
+  }
+  auto foot = r.removeFromBottom(rows * kRow + (rows - 1) * kUnder);
+  for (int row = 0; row < rows; ++row) {
+    auto line = foot.removeFromTop(kRow);
+    foot.removeFromTop(kUnder);
+    for (const auto& b : buttons) {
+      if (b.row != row) continue;
+      b.button->setBounds(line.removeFromLeft(b.width).reduced(0, 1));
+      line.removeFromLeft(kApart);
+    }
   }
   r.removeFromBottom(4);
   if (volumeStep_.isVisible()) {

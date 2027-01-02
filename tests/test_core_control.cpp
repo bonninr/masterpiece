@@ -2960,6 +2960,19 @@ public:
         MP_CHECK(static_cast<unsigned char>(c) < 0x80, "no high bytes survive");
     }
 
+    // The rest of Europe's letters, and the signs a title is typeset with.
+    {
+      const auto shown = [](const char* name) { return mp::LcdPanels::toDisplayAscii(name); };
+      MP_CHECK(shown("Sacr\xC3\xA9-C\xC5\x93ur, \xC4\xB2mker, \xC5\x9Ei\xC5\x9Fli, R\xC4\xABga") ==
+                   "Sacre-Coeur, IJmker, Sisli, Riga",
+               "every European letter folds: " + shown("Sacr\xC3\xA9-C\xC5\x93ur, \xC4\xB2mker, \xC5\x9Ei\xC5\x9Fli, R\xC4\xABga"));
+      MP_CHECK(shown("St. Anne\xE2\x80\x99s \xE2\x80\x93 \xE2\x80\x9CSwell\xE2\x80\x9D\xC2\xA0II\xE2\x80\xA6") ==
+                   "St. Anne's - \"Swell\" II...",
+               "quotes, dashes and spaces fold");
+      MP_CHECK(shown("Nasard 2\xE2\x85\x94, \xC2\xBD") == "Nasard 2 2/3, 1/2", "and fractions");
+      MP_CHECK(shown("Ste\xCC\x81phane") == "Stephane", "an accent written after its letter leaves the letter");
+    }
+
     // A name we have no folding for must still not break the stream.
     {
       const std::string cjk = mp::LcdPanels::toDisplayAscii("音");

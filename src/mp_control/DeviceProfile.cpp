@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <functional>
+#include <initializer_list>
 #include <map>
+#include <set>
 #include <sstream>
 
 #include <pugixml.hpp>
@@ -47,6 +50,62 @@ MidiSource sourceOf(const DevicePad& pad) {
 bool lightsPad(const MidiSend& s, const DevicePad& pad) {
   return s.kind == pad.kind && s.channel == pad.lampChannelOr() && s.number == pad.number && s.sysExOn.empty() &&
          s.display == MidiDisplay::None;
+}
+
+MidiSource faderSource(const DeviceFader& f) {
+  MidiSource s;
+  s.kind = f.kind;
+  s.channel = f.channel;
+  s.number = f.number;
+  return s;
+}
+
+bool showsFader(const MidiSend& s, const DeviceFader& f) {
+  return s.kind == f.kind && s.channel == f.channel && s.number == f.number && s.sysExOn.empty() &&
+         s.display == MidiDisplay::None;
+}
+
+// As a message finds its binding: one naming the device beats one for any
+// device, and one on the channel beats one on any channel. The lowest wins.
+int rankOf(const MidiSource& s) {
+  return (s.deviceId == MidiDeviceMap::kAnyDevice ? 2 : 0) + (s.channel == 0 ? 1 : 0);
+}
+
+// Every binding `works` picks, the ones other windows made included, taken
+// off with what its targets showed there.
+void takeOff(MidiMap& map, const std::function<bool(const MidiBinding&)>& works,
+             const std::function<bool(const MidiSend&)>& shown) {
+  std::vector<PadTarget> had;
+  for (const auto& b : map.bindings())
+    if (works(b)) had.push_back({b.targetKind, b.targetId});
+  map.removeBindings(works);
+  for (const auto& t : had) {
+    auto sends = map.sendsFor(t.kind, t.id);
+    sends.erase(std::remove_if(sends.begin(), sends.end(), shown), sends.end());
+    map.setSendsFor(t.kind, t.id, sends);
+  }
+}
+
+// The target's light on the pad, in place of the one it had there.
+void light(const DeviceProfile& device, MidiMap& map, const DevicePad& pad, PadTarget target,
+           const std::string& output, int lamp, int off) {
+  // A device without lamps has nothing to light, and a sequencer step has
+  // no state to show.
+  if (!device.lights || !(target.kind == MidiTargetKind::Switch || MidiMap::sendsOnOff(target.kind))) return;
+  auto sends = map.sendsFor(target.kind, target.id);
+  sends.erase(std::remove_if(sends.begin(), sends.end(), [&](const MidiSend& s) { return lightsPad(s, pad); }),
+              sends.end());
+  MidiSend s;
+  s.targetKind = target.kind;
+  s.targetId = target.id;
+  s.kind = pad.kind;
+  s.channel = pad.lampChannelOr();
+  s.number = pad.number;
+  s.high = lamp >= 0 ? lamp : device.lampOn;
+  s.low = off >= 0 ? off : device.lampOff;
+  s.device = output;
+  sends.push_back(s);
+  map.setSendsFor(target.kind, target.id, sends);
 }
 
 }  // namespace
@@ -124,6 +183,11 @@ bool DeviceProfile::matchesPort(const std::string& portName) const {
   for (const auto& p : ports)
     if (!p.empty() && n.find(p) != std::string::npos) return true;
   return false;
+}
+
+bool DeviceProfile::isPort(const std::string& portName) const {
+  return matchesPort(portName) ||
+         (!faderPort.empty() && lower(portName).find(lower(faderPort)) != std::string::npos);
 }
 
 bool DeviceProfile::parse(const std::string& text, DeviceProfile& out, std::string* why) {
@@ -526,21 +590,26 @@ void DeviceProfile::assign(MidiMap& map, const DevicePad& pad, PadTarget target,
   b.trigger = flips ? MidiTrigger::Toggle : MidiTrigger::Momentary;
   b.latching = flips;
   map.bind(b);
-  // A device without lamps has nothing to light, and a sequencer step has
-  // no state to show.
-  if (!lights || !(isSwitch || MidiMap::sendsOnOff(target.kind))) return;
-  auto sends = map.sendsFor(target.kind, target.id);
-  MidiSend s;
-  s.targetKind = target.kind;
-  s.targetId = target.id;
-  s.kind = pad.kind;
-  s.channel = pad.lampChannelOr();
-  s.number = pad.number;
-  s.high = lamp >= 0 ? lamp : lampOn;
-  s.low = off >= 0 ? off : lampOff;
-  s.device = output;
-  sends.push_back(s);
-  map.setSendsFor(target.kind, target.id, sends);
+  light(*this, map, pad, target, output, lamp, off);
+}
+
+void DeviceProfile::setColours(MidiMap& map, const DevicePad& pad, const std::string& output, int lamp,
+                               int off) const {
+  const PadTarget first = targetOf(map, pad);
+  if (!first.valid()) return;
+  // The pad shows whichever of its targets moved last, so the others that
+  // light it change too.
+  std::vector<PadTarget> lit{first};
+  for (const auto& b : map.bindings()) {
+    const PadTarget t{b.targetKind, b.targetId};
+    if (t.kind == MidiTargetKind::Keyboard || !answers(map, b.source, pad) ||
+        std::find(lit.begin(), lit.end(), t) != lit.end())
+      continue;
+    const auto sends = map.sendsFor(t.kind, t.id);
+    if (std::any_of(sends.begin(), sends.end(), [&](const MidiSend& s) { return lightsPad(s, pad); }))
+      lit.push_back(t);
+  }
+  for (const auto& t : lit) light(*this, map, pad, t, output, lamp, off);
 }
 
 int DeviceProfile::offOf(const MidiMap& map, const DevicePad& pad) const {
@@ -586,56 +655,59 @@ bool DeviceProfile::addLamp(MidiMap& map, const DevicePad& pad, PadTarget target
 }
 
 void DeviceProfile::clear(MidiMap& map, const DevicePad& pad) const {
-  // Every binding the pad's message works, the ones other windows made
-  // included, and the lamps they light on the pad.
-  std::vector<PadTarget> lit;
-  for (const auto& b : map.bindings())
-    if (b.targetKind != MidiTargetKind::Keyboard && answers(map, b.source, pad))
-      lit.push_back({b.targetKind, b.targetId});
-  map.removeBindings([&](const MidiBinding& b) {
-    return b.targetKind != MidiTargetKind::Keyboard && answers(map, b.source, pad);
-  });
-  for (const auto& t : lit) {
-    auto sends = map.sendsFor(t.kind, t.id);
-    sends.erase(std::remove_if(sends.begin(), sends.end(), [&](const MidiSend& s) { return lightsPad(s, pad); }),
-                sends.end());
-    map.setSendsFor(t.kind, t.id, sends);
+  takeOff(
+      map,
+      [&](const MidiBinding& b) { return b.targetKind != MidiTargetKind::Keyboard && answers(map, b.source, pad); },
+      [&](const MidiSend& s) { return lightsPad(s, pad); });
+}
+
+void DeviceProfile::putBack(MidiMap& map, const MidiMap& before, const std::vector<std::string>& outputs) const {
+  const auto works = [this](const MidiMap& m, const MidiBinding& b) {
+    return b.targetKind != MidiTargetKind::Keyboard &&
+           (std::any_of(pads.begin(), pads.end(), [&](const DevicePad& p) { return answers(m, b.source, p); }) ||
+            std::any_of(faders.begin(), faders.end(), [&](const DeviceFader& f) { return answers(m, b.source, f); }));
+  };
+  const auto itsOutput = [&](const MidiSend& s) {
+    return !s.device.empty() &&
+           (isPort(s.device) || std::find(outputs.begin(), outputs.end(), s.device) != outputs.end());
+  };
+  const auto shown = [&](const MidiSend& s) {
+    return (s.device.empty() || itsOutput(s)) &&
+           (std::any_of(pads.begin(), pads.end(), [&](const DevicePad& p) { return lightsPad(s, p); }) ||
+            std::any_of(faders.begin(), faders.end(), [&](const DeviceFader& f) { return showsFader(s, f); }));
+  };
+  // What its pads and faders work, before and now, and what else lights them
+  // on its own output. A light sent to every output may be another console's.
+  // A manual's send names a shift of its keys, and no light.
+  std::set<std::pair<MidiTargetKind, Id>> targets;
+  for (const MidiMap* m : std::initializer_list<const MidiMap*>{&before, &map}) {
+    for (const auto& b : m->bindings())
+      if (works(*m, b)) targets.insert({b.targetKind, b.targetId});
+    for (const auto& s : m->sends())
+      if (s.targetKind != MidiTargetKind::Keyboard && itsOutput(s) && shown(s))
+        targets.insert({s.targetKind, s.targetId});
   }
+  map.removeBindings([&](const MidiBinding& b) { return works(map, b); });
+  for (const auto& [kind, id] : targets) {
+    auto sends = map.sendsFor(kind, id);
+    sends.erase(std::remove_if(sends.begin(), sends.end(), shown), sends.end());
+    for (const auto& s : before.sendsFor(kind, id))
+      if (shown(s)) sends.push_back(s);
+    map.setSendsFor(kind, id, sends);
+  }
+  for (const auto& b : before.bindings())
+    if (works(before, b)) map.bindFrom(before, b);
 }
-
-namespace {
-
-MidiSource faderSource(const DeviceFader& f) {
-  MidiSource s;
-  s.kind = f.kind;
-  s.channel = f.channel;
-  s.number = f.number;
-  return s;
-}
-
-bool showsFader(const MidiSend& s, const DeviceFader& f) {
-  return s.kind == f.kind && s.channel == f.channel && s.number == f.number && s.sysExOn.empty() &&
-         s.display == MidiDisplay::None;
-}
-
-}  // namespace
 
 void DeviceProfile::assignFader(MidiMap& map, const DeviceFader& fader, Id controlId,
                                 const std::string& output) const {
-  const MidiSource src = faderSource(fader);
-  std::vector<Id> had;
-  for (const auto& b : map.bindings())
-    if (b.source == src && b.targetKind == MidiTargetKind::ContinuousControl) had.push_back(b.targetId);
-  map.removeBindings([&](const MidiBinding& b) { return b.source == src; });
-  for (Id id : had) {
-    auto sends = map.sendsFor(MidiTargetKind::ContinuousControl, id);
-    sends.erase(std::remove_if(sends.begin(), sends.end(), [&](const MidiSend& s) { return showsFader(s, fader); }),
-                sends.end());
-    map.setSendsFor(MidiTargetKind::ContinuousControl, id, sends);
-  }
+  takeOff(
+      map,
+      [&](const MidiBinding& b) { return b.targetKind != MidiTargetKind::Keyboard && answers(map, b.source, fader); },
+      [&](const MidiSend& s) { return showsFader(s, fader); });
   if (controlId == 0) return;
   MidiBinding b;
-  b.source = src;
+  b.source = faderSource(fader);
   b.targetKind = MidiTargetKind::ContinuousControl;
   b.targetId = controlId;
   b.trigger = fader.shape == ControlShape::Encoder ? MidiTrigger::Relative : MidiTrigger::Toggle;
@@ -656,10 +728,22 @@ void DeviceProfile::assignFader(MidiMap& map, const DeviceFader& fader, Id contr
 }
 
 Id DeviceProfile::controlOf(const MidiMap& map, const DeviceFader& fader) const {
-  const MidiSource src = faderSource(fader);
-  for (const auto& b : map.bindings())
-    if (b.source == src && b.targetKind == MidiTargetKind::ContinuousControl) return b.targetId;
-  return 0;
+  Id best = 0;
+  int bestRank = 4;
+  for (const auto& b : map.bindings()) {
+    if (b.targetKind != MidiTargetKind::ContinuousControl || !answers(map, b.source, fader)) continue;
+    if (const int rank = rankOf(b.source); rank < bestRank) {
+      bestRank = rank;
+      best = b.targetId;
+    }
+  }
+  return best;
+}
+
+bool DeviceProfile::answers(const MidiMap& map, const MidiSource& source, const DeviceFader& fader) const {
+  return source.kind == fader.kind && source.number == fader.number &&
+         (source.channel == 0 || source.channel == fader.channel) &&
+         (source.deviceId == MidiDeviceMap::kAnyDevice || isPort(map.devices().nameFor(source.deviceId)));
 }
 
 bool DeviceProfile::answers(const MidiMap& map, const MidiSource& source, const DevicePad& pad) const {
@@ -671,16 +755,13 @@ bool DeviceProfile::answers(const MidiMap& map, const MidiSource& source, const 
 }
 
 PadTarget DeviceProfile::targetOf(const MidiMap& map, const DevicePad& pad) const {
-  // As a message finds its binding: one naming the device beats one for any
-  // device, and one on the channel beats one on any channel.
   PadTarget best;
   int bestRank = 4;
   for (const auto& b : map.bindings()) {
     if (b.targetKind == MidiTargetKind::Keyboard || b.targetKind == MidiTargetKind::ContinuousControl ||
         b.targetKind == MidiTargetKind::None || !answers(map, b.source, pad))
       continue;
-    const int rank = (b.source.deviceId == MidiDeviceMap::kAnyDevice ? 2 : 0) + (b.source.channel == 0 ? 1 : 0);
-    if (rank < bestRank) {
+    if (const int rank = rankOf(b.source); rank < bestRank) {
       bestRank = rank;
       best = {b.targetKind, b.targetId};
     }

@@ -2,6 +2,7 @@
 #include "CalloutGrip.h"
 
 #include "InstallWindow.h"
+#include "LockUi.h"
 #include "Mobile.h"
 #include "Styles.h"
 #include "TextRoom.h"
@@ -29,7 +30,7 @@ juce::String formatOf(const juce::File& f) {
 }  // namespace
 
 // One favourite: its name and file, opened by a touch anywhere on it.
-class OpenPanel::Row : public juce::Component, public juce::SettableTooltipClient {
+class OpenPanel::Row : public juce::Component, public juce::SettableTooltipClient, public LongPressHolder {
 public:
   Row(OpenPanel& owner, int slot, juce::String name, juce::String detail, bool canUp, bool canDown)
       : owner_(owner), slot_(slot), name_(std::move(name)), detail_(std::move(detail)) {
@@ -113,11 +114,19 @@ public:
   int slot() const { return slot_; }
   void mouseEnter(const juce::MouseEvent&) override { repaint(); }
   void mouseExit(const juce::MouseEvent&) override { repaint(); }
+  void mouseDown(const juce::MouseEvent& e) override {
+    // A finger scrolls a list longer than its window. Held still for half a
+    // second, it takes the row along.
+    if (!fingerScrolls(e) || !owner_.canDrag()) return;
+    hold_.onHeld = [this] { pickUp(true); };
+    hold_.begin(e.getPosition(), this);
+  }
   void mouseUp(const juce::MouseEvent& e) override {
+    hold_.end();
     if (dragging_) {
-      dragging_ = false;
+      pickUp(false);
       owner_.dropRow(slot_, e.getEventRelativeTo(getParentComponent()).y);
-    } else if (!e.mods.isPopupMenu() && getLocalBounds().contains(e.getPosition())) {
+    } else if (!e.mods.isPopupMenu() && !owner_.scroll_->moved(e) && getLocalBounds().contains(e.getPosition())) {
       // A press released on its own row is a click (#1047), however long it
       // was held. A touchpad click moves the pointer a few pixels on the
       // way, and a row that asked for a still pointer opened only now and
@@ -126,16 +135,22 @@ public:
     }
   }
   void mouseDrag(const juce::MouseEvent& e) override {
+    hold_.moved(e.getPosition());
     // A reorder begins once the pointer has gone a quarter of a row up or
     // down, well past the wander of a click.
-    if (!dragging_ && std::abs(e.getDistanceFromDragStartY()) >= kRowH / 4 && owner_.canDrag()) {
-      dragging_ = true;
-      toFront(false);
-    }
+    if (!dragging_ && !fingerScrolls(e) && std::abs(e.getDistanceFromDragStartY()) >= kRowH / 4 && owner_.canDrag())
+      pickUp(true);
     if (dragging_) owner_.dragRow(*this, e.getEventRelativeTo(getParentComponent()).y);
   }
+  LongPress& longPress() override { return hold_; }
 
 private:
+  void pickUp(bool on) {
+    dragging_ = on;
+    setViewportIgnoreDragFlag(on);  // the list stands still meanwhile
+    if (on) toFront(false);
+  }
+  LongPress hold_;
   OpenPanel& owner_;
   int slot_;
   juce::String name_, detail_;
@@ -221,6 +236,7 @@ OpenPanel::OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::Fil
   addChildComponent(uninstall_);
   uninstall_.setTooltip(TRANS("Remove an organ's packages from the organs folder"));
   uninstall_.onClick = [this] {
+    if (settingsHeld(proc_)) return;
     auto open = open_;
     auto& proc = proc_;
     close();

@@ -21,6 +21,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "Mobile.h"
 #include "../mp_score/ScoreEngraver.h"
 #include "../mp_score/ScoreMarks.h"
 #include "../mp_score/ScorePlayback.h"
@@ -245,10 +246,16 @@ public:
   // Its window kept over the others (#1012): chosen in View, while detached.
   // Kept with the program's settings.
   std::function<void(bool)> onKeepOnTop;
+  // The marks of a score could not be written, told once for each score. The
+  // player reads a message where nobody listens.
+  std::function<void()> onUnwritten;
   bool keptOnTop() const;
   void setKeptOnTop(bool top);
   // The file chooser, as Open score... does.
   void openScoreDialog() { chooseFile(); }
+  // An organ has loaded: each staff on its manual there, and no registration
+  // set on it yet.
+  void organLoaded();
 
   void paint(juce::Graphics& g) override;
   void resized() override;
@@ -343,9 +350,13 @@ private:
   double playedBetween(double from, double to) const;
   std::set<int> muted_;
   mp::ScorePlayback playback_;
-  // A staff's manual saved by its place on the console (the keyboard's
-  // assignment code), applied once the staves are known.
+  // A staff's manual by its place on the console (the keyboard's assignment
+  // code): what the score's file keeps, on an organ without it too. Placed in
+  // keyboards_, whose ids are this organ's own.
   std::map<int, int> savedCodes_;
+  std::string organ_;
+  void placeStaves();
+  bool writeTold_ = false;  // this score could not be written, and the player knows
 
   juce::TextButton open_{TRANS("Open score...")};
   juce::TextButton prev_{"<"}, next_{">"};
@@ -379,6 +390,7 @@ private:
   juce::uint32 saveDue_ = 0;
   int currentReg_ = -1;
   double lastPlayMs_ = -1;
+  OneFinger finger_;
   int dragging_ = -1;           // the mark being dragged
   bool dragMoved_ = false;
   juce::Point<float> dragAt_;

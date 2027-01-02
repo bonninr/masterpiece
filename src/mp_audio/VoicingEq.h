@@ -411,10 +411,13 @@ public:
     if (dirty_.load(std::memory_order_acquire)) {
       std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
       if (lock.owns_lock()) {
-        const bool wasOn = live_.on;
+        // A band heard from here on starts at rest: what it held is from
+        // before, and would sound as a click.
+        for (size_t b = 0; b < pending_.active.size(); ++b)
+          if (!live_.on || static_cast<int>(b) >= live_.count || !live_.active[b])
+            for (auto& bands : state_) bands[b] = {0.0, 0.0};
         live_ = pending_;
         dirty_.store(false, std::memory_order_relaxed);
-        if (live_.on && !wasOn) reset();
       }
     }
     if (!live_.on) return;

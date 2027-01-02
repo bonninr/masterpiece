@@ -429,11 +429,13 @@ public:
                  old.mixer().groups[0].algorithm == mp::AllocationAlgorithm::StaticOctaveCycled,
              "and its group spreads across the octave");
 
-    // A pair taken away leaves the groups, and a rank sent to it follows the
+    // A pair taken away waits in its groups, and a rank sent to it follows the
     // default, pair 1 here.
     old.setRankRoutes({{kRank, mp::BusId{2}}});
     old.setPairCount(1);
-    MP_CHECK(old.mixer().groups[0].members == std::vector<mp::BusId>{mp::BusId{1}}, "the group keeps pair 1 only");
+    MP_CHECK(old.mixer().groups[0].members == (std::vector<mp::BusId>{mp::BusId{1}, mp::BusId{2}}) &&
+                 old.mixer().groupThere(5),
+             "the group plays on, with pair 2 on its list");
     const auto dest = old.mixer().destinationOf(kRank);
     MP_CHECK(std::holds_alternative<mp::BusId>(dest) && std::get<mp::BusId>(dest).value == 1,
              "the rank on pair 2 goes to pair 1");

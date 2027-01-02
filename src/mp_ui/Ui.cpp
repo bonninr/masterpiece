@@ -354,23 +354,19 @@ bool StopJamb::dragAcross(StopButton& from, const juce::MouseEvent& e) {
   // One drag across the list draws or retires every stop it passes (#637).
   // It takes over once it leaves the first stop: that one changes then, and
   // sets the way for the rest.
-  if (dragFrom_ != &from || dragStart_ != e.mouseDownTime) {
-    dragFrom_ = &from;
-    dragStart_ = e.mouseDownTime;
-    dragState_ = -1;
-    dragOn_ = &from;
-  }
+  auto& drag = from.drag;
+  if (drag.on == nullptr || drag.began != e.mouseDownTime) drag = {e.mouseDownTime, -1, &from};
   auto* under = dynamic_cast<StopButton*>(getComponentAt(e.getEventRelativeTo(this).getPosition()));
-  if (dragState_ < 0) {
-    if (under == nullptr || under == &from) return false;
-    dragState_ = from.getToggleState() ? 0 : 1;
-    if (from.isEnabled()) from.setToggleState(dragState_ == 1, juce::sendNotification);
+  if (drag.state < 0) {
+    if (under == nullptr || under == &from || scroll_->moved(e)) return false;
+    drag.state = from.getToggleState() ? 0 : 1;
+    if (from.isEnabled()) from.setToggleState(drag.state == 1, juce::sendNotification);
   }
   // Each stop is set once as the pointer enters it: the state shown lags a
   // moment behind a change.
-  if (under == nullptr || std::exchange(dragOn_, under) == under) return true;
-  if (under->isEnabled() && under->getToggleState() != (dragState_ == 1))
-    under->setToggleState(dragState_ == 1, juce::sendNotification);
+  if (under == nullptr || std::exchange(drag.on, under) == under) return true;
+  if (under->isEnabled() && under->getToggleState() != (drag.state == 1))
+    under->setToggleState(drag.state == 1, juce::sendNotification);
   return true;
 }
 
@@ -501,14 +497,12 @@ void ExpressionBar::rebuild() {
         labels_.back()->setTooltip(full);
       }
     }
-    // Shoes start open: a console that boots with every box shut sounds broken.
-    slider->setValue(127.0, juce::dontSendNotification);
+    slider->setValue(proc_.continuousControlValue(controlId), juce::dontSendNotification);
     const Id id = controlId;
     auto* raw = slider.get();
     slider->onValueChange = [this, id, raw] {
       proc_.setContinuousControl(id, static_cast<int>(raw->getValue()));
     };
-    proc_.setContinuousControl(id, 127);
     addAndMakeVisible(*slider);
     shoes_.push_back(std::move(slider));
   }
@@ -1537,6 +1531,51 @@ private:
   std::array<std::function<void(int)>, kMenuCount> acts_;
 };
 
+KeyStrip::KeyStrip(MasterpieceProcessor& p)
+    : juce::MidiKeyboardComponent(p.keyboardState(), juce::MidiKeyboardComponent::horizontalKeyboard), proc_(p) {}
+
+void KeyStrip::play(Id keyboard) {
+  const int channel = proc_.clickChannelForKeyboard(keyboard);
+  const Id itself = channel > 0 ? 0 : keyboard;
+  if (itself != itself_) {
+    for (const auto& [finger, note] : pressed_) proc_.pressKeyDirect(itself_, note, false);
+    pressed_.clear();
+    itself_ = itself;
+  }
+  if (channel > 0) setMidiChannel(channel);
+}
+
+bool KeyStrip::pressItself(int note, int finger) {
+  if (itself_ == 0) return false;
+  const auto held = pressed_.find(finger);
+  if (held != pressed_.end() && held->second == note) return true;
+  if (held != pressed_.end()) proc_.pressKeyDirect(itself_, held->second, false);
+  pressed_[finger] = note;
+  proc_.pressKeyDirect(itself_, note, true);
+  return true;
+}
+
+bool KeyStrip::mouseDownOnKey(int note, const juce::MouseEvent& e) { return !pressItself(note, e.source.getIndex()); }
+
+bool KeyStrip::mouseDraggedToKey(int note, const juce::MouseEvent& e) { return !pressItself(note, e.source.getIndex()); }
+
+void KeyStrip::mouseUp(const juce::MouseEvent& e) {
+  juce::MidiKeyboardComponent::mouseUp(e);
+  const auto held = pressed_.find(e.source.getIndex());
+  if (held == pressed_.end()) return;
+  proc_.pressKeyDirect(itself_, held->second, false);
+  pressed_.erase(held);
+}
+
+// The letters play on a channel: with none they are the window's shortcuts.
+bool KeyStrip::keyPressed(const juce::KeyPress& key) {
+  return itself_ == 0 && juce::MidiKeyboardComponent::keyPressed(key);
+}
+
+bool KeyStrip::keyStateChanged(bool isKeyDown) {
+  return itself_ == 0 && juce::MidiKeyboardComponent::keyStateChanged(isKeyDown);
+}
+
 MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     : juce::AudioProcessorEditor(p),
       proc_(p),
@@ -1546,8 +1585,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       playerBar_(p),
       topBarExtras_(p, *this),
       expression_(p),
-      keyboard_(p.keyboardState(),
-                juce::MidiKeyboardComponent::horizontalKeyboard) {
+      keyboard_(p) {
   showingSwell_ = p.showExpressionPedals();
   // The sliders' track colour comes with the style (Styles.cpp, #486). The
   // app sets the style at startup; a plugin, with its first window.
@@ -1770,12 +1808,9 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // The sequencer. Held with "Set", stepping CAPTURES the frame it lands on,
   // which is how a registration is built for a piece.
   addChildComponent(manual_);
-  manual_.onChange = [this] {
-    // The item is a keyboard; the channel it plays on is looked up, so the two
-    // cannot drift apart.
-    keyboard_.setMidiChannel(
-        proc_.channelForKeyboard(static_cast<Id>(manual_.getSelectedId())));
-  };
+  // The item is a keyboard; the channel it plays on is looked up, so the two
+  // cannot drift apart.
+  manual_.onChange = [this] { keyboard_.play(static_cast<Id>(manual_.getSelectedId())); };
 
   addAndMakeVisible(setter_);
   setter_.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffb0402c));
@@ -1807,6 +1842,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   openPlayerBar_.onClick = [showBar] { showBar(true); };
   playerBar_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
   topBarExtras_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
+  topBarExtras_.onLocked = [this] { endSetup(); };
   topBarExtras_.onMinimise = [this] {
     if (onMinimise) onMinimise();
   };
@@ -1835,6 +1871,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // Panic from a piston (#1776): what it is mapped to, Learn, Clear and the
   // MIDI window, as a piston's own menu has. A right-click used to press it.
   panicButton_.onRightClick = [this] {
+    if (settingsHeld(proc_)) return;
     const auto& map = std::as_const(proc_).midiMap();
     // A right-click while a learn is armed backs out of it.
     if (map.learning()) {
@@ -1932,6 +1969,11 @@ void MasterpieceEditor::WheelFocus::mouseWheelMove(const juce::MouseEvent& e, co
 }
 
 MasterpieceEditor::~MasterpieceEditor() {
+  if (perfCheckWindow_ != nullptr) static_cast<PerformanceCheckWindow&>(*perfCheckWindow_).stop();
+  // What was set, learned or moved in the last moment, which the timer has
+  // not written yet.
+  if (!proc_.organLoading()) proc_.saveEverythingPending();
+  proc_.saveGlobalIfDirty();
   proc_.setAskOnLearnConflict(false);
   proc_.resolveLearnConflict(MasterpieceProcessor::LearnChoice::Cancel);
 #if JUCE_MAC
@@ -2134,7 +2176,15 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
     auto* processor = &proc_;
     launchJob([self, processor, odf, graphicsOnly, settingsFirst] {
       juce::String error;
-      const auto definitions = processor->openPackagedOrgan(odf, error);
+      juce::Array<juce::File> definitions;
+      // As for a load: what throws here ends it as a failed one.
+      try {
+        definitions = processor->openPackagedOrgan(odf, error);
+      } catch (const std::bad_alloc&) {
+        error = "out of memory: the system refused memory while opening this archive";
+      } catch (const std::exception& e) {
+        error = juce::String::fromUTF8(e.what());
+      }
       juce::MessageManager::callAsync([self, odf, graphicsOnly, settingsFirst, definitions, error] {
         if (self == nullptr) return;
         self->loading_ = false;
@@ -2199,6 +2249,15 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
   startLoad(odf, graphicsOnly);
 }
 
+void MasterpieceEditor::loadFromAfar(const juce::File& odf) {
+  if (loading_) return;
+  juce::ModalComponentManager::getInstance()->cancelAllModalComponents();
+  // Once what it closed is gone.
+  juce::MessageManager::callAsync([self = juce::Component::SafePointer<MasterpieceEditor>(this), odf] {
+    if (self != nullptr) self->loadOrgan(odf);
+  });
+}
+
 void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
   // The load runs on its own thread and the message loop keeps running, so
   // the window paints and the Cancel button answers. Doing this work on the
@@ -2230,12 +2289,21 @@ void MasterpieceEditor::showLoadingDialog(const juce::File& file) {
 
 void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
   if (loading_) return;
+  // First: the stops a performance check drew are not the player's.
+  if (perfCheckWindow_ != nullptr) static_cast<PerformanceCheckWindow&>(*perfCheckWindow_).stop();
+  // What was set or learned a moment ago is the organ's being left: its files
+  // take it now, the tab Learn MIDI in turn waits for with the message it had.
+  // A question about a learned message goes with that organ.
+  if (learnInTurn_ != nullptr) learnInTurn_->panel().stop();
+  proc_.saveEverythingPending();
+  proc_.resolveLearnConflict(MasterpieceProcessor::LearnChoice::Cancel);
   loading_ = true;
   startScreen_.hide();
   closePageWindowsForLoad();
   // The settings windows and the Every pipe window, open beside the console,
   // show the organ being left.
   closeModelessDialogs(true);
+  for (const auto& panel : panels_) panel->letGo();
   console_.freeze();
   top_.setStatus(TRANS("Loading %1...").replace("%1", odf.getFileName()));
 
@@ -2243,12 +2311,14 @@ void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
 
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   auto& proc = proc_;
+  proc.announceLoad();
   launchJob([self, &proc, odf, graphicsOnly] {
     // A load that throws ends as a failed one. JUCE catches what leaves this
     // thread, and the loading dialog then stayed open for good.
     MasterpieceProcessor::LoadResult result;
     try {
       result = proc.loadOrgan(odf, /*maxFramesPerSample*/ 0, graphicsOnly);
+      if (result.ok) proc.openSwellBoxes();
     } catch (const std::exception& e) {
       result.ok = false;
       result.error = e.what();
@@ -2785,7 +2855,21 @@ void MasterpieceEditor::toggleVirtualDisplays() {
   showFloating(*virtualDisplaysWindow_, !virtualDisplaysWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
 
+void MasterpieceEditor::endSetup() {
+  proc_.cancelMidiCapture();
+  arrangeTopBar(false);
+  for (auto& p : panels_) p->stopEditing();
+  for (juce::DocumentWindow* w : std::initializer_list<juce::DocumentWindow*>{
+           controllersWindow_.get(), learnInTurn_.get(), consoleProfile_.get(), profileMatches_.get()})
+    if (w != nullptr && w->isVisible()) w->closeButtonPressed();
+}
+
 void MasterpieceEditor::toggleControllers() {
+  if (controllersWindow_ == nullptr || !controllersWindow_->isVisible())
+    if (settingsHeld(proc_, [safe = juce::Component::SafePointer<MasterpieceEditor>(this)] {
+          if (safe != nullptr) safe->toggleControllers();
+        }))
+      return;
   if (controllersWindow_ == nullptr) {
     controllersWindow_ = std::make_unique<ControllersWindow>(proc_);
     const auto b = getScreenBounds();
@@ -2953,6 +3037,13 @@ void MasterpieceEditor::takeInOrgan() {
   loadPanels();
   rebuildPageTabs();
   if (consoleProfile_ != nullptr) consoleProfile_->panel().reload();
+  if (profileMatches_ != nullptr) {
+    profileMatches_->panel().setNote({});
+    profileMatches_->panel().refresh();
+  }
+#if MP_HAS_SCORE
+  if (score_ != nullptr) score_->organLoaded();
+#endif
   addPopOutIcons();
   restorePageWindows();
 
@@ -2989,7 +3080,7 @@ void MasterpieceEditor::takeInOrgan() {
       if (manual_.indexOfItemId(static_cast<int>(def)) >= 0)
         best = static_cast<int>(def);
     manual_.setSelectedId(best, juce::dontSendNotification);
-    keyboard_.setMidiChannel(proc_.channelForKeyboard(static_cast<Id>(best)));
+    keyboard_.play(static_cast<Id>(best));
   }
 
   // The on-screen keyboard stays hidden on every organ, including the sets
@@ -3087,10 +3178,16 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
       loadOrgan(odf, true);
       return;
     }
-    // Whatever organ is left, or none: drawn from the model as it now is.
+    // Whatever organ is left, or none: drawn from the model as it now is. The
+    // one before plays on when the file could not be read, its pages on other
+    // screens with it.
     jamb_.rebuild();
     expression_.rebuild();
     console_.rebuild();
+    if (combinations_ != nullptr) combinations_->panel().rebuild();
+    if (couplersWindow_ != nullptr) couplersWindow_->panel().rebuild();
+    if (learnInTurn_ != nullptr) learnInTurn_->panel().rebuild();
+    if (proc_.loadedOrganFile() != juce::File()) restorePageWindows();
     return;
   }
   // A licence confirmed during this load is the organ's from now on: saved
@@ -3705,7 +3802,7 @@ void MasterpieceEditor::wirePanel(int index) {
 }
 
 void MasterpieceEditor::deletePanel(int index) {
-  if (index < 0 || index >= static_cast<int>(panels_.size())) return;
+  if (index < 0 || index >= static_cast<int>(panels_.size()) || settingsHeld(proc_)) return;
   panelWindows_[static_cast<size_t>(index)].reset();
   removeChildComponent(panels_[static_cast<size_t>(index)].get());
   panels_.erase(panels_.begin() + index);
@@ -3990,8 +4087,9 @@ void MasterpieceEditor::addPanelItems(juce::PopupMenu& menu) {
 }
 
 void MasterpieceEditor::panelItemChosen(int r) {
-  if (r == 1001) addPanel();
-  else if (r == 1002) {
+  if (r == 1001) {
+    if (!settingsHeld(proc_)) addPanel();
+  } else if (r == 1002) {
     // The plain list of an organ that draws no console, from a panel or the
     // score.
     setView(baseView());
@@ -4646,12 +4744,9 @@ void MasterpieceEditor::timerCallback() {
   // used to show only what was clicked in it.
   jamb_.refresh();
 
-  // The on-screen keyboard plays the chosen manual on that manual's channel,
-  // which the player can move in Settings while the organ is loaded.
-  if (manual_.getSelectedId() > 0) {
-    const int channel = proc_.channelForKeyboard(static_cast<Id>(manual_.getSelectedId()));
-    if (channel != keyboard_.getMidiChannel()) keyboard_.setMidiChannel(channel);
-  }
+  // The on-screen keyboard plays the chosen manual, whose channel the player
+  // can move in Settings while the organ is loaded.
+  if (manual_.getSelectedId() > 0) keyboard_.play(static_cast<Id>(manual_.getSelectedId()));
 
   // A MIDI learn that took (#1508): what was learned and the message that
   // came, brief, over the console and on the status line.
@@ -5023,7 +5118,7 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
   editorLoader = [safe](const juce::File& organ) {
     auto* e = safe.getComponent();
     if (e == nullptr) return false;
-    e->loadOrgan(organ, false);
+    e->loadFromAfar(organ);
     return true;
   };
   const auto again = [safe](std::function<void(const juce::String&)> ui::MasterpieceEditor::* open, juce::String tab) {

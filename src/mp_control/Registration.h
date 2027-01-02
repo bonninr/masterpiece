@@ -16,6 +16,7 @@
 // model, decided once before a note sounds, and the fast loop should be able
 // to check it without audio.
 #pragma once
+#include "../mp_core/LowerCase.h"
 #include "../mp_core/OrganModel.h"
 
 #include <algorithm>
@@ -39,13 +40,14 @@ enum class StopFamily {
 
 // Case- and accent-insensitive enough for stop names. Not a general Unicode
 // fold: it exists so that "Rohrfloete" and "Rohrflote" match the same word.
-inline std::string normaliseStopName(const std::string& in) {
+inline std::string normaliseStopName(const std::string& name) {
+  const std::string in = lowerCase(name);
   std::string out;
   out.reserve(in.size());
   for (size_t i = 0; i < in.size(); ++i) {
     const unsigned char c = static_cast<unsigned char>(in[i]);
     if (c < 0x80) {
-      out.push_back(static_cast<char>(std::tolower(c)));
+      out.push_back(static_cast<char>(c));
       continue;
     }
     // UTF-8 two-byte Latin-1 supplement: fold the vowels builders actually

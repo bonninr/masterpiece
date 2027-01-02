@@ -21,7 +21,7 @@ std::vector<Id> playerControls(const MasterpieceProcessor& proc) {
 }
 
 bool engaged(const MasterpieceProcessor& proc, const PlayerCombinations::Element& e) {
-  return e.kind == PlayerCombinations::ElementKind::Stop ? proc.stopOut(e.id) : proc.switchEngaged(e.id);
+  return e.kind == PlayerCombinations::ElementKind::Stop ? proc.shownStopOut(e.id) : proc.shownSwitchEngaged(e.id);
 }
 }  // namespace
 

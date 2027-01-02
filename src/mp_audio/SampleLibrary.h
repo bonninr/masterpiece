@@ -903,6 +903,9 @@ private:
   // to the file.
   void attachTail(SampleBuffer& out, const std::string& path,
                   int64_t totalFrames, double srcRate, double dstRate, bool foldToMono) const;
+  // The tails of samples read from a cache, which has the files where they
+  // lay when it was written: each reads from its file where the organ is now.
+  void findTails(const Store& cached, const OrganModel& model, const std::string& organRootDir) const;
   // Sustain loop from the WAV 'smpl' chunk, applied to what is resident.
   // Where the release begins inside a file that also holds the attack, in
   // FILE frames, or -1 when the file marks no such point.

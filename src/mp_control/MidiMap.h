@@ -14,6 +14,7 @@
 #include "MidiDevices.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <functional>
@@ -414,6 +415,15 @@ struct MidiBinding {
     const bool high = raw > lo + (hi - lo) / 2;
     return lowValue > highValue ? !high : high;
   }
+  // Whether it works a control that acts once a press: a piston, a page turn.
+  // On values the player set, as for a switch: a button that sends 1 for on
+  // and 2 for off fired at both. On the whole range any value above 0 does, so
+  // a button that sends 20 works it too.
+  bool fires(int raw) const {
+    const bool ranged = source.kind == MidiSourceKind::Note || source.kind == MidiSourceKind::ControlChange ||
+                        source.kind == MidiSourceKind::Rpn || source.kind == MidiSourceKind::Nrpn;
+    return ranged && (lowValue != 0 || highValue != 127) ? isOn(raw) : raw > 0;
+  }
 };
 
 // What a matched message wants done. The engine applies these; the map itself
@@ -440,6 +450,11 @@ struct MidiAction {
   // toggle's release -- while the other switches on the same message may:
   // the action carries them, and its own target is left alone.
   bool idle = false;
+  // A mapping has this message and asks nothing of it now: a press too soft
+  // for its values, a pedal still on its way. No keyboard plays it then.
+  bool taken = false;
+  // Contact chatter: the controls beside this one pass it over too.
+  bool chatter = false;
   bool valid() const { return kind != MidiTargetKind::None; }
 };
 
@@ -574,6 +589,9 @@ struct KeyShortcut {
 
 class MidiMap {
 public:
+  // Room for the rows a button adds as it moves a manual: they never move in
+  // memory under a window that reads them.
+  MidiMap() { keyboardBindings_.reserve(64); }
   void clear();
   void bind(const MidiBinding& binding);
   // A binding from another map, its device named again in this map's own
@@ -590,14 +608,23 @@ public:
   // Look up what a message should do. `value` is velocity for a note, the
   // controller value for a CC. A note-off arrives as value 0. `timeMs` is when
   // the message arrived, for a binding's debounce; negative leaves it out.
-  MidiAction actionFor(const MidiSource& source, int value, double timeMs = -1.0) const;
+  // `from` is the value the same controller comes from while it is on its way,
+  // a pedal going down: past its press it is pressed still. Negative for a
+  // message that stands alone.
+  MidiAction actionFor(const MidiSource& source, int value, double timeMs = -1.0, int from = -1) const;
   // What one switch binding does with a message: engage, disengage, toggle,
   // or nothing (an invalid action). actionFor() uses it for the binding it
   // finds; the engine uses it for each further switch the message works.
-  MidiAction switchAction(const MidiBinding& b, int value) const;
+  // `chatter` is the one actionFor() found for the message.
+  MidiAction switchAction(const MidiBinding& b, int value, int from = -1, bool chatter = false) const;
+  // Whether the message moves a control across its range, as a shoe does.
+  bool movesControl(const MidiSource& source) const;
 
   const std::vector<MidiBinding>& bindings() const { return ordered_; }
   size_t size() const { return ordered_.size(); }
+  // A number for the rows and the sends as they stand: another one after
+  // every change, the same in a copy.
+  uint32_t changes() const { return changes_; }
   const MidiBinding* bindingFor(MidiTargetKind kind, Id targetId) const;
   // Replace the binding with this source and target, keeping its place: how a
   // learned pedal's window is changed afterwards.
@@ -611,10 +638,18 @@ public:
   // What bind() would take from other controls: the bindings on this
   // binding's message it does not join. Empty when nothing is lost.
   std::vector<MidiBinding> displacedBy(const MidiBinding& binding) const;
+  // Two controls on one message. On a controller with a value for each (#923)
+  // they are on the same only where the value is the same.
+  static bool sameMessage(const MidiBinding& a, const MidiBinding& b);
   // The controls of other kinds a message works beside the one actionFor()
-  // gives, as actions, at most `max` of them into `out`.
+  // gives, as actions, at most `max` of them into `out`. `from` as above, and
+  // `chatter` as actionFor() found it.
   static constexpr int kMaxCross = 8;
-  int crossActions(const MidiSource& source, int value, MidiAction* out, int max) const;
+  // The most one message works at once: a controller has 128 values, and each
+  // can be a control of its own.
+  static constexpr int kMaxCrossActions = 128;
+  int crossActions(const MidiSource& source, int value, MidiAction* out, int max, int from = -1,
+                   bool chatter = false) const;
   // Targets that belong to the program, not the organ: the stepper, the
   // player's generals, the setter, page and tuning buttons. They mean the same
   // on every organ, so they are kept for all of them, and a console can have
@@ -972,6 +1007,13 @@ public:
   // any channel beside others played its manual from their keys too: the
   // pedal from the low keys of every manual (D#1757). Any when all 16 are had.
   int channelForAddedKeyboard(int preferred) const;
+  // The longest Debounce among the rows that take this key, in milliseconds.
+  int keyDebounce(int deviceId, int channel, int note) const;
+  // What a channel plays, moved to this manual: each console keeps one row on
+  // the channel, with its own values. A keyboard split between manuals plays
+  // the one manual over its whole range, each key its own note. A channel
+  // with no row gets one for every console.
+  void moveChannel(int channel, Id keyboardId);
   // A keyboard's `row`th binding, counted in the order keyboardBindings()
   // lists that keyboard's, or null. Replaced in place, so nothing allocates.
   const KeyboardBinding* keyboardBindingAt(Id keyboardId, int row) const;
@@ -1034,8 +1076,16 @@ private:
   // matching is const from the caller's point of view — it asks a question —
   // but debouncing is inherently stateful.
   mutable std::unordered_map<int64_t, double> keyLastMs_;
-  // The same for a stop's or a piston's binding, by the source it matched.
-  mutable std::unordered_map<MidiSource, double, MidiSourceHash> pressLastMs_;
+  // The same for a stop's or a piston's message, and for the value when the
+  // controller has one for each control.
+  struct PressClock {
+    MidiSource source;
+    int value = -1;
+    double lastMs = 0.0;
+  };
+  mutable std::array<PressClock, 32> pressClocks_{};
+  // Whether this message is a press that comes too soon after the last.
+  bool chatters(const MidiSource& key, const MidiBinding& first, int value, double timeMs) const;
   std::unordered_map<MidiSource, MidiBinding, MidiSourceHash> bySource_;
   using SourceIt = std::unordered_map<MidiSource, MidiBinding, MidiSourceHash>::const_iterator;
   // The binding a message answers to, most specific first; bySource_.end()
@@ -1044,7 +1094,7 @@ private:
   // What one binding does with a message that `key` matched. `primary`: the
   // message's first binding, which carries the further ones of its kind.
   MidiAction bindingAction(const MidiSource& key, const MidiBinding& b, const MidiSource& source, int value,
-                           double timeMs, bool primary) const;
+                           bool primary, int from, bool chatter) const;
   // Each binding that names a device, by its message with no device: what a
   // host's message finds in a plugin.
   std::unordered_map<MidiSource, MidiSource, MidiSourceHash> byAnyDevice_;
@@ -1060,6 +1110,8 @@ private:
   std::vector<UnreadLine> unread_;
   std::vector<MidiSend> sends_;
   std::vector<KeyShortcut> shortcuts_;
+  uint32_t changes_ = 0;
+  void changed();
   // Latching switches remember their own state: the console sends "button
   // pressed", not "stop is now on".
   mutable std::unordered_map<Id, bool> latchState_;
@@ -1070,10 +1122,9 @@ private:
   MidiTrigger learnTrigger_ = MidiTrigger::Toggle;
 
   void rebuildOrdered();
-  // The binding a message finds, most specific first; bySource_.end() for none.
-  std::unordered_map<MidiSource, MidiBinding, MidiSourceHash>::const_iterator lookup(const MidiSource& source) const;
-  // One binding's action for a message, with nothing it shares.
-  MidiAction bindingAction(const MidiBinding& b, const MidiSource& source, int value) const;
+  // bind() for one row of several: the same control on another value of the
+  // controller is a second button for it.
+  void addRow(const MidiBinding& binding);
   // A message's first binding gone: the first of its other kinds takes its place.
   void promoteCross(const MidiSource& source);
   static bool joinsKind(MidiTargetKind k);

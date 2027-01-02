@@ -37,18 +37,20 @@ StopsLoadPanel::StopsLoadPanel(MasterpieceProcessor& p, std::function<void()> re
   for (auto* b : {&all_, &none_, &drawn_}) addAndMakeVisible(*b);
   all_.onClick = [this] { choose({}); };
   // None and "drawn now" are about the stops a player registers with; the
-  // noises and effects keep whatever they are set to.
-  none_.onClick = [this] {
+  // noises and effects keep whatever they are set to, and so do the couplers
+  // and the stops with no pipes, whose ticks are greyed.
+  const auto chosenHere = [](const Row& r) { return !r.effect && r.toggle->isEnabled(); };
+  none_.onClick = [this, chosenHere] {
     std::set<Id> out;
     for (const auto& r : rows_)
-      if (!r.effect || !r.toggle->getToggleState()) out.insert(r.stopId);
+      if (chosenHere(r) || !r.toggle->getToggleState()) out.insert(r.stopId);
     choose(std::move(out));
   };
   drawn_.setTooltip(TRANS("Load only the stops drawn on the console at this moment"));
-  drawn_.onClick = [this] {
+  drawn_.onClick = [this, chosenHere] {
     std::set<Id> out;
     for (const auto& r : rows_)
-      if (r.effect ? !r.toggle->getToggleState() : !proc_.shownStopOut(r.stopId))
+      if (chosenHere(r) ? !proc_.shownStopOut(r.stopId) : !r.toggle->getToggleState())
         out.insert(r.stopId);
     choose(std::move(out));
   };
@@ -185,8 +187,8 @@ void StopsLoadPanel::build() {
     row.stopId = s.stopId;
     row.effect = effect;
     row.toggle = std::make_unique<juce::ToggleButton>(juce::String(s.name));
-    row.toggle->setToggleState(excluded.count(s.stopId) == 0, juce::dontSendNotification);
     // A coupler or a tremulant has no samples to leave out.
+    row.toggle->setToggleState(s.control || excluded.count(s.stopId) == 0, juce::dontSendNotification);
     row.toggle->setEnabled(s.playable && !s.control);
     if (!s.playable) row.toggle->setTooltip(TRANS("This stop's ranks ship no pipes in this sample set"));
     row.toggle->addMouseListener(this, false);
@@ -223,9 +225,9 @@ void StopsLoadPanel::build() {
   std::unordered_map<Id, juce::StringArray> stopsOfRank;
   std::unordered_map<Id, std::vector<Id>> stopIdsOfRank;
   for (const auto& [stopId, stop] : model.stops)
-    for (const auto& e : stop.ranks) {
-      stopsOfRank[e.rankId].addIfNotAlreadyThere(juce::String(stop.name));
-      stopIdsOfRank[e.rankId].push_back(stopId);
+    for (const Id rankId : stop.everyRank()) {
+      stopsOfRank[rankId].addIfNotAlreadyThere(juce::String(stop.name));
+      stopIdsOfRank[rankId].push_back(stopId);
     }
   std::vector<std::pair<juce::String, Id>> byName;
   for (const auto& [rankId, rank] : model.ranks)
@@ -271,7 +273,8 @@ void StopsLoadPanel::build() {
         const bool state = here.toggle->getToggleState();
         for (int i = std::min(lastRank_, index); i <= std::max(lastRank_, index); ++i) {
           auto& r = ranks_[static_cast<size_t>(i)];
-          if (!r.toggle->isVisible()) continue;
+          // A greyed rank's own choice waits for its stop or its perspective.
+          if (!r.toggle->isVisible() || !r.toggle->isEnabled()) continue;
           r.toggle->setToggleState(state, juce::dontSendNotification);
           r.own = state;
         }
@@ -423,7 +426,8 @@ void StopsLoadPanel::mouseDrag(const juce::MouseEvent& e) {
       source = r.toggle.get();
       onRanks = true;
     }
-  if (source == nullptr) return;
+  // A finger on a list longer than its window scrolls it.
+  if (source == nullptr || !source->isEnabled() || fingerScrolls(e)) return;
   // A press that has moved a few pixels is a drag; the row it began on takes
   // the new state with the rest.
   if (!dragging_) {
@@ -434,7 +438,8 @@ void StopsLoadPanel::mouseDrag(const juce::MouseEvent& e) {
   const auto at = e.getEventRelativeTo(&list_).getPosition();
   if (onRanks) {
     for (auto& r : ranks_)
-      if (r.toggle->isVisible() && (r.toggle.get() == source || r.toggle->getBounds().contains(at))) {
+      if (r.toggle->isVisible() && r.toggle->isEnabled() &&
+          (r.toggle.get() == source || r.toggle->getBounds().contains(at))) {
         r.toggle->setToggleState(dragState_, juce::dontSendNotification);
         r.own = dragState_;
       }
@@ -486,6 +491,7 @@ bool StopsLoadPanel::keyPressed(const juce::KeyPress& key, juce::Component* orig
 }
 
 void StopsLoadPanel::mouseUp(const juce::MouseEvent& e) {
+  if (scroll_->moved(e)) return;
   for (size_t h = 0; h < headings_.size(); ++h) {
     if (e.eventComponent != headings_[h].label.get()) continue;
     const size_t from = static_cast<size_t>(headings_[h].beforeRow);
@@ -573,13 +579,9 @@ void StopsLoadPanel::showRankStates() {
   }
 }
 
-bool StopsLoadPanel::choicePending() const {
-  std::set<Id> loaded;  // what the last load left out
-  for (const auto& r : rows_)
-    if (!proc_.stopLoaded(r.stopId)) loaded.insert(r.stopId);
-  return loaded != proc_.excludedStops() || perspectivesOut() != proc_.perspectivesLeftOut() ||
-         ranksOut() != proc_.ranksLeftOut() || ranksMono() != proc_.monoRanksLoaded();
-}
+// What a load leaves out can be more than the choice, a stop with every rank
+// of its own left out, or less: the choices themselves are held together.
+bool StopsLoadPanel::choicePending() const { return proc_.loadChoicePending(); }
 
 void StopsLoadPanel::refreshFigures() {
   showRankStates();
@@ -1117,12 +1119,10 @@ void VoicingEqPanel::presetMidiMenu() {
   int item = 1;
   for (const auto& t : targets) {
     juce::PopupMenu sub;
-    const auto existing = map.bindingsFor(t.kind, t.id);
-    if (existing.empty()) sub.addSectionHeader(TRANS("Not mapped"));
-    for (const MidiBinding* b : existing) sub.addSectionHeader(MidiEventDialog::describeBinding(*b));
+    const bool mapped = MidiEventDialog::addMappings(sub, map, t.kind, t.id);
     sub.addItem(item, TRANS("Learn"));
     sub.addItem(item + 1, TRANS("MIDI window..."));
-    sub.addItem(item + 2, TRANS("Clear mapping"), !existing.empty());
+    sub.addItem(item + 2, TRANS("Clear mapping"), mapped);
     menu.addSubMenu(t.name, sub);
     item += 10;
   }
@@ -1139,8 +1139,7 @@ void VoicingEqPanel::presetMidiMenu() {
                            MidiEventDialog::show(self->proc_, t.kind, t.id, t.name);
                            break;
                          case 2:
-                           self->proc_.editMidiMap([&](MidiMap& map) { map.unbindTarget(t.kind, t.id); });
-                           self->proc_.saveMidiMap();
+                           self->proc_.clearObjectMapping(t.kind, t.id);
                            break;
                          default:
                            break;

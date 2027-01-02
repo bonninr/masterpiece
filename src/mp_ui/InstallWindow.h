@@ -43,6 +43,16 @@ public:
   // paragraph each; empty when nothing in it is locked.
   static juce::String lockedText(const LockedFiles& f);
 
+  // Another organs folder: each row is set beside what is installed there.
+  void useFolder(const juce::File& dir);
+
+  // The program ends: waits for the jobs of windows already closed, which
+  // stop and clear away what they had begun. False when one is still at work
+  // after that time.
+  static bool waitForJobs(int timeoutMs);
+  // For the tests, which run no message loop: takes what a job brings back.
+  static inline std::function<void(std::function<void()>)> deliverForTest;
+
 private:
   struct Row {
     InstallComponent offered;               // Install: from the package; Uninstall: installed
@@ -95,8 +105,6 @@ private:
   std::shared_ptr<std::atomic<int>> phase_ = std::make_shared<std::atomic<int>>(0);
   int shownPhase_ = 0;
   std::shared_ptr<OrganArchive> archive_;
-  juce::File smallFiles_;       // where the package's definitions were unpacked
-  bool smallFilesOwned_ = false;  // made for this install, removed after it
   std::vector<Row> rows_;
   bool busy_ = false;
   juce::Array<juce::File> justInstalled_;

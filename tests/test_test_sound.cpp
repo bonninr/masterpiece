@@ -5,6 +5,7 @@
 #include "../src/mp_core/GrandOrgueImport.h"
 #include "../src/mp_core/OdfLoader.h"
 #include "../src/mp_core/TestSound.h"
+#include "../src/mp_core/Utf8Path.h"
 #ifdef MP_TEST_HAS_AUDIO
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #endif
@@ -57,7 +58,7 @@ public:
     const fs::path four = freshFolder("mp_test_sound_4t");
     double last = -1.0;
     bool rising = true;
-    const mp::TestSoundResult a = mp::writeTestSound(one, smallOrgan(1), [&](double p) {
+    const mp::TestSoundResult a = mp::writeTestSound(mp::utf8Of(one), smallOrgan(1), [&](double p) {
       rising = rising && p >= last;
       last = p;
       return true;
@@ -71,7 +72,7 @@ public:
                  mp::testSoundSourceKey(40, smallOrgan(1)) == 42 && mp::testSoundSourceKey(48, smallOrgan(1)) == 48,
              "each key sounds from the nearest generated key, the lower on a tie");
 
-    const mp::TestSoundResult b = mp::writeTestSound(four, smallOrgan(4));
+    const mp::TestSoundResult b = mp::writeTestSound(mp::utf8Of(four), smallOrgan(4));
     MP_CHECK(b.ok, "written on four threads: " + b.error);
     for (const char* f : {"036.wav", "042.wav", "048.wav", "room.wav"})
       MP_CHECK(bytes(one / "TestSound" / f) == bytes(four / "TestSound" / f),
@@ -94,7 +95,7 @@ public:
     // Stopped part way, it leaves nothing behind: no definition, no folder.
     const fs::path cut = freshFolder("mp_test_sound_cut");
     std::atomic<int> calls{0};
-    const mp::TestSoundResult c = mp::writeTestSound(cut, smallOrgan(2), [&](double) { return ++calls < 2; });
+    const mp::TestSoundResult c = mp::writeTestSound(mp::utf8Of(cut), smallOrgan(2), [&](double) { return ++calls < 2; });
     MP_CHECK(!c.ok, "a cancelled generation reports it");
     MP_CHECK(!fs::exists(cut / "TestSound.organ") && !fs::exists(cut / "TestSound"), "and leaves nothing");
 
@@ -106,13 +107,35 @@ public:
 };
 TestSoundOrganTest g_testSoundOrgan;
 
+// The folder of a user whose name has letters of any alphabet.
+class TestSoundAnyFolderTest final : public mp::test::Test {
+public:
+  TestSoundAnyFolderTest() : Test("functional.odf.test-sound-any-folder", Category::Functional) {}
+  void run() override {
+    const fs::path top = freshFolder("mp_test_sound_names");
+    const std::string names = "J\xc3\xb3zef \xd0\x98\xd0\xb2\xd0\xb0\xd0\xbd";
+    const fs::path dir = top / mp::pathOf(names);
+    const mp::TestSoundResult r = mp::writeTestSound(mp::utf8Of(dir), smallOrgan(0));
+    MP_CHECK(r.ok && fs::exists(dir / "TestSound.organ"), "the test organ goes there: " + r.error);
+    mp::BenchOrganOptions o;
+    o.sampleRate = 8000;
+    o.manuals = 1;
+    o.stopsPerManual = 1;
+    const mp::TestSoundResult b = mp::writeBenchOrgan(mp::utf8Of(dir), o);
+    MP_CHECK(b.ok && fs::exists(dir / "PerformanceBench.organ"), "and the performance check's: " + b.error);
+    std::error_code ec;
+    fs::remove_all(top, ec);
+  }
+};
+TestSoundAnyFolderTest g_testSoundAnyFolder;
+
 #ifdef MP_TEST_HAS_AUDIO
 class TestSoundPlaysTest final : public mp::test::Test {
 public:
   TestSoundPlaysTest() : Test("functional.playing.test-sound-plays", Category::Functional) {}
   void run() override {
     const fs::path dir = freshFolder("mp_test_sound_play");
-    const mp::TestSoundResult r = mp::writeTestSound(dir, smallOrgan(0));
+    const mp::TestSoundResult r = mp::writeTestSound(mp::utf8Of(dir), smallOrgan(0));
     MP_CHECK(r.ok, "the organ is written: " + r.error);
     {
       mp::MasterpieceProcessor proc;
@@ -161,7 +184,7 @@ public:
     mp::TestSoundOptions o;
     o.keyStep = 1;
     o.roomSeconds = 2.0;
-    const mp::TestSoundResult r = mp::writeTestSound(dir, o);
+    const mp::TestSoundResult r = mp::writeTestSound(mp::utf8Of(dir), o);
     MP_CHECK(r.ok, "the organ is written: " + r.error);
     {
       mp::MasterpieceProcessor proc;
@@ -221,7 +244,7 @@ public:
     const fs::path dir = freshFolder("mp_test_sound_cache");
     mp::TestSoundOptions o;
     o.roomSeconds = 1.0;
-    const mp::TestSoundResult r = mp::writeTestSound(dir, o);
+    const mp::TestSoundResult r = mp::writeTestSound(mp::utf8Of(dir), o);
     MP_CHECK(r.ok, "the organ is written: " + r.error);
     const juce::File odf(juce::String::fromUTF8(r.organFile.u8string().c_str()));
     const juce::File cache(juce::String::fromUTF8((dir / "cache").u8string().c_str()));

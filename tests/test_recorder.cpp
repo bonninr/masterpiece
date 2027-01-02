@@ -507,6 +507,37 @@ public:
 };
 static MidiArchiveTest g_midiArchive;
 
+// The sound card at another sample rate in the middle of a take: every note
+// keeps its time.
+class MidiArchiveRateTest final : public mp::test::Test {
+public:
+  MidiArchiveRateTest() : Test("functional.audio.midi-archive-rate", Category::Functional) {}
+  void run() override {
+    for (const auto& [was, now] : {std::pair{48000.0, 96000.0}, std::pair{96000.0, 48000.0}}) {
+      mp::MidiArchive archive;
+      archive.prepare(was);
+      const auto halfASecond = [&archive](double rate) {
+        for (int i = 0; i < 100; ++i) archive.advance(static_cast<int>(rate) / 200);
+      };
+      archive.capture(juce::MidiMessage::noteOn(1, 60, 1.0f), 1);
+      halfASecond(was);
+      archive.capture(juce::MidiMessage::noteOff(1, 60), 1);
+      archive.prepare(now);
+      halfASecond(now);
+      archive.capture(juce::MidiMessage::noteOn(1, 62, 1.0f), 1);
+      halfASecond(now);
+      std::vector<mp::MidiRecorder::TakeEvent> events;
+      double ago = 0.0;
+      MP_CHECK(archive.takeEnded(10.0, true, events, ago) && events.size() == 3, "the take is there");
+      MP_CHECK(std::abs(events[1].seconds - 0.5) < 1e-3 && std::abs(events[2].seconds - 1.0) < 1e-3,
+               "from " + std::to_string(was) + " to " + std::to_string(now) + " Hz: the release at 0.5 s and the next note at 1 s, got " +
+                   std::to_string(events[1].seconds) + " and " + std::to_string(events[2].seconds));
+      MP_CHECK(std::abs(ago - 1.5) < 1e-3, "begun 1.5 s ago, got " + std::to_string(ago));
+    }
+  }
+};
+static MidiArchiveRateTest g_midiArchiveRate;
+
 // The archive's limits: the oldest listed files go first, for age and then
 // for size; a file the index does not list, a listed file that is not a
 // `.mid`, one outside the folder and the newest are never deleted.

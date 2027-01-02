@@ -4,13 +4,12 @@
 // control, moves them, and lets time pass. Two implementations stand behind
 // this interface, chosen at load:
 //
-//   * LegacyNetwork: the SwitchNetwork and ContinuousControlBank the engine
-//     has always used, with every special case the organs at hand needed.
-//     The default, and unchanged.
 //   * EventNetwork: Hauptwerk's object model taken literally, event-driven on
-//     a clock of its own. Switched on by the "useEventNetwork" setting or the
-//     MP_EVENT_NETWORK=1 environment variable, so both can be played and
-//     traced side by side (see TraceSimulator).
+//     a clock of its own. The default.
+//   * LegacyNetwork: the SwitchNetwork and ContinuousControlBank of the
+//     versions before, with every special case the organs at hand needed.
+//     Kept for comparison: MP_EVENT_NETWORK=0 in the environment, or the
+//     trace tools (see TraceSimulator), choose it.
 //
 // The switch and control calls mirror what the processor already asked of
 // SwitchNetwork and ContinuousControlBank, so wrapping the old ones changes
@@ -228,7 +227,7 @@ protected:
 
 std::unique_ptr<OrganNetwork> makeOrganNetwork(OrganNetwork::Kind kind);
 // MP_EVENT_NETWORK in the environment, for tests and the command line: 1 the
-// event network, 0 the classic one, -1 when it is not set (the setting decides).
+// event network, 0 the classic one, -1 when it is not set (the event network).
 int networkFromEnvironment();
 const char* organNetworkName(OrganNetwork::Kind kind);
 

@@ -453,13 +453,14 @@ void ControlPicker::snapshot() {
   engaged_.clear();
   if (controls_) return;
   for (const auto& it : items_)
-    if (it.kind == MidiTargetKind::Switch) engaged_.emplace_back(it.id, proc_.switchEngaged(it.id));
+    if (it.kind == MidiTargetKind::Switch) engaged_.emplace_back(it.id, proc_.shownSwitchEngaged(it.id));
 }
 
 void ControlPicker::timerCallback() {
+  if (proc_.organLoading()) return;  // its window closes
   // A stop clicked on the console while the picker is open: that one.
   for (auto& [id, was] : engaged_) {
-    if (proc_.switchEngaged(id) == was) continue;
+    if (proc_.shownSwitchEngaged(id) == was) continue;
     for (size_t i = 0; i < items_.size(); ++i)
       if (items_[i].kind == MidiTargetKind::Switch && items_[i].id == id) {
         pick(i);
@@ -471,12 +472,13 @@ void ControlPicker::timerCallback() {
 // ---- the panel
 
 ControllersPanel::ControllersPanel(MasterpieceProcessor& p)
-    : proc_(p), profiles_(loadProfiles()), opened_(p.midiMap()) {
+    : proc_(p), profiles_(loadProfiles()) {
   addAndMakeVisible(deviceName_);
   deviceName_.setText(TRANS("Device"), juce::dontSendNotification);
   deviceName_.setColour(juce::Label::textColourId, kDim);
   addAndMakeVisible(device_);
   device_.onChange = [this] {
+    picked_ = true;
     const int id = device_.getSelectedId();
     if (id >= kUnitIds)
       chooseUnit(static_cast<size_t>(id - kUnitIds));
@@ -488,6 +490,7 @@ ControllersPanel::ControllersPanel(MasterpieceProcessor& p)
   outputName_.setColour(juce::Label::textColourId, kDim);
   addAndMakeVisible(output_);
   output_.onChange = [this] {
+    picked_ = true;
     bindDevice();
     showSelection();
     repaint();
@@ -589,8 +592,7 @@ ControllersPanel::ControllersPanel(MasterpieceProcessor& p)
     const auto* pr = profile();
     if (pr == nullptr || copiedOn_ < 0 || unbound_) return;
     for (size_t i : selected_)
-      if (const PadTarget t = pr->targetOf(proc_.midiMap(), pr->pads[i]); t.valid())
-        proc_.assignDevicePad(*pr, pr->pads[i], t, output(), copiedOn_, copiedOff_);
+      proc_.colourDevicePad(*pr, pr->pads[i], output(), copiedOn_, copiedOff_);
     edited();
     showSelection();
     repaint();
@@ -599,12 +601,13 @@ ControllersPanel::ControllersPanel(MasterpieceProcessor& p)
   find_.setButtonText(TRANS("Find on device"));
   find_.setTooltip(TRANS("Press a pad or move a fader on the device to select it here"));
   find_.onClick = [this] {
-    finding_ = !finding_;
-    if (finding_)
-      proc_.beginMidiListen();
-    else
-      proc_.cancelMidiListen();
-    find_.setButtonText(finding_ ? TRANS("Press a pad...") : TRANS("Find on device"));
+    if (finding_) {
+      endFinding();
+      return;
+    }
+    finding_ = true;
+    listen_ = proc_.beginMidiListen();
+    find_.setButtonText(TRANS("Press a pad..."));
   };
 
   // The automatic layout.
@@ -647,13 +650,14 @@ ControllersPanel::ControllersPanel(MasterpieceProcessor& p)
     chooseUnit(0);
   else
     choose(0);
+  markOpened();
   startTimerHz(5);
 }
 
 ControllersPanel::~ControllersPanel() {
   stopTimer();
   pickerWindow_.reset();
-  if (finding_) proc_.cancelMidiListen();
+  endFinding();
 }
 
 juce::File ControllersPanel::profilesFolder() { return dataFolder().getChildFile("controllers"); }
@@ -701,6 +705,7 @@ void ControllersPanel::fillDevices() {
   std::vector<std::string> ports;
   for (const auto& name : proc_.openMidiOutputLabels()) ports.push_back(name.toStdString());
   units_ = DeviceProfile::units(profiles_, ports);
+  inputs_ = proc_.midiDevices().size();
   device_.clear(juce::dontSendNotification);
   std::map<int, int> seenOfProfile;
   for (size_t i = 0; i < units_.size(); ++i) {
@@ -720,8 +725,7 @@ void ControllersPanel::chooseUnit(size_t index) {
   if (index >= units_.size()) return;
   const auto& u = units_[index];
   choose(u.profile);
-  for (int i = 1; i < output_.getNumItems(); ++i)
-    if (output_.getItemText(i).toStdString() == u.padPort) output_.setSelectedItemIndex(i, juce::dontSendNotification);
+  chooseOutput(juce::String::fromUTF8(u.padPort.c_str()));
   faderOutput_ = u.faderPort;
   device_.setSelectedId(kUnitIds + static_cast<int>(index), juce::dontSendNotification);
   bindDevice();
@@ -745,11 +749,52 @@ bool ControllersPanel::bindDevice() {
 }
 
 void ControllersPanel::fillOutputs() {
+  outputs_ = proc_.openMidiOutputLabels();
   output_.clear(juce::dontSendNotification);
   output_.addItem(TRANS("Every output"), 1);
-  const auto labels = proc_.openMidiOutputLabels();
-  for (int i = 0; i < labels.size(); ++i) output_.addItem(labels[i], i + 2);
+  for (int i = 0; i < outputs_.size(); ++i) output_.addItem(outputs_[i], i + 2);
   output_.setSelectedId(1, juce::dontSendNotification);
+}
+
+void ControllersPanel::chooseOutput(const juce::String& label) {
+  int at = 0;  // every output
+  for (int i = 1; i < output_.getNumItems(); ++i)
+    if (output_.getItemText(i) == label) at = i;
+  if (at == 0 && label.isNotEmpty()) {
+    // Taken out for now: its lights are still sent there once it is back.
+    at = output_.getNumItems();
+    output_.addItem(label, at + 1);
+  }
+  output_.setSelectedItemIndex(at, juce::dontSendNotification);
+}
+
+void ControllersPanel::followPorts() {
+  if (proc_.openMidiOutputLabels() == outputs_ && proc_.midiDevices().size() == inputs_) return;
+  if (device_.isPopupActive() || output_.isPopupActive()) return;
+  const bool wasUnit = device_.getSelectedId() >= kUnitIds;
+  juce::String wanted = output_.getSelectedId() > 1 ? output_.getText() : juce::String();
+  fillOutputs();
+  fillDevices();
+  // Nothing chosen or touched yet: the device that was just plugged in.
+  if (!picked_ && selected_.empty() && fader_ < 0 && changed_.empty() && !units_.empty()) {
+    chooseUnit(0);
+    return;
+  }
+  // The device chosen, on the output it was on, and the output as it was.
+  size_t unit = units_.size();
+  for (size_t i = 0; i < units_.size(); ++i)
+    if (units_[i].profile == chosen_ &&
+        (unit == units_.size() || juce::String::fromUTF8(units_[i].padPort.c_str()) == wanted))
+      unit = i;
+  if (unit < units_.size()) {
+    if (!wasUnit && wanted.isEmpty()) wanted = juce::String::fromUTF8(units_[unit].padPort.c_str());
+    faderOutput_ = units_[unit].faderPort;
+  }
+  device_.setSelectedId(unit < units_.size() ? kUnitIds + static_cast<int>(unit) : chosen_ + 1,
+                        juce::dontSendNotification);
+  chooseOutput(wanted);
+  bindDevice();
+  showSelection();
 }
 
 std::string ControllersPanel::output() const {
@@ -936,13 +981,42 @@ int ControllersPanel::lampForTarget(PadTarget t) const {
   }
 }
 
-void ControllersPanel::edited() { undo_.setEnabled(true); }
+void ControllersPanel::edited() {
+  const auto* p = profile();
+  if (p == nullptr) return;
+  const auto console = [](const DeviceProfile& d) { return d.pads.empty() ? 0 : d.pads.front().deviceId; };
+  auto it = std::find_if(changed_.begin(), changed_.end(), [&](const Changed& c) {
+    return c.device.name == p->name && console(c.device) == console(*p);
+  });
+  if (it == changed_.end()) it = changed_.insert(changed_.end(), Changed{*p, {}});
+  for (const auto& o : {output(), faderOutput()})
+    if (!o.empty() && std::find(it->outputs.begin(), it->outputs.end(), o) == it->outputs.end())
+      it->outputs.push_back(o);
+  undo_.setEnabled(true);
+}
 
 void ControllersPanel::undo() {
-  proc_.restoreMidiMap(opened_);
+  if (!canUndo()) return;
+  proc_.editMidiMapKeepingSent([this](MidiMap& map) {
+    for (const auto& c : changed_) c.device.putBack(map, opened_, c.outputs);
+  });
+  changed_.clear();
   undo_.setEnabled(false);
   showSelection();
   repaint();
+}
+
+void ControllersPanel::markOpened() {
+  if (proc_.organLoading()) return;  // the map is the loader's; the timer comes back to it
+  MidiMap now;
+  {
+    const MasterpieceProcessor::AudioLock lock(proc_);
+    now = proc_.midiMap();
+  }
+  opened_ = std::move(now);
+  loads_ = proc_.organLoads();
+  changed_.clear();
+  undo_.setEnabled(false);
 }
 
 void ControllersPanel::assignSelected(PadTarget target) {
@@ -971,7 +1045,7 @@ void ControllersPanel::paint(juce::Graphics& g) {
     g.drawRoundedRectangle(box.toFloat().reduced(0.5f), 8.0f, 1.0f);
   }
   const auto* pp = profile();
-  if (pp == nullptr || rowY_.empty()) return;
+  if (pp == nullptr || rowY_.empty() || proc_.organLoading()) return;
   const auto& p = *pp;
   const auto& map = proc_.midiMap();
   const bool fadersShown = faders_.getToggleState();
@@ -1136,24 +1210,68 @@ void ControllersPanel::paint(juce::Graphics& g) {
 }
 
 void ControllersPanel::timerCallback() {
+  // An organ that loads takes the names the picker lists with it, and ends
+  // every wait for a message; while it loads, its tables are the loader's.
+  const bool loading = proc_.organLoading();
+  const bool another = loads_ != proc_.organLoads();
+  if (loading || another || !isShowing()) {
+    pickerWindow_.reset();
+    endFinding();
+  }
+  if (loading) return;
+  if (another) {
+    markOpened();
+    showSelection();
+  }
+  if (!isShowing()) return;
+  followPorts();
   if (finding_) {
     MidiSource s;
     int value = 0;
-    if (proc_.takeHeardMidi(s, value)) {
-      finding_ = false;
-      find_.setButtonText(TRANS("Find on device"));
-      if (const auto* p = profile()) {
-        const auto same = [&](MidiSourceKind kind, int channel, int number) {
-          return s.kind == kind && (s.channel == 0 || s.channel == channel) && s.number == number;
-        };
-        for (size_t i = 0; i < p->faders.size(); ++i)
-          if (same(p->faders[i].kind, p->faders[i].channel, p->faders[i].number)) selectFader(static_cast<int>(i));
-        for (size_t i = 0; i < p->pads.size(); ++i)
-          if (same(p->pads[i].kind, p->pads[i].channel, p->pads[i].number)) selectPads({i});
-      }
+    if (proc_.takeHeardMidi(s, value, listen_)) {
+      if (showFound(s))
+        endFinding();
+      else
+        listen_ = proc_.beginMidiListen();
+    } else if (!proc_.midiListening(listen_)) {
+      endFinding();  // another window listens now
     }
   }
   repaint();
+}
+
+void ControllersPanel::endFinding() {
+  if (!finding_) return;
+  finding_ = false;
+  proc_.cancelMidiListen(listen_);
+  find_.setButtonText(TRANS("Find on device"));
+}
+
+bool ControllersPanel::showFound(const MidiSource& s) {
+  const auto* p = profile();
+  if (p == nullptr) return false;
+  // Another console's key is none of its pads, once one of the inputs is
+  // known by its name as the device's own.
+  const auto& devices = proc_.midiDevices();
+  bool known = false;
+  for (int id = 1; id <= static_cast<int>(devices.size()) && !known; ++id) known = p->isPort(devices.nameFor(id));
+  if (known && !p->isPort(devices.nameFor(s.deviceId))) return false;
+  const auto same = [&s](const auto& place) {
+    return s.kind == place.kind && (s.channel == 0 || s.channel == place.channel) && s.number == place.number;
+  };
+  // Of two small keyboards alike, only the one chosen.
+  const auto pad = std::find_if(p->pads.begin(), p->pads.end(), [&](const DevicePad& d) {
+    return same(d) && (d.deviceId == MidiDeviceMap::kAnyDevice || d.deviceId == s.deviceId);
+  });
+  if (pad != p->pads.end()) {
+    selectPads({static_cast<size_t>(pad - p->pads.begin())});
+    return true;
+  }
+  if (const auto f = std::find_if(p->faders.begin(), p->faders.end(), same); f != p->faders.end()) {
+    selectFader(static_cast<int>(f - p->faders.begin()));
+    return true;
+  }
+  return false;
 }
 
 void ControllersPanel::selectPads(std::vector<size_t> pads) {
@@ -1243,12 +1361,11 @@ void ControllersPanel::colourSelection(bool on, int value) {
   if (p == nullptr) return;
   for (size_t i : selected_) {
     const auto& pad = p->pads[i];
-    const PadTarget target = p->targetOf(proc_.midiMap(), pad);
-    if (!target.valid()) continue;
+    if (!p->targetOf(proc_.midiMap(), pad).valid()) continue;
     if (on)
-      proc_.assignDevicePad(*p, pad, target, output(), value, p->offOf(proc_.midiMap(), pad));
+      proc_.colourDevicePad(*p, pad, output(), value, p->offOf(proc_.midiMap(), pad));
     else
-      proc_.assignDevicePad(*p, pad, target, output(), p->lampOf(proc_.midiMap(), pad), value);
+      proc_.colourDevicePad(*p, pad, output(), p->lampOf(proc_.midiMap(), pad), value);
     edited();
   }
   showSelection();
@@ -1298,6 +1415,8 @@ std::unique_ptr<ControlPicker> ControllersPanel::makePicker() {
       [safe = juce::Component::SafePointer<ControllersPanel>(this), where](MidiTargetKind kind, Id id) -> juce::String {
         if (safe == nullptr) return {};
         auto& self = *safe;
+        // What it names went with the organ before.
+        if (self.proc_.organLoading() || self.loads_ != self.proc_.organLoads()) return {};
         const auto* prof = self.profile();
         if (prof == nullptr) return {};
         if (self.fader_ >= 0) {
@@ -1429,10 +1548,20 @@ void ControllersPanel::openProfile() {
                          const auto folder = profilesFolder();
                          folder.createDirectory();
                          file.copyFileTo(folder.getChildFile(file.getFileName()));
-                         safe->profiles_.push_back(std::move(*read));
-                         safe->proc_.setDeviceProfiles(safe->profiles_);
+                         // It takes the place of one with its name, as at the next start.
+                         auto& list = safe->profiles_;
+                         const auto same = std::find_if(list.begin(), list.end(), [&read](const DeviceProfile& d) {
+                           return d.name == read->name;
+                         });
+                         const int index = static_cast<int>(same - list.begin());
+                         if (same != list.end())
+                           *same = std::move(*read);
+                         else
+                           list.push_back(std::move(*read));
+                         safe->proc_.setDeviceProfiles(list);
                          safe->fillDevices();
-                         safe->choose(static_cast<int>(safe->profiles_.size()) - 1);
+                         safe->picked_ = true;
+                         safe->choose(index);
                        });
 }
 
@@ -1442,6 +1571,7 @@ ControllersWindow::ControllersWindow(MasterpieceProcessor& p)
   // On a small screen the pads narrow, down to 700, and the page scrolls to the
   // last of its buttons, 640 down. The title bar takes up to 40.
   auto panel = std::make_unique<ControllersPanel>(p);
+  panel_ = panel.get();
   const auto screen = screenArea().withTrimmedTop(40);
   const int w = juce::jmin(panel->getWidth(), screen.getWidth()), h = juce::jmin(panel->getHeight(), screen.getHeight());
   auto page = std::make_unique<ScrollHost>(std::move(panel), 700, 640);
@@ -1452,5 +1582,12 @@ ControllersWindow::ControllersWindow(MasterpieceProcessor& p)
 }
 
 void ControllersWindow::closeButtonPressed() { showFloating(*this, false, false); }
+
+void ControllersWindow::visibilityChanged() {
+  juce::DocumentWindow::visibilityChanged();
+  if (panel_ == nullptr) return;
+  if (isVisible()) panel_->markOpened();
+  else panel_->endFinding();
+}
 
 }  // namespace mp::ui

@@ -43,11 +43,9 @@
 //   its threshold, and a crescendo step so released plays the step below
 //   again (#1274).
 //
-// Not yet, against the engine as it plays with LegacyNetwork (stage 1):
-//   * The processor still walks its own key paths (CouplerMatrix, coupled
-//     and direct inputs, switch-fed keyboards, program and bass/melody
-//     couplers) and fires stage switches itself, with either network. The
-//     key flow and stages here run in the trace simulator only.
+// Unlike the engine as it plays with LegacyNetwork:
+//   * The network plays the keys, the pipes and the stage switches, and tells
+//     the processor what moved (NetworkListener).
 //   * SwitchNetwork's special cases are left out on purpose: the OR of
 //     parallel wires, mirrors, condition wires judged after the move settles
 //     (#546), a closing gate keeping 1/7 (#263), 2/7 leaving its destination
@@ -57,9 +55,10 @@
 //   * ContinuousControlBank's pinned twins and change-only linkages into
 //     drawn controls. Willis is the same even ramp, integrated per block
 //     there, one event per step here.
-//   * Key actions: ActionTypeCode 1 from a keyboard only; no pizzicato,
-//     reiteration, bass/melody, division sources, effect codes, and no
-//     every-division fallback for a keyboard with no key actions.
+//   * Key actions: the keys (ActionTypeCode 1), the lowest (2) and the highest
+//     (3) key held, from a keyboard; no pizzicato, reiteration, division
+//     sources or effect codes. A keyboard with no key actions plays the
+//     division the organ names as its own.
 //   * Pipes: no action-noise rows, no release or percussive handling; a pipe
 //     with a pallet is played by its pallet only (the engine plays a rank its
 //     stops reach through the stops and ignores the pallet).

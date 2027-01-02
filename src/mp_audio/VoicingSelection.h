@@ -188,18 +188,15 @@ inline bool stepVoicing(VoicingSet& set, const OrganModel& model, const VoicingT
 
 // --- the groups a voicer chooses from ---------------------------------------
 
-// A stop's ranks, in the order the stop names them, each once; then those it
-// reaches through its pallets (#1055).
+// A stop's ranks, in the order the stop names them, each once; then the
+// recordings its tremulant swaps in for them, or the stop would jump back to
+// its recorded level as the tremulant comes on, and those it reaches through
+// its pallets (#1055).
 inline std::vector<Id> ranksOfStop(const OrganModel& model, Id stopId) {
-  std::vector<Id> out;
   const auto it = model.stops.find(stopId);
-  if (it == model.stops.end()) return out;
-  const auto add = [&](Id rankId) {
-    if (model.ranks.count(rankId) != 0 && std::find(out.begin(), out.end(), rankId) == out.end())
-      out.push_back(rankId);
-  };
-  for (const auto& e : it->second.ranks) add(e.rankId);
-  for (const Id rankId : it->second.palletRanks) add(rankId);
+  if (it == model.stops.end()) return {};
+  auto out = it->second.everyRank();
+  out.erase(std::remove_if(out.begin(), out.end(), [&model](Id r) { return model.ranks.count(r) == 0; }), out.end());
   return out;
 }
 
@@ -212,10 +209,13 @@ inline std::vector<Id> ranksOfSwitch(const OrganModel& model, Id switchId) {
   std::vector<Id> out;
   if (switchId == 0) return out;
   auto addStopsOf = [&](Id sw) {
+    std::vector<Id> stops;
     for (const auto& [stopId, stop] : model.stops)
-      if (stop.controllingSwitchId == sw)
-        for (const Id rankId : ranksOfStop(model, stopId))
-          if (std::find(out.begin(), out.end(), rankId) == out.end()) out.push_back(rankId);
+      if (stop.controllingSwitchId == sw) stops.push_back(stopId);
+    std::sort(stops.begin(), stops.end());
+    for (const Id stopId : stops)
+      for (const Id rankId : ranksOfStop(model, stopId))
+        if (std::find(out.begin(), out.end(), rankId) == out.end()) out.push_back(rankId);
   };
   addStopsOf(switchId);
   if (!out.empty()) return out;

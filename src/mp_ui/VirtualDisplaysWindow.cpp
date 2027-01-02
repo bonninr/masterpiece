@@ -74,11 +74,12 @@ void VirtualDisplaysPanel::follow(bool on) {
 
 void VirtualDisplaysPanel::timerCallback() {
   follow(isShowing());
-  // Another organ brings its own panels.
-  if (const auto& kept = proc_.virtualPanels(); !kept.empty() && kept != ids_) {
-    ids_ = kept;
-    rebuild();
-  }
+  // Another organ brings its own panels, once it has loaded.
+  if (!proc_.organLoading())
+    if (const auto& kept = proc_.virtualPanels(); !kept.empty() && kept != ids_) {
+      ids_ = kept;
+      rebuild();
+    }
   if (!on_) return;
   bool changed = false;
   for (auto& line : proc_.takeDisplayLines()) changed = showLine(std::move(line)) || changed;

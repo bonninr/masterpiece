@@ -64,7 +64,41 @@ juce::String nameText(const InstallComponent& c) {
   if (c.kind == InstallComponent::Kind::Other && c.id.empty()) return TRANS("Files at the top of the package");
   return utf8(c.name);
 }
+
+// A job in the background, counted while it works (waitForJobs).
+std::atomic<int> gJobs{0};
+void work(std::function<void()> job) {
+  ++gJobs;
+  const std::shared_ptr<void> atWork(&gJobs, [](void*) { --gJobs; });
+  launchJob([job = std::move(job), atWork] { job(); });
+}
+
+// What a job brings back, on the message thread.
+void deliver(std::function<void()> result) {
+  if (InstallPanel::deliverForTest)
+    InstallPanel::deliverForTest(std::move(result));
+  else
+    juce::MessageManager::callAsync(std::move(result));
+}
+
+// Definitions unpacked for a look into a package, and left there: by a
+// program that ended in the middle, or by a version that kept them. A day
+// old, they belong to no window still open.
+void forgetOldLooks(const juce::File& looks) {
+  const auto aDayAgo = juce::Time::getCurrentTime() - juce::RelativeTime::days(1.0);
+  for (const auto& left : looks.findChildFiles(juce::File::findDirectories, false))
+    if (left.getLastModificationTime() < aDayAgo) left.deleteRecursively();
+}
 }  // namespace
+
+bool InstallPanel::waitForJobs(int timeoutMs) {
+  const double until = juce::Time::getMillisecondCounterHiRes() + timeoutMs;
+  while (gJobs.load() > 0) {
+    if (juce::Time::getMillisecondCounterHiRes() > until) return false;
+    juce::Thread::sleep(5);
+  }
+  return true;
+}
 
 // The action of one row, chosen as the installer's "Selected action" is.
 class InstallPanel::ActionBox : public juce::ComboBox {
@@ -213,7 +247,8 @@ void InstallPanel::analyse() {
   for (const auto& lib : proc_.sampleLibraries())
     if (lib != root()) others.push_back(lib.getFullPathName().toStdString());
   juce::Component::SafePointer<InstallPanel> safe(this);
-  launchJob([=] {
+  work([=] {
+    forgetOldLooks(data.getChildFile("Installing"));
     auto archive = std::make_shared<OrganArchive>();
     std::string error;
     juce::File small;
@@ -252,23 +287,17 @@ void InstallPanel::analyse() {
       *components = packageComponents(*archive, small.getFullPathName().toStdString());
       locked = lockedFiles(*archive, small.getFullPathName().toStdString());
     }
+    // Read, and needed no more: an install reads the package itself.
+    if (owned) small.deleteRecursively();
     auto installed = std::make_shared<std::vector<InstallComponent>>(installedComponents(organsRoot));
     auto elsewhere = std::make_shared<std::vector<std::pair<std::string, InstallComponent>>>();
     for (const auto& lib : others)
       for (auto& c : installedComponents(lib)) elsewhere->emplace_back(lib, std::move(c));
-    if (!alive->load()) {
-      if (owned) small.deleteRecursively();
-      return;
-    }
-    juce::MessageManager::callAsync([=] {
-      if (safe == nullptr) {
-        if (owned) small.deleteRecursively();
-        return;
-      }
+    if (!alive->load()) return;
+    deliver([=] {
+      if (safe == nullptr) return;
       safe->setBusy(false);
       safe->archive_ = archive;
-      safe->smallFiles_ = small;
-      safe->smallFilesOwned_ = owned;
       if (!ok) {
         safe->status_.setText(error == "cancelled" ? TRANS("Cancelled.")
                                                    : TRANS("This package cannot be installed: %1").replace("%1", utf8(error)),
@@ -453,28 +482,36 @@ void InstallPanel::chooseFolder() {
   chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                         [safe](const juce::FileChooser& fc) {
                           const auto dir = fc.getResult();
-                          if (safe == nullptr || dir == juce::File()) return;
-                          safe->proc_.setOrgansFolder(dir);
-                          if (safe->mode_ == Mode::Uninstall) {
-                            safe->scanInstalled();
-                            return;
-                          }
-                          // What is installed there decides each row anew.
-                          const auto installed = installedComponents(dir.getFullPathName().toStdString());
-                          for (auto& r : safe->rows_) {
-                            r.had.reset();
-                            for (const auto& i : installed)
-                              if (i.id == r.offered.id) r.had = i;
-                            if (r.had) {
-                              r.elsewhere.clear();
-                              r.state = installStateOf(r.offered, &*r.had);
-                            } else if (r.elsewhere.isEmpty()) {
-                              r.state = InstallState::New;
-                            }
-                            r.act = r.elsewhere.isEmpty() && installsByDefault(r.state);
-                          }
-                          safe->showRows();
+                          if (safe != nullptr && dir != juce::File()) safe->useFolder(dir);
                         });
+}
+
+void InstallPanel::useFolder(const juce::File& dir) {
+  const juce::File before = root();
+  proc_.setOrgansFolder(dir);
+  if (mode_ == Mode::Uninstall) {
+    scanInstalled();
+    return;
+  }
+  // What is installed there decides each row anew. What the folder before
+  // holds stays there and opens from there, as what another library holds.
+  const auto installed = installedComponents(dir.getFullPathName().toStdString());
+  for (auto& r : rows_) {
+    const bool leftThere = r.had.has_value() && dir != before;
+    r.had.reset();
+    for (const auto& i : installed)
+      if (i.id == r.offered.id) r.had = i;
+    if (r.had) {
+      r.elsewhere.clear();
+      r.state = installStateOf(r.offered, &*r.had);
+    } else if (leftThere) {
+      r.elsewhere = before.getFullPathName();
+    } else if (r.elsewhere.isEmpty()) {
+      r.state = InstallState::New;
+    }
+    r.act = r.elsewhere.isEmpty() && installsByDefault(r.state);
+  }
+  showRows();
 }
 
 // ---------------------------------------------------------------- doing
@@ -528,7 +565,7 @@ void InstallPanel::start() {
     // What the install writes: each component's folder, or its file.
     std::vector<juce::File> written;
     for (const auto& c : chosen) written.push_back(root().getChildFile(utf8(c.id)));
-    launchJob([=] {
+    work([=] {
       std::string error;
       const bool ok = installComponents(*archive, chosen, organsRoot, error, [=](double f) {
         fraction->store(f);
@@ -545,7 +582,7 @@ void InstallPanel::start() {
           return alive->load() && !cancel->load();
         }));
       }
-      juce::MessageManager::callAsync([=] {
+      deliver([=] {
         if (safe != nullptr) safe->finishInstall(ok, utf8(error), report);
       });
     });
@@ -564,10 +601,10 @@ void InstallPanel::start() {
       juce::ModalCallbackFunction::create([=](int answer) {
         if (answer != 1 || safe == nullptr) return;
         safe->setBusy(true, TRANS("Removing..."));
-        launchJob([=] {
+        work([=] {
           std::string error;
           const bool ok = uninstallComponents(organsRoot, chosen, error);
-          juce::MessageManager::callAsync([=] {
+          deliver([=] {
             if (safe != nullptr) safe->finishUninstall(ok, utf8(error));
           });
         });
@@ -632,10 +669,6 @@ void InstallPanel::finishInstall(bool ok, const juce::String& error, std::shared
     r.state = InstallState::Same;
     r.act = false;
   }
-  if (smallFilesOwned_) {
-    smallFiles_.deleteRecursively();
-    smallFilesOwned_ = false;
-  }
   status_.setColour(juce::Label::textColourId, kGood);
   // A package with no definition Masterpiece reads (an encrypted .hbx, or
   // sample packages for another organ) still says what came in.
@@ -671,7 +704,8 @@ void InstallPanel::setBusy(bool busy, const juce::String& what) {
   fraction_->store(busy ? -1.0 : 0.0);
   progress_ = busy ? -1.0 : 0.0;
   bar_.setVisible(busy);
-  cancel_button_.setVisible(busy);
+  // A removal runs to its end: half a package would be left.
+  cancel_button_.setVisible(busy && mode_ == Mode::Install);
   close_.setVisible(!busy);
   folderButton_.setEnabled(!busy);
   storage_.setEnabled(!busy);
@@ -814,9 +848,11 @@ void InstallPanel::showInstall(MasterpieceProcessor& p, Open open, juce::File pa
                                                 "*.rar;*.orgue;*.CompPkg_Hauptwerk_rar;*.HauptwerkOrgan;*.zip");
   auto* proc = &p;
   chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                       [proc, open](const juce::FileChooser& fc) {
+                       [proc, open, alive = p.aliveToken()](const juce::FileChooser& fc) {
+                         // A host can take the plug-in away with the dialog open.
+                         const auto there = alive.lock();
                          const auto f = fc.getResult();
-                         if (!f.existsAsFile()) return;
+                         if (there == nullptr || !there->load() || !f.existsAsFile()) return;
                          proc->setOpenFolder(f.getParentDirectory());
                          // Replacing the chooser has to wait until its callback returns.
                          juce::MessageManager::callAsync([proc, open, f] { launch(*proc, Mode::Install, f, open); });

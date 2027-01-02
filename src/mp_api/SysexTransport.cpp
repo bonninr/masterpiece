@@ -173,9 +173,11 @@ void SysexTransport::handle(const juce::MidiMessage& msg) {
     case Op::Subscribe:
     case Op::Unsubscribe: {
       if (!need(3)) return error(m.op, m.sequence, Error::BadMessage);
-      const uint32_t mask = sysex::getMask(&in[0]);
+      // A fourth byte names the types from 21 on; the answer is as long.
+      const size_t bytes = in.size() > 3 ? 4 : 3;
+      const uint32_t mask = sysex::getMask(&in[0], bytes);
       mask_ = m.op == Op::Subscribe ? (mask_ | mask) : (mask_ & ~mask);
-      sysex::putMask(out, mask_);
+      sysex::putMask(out, mask_, bytes);
       return reply(m.op, m.sequence, out);
     }
     default:

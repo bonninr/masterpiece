@@ -91,13 +91,18 @@ void Metronome::process(juce::AudioBuffer<float>& buffer) {
   const int numCh = buffer.getNumChannels();
   if (numSamples <= 0 || numCh <= 0) return;
 
+  // Read once: the window changes it meanwhile. In a bar made shorter the
+  // beat past its end is the first one.
+  const int bar = beatsPerBar_;
+  if (bar > 0 && beat_ >= bar) beat_ = 0;
+
   // Decay per sample for a fixed click length, independent of sample rate.
   clickDecay_ = static_cast<float>(
       std::exp(-1.0 / (kClickSeconds * sampleRate_ * 0.25)));
 
   for (int i = 0; i < numSamples; ++i) {
     if (counter_ <= 0.0) {
-      const bool accent = beatsPerBar_ > 0 && beat_ == 0;
+      const bool accent = bar > 0 && beat_ == 0;
       clickSound_ = sound_.load(std::memory_order_relaxed);
       if (clickSound_ == static_cast<int>(Sound::beep)) {
         clickInc_ = 2.0 * juce::MathConstants<double>::pi *
@@ -111,7 +116,7 @@ void Metronome::process(juce::AudioBuffer<float>& buffer) {
       }
       struckBeat_.store(beat_ + 1, std::memory_order_relaxed);
       counter_ += samplesPerBeat_;
-      if (beatsPerBar_ > 0) beat_ = (beat_ + 1) % beatsPerBar_;
+      if (bar > 0) beat_ = (beat_ + 1) % bar;
     }
     counter_ -= 1.0;
 

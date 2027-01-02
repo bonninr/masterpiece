@@ -72,6 +72,7 @@ LearnInTurnPanel::~LearnInTurnPanel() {
 void LearnInTurnPanel::rebuild() {
   // The rows of another organ, or of another list: nothing stays armed.
   stop();
+  loads_ = proc_.organLoads();
   learned_ = 0;
   rows_.clear();
   const auto& m = proc_.organModel();
@@ -172,12 +173,19 @@ void LearnInTurnPanel::arm() {
 void LearnInTurnPanel::release() {
   if (!armed_ || current_ < 0 || current_ >= rowCount()) return;
   armed_ = false;
+  // Once another organ has loaded, what the row had went with its own.
+  if (proc_.organLoading() || loads_ != proc_.organLoads()) return;
   auto& map = proc_.midiMap();
   const Id sw = rows_[static_cast<size_t>(current_)].switchId;
-  const MasterpieceProcessor::AudioLock lock(proc_);
-  if (map.learning() && map.learningTarget() == sw) proc_.cancelLearn();
-  if (map.bindingsFor(MidiTargetKind::Switch, sw).empty() && !before_.empty())
-    map.setBindingsFor(MidiTargetKind::Switch, sw, before_);
+  bool back = false;
+  {
+    const MasterpieceProcessor::AudioLock lock(proc_);
+    if (map.learning() && map.learningTarget() == sw) proc_.cancelLearn();
+    back = map.bindingsFor(MidiTargetKind::Switch, sw).empty() && !before_.empty();
+    if (back) map.setBindingsFor(MidiTargetKind::Switch, sw, before_);
+  }
+  // A map saved while the row waited was saved with the row empty.
+  if (back) proc_.saveMidiMap();
 }
 
 void LearnInTurnPanel::skip() {
@@ -221,6 +229,9 @@ void LearnInTurnPanel::finish() {
 
 void LearnInTurnPanel::poll() {
   if (current_ < 0 || current_ >= rowCount()) return;
+  // An organ loads, or the player is asked whether the tab keeps the other
+  // control it works (Keep both, Move here): the answer moves on, or stops.
+  if (proc_.organLoading() || proc_.learnConflict() != nullptr) return;
   auto& map = proc_.midiMap();
   const Row& r = rows_[static_cast<size_t>(current_)];
   if (!armed_) return;
@@ -321,6 +332,7 @@ void LearnInTurnPanel::paintListBoxItem(int row, juce::Graphics& g, int width, i
   g.setColour(tone(juce::Colours::white));
   g.drawText(juce::String::fromUTF8(r.name.c_str()), sectionW, 0, nameW - 8, height,
              juce::Justification::centredLeft, true);
+  if (proc_.organLoading()) return;  // the map is the loader's until the load ends
   const auto bindings = proc_.midiMap().bindingsFor(MidiTargetKind::Switch, r.switchId);
   juce::String what = row == current_ ? TRANS("Waiting...") : TRANS("Not mapped");
   if (!bindings.empty()) {

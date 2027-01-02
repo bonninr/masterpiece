@@ -1,4 +1,5 @@
 #include "ConsoleProfile.h"
+#include "PlayerCombinations.h"
 
 #include <algorithm>
 #include <cmath>
@@ -112,6 +113,9 @@ struct FamilyWord {
 };
 const FamilyWord kFamilyWords[] = {
     {"dulciana", ToneFamily::String},
+    // The sharp mixtures, whose names hold "harp" and "harfe".
+    {"scharp", ToneFamily::Mixture}, {"scharf", ToneFamily::Mixture},
+    {"sharp", ToneFamily::Mixture},
     // Celestes and undulants.
     {"celeste", ToneFamily::Celeste}, {"coelestis", ToneFamily::Celeste},
     {"undamaris", ToneFamily::Celeste}, {"schwebung", ToneFamily::Celeste},
@@ -163,16 +167,16 @@ const FamilyWord kFamilyWords[] = {
     // Compound stops.
     {"cornet", ToneFamily::Cornet}, {"kornett", ToneFamily::Cornet},
     {"sesquialt", ToneFamily::Cornet}, {"sexquialt", ToneFamily::Cornet},
-    {"tertian", ToneFamily::Cornet},
+    {"tertian", ToneFamily::Cornet}, {"terzian", ToneFamily::Cornet},
     {"mixt", ToneFamily::Mixture}, {"fourniture", ToneFamily::Mixture},
     {"pleinjeu", ToneFamily::Mixture}, {"plenum", ToneFamily::Mixture},
     {"cymbal", ToneFamily::Mixture}, {"cymbel", ToneFamily::Mixture},
     {"cimbel", ToneFamily::Mixture}, {"zimbel", ToneFamily::Mixture},
-    {"cimbale", ToneFamily::Mixture}, {"scharf", ToneFamily::Mixture},
+    {"cimbale", ToneFamily::Mixture},
     {"scherp", ToneFamily::Mixture}, {"ripieno", ToneFamily::Mixture},
     {"lleno", ToneFamily::Mixture}, {"acuta", ToneFamily::Mixture},
     {"akuta", ToneFamily::Mixture}, {"furniture", ToneFamily::Mixture},
-    {"sharp", ToneFamily::Mixture}, {"rauschpfeife", ToneFamily::Mixture},
+    {"rauschpfeife", ToneFamily::Mixture},
     {"rauschquint", ToneFamily::Mixture}, {"hintersatz", ToneFamily::Mixture},
     // Stopped and half-stopped flutes.
     {"quintaton", ToneFamily::StoppedFlute}, {"quintadena", ToneFamily::StoppedFlute},
@@ -538,21 +542,16 @@ std::vector<ProfileMatch> matchProfile(const std::vector<ConsoleTab>& tabs,
 
 // ------------------------------------------------------------ the organ
 
-namespace {
-
-// The division a keyboard plays: its hint, the division listing it, or the
-// division its keys reach unconditionally.
-Id keyboardDivisionOf(const OrganModel& m, Id keyboard) {
-  const auto kb = m.keyboards.find(keyboard);
-  if (kb != m.keyboards.end() && kb->second.primaryDivisionHint != 0) return kb->second.primaryDivisionHint;
-  for (const auto& [id, d] : m.divisions)
-    if (std::find(d.keyboardIds.begin(), d.keyboardIds.end(), keyboard) != d.keyboardIds.end()) return id;
+Id keyboardDivision(const OrganModel& m, Id keyboard) {
+  if (const Id own = divisionOfKeyboard(m, keyboard); own != 0) return own;
   for (const auto& a : m.keyActions)
     if (a.conditionSwitchId == 0 && static_cast<Id>(a.sourceKeyboard) == keyboard && !a.destIsKeyboard &&
         a.destDivision != 0)
       return static_cast<Id>(a.destDivision);
   return 0;
 }
+
+namespace {
 
 bool pedalWord(const std::string& t) {
   return t == "p" || t == "ped" || t == "pd" || t.rfind("pedal", 0) == 0 || t.rfind("pedaal", 0) == 0 ||
@@ -623,7 +622,7 @@ int divisionKeyboard(const OrganModel& m, Id divisionId) {
   // The organ's channel convention: 1 the pedal, 2 the first manual.
   int best = 0;
   for (const auto& [id, kb] : m.keyboards)
-    if (kb.assignmentCode > 0 && keyboardDivisionOf(m, id) == divisionId && (best == 0 || kb.assignmentCode < best))
+    if (kb.assignmentCode > 0 && keyboardDivision(m, id) == divisionId && (best == 0 || kb.assignmentCode < best))
       best = kb.assignmentCode;
   if (best > 0) return best - 1;
   const auto d = m.divisions.find(divisionId);
@@ -643,7 +642,7 @@ int divisionKeyboard(const OrganModel& m, Id divisionId) {
 int keyboardNumber(const OrganModel& m, Id keyboardId) {
   const auto kb = m.keyboards.find(keyboardId);
   if (kb != m.keyboards.end() && kb->second.assignmentCode > 0) return kb->second.assignmentCode - 1;
-  return divisionKeyboard(m, keyboardDivisionOf(m, keyboardId));
+  return divisionKeyboard(m, keyboardDivision(m, keyboardId));
 }
 
 bool couplerKeyboards(const OrganModel& m, Id switchId, int& onto, int& from, int& shift) {

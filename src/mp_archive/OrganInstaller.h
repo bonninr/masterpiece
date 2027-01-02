@@ -17,8 +17,9 @@
 // writes into a folder of its own inside the organs folder first, and moves
 // the files into place only once every one of them has been read whole: a
 // package cut short, a damaged file or a cancel leaves the organs folder as it
-// was. Upgrading writes the package's files over the installed ones and keeps
-// the rest, as a patch expects.
+// was, and so does a file that cannot be replaced: what was moved before it
+// goes back. Upgrading writes the package's files over the installed ones and
+// keeps the rest, as a patch expects.
 //
 // JUCE-free: the window that drives it is in mp_ui.
 #pragma once

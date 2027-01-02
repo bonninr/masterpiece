@@ -4,6 +4,9 @@
 #include "MpTest.h"
 #include "../src/mp_audio/VoicingEq.h"
 #include "../src/mp_audio/VoicingEqPresets.h"
+#ifdef MP_TEST_HAS_AUDIO
+#include "../src/mp_ui/EqBandStrip.h"
+#endif
 
 #include <cmath>
 #include <string>
@@ -207,5 +210,70 @@ public:
   }
 };
 static EqBandListTest g_eqBandList;
+
+// A band taken out of the sound and put back starts at rest.
+class EqBandAtRestTest final : public mp::test::Test {
+public:
+  EqBandAtRestTest() : Test("functional.eq.band-at-rest", Category::Functional) {}
+  void run() override {
+    VoicingEqSettings with;
+    with.on = true;
+    with.count = 2;
+    with.hz[0] = 1000.0;
+    with.bandsDb[0] = 3.0;
+    with.hz[1] = 40.0;
+    with.bandsDb[1] = 18.0;
+    with.q[1] = 8.0;
+    VoicingEqSettings without = with;
+    without.bandsDb[1] = 0.0;
+
+    mp::VoicingEq eq;
+    std::array<float, 480> block{};
+    float* channels[] = {block.data()};
+    int at = 0;
+    const auto run = [&](const VoicingEqSettings& set, bool tone, int blocks) {
+      eq.configure(set, kRate);
+      float most = 0.0f;
+      for (int k = 0; k < blocks; ++k) {
+        for (float& x : block) x = tone ? static_cast<float>(0.5 * std::sin(2.0 * kPi * 40.0 * at++ / kRate)) : 0.0f;
+        eq.process(channels, 1, static_cast<int>(block.size()));
+        for (const float x : block) most = std::max(most, std::abs(x));
+      }
+      return most;
+    };
+    MP_CHECK(run(with, true, 100) > 0.5f, "the band is heard");
+    run(without, false, 200);
+    const float left = run(with, false, 1);
+    MP_CHECK(left < 1.0e-6f, "put back in a silence it stays silent: " + std::to_string(left));
+  }
+};
+static EqBandAtRestTest g_eqBandAtRest;
+
+#ifdef MP_TEST_HAS_AUDIO
+// The only band of an EQ stays: its list does not offer to take it out.
+class EqOnlyBandTest final : public mp::test::Test {
+public:
+  EqOnlyBandTest() : Test("functional.eq.only-band-stays", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    mp::EqBandStrip strip({-12.0, 0.0, 12.0}, juce::Colours::orange);
+    juce::ComboBox* type = nullptr;
+    for (auto* c : strip.getChildren())
+      if (auto* box = dynamic_cast<juce::ComboBox*>(c); box != nullptr && type == nullptr) type = box;
+    MP_CHECK(type != nullptr, "the first band's type");
+    if (type == nullptr) return;
+    const auto removable = [type] { return type->isItemEnabled(mp::EqBandStrip::kRemove); };
+    auto eq = oneBand(EqBandType::Notch, 1000.0, 0.0, 2.0);
+    strip.show(eq);
+    MP_CHECK(!removable(), "the only band is not taken out");
+    eq.addBand();
+    strip.show(eq);
+    MP_CHECK(removable(), "one of two is");
+    type->setSelectedId(mp::EqBandStrip::kRemove, juce::sendNotificationSync);
+    MP_CHECK(strip.read().count == 1 && !removable(), "and the other stays");
+  }
+};
+static EqOnlyBandTest g_eqOnlyBand;
+#endif
 
 }  // namespace

@@ -16,6 +16,10 @@ class SplitKeyboardWindow : public juce::DocumentWindow {
 public:
   explicit SplitKeyboardWindow(MasterpieceProcessor& p);
   void closeButtonPressed() override;
+
+protected:
+  // Hidden, by its button or by the menu: a learn ends with it.
+  void visibilityChanged() override;
 };
 
 }  // namespace mp::ui

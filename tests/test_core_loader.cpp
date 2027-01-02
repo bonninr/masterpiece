@@ -441,6 +441,29 @@ public:
                "a missing quiet frequency falls back to the loud one");
     }
 
+    // --- a swell box whose pipes state a level and no frequency --------
+    {
+      const std::string odf =
+          "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+          "<ObjectList ObjectType=\"_General\"><_General>"
+          "<Identification_UniqueOrganID>1</Identification_UniqueOrganID>"
+          "</_General></ObjectList>"
+          "<ObjectList ObjectType=\"Enclosure\">"
+          "<Enclosure><EnclosureID>1</EnclosureID><Name>Swell</Name></Enclosure></ObjectList>"
+          "<ObjectList ObjectType=\"EnclosurePipe\">"
+          "<EnclosurePipe><EnclosureID>1</EnclosureID><PipeID>11</PipeID>"
+          "<FiltParamWhenClsd_OverallAttnDb>10</FiltParamWhenClsd_OverallAttnDb>"
+          "</EnclosurePipe></ObjectList></Hauptwerk>";
+      mp::OdfLoader l;
+      mp::OdfLoader::Options o;
+      mp::OrganModel m;
+      mp::OdfDiagnostics d;
+      MP_CHECK(l.loadFromXmlString(odf, "a.Organ_Hauptwerk_xml", o, m, d), "a swell with a level alone loads");
+      const auto e = m.enclosures.find(1);
+      MP_CHECK(e != m.enclosures.end() && e->second.closedAttnDb == -10.0 && e->second.closedShelfDb == 0.0,
+               "the box closes to its pipes' level, and filters nothing");
+    }
+
     // --- the per-layer velocity response and tremulant trims -----------
     {
       const std::string odf =
@@ -2434,6 +2457,9 @@ public:
     MP_CHECK(eng.msSincePipeClosed(kPipes + 5) == INT64_MAX, "and reads as never closed");
     eng.recordPipeClosed(kPipes, 7 + kPipes);
     MP_CHECK(eng.findPipeClosed(kPipes, at) && at == 7 + kPipes, "a pipe released again takes the later time");
+    // The next organ has pipes of the same numbers.
+    eng.reset();
+    MP_CHECK(eng.msSincePipeClosed(kPipes) == INT64_MAX, "an organ loaded after it begins with none");
   }
 };
 static PipeClosedTableTest g_pipeClosedTable;

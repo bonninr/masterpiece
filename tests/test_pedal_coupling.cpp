@@ -53,6 +53,11 @@ public:
     c = mp::coupledDivisions(mp::OrganModel{}, greatPedal);
     MP_CHECK(c.pedal == 51 && c.manual == 50, "a Pedal with Great in its name stays the Pedal");
 
+    std::vector<PlayerCombinations::Division> capitals{
+        {60, "P\xc3\x89" "DALE"}, {61, "\xc3\x93RGANO POSITIVO"}, {62, "GRAN \xc3\x93RGANO"}};
+    c = mp::coupledDivisions(mp::OrganModel{}, capitals);
+    MP_CHECK(c.pedal == 60 && c.manual == 62, "names in capitals, with their accents");
+
     std::vector<PlayerCombinations::Division> manualsOnly{{30, "Great"}, {31, "Swell"}};
     MP_CHECK(!mp::coupledDivisions(mp::OrganModel{}, manualsOnly).valid(), "no pedal: nothing to couple");
   }

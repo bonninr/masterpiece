@@ -1,5 +1,6 @@
 #include "OrganInstaller.h"
 #include "../mp_core/LoadPriority.h"
+#include "../mp_core/PlainNumber.h"
 #include "../mp_core/Utf8Path.h"
 
 #include <algorithm>
@@ -37,6 +38,8 @@ constexpr size_t kInstallThreads = 16;
 // listed, so they can be removed again.
 constexpr const char* kStaging = ".masterpiece-installing";
 constexpr const char* kRecords = ".masterpiece-installed";
+// What the files moved into place take the place of, until every one is in.
+constexpr const char* kReplaced = ".masterpiece-replaced";
 
 std::string lower(std::string s) {
   for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -201,6 +204,8 @@ std::string grandOrgueFolder(const OrganArchive& archive) {
   for (auto& c : name)
     if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
       c = '_';
+  // Windows drops the dots and spaces a folder's name ends with.
+  name.erase(name.find_last_not_of(". ") + 1);
   return std::string(kGrandOrgue) + "/" + (name.empty() ? std::string("Organ") : name);
 }
 
@@ -292,6 +297,88 @@ std::string sizeText(int64_t bytes) {
   std::snprintf(buf, sizeof buf, "%.1f GB", static_cast<double>(bytes) / 1e9);
   return buf;
 }
+
+// The last step of an install: files moved into the organs folder. A file
+// that stood in the way is set aside until the last one is in, so an install
+// that cannot replace one -- open in another program -- puts all of them back.
+class IntoPlace {
+public:
+  explicit IntoPlace(const fs::path& root) : root_(root) {}
+
+  // A file, or a folder that is not there yet.
+  bool move(const fs::path& from, const fs::path& to, std::error_code& ec) {
+    fs::create_directories(to.parent_path(), ec);
+    if (ec) return false;
+    if (fs::exists(to, ec)) {
+      if (fs::is_directory(to, ec)) {
+        ec = std::make_error_code(std::errc::is_a_directory);
+        return false;
+      }
+      const fs::path kept = root_ / kReplaced / to.lexically_relative(root_);
+      fs::create_directories(kept.parent_path(), ec);
+      if (!ec) fs::rename(to, kept, ec);
+      if (ec) return false;
+      moves_.emplace_back(to, kept);
+    }
+    fs::rename(from, to, ec);
+    if (ec) return false;
+    moves_.emplace_back(from, to);
+    return true;
+  }
+
+  // Everything back where it was, the last move first. False when a file
+  // could not go back: both folders stay then, and the next install mends it.
+  bool undo() {
+    bool whole = true;
+    for (auto m = moves_.rbegin(); m != moves_.rend(); ++m) {
+      std::error_code ec;
+      for (int tries = 0; tries < 5; ++tries) {
+        fs::rename(m->second, m->first, ec);
+        if (!ec) break;
+        // A file just written can be open in a virus scanner for a moment.
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+      if (ec) whole = false;
+    }
+    // Only now the folders left empty: one may have been waiting for a file.
+    for (const auto& move : moves_) pruneEmpty(root_, move.second.parent_path());
+    moves_.clear();
+    if (whole) {
+      std::error_code ec;
+      fs::remove_all(root_ / kReplaced, ec);
+    }
+    return whole;
+  }
+
+  // The program ended in the middle of this step: what was set aside goes
+  // back. An install that got through has its own folder gone already, and
+  // what it left aside is not needed any more.
+  static bool mend(const fs::path& root, std::string& error) {
+    const fs::path aside = root / kReplaced;
+    std::error_code ec;
+    if (!fs::exists(aside, ec)) return true;
+    if (fs::exists(root / kStaging, ec)) {
+      std::vector<fs::path> files;
+      for (fs::recursive_directory_iterator it(aside, ec), end; !ec && it != end; it.increment(ec))
+        if (it->is_regular_file(ec)) files.push_back(it->path());
+      for (const auto& f : files) {
+        const fs::path to = root / f.lexically_relative(aside);
+        fs::create_directories(to.parent_path(), ec);
+        fs::rename(f, to, ec);
+        if (ec) {
+          error = "cannot put back " + mp::utf8Of(to) + ": " + ec.message();
+          return false;
+        }
+      }
+    }
+    fs::remove_all(aside, ec);
+    return true;
+  }
+
+private:
+  fs::path root_;
+  std::vector<std::pair<fs::path, fs::path>> moves_;  // from, to
+};
 
 }  // namespace
 
@@ -425,7 +512,7 @@ int compareVersions(const std::string& a, const std::string& b) {
            std::all_of(s.begin(), s.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) || c == '.'; });
   };
   if (decimal(a) && decimal(b)) {
-    const double x = std::strtod(a.c_str(), nullptr), y = std::strtod(b.c_str(), nullptr);
+    const double x = readNumber(a), y = readNumber(b);
     return x < y ? -1 : (x > y ? 1 : 0);
   }
   auto parts = [](const std::string& s) {
@@ -516,6 +603,7 @@ bool installComponents(const OrganArchive& archive, const std::vector<InstallCom
     error = "needs " + sizeText(total) + ", and " + sizeText(free) + " is free on that drive";
     return false;
   }
+  if (!IntoPlace::mend(root, error)) return false;
   const fs::path staging = root / kStaging;
   fs::remove_all(staging, ec);
   fs::create_directories(staging, ec);
@@ -617,34 +705,34 @@ bool installComponents(const OrganArchive& archive, const std::vector<InstallCom
 
   // Every file read whole: into place. A folder not yet installed moves at
   // once; one already there takes the package's files over its own.
+  IntoPlace placed(root);
+  const auto cannotReplace = [&](const fs::path& to, const std::error_code& because) {
+    const std::string text = "cannot replace " + mp::utf8Of(to) + ": " + because.message();
+    if (placed.undo()) return fail(text);
+    error = text;
+    return false;
+  };
   for (const auto& c : chosen) {
     const fs::path from = staging / mp::pathOf(c.id);
     const fs::path to = root / mp::pathOf(c.id);
     if (c.id.empty() || !fs::exists(from, ec)) continue;
-    if (!fs::exists(to, ec)) {
-      fs::create_directories(to.parent_path(), ec);
-      fs::rename(from, to, ec);
-      if (!ec) continue;
-      ec.clear();
-    }
-    if (fs::is_regular_file(from, ec)) {
-      fs::remove(to, ec);
-      fs::rename(from, to, ec);
-      if (ec) return fail("cannot replace " + mp::utf8Of(to) + ": " + ec.message());
-    }
+    const bool folder = fs::is_directory(from, ec);
+    if (folder && fs::exists(to, ec)) continue;
+    // A folder that does not move whole moves file by file, below.
+    if (!placed.move(from, to, ec) && !folder) return cannotReplace(to, ec);
   }
   // What is left: files over installed folders, and the files at the top.
   std::vector<fs::path> files;
   for (fs::recursive_directory_iterator it(staging, ec), stop; !ec && it != stop; it.increment(ec))
     if (it->is_regular_file(ec)) files.push_back(it->path());
   for (const auto& f : files) {
-    const fs::path to = root / fs::relative(f, staging, ec);
-    fs::create_directories(to.parent_path(), ec);
-    fs::remove(to, ec);
-    fs::rename(f, to, ec);
-    if (ec) return fail("cannot replace " + mp::utf8Of(to) + ": " + ec.message());
+    const fs::path to = root / f.lexically_relative(staging);
+    if (!placed.move(f, to, ec)) return cannotReplace(to, ec);
   }
+  // This folder first: with it gone the install is done, and what it
+  // replaced is not put back any more.
   fs::remove_all(staging, ec);
+  fs::remove_all(root / kReplaced, ec);
 
   // The other files are listed, so they can be removed with their component.
   for (const auto& c : chosen) {

@@ -53,6 +53,8 @@ public:
   // The inputs' room in place of the inputs. Any number of frames; neither
   // allocates nor locks.
   void process(float* left, float* right, int numFrames);
+  // Empty, as new. Little work, whatever the room's length: the past spectra
+  // stay where they are and count no more.
   void reset();
   int length() const { return length_; }
 
@@ -69,6 +71,7 @@ private:
   struct Stage {  // the partitions of one size
     int count = 0;           // the longest path's
     int newest = 0;          // where in the ring the newest input spectrum is
+    int known = 0;           // how many in the ring are of the sound since the room was empty
     Spectra in[2];           // the inputs' past spectra, a ring
     Spectra sum;             // the outputs' spectra, being added up
   };
@@ -78,8 +81,8 @@ private:
   };
   void startSegment();
   void tailStep(int step);
-  static void addProducts(const Spectra& in, int newest, int ring, const Spectra& room, int from, int to, int skip,
-                          float* re, float* im);
+  static void addProducts(const Spectra& in, int newest, int ring, int known, const Spectra& room, int from, int to,
+                          int skip, float* re, float* im);
 
   RealFft headFft_{2 * kHead};
   RealFft tailFft_{2 * kTail};

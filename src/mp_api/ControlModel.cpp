@@ -1,6 +1,7 @@
 #include "ControlModel.h"
 
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "../mp_control/ConsoleProfile.h"
 #include "../mp_core/Temperament.h"
 
 #include <algorithm>
@@ -62,6 +63,7 @@ bool ControlModel::ensure(Error& error) {
     return false;
   }
   if (builtFor_ != proc_.organLoads()) rebuild();
+  listDivisionals();
   error = Error::None;
   return true;
 }
@@ -89,6 +91,8 @@ void ControlModel::rebuild() {
   divisions_.clear();
   keyboards_.clear();
   divisionals_.clear();
+  divisionalsListed_ = 0;
+  keysSent_.clear();
   temperaments_.clear();
   ranks_.clear();
   switchIndex_.clear();
@@ -111,7 +115,11 @@ void ControlModel::rebuild() {
   // moved alone, that switch left the knob on the console as it was, and a
   // knob pulled there never showed here (#1786).
   std::unordered_map<Id, Id> knobOf;
-  for (const auto& [stopId, stop] : m.stops) {
+  // Of several stops on one knob the first by number names it, on every system.
+  const std::vector<int64_t> stopIds = sortedIds(m.stops);
+  for (const int64_t id : stopIds) {
+    const Id stopId = static_cast<Id>(id);
+    const Stop& stop = m.stops.at(stopId);
     if (stop.controllingSwitchId == 0) continue;
     const Id wired = proc_.playerSwitchFor(stop.controllingSwitchId);
     if (const Id knob = proc_.stopKnobFor(stopId); knob != 0 && knob != wired) knobOf.emplace(wired, knob);
@@ -121,11 +129,12 @@ void ControlModel::rebuild() {
     const auto it = knobOf.find(wired);
     return static_cast<int64_t>(it == knobOf.end() ? wired : it->second);
   };
-  for (const auto& [stopId, stop] : m.stops) {
-    if (stop.controllingSwitchId == 0) continue;
+  for (const int64_t id : stopIds) {
+    const Id stopId = static_cast<Id>(id);
+    if (m.stops.at(stopId).controllingSwitchId == 0) continue;
     const auto top = static_cast<int64_t>(proc_.stopKnobFor(stopId));
     roles[top] = Role::Stop;
-    stopOf.emplace(top, static_cast<int64_t>(stopId));
+    stopOf.emplace(top, id);
   }
   for (const auto& [tid, trem] : m.tremulants) {
     (void)tid;
@@ -135,27 +144,21 @@ void ControlModel::rebuild() {
   }
   // A coupler is no object of its own in the organ file: it is the switch a
   // key action waits on. It belongs where the keys are played that it
-  // couples from, as on a console: a tirasse with the pedal.
+  // couples from, as on a console: a tirasse with the pedal. A manual that
+  // plays two divisions, as Caen's do, has it in its first one.
   std::unordered_map<int64_t, int64_t> couplerInto;  // player switch -> division id
-  auto divisionOfKeyboard = [&m](Id keyboard) -> int64_t {
-    for (const auto& [did, d] : m.divisions)
-      for (Id k : d.keyboardIds)
-        if (k == keyboard) return static_cast<int64_t>(did);
-    return 0;
-  };
   auto noteCoupler = [&](const KeyAction& a) {
     if (a.conditionSwitchId == 0) return;
     const auto top = playerKnob(a.conditionSwitchId);
     if (roles.count(top)) return;
     roles[top] = Role::Coupler;
-    couplerInto.emplace(top, a.sourceKeyboard != 0 ? divisionOfKeyboard(static_cast<Id>(a.sourceKeyboard))
-                                                   : static_cast<int64_t>(a.sourceDivision));
+    couplerInto.emplace(top, a.sourceKeyboard != 0
+                                 ? static_cast<int64_t>(keyboardDivision(m, static_cast<Id>(a.sourceKeyboard)))
+                                 : static_cast<int64_t>(a.sourceDivision));
   };
   for (const auto& a : m.keyActions) noteCoupler(a);
-  for (const auto& [did, d] : m.divisions) {
-    (void)did;
-    for (const auto& a : d.keyActions) noteCoupler(a);
-  }
+  for (const int64_t did : sortedIds(m.divisions))
+    for (const auto& a : m.divisions.at(static_cast<Id>(did)).keyActions) noteCoupler(a);
 
   // What the console shows. A large set has thousands of switches the player
   // never touches -- pallets, noises, the wiring between drawn knobs -- so an
@@ -265,13 +268,20 @@ void ControlModel::rebuild() {
   }
   for (int64_t id : sortedIds(m.wind)) windchests_.push_back({id, readable(m.wind.at(static_cast<Id>(id)).name), -1});
 
-  const auto& player = proc_.playerCombinations();
-  for (const auto& d : player.divisions())
-    for (int n = 1; n <= player.divisionalCount(); ++n)
-      divisionals_.push_back({static_cast<int64_t>(d.divisionId), d.name, n});
-
   temperaments_.push_back("");
   for (const auto& t : temperamentLibrary()) temperaments_.push_back(t.name);
+}
+
+// The divisional pistons, division by division. Those added since the organ
+// was loaded go to the end, so the indices a client holds stay right.
+void ControlModel::listDivisionals() {
+  const auto& player = proc_.playerCombinations();
+  const int now = player.divisionalCount();
+  if (now <= divisionalsListed_) return;
+  for (const auto& d : player.divisions())
+    for (int n = divisionalsListed_ + 1; n <= now; ++n)
+      divisionals_.push_back({static_cast<int64_t>(d.divisionId), d.name, n});
+  divisionalsListed_ = now;
 }
 
 int ControlModel::divisionIndex(int64_t divisionId) const {
@@ -324,7 +334,7 @@ int ControlModel::valueOf(Type type, int index) {
   const auto& player = proc_.playerCombinations();
   switch (type) {
     case Type::Program: return programValue(static_cast<ProgramProp>(index));
-    case Type::Switch: return proc_.switchEngaged(static_cast<Id>(switches_[static_cast<size_t>(index)].id)) ? 1 : 0;
+    case Type::Switch: return proc_.shownSwitchEngaged(static_cast<Id>(switches_[static_cast<size_t>(index)].id)) ? 1 : 0;
     case Type::Control: return proc_.continuousControlValue(static_cast<Id>(controls_[static_cast<size_t>(index)].id));
     case Type::General: return player.litGeneral() == index + 1 ? 1 : 0;
     case Type::Divisional: {
@@ -349,7 +359,7 @@ int ControlModel::valueOf(Type type, int index) {
     }
     case Type::Tremulant: {
       const auto sw = tremulants_[static_cast<size_t>(index)].switchId;
-      return sw != 0 && proc_.switchEngaged(static_cast<Id>(sw)) ? 1 : 0;
+      return sw != 0 && proc_.shownSwitchEngaged(static_cast<Id>(sw)) ? 1 : 0;
     }
     case Type::Brightness: return juce::roundToInt(eqVoicing(index).brightnessDb * 10.0f);
     case Type::Bass: return juce::roundToInt(eqVoicing(index).bassDb * 10.0f);
@@ -740,7 +750,7 @@ Error ControlModel::set(Type type, int index, int& value) {
   if (info->access != Access::Set) return Error::ReadOnly;
   if (type == Type::Switch) {
     const auto id = static_cast<Id>(switches_[static_cast<size_t>(index)].id);
-    if (value == 2) value = proc_.switchEngaged(id) ? 0 : 1;
+    if (value == 2) value = proc_.shownSwitchEngaged(id) ? 0 : 1;
     if (value < 0 || value > 1) return Error::BadValue;
     proc_.setSwitchEngaged(id, value == 1);
   } else if (type == Type::Control) {
@@ -752,14 +762,14 @@ Error ControlModel::set(Type type, int index, int& value) {
     const auto id = static_cast<Id>(ranks_[static_cast<size_t>(index)].id);
     PipeVoicing pv = proc_.voicing().live().rank(id);
     pv.gainDb = static_cast<float>(value) / 10.0f;
-    proc_.voicing().live().setRank(id, pv);
+    proc_.editVoicing([&](VoicingAB& v) { v.live().setRank(id, pv); });
     proc_.voicingChanged();
   } else if (type == Type::Pipe) {
     if (value < info->min || value > info->max) return Error::BadValue;
     const auto id = static_cast<Id>(pipes_[static_cast<size_t>(index)].id);
     PipeVoicing pv = proc_.voicing().live().pipe(id);
     pv.gainDb = static_cast<float>(value) / 10.0f;
-    proc_.voicing().live().setPipe(id, pv);
+    proc_.editVoicing([&](VoicingAB& v) { v.live().setPipe(id, pv); });
     proc_.voicingChanged();
   } else if (type == Type::Brightness || type == Type::Bass) {
     // As the Voicing tab does: heard at once.
@@ -815,13 +825,23 @@ Error ControlModel::set(Type type, int index, int& value) {
     proc_.setSwitchEngaged(static_cast<Id>(sw), value == 1);
   } else if (type == Type::Note) {
     if (value < 0 || value > 1) return Error::BadValue;
-    // Through the on-screen keyboard's path, on the keyboard's channel.
-    const int channel = proc_.channelForKeyboard(static_cast<Id>(keyboards_[static_cast<size_t>(index / 128)].id));
-    if (channel < 1 || channel > 16) return Error::NotAllowed;
-    if (value == 1)
-      proc_.keyboardState().noteOn(channel, index % 128, 0.8f);
+    // As a key drawn on the console: on a channel that plays this keyboard for
+    // a message with no console, or on the keyboard itself where none does (two
+    // consoles on one channel, a pedal without one). Let go where it went down.
+    const auto keyboard = static_cast<Id>(keyboards_[static_cast<size_t>(index / 128)].id);
+    const int note = index % 128;
+    int channel = proc_.clickChannelForKeyboard(keyboard);
+    if (const auto sent = keysSent_.find(index); sent != keysSent_.end()) {
+      channel = sent->second;
+      keysSent_.erase(sent);
+    }
+    if (value == 1) keysSent_[index] = channel;
+    if (channel < 1)
+      proc_.pressKeyDirect(keyboard, note, value == 1);
+    else if (value == 1)
+      proc_.keyboardState().noteOn(channel, note, 0.8f);
     else
-      proc_.keyboardState().noteOff(channel, index % 128, 0.0f);
+      proc_.keyboardState().noteOff(channel, note, 0.0f);
     return Error::None;  // the key is down from the next audio block
   }
   value = valueOf(type, index);
@@ -853,7 +873,7 @@ Error ControlModel::press(Type type, int index) {
       // noise pallet open (#776).
       const auto id = static_cast<Id>(switches_[static_cast<size_t>(index)].id);
       if (switches_[static_cast<size_t>(index)].latching) {
-        proc_.setSwitchEngaged(id, !proc_.switchEngaged(id));
+        proc_.setSwitchEngaged(id, !proc_.shownSwitchEngaged(id));
       } else {
         proc_.setSwitchEngaged(id, true);
         proc_.setSwitchEngaged(id, false);
@@ -987,8 +1007,15 @@ Error ControlModel::setProgram(ProgramProp prop, int value) {
       proc_.metronome().setTempo(value);
       proc_.noteMetronomeChanged();
       break;
-    case ProgramProp::RoomOn: proc_.convolver().setEnabled(value == 1); break;
-    case ProgramProp::RoomWet: proc_.convolver().setMix(static_cast<float>(value) / 100.0f); break;
+    // Kept with the organ, as the Reverb page's are.
+    case ProgramProp::RoomOn:
+      proc_.convolver().setEnabled(value == 1);
+      proc_.markSettingsDirty();
+      break;
+    case ProgramProp::RoomWet:
+      proc_.convolver().setMix(static_cast<float>(value) / 100.0f);
+      proc_.markSettingsDirty();
+      break;
     case ProgramProp::PipeDetune: proc_.setPipeDetuneCents(static_cast<float>(value) / 10.0f); break;
     case ProgramProp::WindSway: proc_.setWindSwayCents(static_cast<float>(value) / 10.0f); break;
     case ProgramProp::PipeDrift: proc_.setPipeDriftCents(static_cast<float>(value) / 10.0f); break;
@@ -1019,11 +1046,12 @@ PipeVoicing ControlModel::eqVoicing(int index) {
 }
 
 void ControlModel::setEqVoicing(int index, const PipeVoicing& pv) {
-  auto& v = proc_.voicing().live();
-  if (index < static_cast<int>(ranks_.size()))
-    v.setRank(static_cast<Id>(ranks_[static_cast<size_t>(index)].id), pv);
-  else
-    v.setDivision(static_cast<Id>(divisions_[static_cast<size_t>(index) - ranks_.size()].id), pv);
+  proc_.editVoicing([&](VoicingAB& v) {
+    if (index < static_cast<int>(ranks_.size()))
+      v.live().setRank(static_cast<Id>(ranks_[static_cast<size_t>(index)].id), pv);
+    else
+      v.live().setDivision(static_cast<Id>(divisions_[static_cast<size_t>(index) - ranks_.size()].id), pv);
+  });
 }
 
 int ControlModel::stripCount() {

@@ -174,12 +174,13 @@ int OscTransport::indexOf(Type type, const juce::String& part) {
 }
 
 uint32_t OscTransport::maskOf(const juce::OSCMessage& m) {
-  if (m.isEmpty()) return 0x1FFFFF;  // every type
+  static_assert(kTypeCount < 32, "a type mask holds 32 types");
+  if (m.isEmpty()) return (1u << kTypeCount) - 1;  // every type
   uint32_t mask = 0;
   for (const auto& a : m) {
     if (a.isString()) {
       if (const auto* t = typeByPlural(a.getString().toStdString())) mask |= 1u << static_cast<int>(t->type);
-    } else if (int code = 0; intArg(a, code) && code >= 0 && code < 21) {
+    } else if (int code = 0; intArg(a, code) && code >= 0 && code < kTypeCount) {
       mask |= 1u << code;
     }
   }

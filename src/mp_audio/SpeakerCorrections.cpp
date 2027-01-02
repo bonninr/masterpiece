@@ -2,10 +2,16 @@
 #include "SpeakerCorrections.h"
 
 #include "EqCorrections.h"
+#include "EqText.h"
 
 #include <algorithm>
 
 namespace mp {
+
+namespace {
+// A network's sign-in page came in the file's place, or nothing of it did.
+bool readsAsEq(const std::string& text) { return !EqText::parse(text).filters.empty(); }
+}  // namespace
 
 SpeakerCorrections::SpeakerCorrections(juce::File cacheFolder) : folder_(std::move(cacheFolder)) {
   juce::StringArray lines;
@@ -48,7 +54,8 @@ juce::String SpeakerCorrections::fetch(const juce::String& url, juce::String* wh
   if (curl.start(juce::StringArray{"curl", "-fsSL", "--max-time", "15", "-H", "User-Agent: Masterpiece", url},
                  juce::ChildProcess::wantStdOut)) {
     text = curl.readAllProcessOutput();
-    status = curl.getExitCode() == 0 ? 200 : 0;
+    // A program still on its way out answers 0, as one that did well.
+    status = curl.waitForProcessToFinish(2000) && curl.getExitCode() == 0 ? 200 : 0;
   }
 #else
   const auto options = juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
@@ -56,7 +63,13 @@ juce::String SpeakerCorrections::fetch(const juce::String& url, juce::String* wh
                            .withNumRedirectsToFollow(3)
                            .withStatusCode(&status)
                            .withExtraHeaders("User-Agent: Masterpiece\r\n");
-  if (auto in = juce::URL(url).createInputStream(options)) text = in->readEntireStreamAsString();
+  if (auto in = juce::URL(url).createInputStream(options)) {
+    juce::MemoryBlock got;
+    in->readIntoMemoryBlock(got);
+    // Shorter than announced, the connection was lost on the way.
+    if (const auto all = in->getTotalLength(); all <= 0 || static_cast<juce::int64>(got.getSize()) >= all)
+      text = got.toString();
+  }
 #endif
   if (status == 200 && text.isNotEmpty()) return text;
   if (why != nullptr)
@@ -86,12 +99,13 @@ juce::File SpeakerCorrections::speakerFile(const std::string& speaker) const {
 
 std::string SpeakerCorrections::file(const std::string& speaker, bool fetchIt, juce::String* why) {
   const auto cached = speakerFile(speaker);
-  if (cached.existsAsFile()) return cached.loadFileAsString().toStdString();
+  if (cached.existsAsFile())
+    if (auto kept = cached.loadFileAsString().toStdString(); readsAsEq(kept)) return kept;
   if (!fetchIt) return {};
   const auto url = juce::String(kFileBase) +
                    juce::URL::addEscapeChars(juce::String::fromUTF8(speaker.c_str()), false) + "/iir-autoeq.txt";
   const auto text = fetch(url, why);
-  if (text.isEmpty()) return {};
+  if (!readsAsEq(text.toStdString())) return {};
   folder_.createDirectory();
   cached.replaceWithText(text, false, false, "\n");
   return text.toStdString();

@@ -14,6 +14,7 @@
 #include "../mp_control/Control.h"
 #include "../mp_control/DeviceProfile.h"
 #include "../mp_control/MidiMap.h"
+#include "../mp_control/MovingController.h"
 #include "../mp_control/ConsolePedals.h"
 #include "../mp_control/Combinations.h"
 #include "../mp_control/GrandOrgueSettings.h"
@@ -362,8 +363,13 @@ public:
                        int64_t maxFramesPerSample = 0,
                        bool graphicsOnly = false);
   // loadOrgan's body; loadOrgan turns anything it throws into a failed load.
+  // `loading` is what a load sets while it runs and undoes at its end.
+  struct Loading;
   LoadResult loadOrganUnguarded(const juce::File& odfFile, int64_t maxFramesPerSample,
-                                bool graphicsOnly);
+                                bool graphicsOnly, Loading& loading);
+  // After a load that failed or was stopped with nothing read: no organ, with
+  // nothing left that points into the one before. The engine is suspended.
+  void leaveNoOrgan();
 
   // An organ still in its RAR packages. Indexes them and unpacks the small
   // files -- definitions, artwork -- into a folder of its own, once; later
@@ -390,8 +396,10 @@ public:
 
   juce::Array<juce::File> openPackagedOrgan(const juce::File& archive, juce::String& error);
   // Called on the message thread before showing the archive dialog, so a
-  // Cancel click cannot be cleared later by the worker starting up.
+  // Cancel click cannot be cleared later by the worker starting up, and the
+  // end of the program waits for that worker (stopLoad).
   void beginPackageLoad() {
+    openingPackage_.store(true, std::memory_order_release);
     loadProgress_.cancelled.store(false, std::memory_order_release);
     loadProgress_.beginPhase(LoadProgress::Phase::OpeningArchive);
   }
@@ -425,6 +433,14 @@ public:
   // loader's then. organLoads() moves on each time one ends.
   bool organLoading() const { return organLoading_.load(std::memory_order_acquire); }
   int organLoads() const { return organLoads_.load(std::memory_order_acquire); }
+  // Called on the message thread just before loadOrgan() is handed to a
+  // thread of its own: the load counts as running from here, so no window
+  // reads the model as that thread starts, the end of the program waits for
+  // it, and a Cancel in between is its own.
+  void announceLoad() {
+    loadProgress_.cancelled.store(false, std::memory_order_release);
+    organLoading_.store(true, std::memory_order_release);
+  }
   // Late blocks since the program started, without taking the worst block
   // as takeAudioLoad() does.
   int64_t lateBlocksTotal() const { return lateBlocks_.load(std::memory_order_relaxed); }
@@ -492,13 +508,16 @@ public:
     if (loadProgress_.held.exchange(hold, std::memory_order_acq_rel) == hold) return;
     juce::Logger::writeToLog(hold ? "load: held while in the background" : "load: free to run, in front again");
   }
-  // Cancels a load running on another thread and waits for it to end, for
-  // the program quitting in the middle of one. False if it still ran after
-  // `timeoutMs`.
+  // Cancels a load running on another thread, or an archive being opened
+  // there, and waits for it to end, for the program quitting in the middle of
+  // one. False if it still ran after `timeoutMs`.
   bool stopLoad(int timeoutMs);
   const OrganModel& organModel() const { return model_; }
   // What a display send writes for its object: the stop or control's name.
   std::string displayNameOf(MidiTargetKind kind, Id id) const;
+  // The stop a switch works, by name: of several the first by number that has
+  // one, on every system. Empty for none.
+  std::string stopNameOn(Id switchId) const;
   const SampleLibrary& sampleLibrary() const { return samples_; }
 
   // The on-screen keyboard plays through the same path as a MIDI device: its
@@ -664,6 +683,8 @@ public:
   // the notes in pairs, and the registration as markers when `markers`.
   // The plain save is the recorder's own and stays as it is.
   bool saveTakeForSequencer(const juce::File& file, bool markers) const;
+  // The take as it stands between two blocks, also while it is being recorded.
+  std::vector<MidiRecorder::TakeEvent> takeSoFar() const;
 
   // Output level, for a meter. The audio thread does the decay itself and
   // publishes a single value per channel: a reader that polled more slowly
@@ -681,6 +702,10 @@ public:
   // Console input: move a swell shoe / crescendo wheel. Safe to call from the
   // message thread; the audio thread reads the resulting positions per block.
   void setContinuousControl(Id controlId, int value);
+  // After a load: a console that starts with every box shut sounds broken. A
+  // level the organ remembers, and draws on a page of its own, is no swell and
+  // stays as the player left it.
+  void openSwellBoxes();
   // The control a PLAYER moves to set this one: follow the unconditional
   // linkages that feed it upstream to one nothing feeds. An enclosure's
   // shutters are often driven from its pedal, and the pedal from the shoe
@@ -751,12 +776,20 @@ public:
   // Write the live registrations out under another name, leaving the current
   // set alone. How "save a copy before I change everything" is spelled.
   bool copyCombinationSetTo(const std::string& name) const;
+  // "Save as": the registrations in use under another name, which is the set
+  // in use from then on. False when the name is none (dots and spaces alone)
+  // or the file could not be written: the set in use stays.
+  bool saveCombinationSetAs(const std::string& name);
+  // The set a name would write over, spelled as it is listed; nothing when the
+  // name is free.
+  std::optional<std::string> combinationSetCalled(const std::string& name) const;
   bool deleteCombinationSet(const std::string& name) const;
   bool saveCombinations() const;
   // Reads the player's file, then shows the stored states on the organ's
   // memory switches (a crescendo page's cells).
   bool loadCombinations();
   bool readCombinations();
+  bool readCombinations(CombinationSystem& organs, PlayerCombinations& players) const;
   void showCombinationMemory();
   // Capture can happen on the audio thread — a piston is a MIDI message like
   // any other — and the audio thread must not write a file. So a capture only
@@ -1104,6 +1137,9 @@ public:
   void beginLearn(MidiTargetKind kind, Id targetId, bool latching = true);
   void beginLearnAs(MidiTargetKind kind, Id targetId, MidiTrigger trigger);
   void cancelLearn();
+  // A control of the split keyboard, learned from the next press; -1: none
+  // waits. One learn waits at a time, whichever it is.
+  void learnSplitControl(int control);
   // Map learns that took a message (#1508), counted on the message thread,
   // and the last one's binding: the editor shows each as it lands.
   uint32_t learnedCount() const { return learnedCount_; }
@@ -1135,32 +1171,34 @@ public:
   // --- the MIDI window ------------------------------------------------------
   // Listen: the next press from a console -- a note, a controller, a program
   // change -- is taken rather than acted on, and kept for the window to fill a
-  // row with. GrandOrgue's "Listen for Event".
-  void beginMidiListen();
+  // row with. GrandOrgue's "Listen for Event". Returns this listening's
+  // number: a window that gives it below neither takes nor ends what another
+  // one has begun since.
+  int beginMidiListen();
   // Listen for two messages, a tab moved on and then off (#927), as
   // GrandOrgue's "Detect complex MIDI setup" does. The second may be a
   // release; the first sent again is passed over.
-  void beginMidiListenPair();
+  int beginMidiListenPair();
   // How many of the pair have been heard so far, for the window to say
   // which one it waits for.
   int midiListenPairStep() const { return pairStep_.load(std::memory_order_acquire); }
   // The pair that answered, once.
-  bool takeHeardMidiPair(MidiSource& on, int& onValue, MidiSource& off, int& offValue) {
-    if (!heardReady_.exchange(false, std::memory_order_acq_rel)) return false;
+  bool takeHeardMidiPair(MidiSource& on, int& onValue, MidiSource& off, int& offValue, int which = 0) {
+    if (!listenIs(which) || !heardReady_.exchange(false, std::memory_order_acq_rel)) return false;
     on = heard_;
     onValue = heardValue_;
     off = heardOff_;
     offValue = heardOffValue_;
     return true;
   }
-  void cancelMidiListen();
-  bool midiListening() const {
+  void cancelMidiListen(int which = 0);
+  bool midiListening(int which = 0) const {
     const MidiCapture c = capture_.load(std::memory_order_acquire);
-    return c == MidiCapture::Listen || c == MidiCapture::ListenPair;
+    return listenIs(which) && (c == MidiCapture::Listen || c == MidiCapture::ListenPair);
   }
   // The message that answered, once. False while none has.
-  bool takeHeardMidi(MidiSource& source, int& value) {
-    if (!heardReady_.exchange(false, std::memory_order_acq_rel)) return false;
+  bool takeHeardMidi(MidiSource& source, int& value, int which = 0) {
+    if (!listenIs(which) || !heardReady_.exchange(false, std::memory_order_acq_rel)) return false;
     source = heard_;
     value = heardValue_;
     return true;
@@ -1192,8 +1230,8 @@ public:
   // cancel, a sequencer step (#1763).
   void assignDevicePad(const DeviceProfile& profile, const DevicePad& pad, PadTarget target,
                        const std::string& output, int lamp = -1, int off = -1);
-  // The MIDI map as a window found it, put back whole (#1763).
-  void restoreMidiMap(const MidiMap& map);
+  // The colours a pad lights in, on and off; what it works stays.
+  void colourDevicePad(const DeviceProfile& profile, const DevicePad& pad, const std::string& output, int lamp, int off);
   // Whether what a pad works is lit now: a stop drawn as the console shows
   // it, a general or divisional in use, Set on.
   bool targetLit(PadTarget target) const;
@@ -1357,6 +1395,7 @@ public:
 
   void setKeyboardForChannel(int channel, Id keyboardId, int deviceId = 0,
                              bool exclusive = true) {
+    const AudioLock lock(*this);
     midiMap_.removeKeyboardBindingsFor(keyboardId);
     if (exclusive) midiMap_.releaseChannel(channel, deviceId, keyboardId);
     if (keyboardId != 0 && channel > 0) {
@@ -1368,7 +1407,10 @@ public:
     }
     midiMapDirty_.store(true, std::memory_order_release);
   }
-  void clearChannelAssignments() { midiMap_.clearKeyboardBindings(); }
+  void clearChannelAssignments() {
+    const AudioLock lock(*this);
+    midiMap_.clearKeyboardBindings();
+  }
   const std::vector<MidiMap::KeyboardBinding>& channelAssignments() const {
     return midiMap_.keyboardBindings();
   }
@@ -1391,6 +1433,9 @@ public:
   // callback thread; allocation-free and lock-free, because a MIDI callback is
   // as real-time as the audio one.
   void pushMidi(int deviceId, const juce::MidiMessage& msg);
+  // A console that plays no more, switched off in Settings or unplugged: the
+  // keys it holds and the sustain pedal it has down let go. Message thread.
+  void releaseDevice(int deviceId);
   // Report every incoming MIDI message and what became of it, to the log.
   // For diagnosing "my console does not play it": the answer is always one of
   // a handful of things -- the message never arrived, it was swallowed by a
@@ -1444,6 +1489,12 @@ public:
     for (const auto& i : identifiers)
       if (i.isNotEmpty()) ids.push_back(i.toStdString());
     midiMap_.devices().setConnected(ids);
+  }
+  // An input that is no longer there: what it held is let go, and it takes its
+  // number and its mappings again when it is back. Message thread.
+  void midiInputGone(int deviceId) {
+    releaseDevice(deviceId);
+    midiMap_.devices().leave(deviceId);
   }
   const MidiDeviceMap& midiDevices() const { return midiMap_.devices(); }
   // Inside a host: its MIDI comes with no device, and plays by the organ's
@@ -2017,6 +2068,10 @@ public:
   // Sends the unload message now, when an organ is loaded and the message is
   // set. The program calls it as it quits.
   void sendUnloadMessage();
+  // Every lamp the program lit goes dark, as it quits. Called once the MIDI
+  // inputs are closed: a console's tab that moves with its lamp would push in
+  // its stop.
+  void putOutLamps();
   // Sends hex MIDI messages, in the same form, on the output now, organ
   // loaded or not: the test buttons beside the load and unload messages.
   // False when the text is not whole messages or there is no output.
@@ -2109,8 +2164,9 @@ public:
   void setPolyphonyLimit(int voices);
   // The performance check measures the computer, not the player's limit:
   // while it runs the pool is as large as the memory free allows (up to
-  // checkPolyphony), with nothing written to the settings; lifted
-  // false puts the player's pool back and gives the memory back.
+  // checkPolyphony), and the general file keeps the player's settings,
+  // whatever the check tries; lifted false puts the player's pool back,
+  // gives the memory back and writes what the player changed meanwhile.
   void liftPolyphonyForCheck(bool lifted);
   bool polyphonyLifted() const { return polyphonyLifted_; }
   // What this computer is given when the player has chosen nothing:
@@ -2316,6 +2372,9 @@ public:
   }
   // The mono ranks of the last load, to tell a change from what is loaded.
   const std::set<Id>& monoRanksLoaded() const { return samples_.monoRanks(); }
+  // Whether the stops, perspectives and ranks chosen, or those held in mono,
+  // differ from the choice the organ was loaded with.
+  bool loadChoicePending() const { return loadChoice() != loadedChoice_; }
   // Whether a stop's audio came with the last load. A left-out stop still
   // draws and records in pistons -- it simply makes no sound -- and the
   // console dims it so it is not taken for a broken one.
@@ -2433,9 +2492,10 @@ public:
   }
   // Who licenses the set, as its packages name them; empty when they do not.
   std::string licencePublisher() const {
+    const InstallationPackage* first = nullptr;  // the lowest by number
     for (const auto& [id, pkg] : model_.packages)
-      if (!pkg.supplierName.empty()) return pkg.supplierName;
-    return {};
+      if (!pkg.supplierName.empty() && (first == nullptr || id < first->packageId)) first = &pkg;
+    return first != nullptr ? first->supplierName : std::string();
   }
   // A mapping learned on the audio thread, written here.
   bool saveMidiMapIfDirty();
@@ -2446,8 +2506,15 @@ public:
   // (SettingsArchive.h), and what is in memory is older. Nothing is saved
   // until the next organ load has read them; the saves waiting are dropped.
   void holdSavesUntilReload();
-  void releaseSaves() { holdSaves_.store(false, std::memory_order_release); }
-  bool savesHeld() const { return holdSaves_.load(std::memory_order_acquire); }
+  void releaseSaves();
+  bool savesHeld() const { return writesNothing_ || holdSaves_.load(std::memory_order_acquire); }
+  // An engine of the program's own beside the player's, as the automatic
+  // setup's: it reads the player's settings and writes none of them, nor a
+  // file or a sample cache of the organ it plays. For good.
+  void writeNothing() {
+    writesNothing_ = true;
+    overrideCacheMode(SampleLibrary::CacheMode::Off);
+  }
   // The folder the player's settings live in.
   static juce::File settingsRoot();
   bool saveMidiMap() const;
@@ -2473,6 +2540,13 @@ public:
   const WindowPlace& metronomeWindowPlace() const { return metronomeWindow_; }
   void setMetronomeWindowPlace(const WindowPlace& place) { metronomeWindow_ = place; }
   MidiRecorder& recorder() { return recorder_; }
+  // What a window does to the recorder, between two blocks: the audio thread
+  // plays and records through it.
+  template <class Edit>
+  void editRecorder(Edit&& edit) {
+    const AudioLock audio(*this);
+    edit(recorder_);
+  }
   // The score panel's playing, merged in where the recorder's is.
   ScorePlayer& scorePlayer() { return scorePlayer_; }
   // A drawn key of a manual no channel reaches, pressed or let go on screen
@@ -2521,6 +2595,15 @@ public:
     return lastTake.existsAsFile() ? lastTake : folder;
   }
   Convolver& convolver() { return convolver_; }
+  // The organ's room as its settings name it, when the file could not be read
+  // there: it stays named, for a drive that is back at the next load. Empty
+  // for none.
+  juce::String roomAway() const { return convolver_.hasImpulseResponse() ? juce::String() : roomAway_; }
+  void clearRoom() {
+    convolver_.clear();
+    roomAway_.clear();
+    markSettingsDirty();
+  }
 
   // The peak limiter on the final output: after the master fader, before
   // the device. Off by default, and while it is off the audio thread does
@@ -2592,6 +2675,12 @@ public:
   // a port named is not there; its name is kept, as for one.
   bool openMidiOutputs(const juce::StringArray& names);
   const juce::StringArray& midiOutputNames() const { return midiOutputNames_; }
+  // Every few seconds, and when the system's list of devices changes: a port
+  // the player chose opens as soon as it is there, with its lamps, and one
+  // whose device is gone closes until it is back. Message thread.
+  void keepMidiOutputs() {
+    if (!midiOutputNames_.isEmpty()) openMidiOutputs(midiOutputNames_);
+  }
   // The labels of the ports open now, in order. Message thread.
   juce::StringArray openMidiOutputLabels() const {
     juce::StringArray labels;
@@ -2619,11 +2708,7 @@ public:
   // Echo switch changes to the console. Off by default: a console that echoes
   // what it just sent can latch itself into a loop. Kept in the general
   // settings.
-  void setMidiFeedbackEnabled(bool on) {
-    if (midiFeedback_ == on) return;
-    midiFeedback_ = on;
-    writeGlobalFile();
-  }
+  void setMidiFeedbackEnabled(bool on);
   bool midiFeedbackEnabled() const { return midiFeedback_; }
   // A switch moved by a message leaves out the send that repeats that message:
   // a console that lights its own lamp would be turned off by it (#797). Off
@@ -3114,6 +3199,13 @@ public:
   }
 
   VoicingAB& voicing() { return voicing_; }
+  // Changes the voicing in use. Each pipe that starts reads it on the audio
+  // thread, so the sound is held off meanwhile. Message thread.
+  template <typename Edit>
+  void editVoicing(Edit&& edit) {
+    const AudioLock audio(*this);
+    edit(voicing_);
+  }
   // One rank's voicing given to others (#1390): its rank values, and each
   // pipe's to the pipe on the same key (copyRankVoicing). Message thread.
   void copyRankVoicingTo(Id from, const std::vector<Id>& to);
@@ -3695,6 +3787,9 @@ private:
   // Each rank's stop family (rankFamilies), the salt of every speaker group
   // method, so one key of one stop sounds from one member.
   std::unordered_map<Id, int> rankFamily_;
+  // The speaker groups with only the outputs there are, as a note picks one:
+  // an output that was removed keeps its place in the player's group.
+  std::vector<BusGroup> groupsHere_;
   void placeRanksInGroups();
   // A default destination whose output or group is gone goes back to output 1.
   void keepDefaultDestination();
@@ -3709,6 +3804,10 @@ private:
     settingsDirty_.store(true, std::memory_order_release);
   }
   std::atomic<bool> mixerDirty_{false};
+  // The general file's lines are the whole mixer. They only fill it in, and
+  // one refresh follows them all.
+  void readMixerLines(const std::vector<std::pair<juce::String, juce::String>>& lines);
+  bool mixerReading_ = false;
   // The faders kept (#1197): the organ's by id, read from its file before
   // the faders are set up and put on them after; the outputs' by place, kept
   // across organs and in the machine's file. Only faders not at full.
@@ -3726,7 +3825,7 @@ private:
   // so it must not allocate: the pipe list it walks is preallocated scratch.
   void buildVoicePool(int blockFrames);
   void startRenderThreads(int blockFrames);
-  void handleMidi(const juce::MidiBuffer& midi);
+  void handleMidi(const juce::MidiBuffer& midi, int numSamples);
   // Resampling ratio for one pipe playing one recorded sample: the pitch we
   // want over the pitch the file actually holds.
   // `layer` is needed as well as the pipe because detuning is declared per
@@ -3783,9 +3882,31 @@ private:
   // which keyboard, and the key-flow graph decides which divisions it reaches
   // — a coupler is nothing more than an edge of that graph.
   void startNote(int channel, int midiNote, int velocity);
-  void stopNote(int channel, int midiNote, int velocity);
   // One press of a key, as held until its release (noteKey, mappedNoteKey).
   using PressId = int64_t;
+  // A key of a channel the player's rows claim, down or (velocity 0) up: it
+  // plays on every manual whose row takes it, and lets go of what it played
+  // on any other.
+  void playMappedKey(int deviceId, int channel, int note, int velocity);
+  // Every press this key of a console made lets go, whichever manual and note
+  // it played, apart from the `keep` ones at `playing`. The rows, the channel
+  // or the transposer may have changed since the press.
+  void letGoOfKey(int deviceId, int channel, int note, int velocity, const PressId* playing = nullptr,
+                  size_t keep = 0);
+  // Nothing held any more, by a hand or by the pedal: Panic, a load, the
+  // engine stopping. The drawn keys come up, and what the manuals send their
+  // keys to hears the release.
+  void forgetHeldKeys();
+  // The keys' own switches open, in the network the processor plays itself.
+  void releaseKeySwitches();
+  // The manual a channel plays: the player's own row for it first, whichever
+  // console the row names.
+  Id keyboardOnChannel(int channel) const;
+  // Debounce on a manual (#565). A contact's first message plays at once.
+  // What it sends within the time after waits, and plays when the time is
+  // over if the key then stands the other way. Whether this one plays now.
+  bool contactPlays(int deviceId, int channel, int note, int velocity);
+  void playSettledContacts();
   // The same, with the manual already decided. A mapped rig names it outright;
   // an unmapped one derives it from the channel.
   // `playedNote` is the key as played on that manual, before transposition;
@@ -3851,6 +3972,8 @@ private:
   std::atomic<bool> midiMapDirty_{false};
   std::atomic<bool> masterGainDirty_{false};
   std::atomic<bool> holdSaves_{false};
+  bool writesNothing_ = false;
+  void dropUnsaved();
   // The console file's buttons are in midiMap_: an organ load puts them there.
   std::atomic<bool> consoleMidiRead_{false};
   // Shoe positions that move switches: the crescendo, the blower, enclosure
@@ -4267,6 +4390,12 @@ private:
   std::unordered_set<Id> engagedSwitches_;
   std::string organRootDir_;
   juce::File organRootOverride_;
+  juce::String roomAway_;
+  // The folder of its samples, its couplers and its room, which are the
+  // organ's alone, back to where every organ starts.
+  void startOrganLines();
+  juce::String startOf(const juce::String& key) const;  // the whole line
+  juce::File settingsOf_;  // the organ they were last read for
   bool reportUnreadFields_ = false;
   std::vector<juce::File> libraries_;
   // The root that holds the packages this model names, or an empty file.
@@ -4368,6 +4497,7 @@ private:
   double windDepth_ = 1.0;
   LoadProgress loadProgress_;
   std::atomic<bool> organLoading_{false};
+  std::atomic<bool> openingPackage_{false};  // openPackagedOrgan() runs, or is about to
   std::atomic<int> organLoads_{0};
   bool applyOrganTrim_ = true;
   juce::MidiOutput* midiOut_ = nullptr; // the first of ownedMidiOuts_, or the application's
@@ -4385,6 +4515,12 @@ private:
   std::vector<int> echoPort_;
   std::vector<std::unique_ptr<juce::MidiOutput>> ownedMidiOuts_;
   juce::StringArray midiOutputNames_;
+  // Opens the ports `wanted` names and closes every other; true when all are
+  // open. Each name becomes the label of its port.
+  bool usePorts(juce::StringArray& wanted);
+  // The load message, every lamp and the displays again, for a console that
+  // has just been connected. Under the AudioLock.
+  void tellConsolesAgain();
   // Every open port, the same messages.
   void sendOut(const juce::MidiBuffer& messages) {
     if (!outPorts_.empty()) midiOutCount_.fetch_add(static_cast<uint32_t>(messages.getNumEvents()), std::memory_order_relaxed);
@@ -4410,6 +4546,8 @@ private:
   // Each port's own buffer out to it, and cleared. Audio thread, or under
   // the AudioLock.
   void sendPortBuffers();
+  // All of it: what goes to every port, then each port's own.
+  void sendGathered();
   // echoPort_ from the open ports and the devices known. Message thread.
   void routeEchoes();
   bool midiFeedback_ = false;
@@ -4434,6 +4572,17 @@ private:
   std::atomic<int> midiFeedbackOff_{-1};
   // A lamp echoed to the button `source` learned from, lit or dark.
   void addEcho(juce::MidiBuffer& echo, const MidiSource& source, bool lit) const;
+  void echoLamp(const MidiSource& button, bool lit);
+  // A mapping whose button the echo lights, and its target is on.
+  bool echoedLit(const MidiBinding& b) const;
+  // The lamps the consoles show lit: the sends that went out last as on, and
+  // the buttons last echoed lit. When the row goes, with its mapping or its
+  // organ, nothing else would put its lamp out.
+  std::vector<MidiSend> litSends_;
+  std::vector<MidiSource> litButtons_;
+  uint32_t lampMap_ = 0;  // MidiMap::changes() they were last held against
+  void rememberLamp(const MidiSend& s, bool lit);
+  void darkenGoneLamps();
   std::vector<uint8_t> loadMessage_;  // changed under the AudioLock
   std::vector<uint8_t> unloadMessage_;  // changed under the AudioLock
   // The ready lamp's own messages, changed under the AudioLock; and the
@@ -4471,6 +4620,9 @@ private:
   std::set<std::string> perspectivesLeftOut_;
   std::set<Id> excludedRanks_;
   std::set<Id> monoRanks_;
+  using LoadChoice = std::tuple<std::set<Id>, std::set<std::string>, std::set<Id>, std::set<Id>>;
+  LoadChoice loadChoice() const { return {excludedStops_, excludedPerspectives_, excludedRanks_, monoRanks_}; }
+  LoadChoice loadedChoice_;
   bool keepPortable_ = false;
   OrganCache organCache_ = OrganCache::AsProgram;
   // An organ's cache choice when its own file has none: the default saved.
@@ -4501,6 +4653,20 @@ private:
   // IR. unique_ptr because a Convolver holds an FFT plan and is neither cheap
   // nor movable, and most buses will never have one.
   std::vector<std::unique_ptr<Convolver>> busConvolvers_;
+  // What each was made from: one that still fits stays, and the tail it is
+  // playing with it.
+  struct RoomMade {
+    int id = 0;
+    std::string file;
+    int64_t changed = 0;  // the file's time; 0 for a file that is not there
+    double rate = 0.0;
+    int block = 0;
+    bool fits(const RoomMade& wanted) const {
+      return id == wanted.id && file == wanted.file && rate == wanted.rate && block == wanted.block &&
+             (changed == wanted.changed || wanted.changed == 0);
+    }
+  };
+  std::vector<RoomMade> busRoomsMade_;
   // Per-bus scratch, needed only when a bus has its own room: without one the
   // buses sum straight into the output and cost nothing.
   juce::AudioBuffer<float> mixScratch_;
@@ -4544,12 +4710,14 @@ private:
   // there, and the stereo fold-down of a wider output for the recorder.
   juce::AudioBuffer<float> pairScratch_;
   juce::AudioBuffer<float> recordScratch_;
+  juce::AudioBuffer<float> bothSides_;  // for a device of one channel
   int lastOutputChannelsWanted_ = 2;
   // The EQ and the filters per dense bus (#1188), built for the buses that
   // have them; null for the rest, which are then not touched.
   std::vector<std::unique_ptr<VoicingEq>> busEq_;
   std::vector<int> busEqIds_;  // the bus id each of busEq_ was made for
   std::vector<std::unique_ptr<OutputFilters>> busFilters_;
+  std::vector<int> busFilterIds_;  // and each of busFilters_
   void refreshBusEq();
   void refreshBusFilters();
   // One pair's EQ, without its profile (#1463).
@@ -4637,6 +4805,8 @@ private:
   // Audio thread: the test note's voices, one a rank, and the velocity it
   // was struck at. Room for every rank is kept when the target is set.
   std::vector<uint64_t> testNoteIds_;
+  // The rows of the target's stops that swap one of its ranks for another.
+  std::vector<StopRankEntry> testNoteSwaps_;
   int testNoteVelocity_ = 0;
   void stopTestNote();
   bool testNoteKeyDown(int midiNote, int velocity);
@@ -4674,6 +4844,7 @@ private:
   juce::String powerNotice_;  // message thread only
   void powerButton(MidiTargetKind kind, bool pressed, bool hasRelease);
   void pumpReadyLamp(int numFrames);
+  void addReadyLamp(juce::MidiBuffer& to, bool lit) const;
   std::atomic<int> pendingRecorder_{0};
   // GrandOrgue's panel buttons (#1012), carried out on the message thread:
   // the cents the pitch buttons asked for since, and a panic.
@@ -4750,9 +4921,11 @@ private:
   bool globalsReadOnce_ = false;
   int memoryLimitMB_ = 0;
   int polyphony_ = 0;
-  // liftPolyphonyForCheck: the player's polyphony_ while the check runs.
+  // liftPolyphonyForCheck: the player's polyphony_ while the check runs, and
+  // whether the general file waits for its end.
   bool polyphonyLifted_ = false;
   int liftedFrom_ = 0;
+  mutable std::atomic<bool> writeAfterCheck_{false};
   int memoryLimitOverrideMB_ = 0;  // this session only; never written
   std::atomic<bool> loadTicks_{false};
   juce::String language_;  // empty: the system's
@@ -4909,9 +5082,15 @@ private:
       std::make_unique<TaggedMidi[]>(kMidiQueueSize);
   std::atomic<uint32_t> midiWrite_{0};
   uint32_t midiRead_ = 0;
+  // What came before this place in the queue came while nothing could play: a
+  // load, or the sound card closed.
+  std::atomic<uint32_t> midiStale_{0};
   // Drain the tagged queue into `midi` before it is handled, so device-aware
   // and host-delivered messages take exactly the same path afterwards.
   void drainTaggedMidi(std::vector<std::pair<int, juce::MidiMessage>>& out);
+  // Keys pressed and let go while nothing could play are over: they do not
+  // sound, all at once, in the first block after it.
+  void dropPassedNotes(std::vector<std::pair<int, juce::MidiMessage>>& out, size_t first, size_t count) const;
   std::vector<std::pair<int, juce::MidiMessage>> midiScratch_;
   // Where in the block each of midiScratch_ falls: the host's and a MIDI
   // file's messages carry their place; a console's arrive between blocks and
@@ -4922,8 +5101,10 @@ private:
   // dispatched rather than threaded through every call, because only the note
   // path cares and threading it would touch a dozen signatures.
   int noteDeviceId_ = 0;
-  // The channel of the message being handled, for the same reason.
+  // The channel of the message being handled, for the same reason, and the
+  // note as the console sent it.
   int noteChannel_ = 0;
+  int noteSent_ = 0;
   std::atomic<int> pickedChannel_{0};
   // Keyboards moved by pistons, and where they were before (#90).
   std::atomic<bool> pistonRouted_{false};
@@ -4933,7 +5114,24 @@ private:
   std::atomic<bool> sustainPedal_{false};
   // Audio thread: whether the pedal is down, and the keys let go under it.
   bool sustainDown_ = false;
+  int sustainDevice_ = 0;  // the console it is down on
+  bool sustainFromTake_ = false;  // a take being played put it down
   std::vector<PressId> sustainedKeys_;
+  // A press the pedal holds alone, its key let go.
+  bool onPedalAlone(PressId key) const {
+    return std::find(sustainedKeys_.begin(), sustainedKeys_.end(), key) != sustainedKeys_.end();
+  }
+  // The keys of manuals with a Debounce, as contactPlays() left them.
+  struct Contact {
+    int device = -1, channel = 0, note = 0;
+    bool down = false;     // as the organ was told
+    bool waiting = false;  // it stands the other way since
+    int velocity = 0;
+    int ms = 0;
+    double playedMs = -1.0e9;
+  };
+  std::array<Contact, 128> contacts_{};
+  bool contactsWait_ = false;
   std::atomic<bool> learnNoiseFilter_{false};
   // Keys held while learning with the noise filter on, until one has been
   // held long enough. Audio thread only.
@@ -4970,6 +5168,22 @@ private:
   static size_t takenIndex(int channel, int note) {
     return static_cast<size_t>((channel - 1) & 15) * 128 + static_cast<size_t>(note & 127);
   }
+  // The same for controllers, by channel and number: a button's 0 belongs to
+  // the learn that took its press, and the sustain pedal let go during a
+  // learn reaches the organ.
+  std::bitset<16 * 128> takenControllers_;
+  // Where each controller moved last, to tell a pedal on its way from a
+  // button: a pedal goes through every value between its ends, and a control
+  // that acts once a press is pressed once by it. Audio thread only.
+  struct MovingPlace {
+    uint32_t key = 0;  // 0 is an empty place
+    MovingController way;
+  };
+  std::array<MovingPlace, 64> movingControllers_{};
+  // The value the controller comes from while it is on its way, else -1.
+  int controllerFrom(int deviceId, int channel, int number, int value);
+  // The further controls one message works (MidiMap::crossActions).
+  std::array<MidiAction, MidiMap::kMaxCrossActions> crossScratch_{};
   // The capture beside the map's learn: KeyboardLearn, KeyPick, Listen or
   // ListenPair, else None. Set on the message thread under the audio lock;
   // the audio thread ends a Listen or a KeyPick that has answered.
@@ -5198,6 +5412,8 @@ private:
   // Listen for the MIDI window. heard_ is written by the audio thread before
   // heardReady_ is released, and read by the window after it is acquired.
   std::atomic<bool> heardReady_{false};
+  int midiListen_ = 0;  // the number of the last listening begun; message thread
+  bool listenIs(int which) const { return which == 0 || which == midiListen_; }
   MidiSource heard_;
   int heardValue_ = 0;
   // Listening for an on and an off (#927): the off is kept beside the on.
@@ -5226,6 +5442,8 @@ private:
   // recalled or stored last, the setter while it is on, "pedal combinations
   // coupled" while it is on.
   int pistonLamp(MidiTargetKind kind, Id id) const;
+  // The same for every target with a lamp: a switch and the recorder too.
+  int lampOf(MidiTargetKind kind, Id id) const;
   // The master volume as a console's 0..127: full is 0 dB, nothing is
   // silence, even in dB over the lower 40 (#1012).
   void setMasterVolumeFromMidi(int value);
@@ -5243,9 +5461,12 @@ private:
   void emitPistonLamps();
   std::vector<int> pistonLamps_;
   void sendKey(Id keyboard, int midiNote, int velocity, bool on);
-  // Where each held key switch came from, as (channel, device): a key can be
-  // a switch with no note sounding, on an organ played through its pallets.
-  std::unordered_map<PressId, std::pair<int, int>> heldKeySwitchOrigin_;
+  // Where each held key switch came from: a key can be a switch with no note
+  // sounding, on an organ played through its pallets.
+  struct KeyOrigin {
+    int channel = 0, device = 0, sentNote = 0;
+  };
+  std::unordered_map<PressId, KeyOrigin> heldKeySwitchOrigin_;
   // Release everything played from this channel of this device -- what All
   // Notes Off and its relatives mean, per the MIDI standard.
   void releaseChannel(int channel, int deviceId);
@@ -5323,6 +5544,7 @@ private:
     // last worked out (CouplerMatrix::kLowestHeld / kHighestHeld): what a
     // bass or melody coupler carried for it.
     int extreme = 0;
+    int sentNote = 60;  // as its console sent it, which the release names
   };
   // Where a key stands among those held on its keyboard, itself included.
   int extremeFor(Id keyboard, int midiNote) const;
@@ -5594,6 +5816,7 @@ private:
   std::unordered_map<Id, std::vector<std::pair<Id, const Pipe*>>> palletPipes_;
   // (keyboard, note) -> the switch that key IS, for organs that declare one.
   std::unordered_map<int, Id> keySwitchByKey_;
+  void indexKeySwitches();
   // The same switches as a set, for the noise path: a key-action noise fired
   // by a KEY switch belongs to the strike and takes its velocity, while one
   // fired by a stop switch is a mechanical event at a fixed touch.
@@ -5723,6 +5946,7 @@ private:
   // switch follows; when the switch is set here or read from an organ's file,
   // the parameter is brought in line (mirrorSimpleWavParameter).
   bool simpleParamSeen_ = false;
+  bool roomsLeftOut_ = false;  // by "no DSP", as the last block found it
   void mirrorSimpleWavParameter();
 #if MP_ENABLE_DSP
   // Keyed by enclosure id so a reload cannot mismatch filters and boxes. One
@@ -5782,6 +6006,10 @@ private:
   // further.
   std::unordered_map<Id, int> pipeEqSlot_;
   void configureRankEq();
+  // Each rank's division, by its place in `places`: that of the first stop,
+  // by id, that names it, a stop's tremmed rank with it, and for a rank no
+  // stop names the first that reaches it through its pallets (#1054).
+  std::unordered_map<Id, int> divisionOfRanks(const std::unordered_map<Id, int>& places) const;
   // The live voicing's EQ to the audio, flat while the voicing or the DSP is
   // switched off. Under the audio lock, or while no block renders.
   void pushVoicingEq();

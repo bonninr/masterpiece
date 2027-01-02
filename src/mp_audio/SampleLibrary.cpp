@@ -1899,7 +1899,7 @@ std::vector<SampleLibrary::ShapeJob> SampleLibrary::shapeJobs(
       job.keptBy = kept == keptBy.end() ? 0 : kept->second;
     }
     const auto path = resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId);
-    std::string ext = path.extension().string();
+    std::string ext = mp::utf8Of(path.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
     job.wavpack = ext == ".wv";
     job.path = mp::utf8Of(path);
@@ -2433,6 +2433,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       juce::Logger::writeToLog("cache: damaged, read from the samples instead");
     }
     if (fromCache && !cached->empty()) {
+      if (streamReleases_ && archive_ == nullptr) findTails(*cached, model, organRootDir);
       const size_t mended = mendStruck(*cached);
       // Most of a cache read again is written again, once it is all in.
       const bool rewrite = recoded || (4 * mended > cached->size() && fill_.load(std::memory_order_acquire) == nullptr);
@@ -3229,6 +3230,24 @@ bool readWavLayout(juce::InputStream& in, WavLayout& out) {
   return false;
 }
 }  // namespace
+
+void SampleLibrary::findTails(const Store& cached, const OrganModel& model, const std::string& organRootDir) const {
+  std::unordered_set<const SampleBuffer*> seen;
+  for (const auto& [id, buffer] : cached) {
+    if (!buffer->streams() || !seen.insert(buffer.get()).second) continue;
+    const auto it = model.samples.find(id);
+    if (it == model.samples.end() || it->second.fileName.empty()) continue;
+    const SampleRef& ref = it->second;
+    const auto wanted = resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId);
+    if (mp::utf8Of(wanted) == buffer->tailPath) continue;
+    // One that is not there keeps the place it has: a portable copy's files
+    // may lie on another disk, and a made noise has a folder of its own.
+    const auto here = resolveIgnoringCase(wanted);
+    std::error_code none;
+    if (!std::filesystem::exists(here, none) || mp::utf8Of(here) == buffer->tailPath) continue;
+    attachTail(*buffer, mp::utf8Of(here), buffer->tail->totalFrames, buffer->tailSrcRate, buffer->tailDstRate, heldMono(id));
+  }
+}
 
 void SampleLibrary::attachTail(SampleBuffer& out, const std::string& path,
                                int64_t totalFrames, double srcRate,
@@ -5320,7 +5339,14 @@ bool SampleLibrary::openFromFiles(Store& out, const std::vector<Id>& wanted,
           ok = readFile(f.job, fill->as, {}, maxFrames, loops, room, f.buf, true, &f.bytes);
         }
       } catch (const std::bad_alloc&) {
-        return;
+        // As in a whole load: it stops there, or counts a sample not read.
+        if (progress != nullptr) {
+          progress->memoryRefused();
+          return;
+        }
+        const std::lock_guard<std::mutex> lock(reportMutex);
+        ++report.failed;
+        continue;
       } catch (...) {
         ok = false;
       }
@@ -6115,7 +6141,15 @@ bool SampleLibrary::uniformRate(double& hz) const {
 }
 
 int64_t SampleLibrary::residentBytes() const {
-  const Store* store = live_.load(std::memory_order_acquire);
+  // Held while it is walked: windows that show the figure ask for it during a
+  // load too, which frees the samples of the organ before.
+  std::shared_ptr<const Store> store;
+  {
+    const std::lock_guard<std::mutex> lock(publishMutex_);
+    const Store* const live = live_.load(std::memory_order_acquire);
+    for (const auto& g : generations_)
+      if (g.get() == live) store = g;
+  }
   if (store == nullptr) return 0;
   // A buffer several samples share counts once.
   int64_t bytes = 0;

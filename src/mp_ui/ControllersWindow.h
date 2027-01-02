@@ -102,15 +102,23 @@ public:
 
   // For pictures and tests: the device by its index in the profiles, the
   // pads or the fader selected, and the picker the window opens for them.
-  void chooseProfile(int index) { choose(index); }
+  void chooseProfile(int index) {
+    picked_ = true;
+    choose(index);
+  }
   void selectPads(std::vector<size_t> pads);
   void selectFader(int index);
   std::unique_ptr<ControlPicker> makePicker();
   // What the picker does with its choice: the selected pads work it.
   void assignSelected(PadTarget target);
-  // Puts the MIDI map back as the window found it (#1763).
+  // Puts every pad and fader of the devices changed here back as it was when
+  // this window opened (#1763); what other windows learned since stays.
   void undo();
   bool canUndo() const { return undo_.isEnabled(); }
+  // Undo counts from now: the window has opened, or an organ has loaded.
+  void markOpened();
+  // Waits for no pad any more.
+  void endFinding();
 
 private:
   void timerCallback() override;
@@ -118,6 +126,11 @@ private:
   void fillOutputs();
   void fillDevices();
   void chooseUnit(size_t index);
+  void chooseOutput(const juce::String& label);
+  // The lists again once a device is plugged in or taken out.
+  void followPorts();
+  // The pad or fader a message comes from, selected; false when it is none.
+  bool showFound(const MidiSource& s);
   void openProfile();
   void openPicker();
   void rightClickMenu();
@@ -149,8 +162,19 @@ private:
   juce::Label deviceName_, outputName_, hint_;
   juce::ComboBox device_, output_;
   juce::TextButton setUp_, faders_, open_, undo_;
-  // The map as the window found it, for Undo.
+  // For Undo: the map as the window found it, the organ loads counted then,
+  // and the devices changed here with the outputs their lights went to.
+  struct Changed {
+    DeviceProfile device;
+    std::vector<std::string> outputs;
+  };
   MidiMap opened_;
+  int loads_ = 0;
+  std::vector<Changed> changed_;
+  // What the lists were filled from, and whether the player has chosen in them.
+  juce::StringArray outputs_;
+  size_t inputs_ = 0;
+  bool picked_ = false;
   std::vector<DeviceUnit> units_;
   std::string faderOutput_;
 
@@ -171,6 +195,7 @@ private:
   juce::Label autoTitle_, padsLabel_, coloursLabel_;
   juce::TextButton perRow_, inOrder_, byFamily_, byDivision_, oneColour_, assignAll_;
   bool finding_ = false;
+  int listen_ = 0;
   // A small keyboard not found among the open inputs: its keys take no stops,
   // as they would also answer to the manuals.
   bool unbound_ = false;
@@ -181,6 +206,14 @@ class ControllersWindow : public juce::DocumentWindow {
 public:
   explicit ControllersWindow(MasterpieceProcessor& p);
   void closeButtonPressed() override;
+
+protected:
+  // Closing only hides it: Undo counts from each time it opens, and a pad
+  // waited for is waited for no more.
+  void visibilityChanged() override;
+
+private:
+  ControllersPanel* panel_ = nullptr;
 };
 
 }  // namespace mp::ui

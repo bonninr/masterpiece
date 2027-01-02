@@ -106,6 +106,21 @@ public:
     MP_CHECK(proc.voiceEngine().polyphony() == 0,
              "and gives the player's limit back, got " + std::to_string(proc.voiceEngine().polyphony()));
     MP_CHECK(proc.autoVoiceCap() == 0, "the automatic limit starts over");
+
+    // Turned off while it holds the voices down, the automatic limit gives the
+    // player's own back. At this rate every block comes late.
+    const bool autoWas = proc.autoVoiceLimit();
+    proc.setAutoVoiceLimit(true);
+    proc.setRateAndBufferSizeDetails(4.8e9, 256);
+    play(4, chord);
+    MP_CHECK(proc.autoVoiceCap() > 0 && proc.voiceEngine().polyphony() == proc.autoVoiceCap(),
+             "late blocks lower the limit, to " + std::to_string(proc.voiceEngine().polyphony()));
+    proc.setAutoVoiceLimit(false);
+    play(1, off);
+    MP_CHECK(proc.autoVoiceCap() == 0 && proc.voiceEngine().polyphony() == 0,
+             "turned off, the player's limit is back, got " + std::to_string(proc.voiceEngine().polyphony()));
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.setAutoVoiceLimit(autoWas);
     play(800, off);
     proc.resetCounters();
 

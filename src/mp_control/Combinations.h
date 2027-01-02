@@ -61,7 +61,8 @@ public:
   // A registration brought from elsewhere (a GrandOrgue settings file): the
   // switches it names, each drawn or retired, in place of what was stored.
   // It may name switches the organ's definition does not list for this
-  // piston; recall moves those too.
+  // piston; recall moves those too, and capture stores them. What it does not
+  // name the piston leaves alone, until a capture.
   bool store(Id combinationId, const std::vector<std::pair<Id, bool>>& states);
 
   // Setter mode: while this is on, pressing a piston stores instead of
@@ -93,9 +94,15 @@ public:
 
 private:
   const OrganModel* model_ = nullptr;
+  enum class State : char { Off, On, Left };  // Left: the piston does not move it
+  static State stateOf(bool engaged) { return engaged ? State::On : State::Off; }
   // Stored state per combination, keyed by controlled switch. Seeded from the
-  // organ's own InitialStoredStateIsEngaged and replaced by capture.
-  std::unordered_map<Id, std::unordered_map<Id, bool>> stored_;
+  // organ's own InitialStoredStateIsEngaged and replaced by capture. Every
+  // switch a capture stores is here before it: a piston pressed on the console
+  // captures on the audio thread.
+  std::unordered_map<Id, std::unordered_map<Id, State>> stored_;
+  // What store() named beyond the definition's list, in a fixed order.
+  std::unordered_map<Id, std::vector<Id>> extras_;
   std::unordered_map<Id, Id> bySwitch_; // activating switch -> combination
   // Memory switch -> the elements it holds: combination, controlled switch,
   // and whether the element inverts on the way out.

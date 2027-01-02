@@ -6,7 +6,10 @@
 namespace mp {
 
 void ScorePlayer::prepare(double sampleRate) {
-  if (sampleRate > 0.0) sampleRate_ = sampleRate;
+  if (sampleRate <= 0.0 || sampleRate == sampleRate_) return;
+  // The place is counted in samples: the playing goes on from the same one.
+  pos_ = static_cast<double>(std::llround(pos_ * sampleRate / sampleRate_));
+  sampleRate_ = sampleRate;
 }
 
 void ScorePlayer::orderEvents(std::vector<Event>& events) {

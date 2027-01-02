@@ -71,6 +71,13 @@ public:
     MP_CHECK((mp::stopSiblings(model, 22) == std::vector<mp::Id>{21, 22, 23}), "the stop's ranks from every position");
     MP_CHECK((mp::stopSiblings(model, 30) == std::vector<mp::Id>{30}), "a stop of one rank gives that rank");
     MP_CHECK((mp::stopSiblings(model, 99) == std::vector<mp::Id>{99}), "a rank of no stop gives itself");
+    // With the recordings of its tremulant, and the ranks behind its pallets.
+    stop.ranks.front().alternateRankId = 24;
+    other.palletRanks = {31, 32};
+    MP_CHECK((mp::stopSiblings(model, 22) == std::vector<mp::Id>{21, 22, 23, 24}) &&
+                 (mp::stopSiblings(model, 24) == std::vector<mp::Id>{21, 22, 23, 24}),
+             "and the tremulant's recordings");
+    MP_CHECK((mp::stopSiblings(model, 31) == std::vector<mp::Id>{30, 31, 32}), "and the ranks its pallets open");
   }
 };
 static RankMatrixTest g_rankMatrix;

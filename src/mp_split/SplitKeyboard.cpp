@@ -103,11 +103,7 @@ void SplitKeyboard::beginBlock(double nowMs) {
   nowMs_ = nowMs;
   Devices d;
   if (devicesBox_.take(d)) {
-    if (d.source != sourceDevice_ && enabled_) {
-      // Another keyboard: what the old one holds is let go.
-      releaseAll();
-      std::fill(std::begin(held_), std::end(held_), false);
-    }
+    if (d.source != sourceDevice_ && enabled_) letGo();  // what the old keyboard holds
     sourceDevice_ = d.source;
     ownDevice_ = d.own;
   }
@@ -123,6 +119,8 @@ void SplitKeyboard::beginBlock(double nowMs) {
   }
   std::array<Trigger, kControlCount> t;
   if (triggersBox_.take(t)) {
+    for (size_t i = 0; i < t.size(); ++i)
+      if (!(t[i] == triggers_[i])) ways_[i] = MovingController{};
     triggers_ = t;
     changed_ = true;
   }
@@ -142,12 +140,16 @@ void SplitKeyboard::beginBlock(double nowMs) {
   if (panicBox_.take(panic)) forgetKeys();
 }
 
-void SplitKeyboard::forgetKeys() {
+void SplitKeyboard::letGo() {
   releaseAll();
   std::fill(std::begin(held_), std::end(held_), false);
-  std::fill(std::begin(raw_), std::end(raw_), false);
   followedSplit_ = -1;
   followUntilMs_ = -1.0;
+}
+
+void SplitKeyboard::forgetKeys() {
+  letGo();
+  std::fill(std::begin(raw_), std::end(raw_), uint64_t{0});
 }
 
 void SplitKeyboard::endBlock() {
@@ -164,19 +166,23 @@ void SplitKeyboard::endBlock() {
   if (changed_) publish();
 }
 
+void SplitKeyboard::putOutLamp(int control) {
+  const Trigger& at = lampTriggers_[static_cast<size_t>(control)];
+  if (lampSent_[control] == 1 && (at.kind == Trigger::Note || at.kind == Trigger::Controller) &&
+      lampCount_ < kControlCount * 2)
+    lampOut_[lampCount_++] =
+        Msg{static_cast<uint8_t>((at.kind == Trigger::Note ? 0x80 : 0xB0) | (at.channel - 1)), at.number, 0};
+  lampSent_[control] = -1;
+}
+
 void SplitKeyboard::updateLamps() {
   for (int c = 0; c < kControlCount; ++c) {
     const auto ci = static_cast<size_t>(c);
     const Trigger& t = triggers_[ci];
     // Learned anew: the lamp goes out where it was, and is sent where it is.
     if (!(t == lampTriggers_[ci])) {
-      const Trigger& old = lampTriggers_[ci];
-      if (lampSent_[c] == 1 && (old.kind == Trigger::Note || old.kind == Trigger::Controller) &&
-          lampCount_ < kControlCount * 2)
-        lampOut_[lampCount_++] = Msg{static_cast<uint8_t>((old.kind == Trigger::Note ? 0x80 : 0xB0) | (old.channel - 1)),
-                                     old.number, 0};
+      putOutLamp(c);
       lampTriggers_[ci] = t;
-      lampSent_[c] = -1;
     }
     int lit = -1;
     if (c == static_cast<int>(Control::Toggle)) lit = enabled_ ? 1 : 0;
@@ -215,6 +221,9 @@ bool SplitKeyboard::feed(int device, const uint8_t* data, int size) {
       for (Trigger& other : triggers_)
         if (other == t) other = Trigger{};
       triggers_[static_cast<size_t>(learning_)] = t;
+      // A pedal goes on from the value it was learned by.
+      auto& way = ways_[static_cast<size_t>(learning_)] = MovingController{};
+      if (t.kind == Trigger::Controller) way.next(d2, nowMs_);
       learning_ = -1;
       ++triggerChanges_;
       changed_ = true;
@@ -225,23 +234,25 @@ bool SplitKeyboard::feed(int device, const uint8_t* data, int size) {
 
   const bool fromSource = sourceDevice_ == 0 || device == sourceDevice_;
   const uint8_t kind = status & 0xF0;
+  const uint64_t input = uint64_t{1} << (device & 63);
   // All Notes Off and All Sound Off from the keyboard let go of what the
   // split holds too, and pass on.
-  if (fromSource && kind == 0xB0 && (d1 == 120 || d1 == 123)) {
-    if (enabled_) forgetKeys();
-    else std::fill(std::begin(raw_), std::end(raw_), false);
+  if (kind == 0xB0 && (d1 == 120 || d1 == 123)) {
+    for (uint64_t& r : raw_) r &= ~input;
+    if (fromSource && enabled_) letGo();
     return false;
   }
-  if (!fromSource || (kind != 0x90 && kind != 0x80) || d1 > 127) return false;
+  if ((kind != 0x90 && kind != 0x80) || d1 > 127) return false;
   const bool press = kind == 0x90 && d2 > 0;
 
-  if (!enabled_) {
-    raw_[d1] = press;
+  // A key pressed before the split came on, or before it read this keyboard,
+  // lets go the way it was pressed.
+  if (!press && (raw_[d1] & input) != 0) {
+    raw_[d1] &= ~input;
     return false;
   }
-  // A key pressed before the split came on lets go the way it was pressed.
-  if (!press && raw_[d1]) {
-    raw_[d1] = false;
+  if (!enabled_ || !fromSource) {
+    if (press) raw_[d1] |= input;
     return false;
   }
   if (press) {
@@ -266,9 +277,10 @@ bool SplitKeyboard::matchTrigger(int device, uint8_t status, uint8_t d1, uint8_t
     if (t.kind != k || t.channel != channel || t.number != d1) continue;
     if (t.device != 0 && t.device != device) continue;
     // A press acts; its release is taken too, so a key learned as a control
-    // plays nothing.
-    const bool press = (k == Trigger::Note && kind == 0x90 && d2 > 0) || (k == Trigger::Controller && d2 > 0) ||
-                       k == Trigger::Program;
+    // plays nothing. A pedal presses once on its way down.
+    const bool moving = k == Trigger::Controller && ways_[static_cast<size_t>(i)].next(d2, nowMs_) >= 0;
+    const bool press = (k == Trigger::Note && kind == 0x90 && d2 > 0) ||
+                       (k == Trigger::Controller && d2 > 0 && !moving) || k == Trigger::Program;
     if (press) doControl(i);
     return true;
   }
@@ -300,10 +312,7 @@ void SplitKeyboard::doControl(int control) {
 
 void SplitKeyboard::setOn(bool on) {
   if (on == enabled_) return;
-  if (!on) {
-    releaseAll();
-    std::fill(std::begin(held_), std::end(held_), false);
-  }
+  if (!on) letGo();
   enabled_ = on;
   changed_ = true;
 }
@@ -340,11 +349,10 @@ void SplitKeyboard::releaseAll() {
 }
 
 void SplitKeyboard::resoundHeld() {
-  bool keys[128];
-  std::copy(std::begin(held_), std::end(held_), keys);
-  std::fill(std::begin(held_), std::end(held_), false);
+  // All of them stay known as held: the bass goes to the lowest key and the
+  // melody to the highest at once, and no key between speaks there.
   for (int n = 0; n < 128; ++n)
-    if (keys[n]) keyOn(n, velocity_[n]);
+    if (held_[n]) keyOn(n, velocity_[n]);
 }
 
 int SplitKeyboard::lowestHeldUpTo(int top) const {

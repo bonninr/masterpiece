@@ -472,6 +472,33 @@ public:
 };
 static ScorePlayerTest g_scorePlayer;
 
+// The sound card at another sample rate while a score plays: the playing goes
+// on from the same place, and the next note comes when it is due.
+class ScoreRateChangeTest final : public mp::test::Test {
+public:
+  ScoreRateChangeTest() : Test("functional.score.rate-change", Category::Functional) {}
+
+  void run() override {
+    for (const auto& [was, now] : {std::pair{48000.0, 96000.0}, std::pair{96000.0, 48000.0}}) {
+      mp::ScorePlayer player;
+      player.prepare(was);
+      player.play({{0.0, 3, 60, true}, {0.100, 3, 60, false}, {0.100, 3, 62, true}, {0.200, 3, 62, false}}, 0.0);
+      (void)drive(player, static_cast<int>(0.050 * was) / kBlock);
+      const double at = player.positionSeconds();
+      MP_CHECK(at > 0.040 && at < 0.051, "about 50 ms in");
+      player.prepare(now);
+      const auto got = drive(player, static_cast<int>(0.100 * now) / kBlock);
+      const auto due = static_cast<int64_t>(std::llround((0.100 - at) * now));
+      MP_CHECK(got.size() == 2 && std::abs(got[0].at - due) <= 1 && std::abs(got[1].at - due) <= 1,
+               "from " + std::to_string(was) + " to " + std::to_string(now) + " Hz the next note is due at sample " +
+                   std::to_string(due) + ", got " +
+                   (got.empty() ? std::string("none") : std::to_string(got[0].at)) + ", " + std::to_string(got.size()) +
+                   " messages");
+    }
+  }
+};
+static ScoreRateChangeTest g_scoreRateChange;
+
 // The page as the panel reads it: every engraved note found with a place on
 // the page and a system, the systems with their staff lines, and the SVG
 // drawable by JUCE.
@@ -1267,6 +1294,30 @@ public:
                       barline("left", "<ending number=\"2\" type=\"start\"/>") + wholeNote("c", 'E', 5) +
                           barline("right", "<ending number=\"2\" type=\"discontinue\"/>"),
                       wholeNote("d", 'F', 5)}));
+    // The bracket of an ending over one measure, with its repeat sign or not.
+    const auto ending = [](const char* number, const std::string& inside, bool back) {
+      const std::string n = std::string("<ending number=\"") + number + "\" type=\"";
+      return barline("left", n + "start\"/>") + inside +
+             barline("right", n + "stop\"/>" + (back ? "<repeat direction=\"backward\"/>" : ""));
+    };
+    const std::string three = orderOf({kForward + wholeNote("a", 'C', 5), ending("1", wholeNote("b", 'D', 5), true),
+                                       ending("2", wholeNote("c", 'E', 5), true),
+                                       ending("3", wholeNote("d", 'F', 5), false), wholeNote("e", 'G', 5)});
+    MP_CHECK(three == "0102034", "three endings, each once: " + three);
+    const std::string shared = orderOf({kForward + wholeNote("a", 'C', 5), ending("1, 2", wholeNote("b", 'D', 5), true),
+                                        ending("3", wholeNote("c", 'E', 5), false)});
+    MP_CHECK(shared == "010102", "one ending for two passes: " + shared);
+    const std::string after =
+        orderOf({kForward + wholeNote("a", 'C', 5), ending("1", wholeNote("b", 'D', 5), true),
+                 ending("2", wholeNote("c", 'E', 5), false), wholeNote("d", 'F', 5), wholeNote("e", 'G', 5) + kBackward});
+    MP_CHECK(after == "01023434", "after the last ending a repeat goes back to where it ended: " + after);
+    const std::string second =
+        orderOf({wholeNote("a", 'C', 5) + kBackward, wholeNote("b", 'D', 5), ending("1", wholeNote("c", 'E', 5), true),
+                 ending("2", wholeNote("d", 'F', 5), false)});
+    MP_CHECK(second == "001213", "a section with no forward sign has both its endings: " + second);
+    const std::string lone = orderOf({kForward + wholeNote("a", 'C', 5), ending("1", wholeNote("b", 'D', 5), true),
+                                      wholeNote("c", 'E', 5), wholeNote("d", 'F', 5) + kBackward});
+    MP_CHECK(lone == "0102323", "a first ending alone is left out the second time: " + lone);
     MP_CHECK(orderOf({wholeNote("a", 'C', 5) + kBackward,
                       wholeNote("b", 'D', 5) + "<direction><direction-type><words>Fine</words></direction-type>"
                                                "<sound fine=\"yes\"/></direction>",
@@ -1637,6 +1688,13 @@ public:
     MP_CHECK(comb >= 0 && panel.marks()[static_cast<size_t>(comb)].states.rfind("general ", 0) == 0,
              "a combination holds a general");
     MP_CHECK(panel.registrationOrder().size() == 1, "and plays as a registration does");
+    // A step of the sequencer, named by the number the sequencer shows.
+    proc.stepperGoto(12);
+    const int frame = panel.addMark(mp::ScoreMark::Kind::Combination, "mpn2");
+    MP_CHECK(frame >= 0 && panel.marks()[static_cast<size_t>(frame)].states == "step 12" &&
+                 panel.marks()[static_cast<size_t>(frame)].text.find("011") != std::string::npos,
+             "step 011: " + (frame >= 0 ? panel.marks()[static_cast<size_t>(frame)].text : std::string("none")));
+    panel.deleteMark(frame);
 
     // The bar number, as written, on each pass; Home and End.
     panel.setStart(0);

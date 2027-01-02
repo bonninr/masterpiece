@@ -38,6 +38,7 @@ public:
 
   MidiRecorder();
 
+  // A take keeps its time when the rate changes: its places move with it.
   void prepare(double sampleRate);
 
   // Starts a recording. Replace throws the take that is there away; Append
@@ -68,6 +69,10 @@ public:
   // it came from, so a take drives exactly the path a live console does.
   void process(juce::MidiBuffer& midi, int numSamples,
                std::vector<Playback>& out);
+  // The block just processed let go of what playback held: it came to its end,
+  // was stopped, or began again from the top. The sustain pedal a take left
+  // down goes up with it.
+  bool playbackLetGo() const { return letGo_; }
   // A message from a hardware console. Those do not come in the host's buffer
   // but through the processor's own device queue, read after process(), so
   // they are handed over here -- or recording a real console captured nothing
@@ -117,6 +122,12 @@ public:
     int deviceId = 0;
   };
   std::vector<TakeEvent> takeEvents() const;
+  // The first `events` of the take are in a file now: nothing of it is
+  // unsaved unless the recording has gone on since.
+  void saved(size_t events) { saved_ = events == events_.size(); }
+  // The take `other` holds in place of this one, at this one's rate. What a
+  // take being played held is let go in the next block.
+  void takeOver(MidiRecorder& other);
   // The file a take is kept in: format 1, the tempo alone in the first track
   // (a quarter note a second, 960 ticks), then a track per console opening
   // with its name as a Device Name event (FF 09); what came from no console is
@@ -124,6 +135,9 @@ public:
   // The organ's name, when given, opens the first track as an organ event.
   static bool writeTake(const juce::File& file, const std::vector<TakeEvent>& events, const DeviceName& nameOf,
                         const std::string& organ = {});
+  // A MIDI file written beside `file` first and in its place once it is
+  // whole: a full disk leaves the one that was there.
+  static bool writeMidi(const juce::File& file, const juce::MidiFile& midi, int format = 1);
   // Where the take ends: where recording stopped, or just after the last event
   // of a take read from a file.
   double endSeconds() const { return static_cast<double>(writePos_) / sampleRate_; }
@@ -160,6 +174,8 @@ private:
   std::vector<Held> held_;
   // Playback was started again from the top while it was running.
   bool restarted_ = false;
+  bool played_ = false;  // the last block played some of the take
+  bool letGo_ = false;
   // The take holds registration events, and the organ it was played on.
   bool registration_ = false;
   size_t registrationEvents_ = 0;

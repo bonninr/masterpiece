@@ -1,5 +1,7 @@
 #include "ScoreMarks.h"
 
+#include "../mp_core/LowerCase.h"
+
 #include <pugixml.hpp>
 
 #include <algorithm>
@@ -304,17 +306,9 @@ std::string ScoreMarks::save() const {
   return out;
 }
 
-namespace {
-std::string lowerAscii(std::string s) {
-  for (char& c : s)
-    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-  return s;
-}
-}  // namespace
-
 int manualWordCode(const std::string& words, const std::vector<std::pair<int, std::string>>& keyboards) {
   // The words, lower-case, without their dots, colons and spaces at the ends.
-  std::string w = lowerAscii(words);
+  std::string w = lowerCase(words);
   const auto strip = [](char c) { return c == ' ' || c == '.' || c == ':' || c == '\t' || c == '\n' || c == '\r'; };
   while (!w.empty() && strip(w.back())) w.pop_back();
   size_t start = 0;
@@ -360,7 +354,7 @@ int manualWordCode(const std::string& words, const std::vector<std::pair<int, st
   for (const auto& kind : kinds) {
     if (std::none_of(kind.words.begin(), kind.words.end(), [&w](const char* x) { return w == x; })) continue;
     for (const auto& [code, name] : keyboards) {
-      const std::string n = lowerAscii(name);
+      const std::string n = lowerCase(name);
       if (std::any_of(kind.names.begin(), kind.names.end(),
                       [&n](const char* x) { return n.find(x) != std::string::npos; }))
         return code;

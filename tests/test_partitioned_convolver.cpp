@@ -290,6 +290,177 @@ public:
 };
 static RoomChangeTest g_roomChange;
 
+// An engine emptied in the middle of a sound goes on as a new one, to the
+// bit, wherever in its partitions it was.
+class RoomEmptiedTest final : public mp::test::Test {
+public:
+  RoomEmptiedTest() : Test("functional.dsp.room-emptied", Category::Functional) {}
+  void run() override {
+    const auto paths = rooms(2, 30000, 11);
+    std::mt19937 rnd(5);
+    std::normal_distribution<float> g(0.0f, 0.1f);
+    constexpr int kFrames = 100;  // no divisor of a partition
+    std::vector<float> sound(static_cast<size_t>(kFrames) * 700);
+    for (float& s : sound) s = g(rnd);
+    for (const int before : {1, 3, 21, 82, 400}) {
+      mp::PartitionedConvolver used(paths), fresh(paths);
+      std::vector<float> l(kFrames), r(kFrames), l2(kFrames), r2(kFrames);
+      const auto block = [&](int b, std::vector<float>& left, std::vector<float>& right) {
+        std::copy_n(sound.begin() + b * kFrames, kFrames, left.begin());
+        for (size_t i = 0; i < left.size(); ++i) right[i] = -left[i];
+      };
+      for (int b = 0; b < before; ++b) {
+        block(b, l, r);
+        used.process(l.data(), r.data(), kFrames);
+      }
+      used.reset();
+      bool alike = true;
+      float peak = 0.0f;
+      for (int b = 0; b < 700; ++b) {
+        // Silence after 300 blocks: the tail too.
+        block(b, l, r);
+        if (b >= 300) {
+          std::fill(l.begin(), l.end(), 0.0f);
+          std::fill(r.begin(), r.end(), 0.0f);
+        }
+        l2 = l;
+        r2 = r;
+        used.process(l.data(), r.data(), kFrames);
+        fresh.process(l2.data(), r2.data(), kFrames);
+        alike = alike && l == l2 && r == r2;
+        for (const float x : l) peak = std::max(peak, std::fabs(x));
+      }
+      MP_CHECK(peak > 0.01f, "the room sounds");
+      MP_CHECK(alike, "emptied after " + std::to_string(before) + " blocks it is as new");
+    }
+  }
+};
+static RoomEmptiedTest g_roomEmptied;
+
+// A room switched off, or at no wet, forgets what it has heard: back on, it
+// begins with what is played then. Its level moves in a line, never in a
+// step, whichever way it is turned.
+class RoomOffAndOnTest final : public mp::test::Test {
+public:
+  RoomOffAndOnTest() : Test("functional.dsp.room-off-and-on", Category::Functional) {}
+  void run() override {
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-room-off-and-on");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto write = [&](const char* name, const juce::AudioBuffer<float>& ir) {
+      const auto file = dir.getChildFile(name);
+      juce::WavAudioFormat wav;
+      std::unique_ptr<juce::AudioFormatWriter> w(
+          wav.createWriterFor(file.createOutputStream().release(), 48000.0, 2, 24, {}, 0));
+      w->writeFromAudioSampleBuffer(ir, 0, ir.getNumSamples());
+      return file;
+    };
+    std::mt19937 rnd(9);
+    std::normal_distribution<float> g;
+    juce::AudioBuffer<float> ir(2, 48000);
+    for (int c = 0; c < 2; ++c)
+      for (int i = 0; i < ir.getNumSamples(); ++i)
+        ir.setSample(c, i, 0.1f * g(rnd) * std::exp(-static_cast<float>(i) / 16000.0f));
+    const auto hall = write("hall.wav", ir);
+    juce::AudioBuffer<float> x(2, 256);
+    const auto play = [&](mp::Convolver& room, int blocks, float level) {
+      float peak = 0.0f;
+      for (int b = 0; b < blocks; ++b) {
+        for (int c = 0; c < 2; ++c)
+          for (int i = 0; i < 256; ++i) x.setSample(c, i, level * std::sin(0.05f * static_cast<float>(b * 256 + i)));
+        room.process(x);
+        peak = std::max(peak, x.getMagnitude(0, 256));
+      }
+      return peak;
+    };
+    for (const bool byWet : {false, true}) {
+      const std::string how = byWet ? " (Wet)" : " (the switch)";
+      // `heard` has played before it goes off, `quiet` has not.
+      mp::Convolver heard, quiet;
+      for (auto* room : {&heard, &quiet}) {
+        room->prepare({48000.0, 256u, 2});
+        MP_CHECK(room->loadImpulseResponse(hall), "the room loads");
+        room->setEnabled(true);
+        room->setMix(0.5f);
+        room->settleOffline(256, 5000);
+        MP_CHECK(room->ready(), "and is in place");
+      }
+      play(heard, 40, 0.25f);
+      MP_CHECK(play(heard, 20, 0.0f) > 0.001f, "its tail sounds while it is on" + how);
+      play(heard, 40, 0.25f);
+      play(quiet, 100, 0.0f);
+      for (auto* room : {&heard, &quiet}) {
+        if (byWet) room->setMix(0.0f);
+        else room->setEnabled(false);
+      }
+      play(heard, 20, 0.0f);
+      play(quiet, 20, 0.0f);
+      MP_CHECK(play(heard, 20, 0.0f) == 0.0f, "off, silence is silence" + how);
+      MP_CHECK(std::fabs(play(heard, 20, 0.25f) - 0.25f) < 1.0e-4f, "and a sound passes as it is" + how);
+      play(quiet, 40, 0.0f);
+      for (auto* room : {&heard, &quiet}) {
+        if (byWet) room->setMix(0.5f);
+        else room->setEnabled(true);
+      }
+      const float old = play(heard, 250, 0.0f);
+      MP_CHECK(old == 0.0f, "on again, nothing from before sounds: " + std::to_string(old) + how);
+      play(quiet, 250, 0.0f);
+      bool alike = true;
+      for (int b = 0; b < 60; ++b) {
+        play(heard, 1, 0.25f);
+        const juce::AudioBuffer<float> one(x);
+        play(quiet, 1, 0.25f);
+        for (int c = 0; c < 2; ++c)
+          for (int i = 0; i < 256; ++i) alike = alike && one.getSample(c, i) == x.getSample(c, i);
+      }
+      MP_CHECK(alike, "and it sounds as a room that has heard nothing" + how);
+    }
+
+    // Under a steady sound: a room that turns it upside down, so that every
+    // mix has a level of its own.
+    juce::AudioBuffer<float> turned(2, 9600);
+    turned.clear();
+    for (int c = 0; c < 2; ++c) turned.setSample(c, 0, -0.5f);
+    const auto upsideDown = write("turned.wav", turned);
+    mp::Convolver room;
+    room.prepare({48000.0, 256u, 2});
+    MP_CHECK(room.loadImpulseResponse(upsideDown), "the second room loads");
+    room.setEnabled(true);
+    room.setMix(0.2f);
+    room.settleOffline(256, 5000);
+    float last = 0.0f, step = 0.0f;
+    const auto steady = [&](int blocks, bool measured) {
+      for (int b = 0; b < blocks; ++b) {
+        for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::fill(x.getWritePointer(c), 0.25f, 256);
+        room.process(x);
+        for (int i = 0; i < 256; ++i) {
+          if (measured) step = std::max(step, std::fabs(x.getSample(0, i) - last));
+          last = x.getSample(0, i);
+        }
+      }
+      return last;
+    };
+    const float low = steady(20, false);
+    room.setMix(0.8f);
+    const float high = steady(40, true);
+    MP_CHECK(std::fabs(low - high) > 0.1f, "each mix has its level: " + std::to_string(low) + ", " + std::to_string(high));
+    room.setEnabled(false);
+    MP_CHECK(std::fabs(steady(40, true) - 0.25f) < 1.0e-6f, "off, the sound as it is");
+    room.setEnabled(true);
+    MP_CHECK(std::fabs(steady(40, true) - high) < 1.0e-4f, "on, the room again");
+    // Turned while it is still on its way, as a pedal does.
+    for (int v = 0; v <= 127; ++v) {
+      room.setMix(static_cast<float>(v) / 127.0f);
+      steady(2, true);
+    }
+    room.setMix(0.2f);
+    MP_CHECK(std::fabs(steady(40, true) - low) < 1.0e-4f, "and back where it was");
+    MP_CHECK(step < 0.001f, "no step on any of these ways: " + std::to_string(step));
+    dir.deleteRecursively();
+  }
+};
+static RoomOffAndOnTest g_roomOffAndOn;
+
 class RoomCostTest final : public mp::test::Test {
 public:
   RoomCostTest() : Test("perf.dsp.room", Category::Perf) {}

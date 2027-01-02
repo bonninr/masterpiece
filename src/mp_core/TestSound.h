@@ -40,11 +40,11 @@ inline constexpr const char* kTestSoundName = "Test Sound";
 // Its files' name: <folder>/TestSound.organ and the folder <folder>/TestSound.
 inline constexpr const char* kTestSoundStem = "TestSound";
 
-// Writes the organ into `folder`: TestSound.organ, and TestSound/ with one
-// 16-bit WAV per generated key and room.wav, the impulse response. `progress`
-// is called from the worker threads with 0..1; returning false stops the work
-// and leaves nothing behind.
-TestSoundResult writeTestSound(const std::filesystem::path& folder, const TestSoundOptions& options = {},
+// Writes the organ into `folder`, a path in UTF-8: TestSound.organ, and
+// TestSound/ with one 16-bit WAV per generated key and room.wav, the impulse
+// response. `progress` is called from the worker threads with 0..1; returning
+// false stops the work and leaves nothing behind.
+TestSoundResult writeTestSound(const std::string& folder, const TestSoundOptions& options = {},
                                  const std::function<bool(double)>& progress = {});
 
 // The bench organ: what the performance check plays at first start, silently,
@@ -65,8 +65,8 @@ struct BenchOrganOptions {
 BenchOrganOptions benchOrganFor(int processorThreads, int memoryMb);
 inline constexpr const char* kBenchStem = "PerformanceBench";
 // Writes <folder>/PerformanceBench.organ and <folder>/PerformanceBench/, or
-// keeps them when they are there already, whole.
-TestSoundResult writeBenchOrgan(const std::filesystem::path& folder, const BenchOrganOptions& options = {},
+// keeps them when they are there already, whole. `folder` in UTF-8.
+TestSoundResult writeBenchOrgan(const std::string& folder, const BenchOrganOptions& options = {},
                                 const std::function<bool(double)>& progress = {});
 
 // The generated key that sounds `key`, nearest first and the lower on a tie.

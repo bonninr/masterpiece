@@ -81,7 +81,9 @@ void StatisticsPanel::timerCallback() {
   follow(isShowing());
   if (!on_) return;
   const auto system = readSystemStats();
-  const auto engine = proc_.liveReading();
+  const bool loading = proc_.organLoading();
+  auto engine = proc_.liveReading();
+  if (loading) engine.workerBusyNs = engine_.workerBusyNs;  // made anew: their bars stand still
   const juce::int64 now = juce::Time::getHighResolutionTicks();
   const double wallNs = juce::Time::highResolutionTicksToSeconds(now - at_) * 1e9;
 

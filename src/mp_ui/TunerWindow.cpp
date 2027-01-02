@@ -53,7 +53,7 @@ void TunerPanel::timerCallback() {
     missed_ = 0;
     repaint();
   }
-  if (!tapOpen_) return;
+  if (!tapOpen_ || proc_.organLoading()) return;
   const double rate = proc_.getSampleRate();
   if (rate <= 0.0 || proc_.spectrum().samplesPushed() - openedAt_ < SpectrumTap::kPitchSpan) return;
   // A held key is the note to read. The blower and the reverb sound on with
@@ -100,6 +100,7 @@ int TunerPanel::lowestHeldKey() const {
 
 void TunerPanel::paint(juce::Graphics& g) {
   g.fillAll(tone(kBackground));
+  if (proc_.organLoading()) return;  // the tuning is the loader's until the load ends
   auto r = getLocalBounds().reduced(16, 12);
   auto head = r.removeFromTop(60);
   auto info = r.removeFromTop(22);

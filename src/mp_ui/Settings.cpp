@@ -1820,6 +1820,7 @@ ReverbPanel::ReverbPanel(MasterpieceProcessor& p) : proc_(p) {
                               return;
                             }
                             irName_.setText(TRANS("IR: %1").replace("%1", f.getFileName()), juce::dontSendNotification);
+                            irName_.setTooltip({});
                             enabled_.setToggleState(true, juce::sendNotification);
                             proc_.markSettingsDirty();
                           });
@@ -1827,15 +1828,21 @@ ReverbPanel::ReverbPanel(MasterpieceProcessor& p) : proc_(p) {
 
   addAndMakeVisible(clear_);
   clear_.onClick = [this] {
-    proc_.convolver().clear();
+    proc_.clearRoom();
     irName_.setText(TRANS("No IR loaded"), juce::dontSendNotification);
-    proc_.markSettingsDirty();
+    irName_.setTooltip({});
   };
 
   addAndMakeVisible(irName_);
+  const auto away = proc_.roomAway();
   styleLabel(irName_, proc_.convolver().hasImpulseResponse()
                           ? TRANS("IR: %1").replace("%1", proc_.convolver().impulseResponseName())
+                      : away.isNotEmpty()
+                          ? TRANS("IR: %1").replace("%1", away.fromLastOccurrenceOf("/", false, false)
+                                                              .fromLastOccurrenceOf("\\", false, false)) +
+                                ". " + TRANS("The file could not be read where it is.")
                           : TRANS("No IR loaded"));
+  irName_.setTooltip(away);
 
   addAndMakeVisible(mixLabel_);
   styleLabel(mixLabel_, TRANS("Wet"));
@@ -1964,19 +1971,14 @@ void ReverbPanel::midiMenu() {
     return;
   }
   juce::PopupMenu menu;
-  const auto existing = map.bindingsFor(MidiTargetKind::ReverbWet, 0);
-  if (existing.empty()) menu.addSectionHeader(TRANS("Not mapped"));
-  for (const MidiBinding* b : existing) menu.addSectionHeader(MidiEventDialog::describeBinding(*b));
+  const bool mapped = MidiEventDialog::addMappings(menu, map, MidiTargetKind::ReverbWet, 0);
   menu.addItem(1, TRANS("Learn: move the knob or pedal"));
-  menu.addItem(2, TRANS("Clear mapping"), !existing.empty());
+  menu.addItem(2, TRANS("Clear mapping"), mapped);
   juce::Component::SafePointer<ReverbPanel> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&midi_), [self](int choice) {
     if (self == nullptr) return;
     if (choice == 1) self->proc_.beginLearn(MidiTargetKind::ReverbWet, 0, false);
-    if (choice == 2) {
-      self->proc_.editMidiMap([](MidiMap& map) { map.unbindTarget(MidiTargetKind::ReverbWet, 0); });
-      self->proc_.saveMidiMap();
-    }
+    if (choice == 2) self->proc_.clearObjectMapping(MidiTargetKind::ReverbWet, 0);
   });
 }
 
@@ -1985,6 +1987,8 @@ void ReverbPanel::timerCallback() {
     const double now = proc_.convolver().mix();
     if (std::abs(mix_.getValue() - now) > 0.004) mix_.setValue(now, juce::dontSendNotification);
   }
+  // A remote can switch it, too.
+  enabled_.setToggleState(proc_.convolver().enabled(), juce::dontSendNotification);
   const auto& map = proc_.midiMap();
   const bool learning = map.learning() && map.learningKind() == MidiTargetKind::ReverbWet;
   midi_.setButtonText(learning ? TRANS("Move it...") : TRANS("MIDI"));
@@ -2221,12 +2225,17 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   };
 
   record_.onClick = [this] { askBeforeRecording(); };
-  play_.onClick = [this] { proc_.recorder().startPlayback(); };
+  play_.onClick = [this] { proc_.editRecorder([](MidiRecorder& r) { r.startPlayback(); }); };
   stop_.onClick = [this] {
-    proc_.recorder().stopRecording();
-    proc_.recorder().stopPlayback();
+    proc_.editRecorder([](MidiRecorder& r) {
+      r.stopRecording();
+      r.stopPlayback();
+    });
   };
-  clear_.onClick = [this] { proc_.recorder().clear(); };
+  clear_.onClick = [this] {
+    askBeforeLosingTake(TRANS("Clear the recording?"), TRANS("Clear"),
+                        [this] { proc_.editRecorder([](MidiRecorder& r) { r.clear(); }); });
+  };
 
   save_.onClick = [this, newTake] {
     chooser_ = std::make_unique<juce::FileChooser>(TRANS("Save the performance"), newTake(), "*.mid");
@@ -2242,17 +2251,19 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
                           });
   };
   load_.onClick = [this] {
-    chooser_ = std::make_unique<juce::FileChooser>(
-        TRANS("Load a performance"), proc_.dialogFolder("midi"), openFilter("*.mid;*.midi"));
-    chooser_->launchAsync(juce::FileBrowserComponent::openMode |
-                              juce::FileBrowserComponent::canSelectFiles,
-                          [this](const juce::FileChooser& fc) {
-                            if (fc.getURLResults().isEmpty()) return;  // cancelled
-                            const auto f = pickedFile(fc);
-                            proc_.rememberDialogFolder("midi", f);
-                            if (!f.existsAsFile() || !proc_.loadTake(f))
-                              sayFileFailed(TRANS("Load a performance"), TRANS("The file could not be read."));
-                          });
+    askBeforeLosingTake(TRANS("Replace the recording?"), TRANS("Replace"), [this] {
+      chooser_ = std::make_unique<juce::FileChooser>(
+          TRANS("Load a performance"), proc_.dialogFolder("midi"), openFilter("*.mid;*.midi"));
+      chooser_->launchAsync(juce::FileBrowserComponent::openMode |
+                                juce::FileBrowserComponent::canSelectFiles,
+                            [this](const juce::FileChooser& fc) {
+                              if (fc.getURLResults().isEmpty()) return;  // cancelled
+                              const auto f = pickedFile(fc);
+                              proc_.rememberDialogFolder("midi", f);
+                              if (!f.existsAsFile() || !proc_.loadTake(f))
+                                sayFileFailed(TRANS("Load a performance"), TRANS("The file could not be read."));
+                            });
+    });
   };
 
   addAndMakeVisible(status_);
@@ -2302,12 +2313,31 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
 
 RecorderPanel::~RecorderPanel() { stopTimer(); }
 
+// Clear and Load MIDI throw the take away: one that no file holds is asked
+// about first, as Record asks.
+void RecorderPanel::askBeforeLosingTake(const juce::String& title, const juce::String& yes,
+                                        std::function<void()> then) {
+  if (!proc_.recorder().hasUnsavedTake()) {
+    then();
+    return;
+  }
+  auto* box = new juce::AlertWindow(title, TRANS("This recording has not been saved."),
+                                    juce::MessageBoxIconType::QuestionIcon, this);
+  box->addButton(yes, 1);
+  box->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+  juce::Component::SafePointer<RecorderPanel> self(this);
+  box->enterModalState(true, juce::ModalCallbackFunction::create([self, then = std::move(then)](int result) {
+                         if (self != nullptr && result == 1) then();
+                       }),
+                       true);
+}
+
 void RecorderPanel::askBeforeRecording() {
   auto& rec = proc_.recorder();
   // Nothing to lose: there is no take, or the take is on disk and the file
   // still holds it.
   if (!rec.hasUnsavedTake()) {
-    rec.startRecording();
+    proc_.editRecorder([](MidiRecorder& r) { r.startRecording(); });
     return;
   }
   // The take is not on disk yet. The box is built by hand: the stock box has
@@ -2326,9 +2356,10 @@ void RecorderPanel::askBeforeRecording() {
   box->enterModalState(
       true, juce::ModalCallbackFunction::create([self](int result) {
         if (self == nullptr) return;
-        if (result == 1) self->proc_.recorder().startRecording();
-        else if (result == 2)
-          self->proc_.recorder().startRecording(MidiRecorder::Take::Append);
+        if (result != 1 && result != 2) return;
+        self->proc_.editRecorder([result](MidiRecorder& r) {
+          r.startRecording(result == 1 ? MidiRecorder::Take::Replace : MidiRecorder::Take::Append);
+        });
       }),
       true);
 }
@@ -2336,6 +2367,7 @@ void RecorderPanel::askBeforeRecording() {
 // Learn or clear the console's Record and Play buttons; the mapping is the
 // console's, the same on every organ.
 void RecorderPanel::showMidiMenu() {
+  if (settingsHeld(proc_)) return;
   auto& map = proc_.midiMap();
   if (map.learning()) {
     proc_.cancelLearn();
@@ -2347,11 +2379,9 @@ void RecorderPanel::showMidiMenu() {
   int item = 1;
   for (const auto& [kind, name] : targets) {
     juce::PopupMenu sub;
-    const auto existing = map.bindingsFor(kind, 0);
-    if (existing.empty()) sub.addSectionHeader(TRANS("Not mapped"));
-    for (const MidiBinding* b : existing) sub.addSectionHeader(MidiEventDialog::describeBinding(*b));
+    const bool mapped = MidiEventDialog::addMappings(sub, map, kind, 0);
     sub.addItem(item, TRANS("Learn"));
-    sub.addItem(item + 1, TRANS("Clear"), !existing.empty());
+    sub.addItem(item + 1, TRANS("Clear"), mapped);
     sub.addItem(item + 2, TRANS("MIDI window, and its lamp..."));
     menu.addSubMenu(name, sub);
     item += 3;
@@ -2363,7 +2393,7 @@ void RecorderPanel::showMidiMenu() {
     const auto kind = record ? MidiTargetKind::RecorderRecord : MidiTargetKind::RecorderPlay;
     switch ((chosen - 1) % 3) {
       case 0: self->proc_.beginLearn(kind, 0, false); break;
-      case 1: self->proc_.setObjectBindings(kind, 0, {}); break;
+      case 1: self->proc_.clearObjectMapping(kind, 0); break;
       default: MidiEventDialog::show(self->proc_, kind, 0, record ? TRANS("Record") : TRANS("Play")); break;
     }
   });
@@ -2595,11 +2625,11 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
     addAndMakeVisible(learn);
     learn.onClick = [this, n] {
       if (pedalLearning_ == n) {
-        proc_.cancelMidiListen();
+        proc_.cancelMidiListen(pedalListen_);
         pedalLearning_ = 0;
       } else {
         pedalLearning_ = n;
-        proc_.beginMidiListen();
+        pedalListen_ = proc_.beginMidiListen();
       }
       showPedals();
     };
@@ -2986,11 +3016,9 @@ void MidiPanel::learnMenu(const LearnButton& l) {
   constexpr Id id = 0;
   const juce::String name = l.name;
   juce::PopupMenu menu;
-  const auto existing = map.bindingsFor(kind, id);
-  if (existing.empty()) menu.addSectionHeader(TRANS("Not mapped"));
-  for (const MidiBinding* b : existing) menu.addSectionHeader(MidiEventDialog::describeBinding(*b));
+  const bool mapped = MidiEventDialog::addMappings(menu, map, kind, id);
   menu.addItem(1, TRANS("Learn"));
-  menu.addItem(2, TRANS("Clear"), !existing.empty());
+  menu.addItem(2, TRANS("Clear"), mapped);
   menu.addItem(3, TRANS("MIDI window..."));
   juce::Component::SafePointer<MidiPanel> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(l.button),
@@ -2998,7 +3026,7 @@ void MidiPanel::learnMenu(const LearnButton& l) {
                        if (self == nullptr) return;
                        switch (choice) {
                          case 1: self->proc_.beginLearn(kind, id, false); break;
-                         case 2: self->proc_.setObjectBindings(kind, id, {}); break;
+                         case 2: self->proc_.clearObjectMapping(kind, id); break;
                          case 3: MidiEventDialog::show(self->proc_, kind, id, name); break;
                          default: return;
                        }
@@ -3088,7 +3116,11 @@ void MidiPanel::sendNow(juce::TextEditor& field, juce::TextButton& button) {
   });
 }
 
-MidiPanel::~MidiPanel() { stopTimer(); }
+MidiPanel::~MidiPanel() {
+  stopTimer();
+  // A pedal still waited for: the next message from the console plays again.
+  if (pedalLearning_ != 0) proc_.cancelMidiListen(pedalListen_);
+}
 
 // GrandOrgue keeps a set's MIDI settings in its settings file for that set,
 // <hash>-0.cmb in its Data folder, compressed or plain (#865). The events this
@@ -3307,16 +3339,16 @@ void MidiPanel::followPedalLearn() {
   if (pedalLearning_ == 0) return;
   MidiSource heard;
   int value = 0;
-  if (proc_.takeHeardMidi(heard, value)) {
+  if (proc_.takeHeardMidi(heard, value, pedalListen_)) {
     // A pedal sends a controller: anything else is heard again.
     if (heard.kind != MidiSourceKind::ControlChange) {
-      proc_.beginMidiListen();
+      pedalListen_ = proc_.beginMidiListen();
       return;
     }
     proc_.setConsolePedal(pedalLearning_, heard);
     pedalLearning_ = 0;
     showPedals();
-  } else if (!proc_.midiListening()) {
+  } else if (!proc_.midiListening(pedalListen_)) {
     pedalLearning_ = 0;
     showPedals();
   }
@@ -3931,7 +3963,7 @@ public:
       which_.addItem(name.isNotEmpty() ? name : TRANS("Tremulant") + " " + juce::String(static_cast<int>(i) + 1), static_cast<int>(i) + 1);
       // The one heard now comes first to hand.
       if (it != proc_.organModel().tremulants.end() && !found_ && it->second.controllingSwitchId != 0 &&
-          proc_.switchEngaged(it->second.controllingSwitchId))
+          proc_.shownSwitchEngaged(it->second.controllingSwitchId))
         found_ = true, chosen_ = i;
     }
     which_.setSelectedId(static_cast<int>(chosen_) + 1, juce::dontSendNotification);
@@ -3972,7 +4004,7 @@ public:
     reset_.setBounds(row.removeFromRight(110).reduced(0, 1));
     original_.setBounds(row);
   }
-  void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff15171c)); }
+  void paint(juce::Graphics& g) override { g.fillAll(windowBackground()); }
 
 private:
   void show() {
@@ -4105,6 +4137,7 @@ public:
       marksChanged();
       return;
     }
+    if (!finger_.down(e)) return;
     crossed_ = false;
     if (onChoose) onChoose(notes_[static_cast<size_t>(i)]);
     lastIndex_ = i;
@@ -4112,7 +4145,7 @@ public:
     stroke(i, lastValue_, i, lastValue_);
   }
   void mouseDrag(const juce::MouseEvent& e) override {
-    if (lastIndex_ < 0 || notes_.empty()) return;
+    if (!finger_.has(e) || lastIndex_ < 0 || notes_.empty()) return;
     const int i = juce::jlimit(0, static_cast<int>(notes_.size()) - 1, indexAt(e.x, true));
     const float v = valueAt(i, e.y);
     crossed_ = crossed_ || i != lastIndex_;
@@ -4120,7 +4153,8 @@ public:
     lastIndex_ = i;
     lastValue_ = v;
   }
-  void mouseUp(const juce::MouseEvent&) override {
+  void mouseUp(const juce::MouseEvent& e) override {
+    if (!finger_.up(e)) return;
     if (lastIndex_ >= 0 && !crossed_) mark(lastIndex_);
     if (lastIndex_ >= 0 && onSetEnd) onSetEnd();
     lastIndex_ = -1;
@@ -4227,6 +4261,7 @@ private:
   std::vector<std::unique_ptr<juce::Slider>> faders_;
   VoicingField field_ = VoicingField::Level;
   int chosen_ = -1;
+  OneFinger finger_;
   int lastIndex_ = -1;
   float lastValue_ = 0.0f;
   bool crossed_ = false;  // the drag left the pipe it began on
@@ -4521,7 +4556,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
 
   addAndMakeVisible(abSwap_);
   abSwap_.onClick = [this] {
-    proc_.voicing().swap();
+    proc_.editVoicing([](VoicingAB& v) { v.swap(); });
     proc_.applyVoicingEq();
     loadCurrentIntoSliders();
     updateStatus();
@@ -4531,7 +4566,8 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   copyTo_.onClick = [this] { copyToMenu(); };
   addAndMakeVisible(abCopy_);
   abCopy_.onClick = [this] {
-    proc_.voicing().copyToOther();
+    proc_.editVoicing([](VoicingAB& v) { v.copyToOther(); });
+    proc_.voicingChanged();  // the organ's file holds both
     updateStatus();
   };
   addAndMakeVisible(resetOne_);
@@ -4549,7 +4585,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   };
   addAndMakeVisible(resetAll_);
   resetAll_.onClick = [this] {
-    proc_.voicing().live().clear();
+    proc_.editVoicing([](VoicingAB& v) { v.live().clear(); });
     proc_.applyVoicingEq();
     loadCurrentIntoSliders();
     updateStatus();
@@ -4888,12 +4924,10 @@ void VoicingPanel::midiMenu() {
   int item = 1;
   for (const auto& t : targets) {
     juce::PopupMenu sub;
-    const auto existing = map.bindingsFor(t.kind, 0);
-    if (existing.empty()) sub.addSectionHeader(TRANS("Not mapped"));
-    for (const MidiBinding* b : existing) sub.addSectionHeader(MidiEventDialog::describeBinding(*b));
+    const bool mapped = MidiEventDialog::addMappings(sub, map, t.kind, 0);
     sub.addItem(item, TRANS("Learn"));
     sub.addItem(item + 1, TRANS("MIDI window..."));
-    sub.addItem(item + 2, TRANS("Clear mapping"), !existing.empty());
+    sub.addItem(item + 2, TRANS("Clear mapping"), mapped);
     menu.addSubMenu(t.name, sub);
     item += 10;
   }
@@ -4909,8 +4943,7 @@ void VoicingPanel::midiMenu() {
         MidiEventDialog::show(self->proc_, t.kind, 0, t.name);
         break;
       case 2:
-        self->proc_.editMidiMap([&](MidiMap& map) { map.unbindTarget(t.kind, 0); });
-        self->proc_.saveMidiMap();
+        self->proc_.clearObjectMapping(t.kind, 0);
         break;
       default:
         break;
@@ -5938,7 +5971,7 @@ private:
 };
 
 // One block per speaker group: its outputs, ticked, and how its notes are
-// spread over them. A group with no output ticked plays on output 1.
+// spread over them. A group with no output ticked is silent.
 class SpeakerGroupsPanel final : public juce::Component {
 public:
   SpeakerGroupsPanel(MasterpieceProcessor& p, std::function<void()> changed)
@@ -6106,6 +6139,15 @@ private:
                               : AllocationAlgorithm::StaticOctaveCycled;
       for (size_t i = 0; i < g.pairs.size(); ++i)
         if (g.pairs[i]->getToggleState()) bg.members.push_back(BusId{static_cast<int>(i) + 1});
+      // Outputs of the group that are away stay in it, for when they are
+      // back. The last tick taken out silences the group, they go with it.
+      for (const auto& old : proc_.mixer().groups)
+        if (old.groupId == g.id) {
+          const auto away = [&g](BusId m) { return m.value > static_cast<int>(g.pairs.size()); };
+          const bool hadTicks = !std::all_of(old.members.begin(), old.members.end(), away);
+          if (bg.members.empty() && hadTicks) break;
+          std::copy_if(old.members.begin(), old.members.end(), std::back_inserter(bg.members), away);
+        }
       groups.push_back(std::move(bg));
     }
     proc_.setSpeakerGroups(groups);
@@ -6410,13 +6452,16 @@ private:
     for (auto& row : rows_) {
       const MixerBus* bus = busOf(row.busId);
       if (bus == nullptr) continue;
-      juce::String text = bus->deviceChannels.empty() ? TRANS("no channel")
-                                                      : channelsText(bus->deviceChannels, bus->mono);
-      if (!bus->sends.empty()) {
-        juce::StringArray into;
-        for (int s : bus->sends) into.add(outputName(proc_.mixer(), s));
-        text += "  " + TRANS("into %1").replace("%1", into.joinIntoString(", "));
-      }
+      // A send to an output that was removed waits for it, unheard.
+      juce::StringArray into;
+      for (int s : bus->sends)
+        if (busOf(s) != nullptr) into.add(outputName(proc_.mixer(), s));
+      // With no channel ticked it is heard through those outputs alone, or
+      // where there are none on the first two channels.
+      juce::String text = !bus->deviceChannels.empty() ? channelsText(bus->deviceChannels, bus->mono)
+                          : into.isEmpty()             ? channelsText({0, 1}, false)
+                                                       : TRANS("no channel");
+      if (!into.isEmpty()) text += "  " + TRANS("into %1").replace("%1", into.joinIntoString(", "));
       row.summary->setText(text, juce::dontSendNotification);
     }
     const auto& buses = proc_.mixer().buses;
@@ -7303,7 +7348,9 @@ void MixerPanel::faderMidiMenu(Fader& f) {
   for (size_t t = 0; t < (isMaster(f) ? size_t{1} : targets.size()); ++t) {
     menu.addSectionHeader(names[t]);
     const auto existing = map.bindingsFor(targets[t].first, targets[t].second);
-    if (existing.empty()) menu.addItem(-1, TRANS("Not mapped"), false);
+    const auto sendsAndKeys = MidiEventDialog::sendAndKeyLines(map, targets[t].first, targets[t].second);
+    const bool mapped = !existing.empty() || !sendsAndKeys.isEmpty();
+    if (!mapped) menu.addItem(-1, TRANS("Not mapped"), false);
     for (const MidiBinding* b : existing) {
       juce::String what = MidiEventDialog::describeBinding(*b);
       const int lo = std::min(b->lowValue, b->highValue), hi = std::max(b->lowValue, b->highValue);
@@ -7313,6 +7360,7 @@ void MixerPanel::faderMidiMenu(Fader& f) {
                             .replace("%2", juce::String(b->invert ? lo : hi));
       menu.addItem(-1, what, false);
     }
+    for (const auto& line : sendsAndKeys) menu.addItem(-1, line, false);
     const int base = 1 + static_cast<int>(t) * 2;
     menu.addItem(base, t == 0 ? TRANS("Learn: move the knob or pedal") : TRANS("Learn: press the button"));
     // The pedal's travel, as on a swell shoe: from where it stands, or typed.
@@ -7322,7 +7370,7 @@ void MixerPanel::faderMidiMenu(Fader& f) {
       menu.addItem(kPedalRange, TRANS("Range..."), !existing.empty());
       menu.addItem(kPedalWhole, TRANS("Use the pedal's whole travel"), !existing.empty());
     }
-    menu.addItem(base + 1, TRANS("Clear mapping"), !existing.empty());
+    menu.addItem(base + 1, TRANS("Clear mapping"), mapped);
   }
   juce::Component::SafePointer<MixerPanel> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&f.strip->midi),
@@ -7349,8 +7397,7 @@ void MixerPanel::faderMidiMenu(Fader& f) {
                        if ((choice - 1) % 2 == 0) {
                          self->proc_.beginLearn(kind, id, false);
                        } else {
-                         self->proc_.editMidiMap([k = kind, i = id](MidiMap& map) { map.unbindTarget(k, i); });
-                         self->proc_.saveMidiMap();
+                         self->proc_.clearObjectMapping(kind, id);
                        }
                      });
 }
@@ -7370,12 +7417,12 @@ void MixerPanel::timerCallback() {
       ChannelStrip& strip = *f.strip;
       if (!strip.isVisible()) continue;
       if (isMaster(f)) {
-        // The loudest output after the master volume, and the top bar's
-        // fader where it stands.
+        // The loudest output, whose lamp is after the master volume already
+        // (#1047), and the top bar's fader where it stands.
         float loudest = 0.0f;
         for (int o = 0; o < juce::jmin(juce::jmax(1, proc_.mixBusCount()), LiveLevels::kMaxPairs); ++o)
           loudest = std::max(loudest, proc_.stripLevel(LiveLevels::Strip::Pair, o));
-        strip.setMeter(loudest * LiveLevels::gainOf(faderLevel(f)));
+        strip.setMeter(loudest);
         if (!strip.fader.isMouseButtonDown()) strip.setLevel(faderLevel(f));
         const auto& map = proc_.midiMap();
         const bool learning = map.learning() && map.learningKind() == f.kind;

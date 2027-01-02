@@ -1,4 +1,5 @@
 #include "Temperament.h"
+#include "PlainNumber.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -244,11 +245,11 @@ bool parseScala(const std::string& text, Temperament& out, std::string& error) {
     if (space != std::string::npos) tok = tok.substr(0, space);
     double c = 0.0;
     if (tok.find('.') != std::string::npos) {
-      c = std::atof(tok.c_str());
+      c = readNumber(tok);
     } else {
       const auto slash = tok.find('/');
-      const double num = std::atof(tok.substr(0, slash).c_str());
-      const double den = slash == std::string::npos ? 1.0 : std::atof(tok.substr(slash + 1).c_str());
+      const double num = readNumber(tok.substr(0, slash));
+      const double den = slash == std::string::npos ? 1.0 : readNumber(tok.substr(slash + 1));
       if (num <= 0.0 || den <= 0.0) {
         error = "cannot read the note \"" + tok + "\"";
         return false;
@@ -292,7 +293,7 @@ bool parseHauptwerkTemperament(const std::string& text, Temperament& out, std::s
         const pugi::xml_node hz = n.child("PitchHz");
         if (!key || !hz) continue;
         const int note = key.text().as_int(-1);
-        const double f = hz.text().as_double(0.0);
+        const double f = readNumber(hz.child_value());
         // The middle of the keyboard: the ends of the MIDI range carry only
         // rounding there, and some files stretch the outer octaves.
         if (note < 36 || note > 96 || f <= 0.0) continue;

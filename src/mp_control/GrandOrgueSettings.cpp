@@ -1,5 +1,6 @@
 #include "GrandOrgueSettings.h"
 #include "GrandOrgueCmb.h"
+#include "PlayerCombinations.h"
 
 #include <algorithm>
 #include <cmath>
@@ -116,12 +117,7 @@ public:
   Id divisionOfManual(int m) const {
     const auto kb = model_.grandOrgueObjects.find("manual" + n3(m));
     if (kb == model_.grandOrgueObjects.end() || kb->second.kind != OrganModel::GrandOrgueObject::Keyboard) return 0;
-    const Id keyboard = kb->second.id;
-    if (const auto it = model_.keyboards.find(keyboard); it != model_.keyboards.end() && it->second.primaryDivisionHint)
-      return it->second.primaryDivisionHint;
-    for (const auto& [id, d] : model_.divisions)
-      if (std::find(d.keyboardIds.begin(), d.keyboardIds.end(), keyboard) != d.keyboardIds.end()) return id;
-    return 0;
+    return divisionOfKeyboard(model_, kb->second.id);
   }
 
   // One level's voicing, as a change from the definition's own.

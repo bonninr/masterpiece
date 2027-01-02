@@ -30,6 +30,10 @@ int stepsOf(Kind k) {
 }
 
 int level(float v) { return juce::jlimit(0, 127, juce::roundToInt(v * 127.0f)); }
+// The Mixer raises a level above the slot's top, 127: the host reads 1, and
+// its 1 leaves such a level alone. The project keeps the level itself.
+bool isLevel(Kind k) { return k == Kind::RankLevel || k == Kind::PairLevel; }
+constexpr float kMostLevel = static_cast<float>(LiveLevels::kTop) / 127.0f;
 float pan(float v) { return v * 2.0f - 1.0f; }
 float cents(float v) { return v * 100.0f - 50.0f; }
 int semitones(float v) { return juce::jlimit(-12, 12, juce::roundToInt(v * 24.0f) - 12); }
@@ -208,7 +212,9 @@ void HostParameters::markDirty(int slot) {
 
 void HostParameters::update() {
   if (proc_.organLoading()) return;
-  if (boundFor_ != proc_.organLoads()) bind();
+  if (boundFor_ != proc_.organLoads() || boundPairs_ != proc_.mixBusCount() ||
+      boundGenerals_ != proc_.playerCombinations().generalCount())
+    bind();
   applyPending();
   applyDirty();
   readOrgan();
@@ -217,6 +223,8 @@ void HostParameters::update() {
 // Names each slot after what it reaches on the organ now loaded.
 void HostParameters::bind() {
   boundFor_ = proc_.organLoads();
+  boundPairs_ = proc_.mixBusCount();
+  boundGenerals_ = proc_.playerCombinations().generalCount();
   const OrganModel& m = proc_.organModel();
   const bool organ = proc_.loadedOrganFile() != juce::File();
   const auto controlName = [&m](Id id, const juce::String& otherwise) {
@@ -349,9 +357,20 @@ void HostParameters::applyPending() {
     pending_.reset();
   }
   for (const auto& [slot, v] : p.values) {
-    slots_[static_cast<size_t>(slot)]->param->hold(v);
+    Slot& s = *slots_[static_cast<size_t>(slot)];
+    s.param->hold(juce::jmin(1.0f, v));
+    if (v > 1.0f && s.bound) setLevel(s, juce::roundToInt(v * 127.0f));
     markDirty(slot);
   }
+}
+
+int HostParameters::levelOf(const Slot& s) const {
+  return s.kind == Kind::RankLevel ? proc_.liveRankLevel(s.index) : proc_.livePairLevel(s.index);
+}
+
+void HostParameters::setLevel(const Slot& s, int value) {
+  if (s.kind == Kind::RankLevel) proc_.setLiveRankLevel(s.index, value);
+  else proc_.setLivePairLevel(s.index, value);
 }
 
 void HostParameters::applyDirty() {
@@ -387,7 +406,10 @@ void HostParameters::applyDirty() {
         }
         s.pressed = on;
         break;
-      case Kind::RankLevel: proc_.setLiveRankLevel(s.index, level(v)); break;
+      case Kind::RankLevel:
+      case Kind::PairLevel:
+        if (v < 1.0f || levelOf(s) < 127) setLevel(s, level(v));
+        break;
       case Kind::RankPan:
       case Kind::RankTuning: {
         PipeVoicing pv = proc_.voicing().live().rank(s.id);
@@ -398,10 +420,9 @@ void HostParameters::applyDirty() {
           pv.tuningCents = cents(v);
           voicing = true;
         }
-        proc_.voicing().live().setRank(s.id, pv);
+        proc_.editVoicing([&](VoicingAB& v) { v.live().setRank(s.id, pv); });
         break;
       }
-      case Kind::PairLevel: proc_.setLivePairLevel(s.index, level(v)); break;
       case Kind::Transpose: proc_.setTranspose(semitones(v)); break;
       case Kind::Reverb: proc_.convolver().setMix(v); break;
     }
@@ -419,11 +440,11 @@ std::optional<float> HostParameters::organValue(const Slot& s) const {
                                           static_cast<float>(s.high - s.low));
     case Kind::General:
     case Kind::Cancel: return std::nullopt;
-    case Kind::RankLevel: return static_cast<float>(proc_.liveRankLevel(s.index)) / 127.0f;
+    case Kind::RankLevel:
+    case Kind::PairLevel: return juce::jmin(1.0f, static_cast<float>(levelOf(s)) / 127.0f);
     case Kind::RankPan: return juce::jlimit(0.0f, 1.0f, (proc_.voicing().live().rank(s.id).balance + 1.0f) / 2.0f);
     case Kind::RankTuning:
       return juce::jlimit(0.0f, 1.0f, (proc_.voicing().live().rank(s.id).tuningCents + 50.0f) / 100.0f);
-    case Kind::PairLevel: return static_cast<float>(proc_.livePairLevel(s.index)) / 127.0f;
     case Kind::Transpose: return static_cast<float>(proc_.transpose() + 12) / 24.0f;
     case Kind::Reverb: return proc_.convolver().mix();
   }
@@ -458,7 +479,9 @@ void HostParameters::saveState(juce::XmlElement& state) const {
   for (const auto& sp : slots_) {
     const Slot& s = *sp;
     if (!s.bound || s.kind == Kind::General || s.kind == Kind::Cancel) continue;
-    x->setAttribute(s.param->paramID, static_cast<double>(s.param->getValue()));
+    double v = s.param->getValue();
+    if (isLevel(s.kind) && v >= 1.0) v = juce::jmax(1.0, levelOf(s) / 127.0);
+    x->setAttribute(s.param->paramID, v);
   }
   // Values read back for an organ still loading are the project's still.
   const juce::ScopedLock lock(pendingLock_);
@@ -478,9 +501,10 @@ void HostParameters::restoreState(const juce::XmlElement& state, const juce::Fil
     if (slot < 0) continue;
     const auto kind = slots_[static_cast<size_t>(slot)]->kind;
     if (kind == Kind::General || kind == Kind::Cancel) continue;
-    const float v = juce::jlimit(0.0f, 1.0f, static_cast<float>(x->getAttributeValue(i).getDoubleValue()));
+    const float v = juce::jlimit(0.0f, isLevel(kind) ? kMostLevel : 1.0f,
+                                 static_cast<float>(x->getAttributeValue(i).getDoubleValue()));
     p.values[slot] = v;
-    slots_[static_cast<size_t>(slot)]->param->hold(v);  // what the host reads meanwhile
+    slots_[static_cast<size_t>(slot)]->param->hold(juce::jmin(1.0f, v));  // what the host reads meanwhile
   }
   const juce::ScopedLock lock(pendingLock_);
   pending_ = std::move(p);

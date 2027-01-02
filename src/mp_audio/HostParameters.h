@@ -98,6 +98,9 @@ private:
   void applyDirty();
   void applyPending();
   void readOrgan();
+  // A level slot's fader on the organ.
+  int levelOf(const Slot& s) const;
+  void setLevel(const Slot& s, int value);
   // The organ's value for a slot, 0 to 1; nothing for a piston.
   std::optional<float> organValue(const Slot& s) const;
 
@@ -106,6 +109,8 @@ private:
   std::map<juce::String, int> byId_;
   std::atomic<bool> anyDirty_{false};
   int boundFor_ = -1;  // organLoads() the names are for
+  // And how many outputs and generals there were: both change with the organ open.
+  int boundPairs_ = -1, boundGenerals_ = -1;
   struct Pending {
     juce::File organ;
     int loads = 0;                // organLoads() when they were read

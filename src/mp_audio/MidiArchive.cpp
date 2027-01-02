@@ -2,6 +2,7 @@
 #include "DataFolder.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace mp {
 
@@ -36,10 +37,18 @@ void writeIndex(const juce::File& folder, const std::vector<Listed>& listed) {
 }  // namespace
 
 void MidiArchive::prepare(double sampleRate) {
+  const double was = sampleRate_;
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
   const juce::SpinLock::ScopedLockType hold(lock_);
   events_.reserve(kReserve);
   spare_.reserve(kReserve);
+  if (sampleRate_ == was) return;
+  // Times are counted in samples: the take in progress keeps its own.
+  const auto moved = [by = sampleRate_ / was](int64_t at) {
+    return static_cast<int64_t>(std::llround(static_cast<double>(at) * by));
+  };
+  for (auto& e : events_) e.samplePos = moved(e.samplePos);
+  for (auto* at : {&pos_, &first_, &last_}) at->store(moved(at->load(std::memory_order_relaxed)), std::memory_order_relaxed);
 }
 
 void MidiArchive::capture(const juce::MidiMessage& message, int deviceId) {

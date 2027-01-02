@@ -2,6 +2,7 @@
 #include "CalloutGrip.h"
 
 #include "Console.h"
+#include "LockUi.h"
 #include "Mobile.h"
 #include "Styles.h"
 #include "TextRoom.h"
@@ -22,7 +23,7 @@ CouplersPanel::CouplersPanel(MasterpieceProcessor& p) : proc_(p) {
     // Put back until the organ has loaded again with them: rebuild() reads
     // the setting then.
     extra_.setToggleState(proc_.programCouplers(), juce::dontSendNotification);
-    if (onExtraCouplers) onExtraCouplers();
+    if (!settingsHeld(proc_) && onExtraCouplers) onExtraCouplers();
   };
   addAndMakeVisible(extra_);
   bass_.setColour(juce::ToggleButton::textColourId, juce::Colour(0xffb9c2d0));
@@ -30,7 +31,7 @@ CouplersPanel::CouplersPanel(MasterpieceProcessor& p) : proc_(p) {
                          "manual. Included in the extra couplers. Turning them on or off loads the organ again."));
   bass_.onClick = [this] {
     bass_.setToggleState(proc_.bassCouplers() || proc_.programCouplers(), juce::dontSendNotification);
-    if (onBassCouplers) onBassCouplers();
+    if (!settingsHeld(proc_) && onBassCouplers) onBassCouplers();
   };
   addAndMakeVisible(bass_);
   // The bass couplers' range (#1242): the whole keyboard, or up to a key.
@@ -46,6 +47,10 @@ CouplersPanel::CouplersPanel(MasterpieceProcessor& p) : proc_(p) {
   bassTop_.setTooltip(TRANS("The bass coupler takes the lowest key held only up to this key: a melody played "
                             "above it has no pedal."));
   bassTop_.onChange = [this] {
+    if (settingsHeld(proc_)) {
+      showBassTop();
+      return;
+    }
     const int id = bassTop_.getSelectedId();
     proc_.setBassCouplerTop(id <= 1 ? 0 : id);
     proc_.saveSettings();
@@ -60,6 +65,11 @@ CouplersPanel::CouplersPanel(MasterpieceProcessor& p) : proc_(p) {
 
 CouplersPanel::~CouplersPanel() { stopTimer(); }
 
+void CouplersPanel::showBassTop() {
+  const int top = proc_.bassCouplerTop();
+  bassTop_.setSelectedId(top >= 36 && top <= 72 ? top : 1, juce::dontSendNotification);
+}
+
 void CouplersPanel::rebuild() {
   for (auto& e : buttons_) removeChildComponent(e.button.get());
   for (auto& h : headers_) removeChildComponent(h.get());
@@ -69,8 +79,7 @@ void CouplersPanel::rebuild() {
   bass_.setToggleState(proc_.bassCouplers() || proc_.programCouplers(), juce::dontSendNotification);
   bass_.setEnabled(!proc_.programCouplers());
   {
-    const int top = proc_.bassCouplerTop();
-    bassTop_.setSelectedId(top >= 36 && top <= 72 ? top : 1, juce::dontSendNotification);
+    showBassTop();
     const bool on = proc_.bassCouplers() || proc_.programCouplers();
     bassTop_.setEnabled(on);
     bassTopLabel_.setEnabled(on);
@@ -174,7 +183,11 @@ void CouplersPanel::resized() { layOut(getWidth(), true); }
 
 void CouplersPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBack)); }
 
-void CouplersPanel::timerCallback() { refresh(); }
+void CouplersPanel::timerCallback() {
+  // Closing its window only hides it, and while an organ loads the stops are
+  // the loader's: the window is made anew afterwards.
+  if (isShowing() && !proc_.organLoading()) refresh();
+}
 
 void CouplersPanel::refresh() {
   for (auto& e : buttons_) {

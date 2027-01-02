@@ -8,6 +8,7 @@
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_archive/OrganArchive.h"
 
+#include <algorithm>
 #include <string>
 
 namespace {
@@ -78,6 +79,40 @@ public:
   }
 };
 static OrganListsTest g_organLists;
+
+// Another organs folder is chosen: the organs in the one before stay where
+// they are and stay listed, GrandOrgue organs too.
+class OrgansFolderBeforeTest final : public mp::test::Test {
+public:
+  OrgansFolderBeforeTest() : Test("functional.ui.organs-folder-before", Category::Functional) {}
+  void run() override {
+    const juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-organs-folder-before");
+    root.deleteRecursively();
+    const auto first = root.getChildFile("First"), second = root.getChildFile("Second"), third = root.getChildFile("Third");
+    for (const auto& dir : {first, second, third}) dir.createDirectory();
+    const auto small = first.getChildFile("GrandOrgue/Small/Small.organ");
+    small.getParentDirectory().createDirectory();
+    small.replaceWithText("[Organ]\nChurchName=Small\n");
+    {
+      mp::MasterpieceProcessor proc;
+      proc.setOrgansFolder(first);
+      MP_CHECK(proc.installedOrgans().contains(small), "the organ in the organs folder is listed");
+      proc.setOrgansFolder(second);
+      MP_CHECK(proc.installedOrgans().contains(small), "another folder chosen, it is still listed");
+      proc.setOrgansFolder(third);
+      const auto known = proc.sampleLibraries();
+      MP_CHECK(std::find(known.begin(), known.end(), second) == known.end(), "an empty folder left again is not kept");
+      proc.setOrgansFolder(first);
+      MP_CHECK(proc.installedOrgans().size() == 1, "back in the first folder, the organ is listed once");
+      proc.setOrgansFolder(second);
+    }
+    mp::MasterpieceProcessor next;
+    next.loadGlobalDefaults();
+    MP_CHECK(next.installedOrgans().contains(small), "and it is there after a new start");
+    root.deleteRecursively();
+  }
+};
+static OrgansFolderBeforeTest g_organsFolderBefore;
 
 }  // namespace
 

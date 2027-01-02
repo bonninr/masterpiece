@@ -254,11 +254,15 @@ void ApiServer::timerCallback() {
   // Every change since the last tick, whatever made it: the window, MIDI,
   // pistons, the sequencer, another client.
   std::vector<ControlModel::Change> changes;
+  const auto look = [&] {
+    pages_->releaseStale();
+    model_.poll(changes, ++ticks_ % 10 == 0);
+  };
   if (executor_) {
     const std::lock_guard<std::mutex> lock(executorMutex_);
-    model_.poll(changes, ++ticks_ % 10 == 0);
+    look();
   } else {
-    model_.poll(changes, ++ticks_ % 10 == 0);
+    look();
   }
   if (changes.empty()) return;
   const int session = model_.session();

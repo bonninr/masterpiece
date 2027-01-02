@@ -192,6 +192,9 @@ public:
       // One naming an output that is not open goes nowhere.
       lamp.device = "Pad C";
       proc.midiMap().setSendsFor(mp::MidiTargetKind::Switch, 1101, {lamp});
+      block();
+      MP_CHECK(where(36, 5) == "every", "the lamp it had everywhere goes dark: '" + where(36, 5) + "'");
+      sent.clear();
       toggle(false);
       MP_CHECK(where(36, 5).empty(), "a send to an output not open is not sent: '" + where(36, 5) + "'");
       sent.clear();

@@ -1,5 +1,7 @@
 #include "JOrganDisposition.h"
 
+#include "mp_core/PlainNumber.h"
+
 #include <pugixml.hpp>
 
 #include <algorithm>
@@ -44,7 +46,7 @@ int idOf(std::string s) {
 bool isNumber(const std::string& s) {
   if (s.empty()) return false;
   char* end = nullptr;
-  std::strtod(s.c_str(), &end);
+  readNumber(s.c_str(), &end);
   return end && *end == '\0';
 }
 
@@ -57,12 +59,12 @@ std::string JOrganElement::prop(const std::string& key, const std::string& fallb
 
 int JOrganElement::num(const std::string& key, int fallback) const {
   const std::string v = trim(prop(key));
-  return isNumber(v) ? static_cast<int>(std::lround(std::strtod(v.c_str(), nullptr))) : fallback;
+  return isNumber(v) ? static_cast<int>(std::lround(readNumber(v))) : fallback;
 }
 
 double JOrganElement::real(const std::string& key, double fallback) const {
   const std::string v = trim(prop(key));
-  return isNumber(v) ? std::strtod(v.c_str(), nullptr) : fallback;
+  return isNumber(v) ? readNumber(v) : fallback;
 }
 
 std::vector<std::string> JOrganElement::messagesOf(const std::string& kind) const {
@@ -106,7 +108,7 @@ bool readJOrganDisposition(const std::string& text, JOrganDisposition& out, std:
       } else if (tag == "style") {
         el.style = trim(c.text().as_string());
       } else if (tag == "zoom") {
-        el.zoom = c.text().as_double(1.0);
+        if (const std::string zoom = trim(c.text().as_string()); isNumber(zoom)) el.zoom = readNumber(zoom);
       } else if (tag == "references") {
         for (pugi::xml_node r : c.children()) {
           if (r.type() != pugi::node_element) continue;
@@ -164,16 +166,16 @@ double evaluateMpl(const std::string& chain, double value, MplVariables& vars) {
       if (rest.empty()) return nan;
       const auto space = rest.find(' ');
       if (space == std::string::npos) {
-        if (isNumber(rest)) return std::strtod(rest.c_str(), nullptr);
+        if (isNumber(rest)) return readNumber(rest);
         const auto it = vars.find(rest);
         return it == vars.end() ? nan : it->second;
       }
       const std::string name = rest.substr(0, space);
       const auto it = vars.find(name);
       if (it != vars.end() && !std::isnan(it->second)) return it->second;
-      return std::strtod(trim(rest.substr(space + 1)).c_str(), nullptr);
+      return readNumber(trim(rest.substr(space + 1)));
     };
-    const double x = isNumber(rest) ? std::strtod(rest.c_str(), nullptr) : nan;
+    const double x = isNumber(rest) ? readNumber(rest) : nan;
     if (op == "set") value = operand();
     else if (op == "add") value += operand();
     else if (op == "sub") value -= operand();
@@ -211,7 +213,7 @@ int mplMatchedStatus(const std::string& message) {
   const std::string first = trim(split(split(message, ',')[0], '|')[0]);
   if (first.rfind("equal ", 0) != 0) return -1;
   const std::string n = trim(first.substr(6));
-  return isNumber(n) ? static_cast<int>(std::strtod(n.c_str(), nullptr)) : -1;
+  return isNumber(n) ? static_cast<int>(readNumber(n)) : -1;
 }
 
 }  // namespace mp

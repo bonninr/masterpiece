@@ -475,7 +475,7 @@ int ConsoleProfilePanel::addFromOrgan() {
 void ConsoleProfilePanel::learn(int tab) {
   if (tab < 0 || tab >= static_cast<int>(profile_.tabs.size())) return;
   learning_ = tab;
-  proc_.beginMidiListen();
+  listen_ = proc_.beginMidiListen();
   list_.updateContent();
   list_.repaint();
   showState();
@@ -484,19 +484,19 @@ void ConsoleProfilePanel::learn(int tab) {
 void ConsoleProfilePanel::stopLearning() {
   if (learning_ < 0) return;
   learning_ = -1;
-  proc_.cancelMidiListen();
+  proc_.cancelMidiListen(listen_);
   list_.updateContent();
   list_.repaint();
   showState();
 }
 
 void ConsoleProfilePanel::poll() {
-  if (learning_ < 0) return;
+  if (learning_ < 0 || proc_.organLoading()) return;
   MidiSource source;
   int value = 0;
-  if (!proc_.takeHeardMidi(source, value)) {
-    // Cancelled elsewhere: another window listened.
-    if (!proc_.midiListening()) stopLearning();
+  if (!proc_.takeHeardMidi(source, value, listen_)) {
+    // Cancelled elsewhere: another window listened, or an organ loaded.
+    if (!proc_.midiListening(listen_)) stopLearning();
     return;
   }
   const size_t tab = static_cast<size_t>(learning_);
@@ -579,9 +579,10 @@ void ConsoleProfilePanel::askName(const juce::String& title, const juce::String&
   w->addTextEditor("name", start);
   w->addButton(TRANS("OK"), 1, juce::KeyPress(juce::KeyPress::returnKey));
   w->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
-  w->enterModalState(true, juce::ModalCallbackFunction::create([w, done](int r) {
-                       if (r == 1) done(w->getTextEditorContents("name"));
-                     }),
+  w->enterModalState(true, juce::ModalCallbackFunction::create(
+                               [safe = juce::Component::SafePointer<ConsoleProfilePanel>(this), w, done](int r) {
+                                 if (safe != nullptr && r == 1) done(w->getTextEditorContents("name"));
+                               }),
                      true);
 }
 

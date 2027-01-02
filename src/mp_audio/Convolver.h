@@ -23,6 +23,8 @@ namespace mp {
 class Convolver {
 public:
   void prepare(const juce::dsp::ProcessSpec& spec);
+  // Empty, and at its level with the next block. Frees nothing, so the audio
+  // thread may call it.
   void reset();
 
   // Load an IR from a WAV/AIFF file. Returns false only when the file cannot
@@ -46,8 +48,10 @@ public:
   void setMix(float wet01) { mix_ = juce::jlimit(0.0f, 1.0f, wet01); }
   float mix() const { return mix_; }
 
-  // Wet/dry mixed in place. Does nothing when disabled or with no IR loaded,
-  // so it is safe to call unconditionally from processBlock.
+  // Wet/dry mixed in place. A new mix, and the room turned on or off, come in
+  // over a twentieth of a second. Off, at no wet or with no IR loaded the
+  // sound passes untouched, and the room empties: back on, it begins with
+  // what is played then. Safe to call unconditionally from processBlock.
   void process(juce::AudioBuffer<float>& buffer);
   // An offline render (#1466): silence through the engines until the room is
   // in effect and has faded in over the placeholder, up to `maxMs`, so a
@@ -72,6 +76,8 @@ private:
   // The engines' output in place of `left` and `right`, a new room faded in
   // over the one before it (or over the plain sound, for the first).
   void processWet(float* left, float* right, int numSamples);
+  // Nothing of what it has heard sounds on.
+  void empty();
 
   Source source_;
   // Handed to the audio thread under `swap_`, which it only ever tries; the
@@ -84,10 +90,15 @@ private:
   double sampleRate_ = 0.0;
   juce::AudioBuffer<float> fade_;
   juce::AudioBuffer<float> dry_;
-  bool enabled_ = false;
-  bool loaded_ = false;
+  // Set by the window, a host or a MIDI control, read with every block.
+  std::atomic<bool> enabled_{false}, loaded_{false};
+  std::atomic<float> mix_{0.25f};
   bool prepared_ = false;
-  float mix_ = 0.25f;
+  // The audio thread's: the mix the gains belong to, 0 for the dry organ and
+  // below 0 when the next block begins at its own; the gains as they stand;
+  // the frames they still need to get there.
+  float mixTo_ = 0.0f, wetNow_ = 0.0f, dryNow_ = 1.0f;
+  int glide_ = 0;
   juce::String irName_;
   juce::File irFile_;
 };

@@ -72,6 +72,7 @@ class TopBarExtras {
 public:
   TopBarExtras(MasterpieceProcessor& p, juce::Component& owner) : proc_(p), owner_(owner) {}
   std::function<void(const juce::String&)> onStatus;
+  std::function<void()> onLocked;  // the padlock was closed
   std::function<void()> onFullScreenPressed;
   std::function<void()> onMinimise;
   std::function<void()> onMetronomeWindow;

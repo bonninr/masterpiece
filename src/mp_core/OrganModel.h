@@ -351,6 +351,19 @@ struct Stop {
   // choices, the division and perspective levels. The pipes themselves sound
   // through their pallets, so nothing plays from this list.
   std::vector<Id> palletRanks;
+
+  // Every rank it can sound, each once: those it names, in its own order, the
+  // recordings its tremulant swaps in for them, and those behind its pallets.
+  std::vector<Id> everyRank() const {
+    std::vector<Id> out;
+    const auto add = [&out](Id rankId) {
+      if (rankId != 0 && std::find(out.begin(), out.end(), rankId) == out.end()) out.push_back(rankId);
+    };
+    for (const auto& e : ranks) add(e.rankId);
+    for (const auto& e : ranks) add(e.alternateRankId);
+    for (const Id rankId : palletRanks) add(rankId);
+    return out;
+  }
 };
 
 // One edge of the key-flow graph: keys played on `sourceKeyboard` also reach

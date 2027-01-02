@@ -1005,6 +1005,10 @@ void VoiceEngine::reset() {
   liveCount_ = 0;
   scanEnd_ = 0;
   stealStage_ = 0;
+  // When each pipe was let go as well: that clock counts the frames played and
+  // stands still during a load, so the next organ's pipe of the same number
+  // passed for one let go a moment ago and took its quick attack.
+  std::fill(pipeClosedAt_.begin(), pipeClosedAt_.end(), PipeClosed{});
 }
 
 int VoiceEngine::activeVoiceCount() const {
@@ -2770,6 +2774,22 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       tremMoving = true;
     }
   }
+  // A release that falls to silence goes down in the same ramp. Held for the
+  // block, its level stepped at every boundary: by a tenth for a release of a
+  // fifth of a second at a large buffer. An attack that still fades out under
+  // it keeps its own level (unfallen).
+  const bool falls = numFrames > 0 && v.phase == VoicePhase::Release && v.releaseLevelStep > 0.0f && v.releaseLevel > 0.0f;
+  const float fall = falls ? v.releaseLevelStep / v.releaseLevel : 0.0f;
+  if (falls) {
+    const float n = static_cast<float>(numFrames);
+    const float f0 = 1.0f + ampDepth * tremPhase;
+    const float f1 = (1.0f + ampDepth * (tremPhase + ampStep * n)) * (1.0f - fall * n);
+    ampDepth = 1.0f;
+    tremPhase = f0 - 1.0f;
+    ampStep = (f1 - f0) / n;
+    tremMoving = true;
+  }
+  const auto unfallen = [&](int m) { return 1.0f / std::max(1.0e-3f, 1.0f - fall * static_cast<float>(m)); };
   // The step after frame m of the block, and the factor on the voice's level
   // at it. Every path takes them from here, by the frame's own number, so a
   // run and the per-frame path give a frame the same.
@@ -2803,8 +2823,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // the multiply below is the one the gain needed anyway.
   // A release sample sounds at its own level, which is 1 unless a GrandOrgue
   // release technique lowered it (Voice::releaseLevel). The part read from
-  // the disk is in real units and takes that level alone.
-  const float releaseLevel = v.phase == VoicePhase::Release && v.releaseIsSample ? v.releaseLevel : 1.0f;
+  // the disk is in real units and takes that level alone. Also once the cutoff
+  // fades it out: the fade began at the recorded level, a jump up at the end.
+  const float releaseLevel = v.phase == VoicePhase::Release ? v.releaseLevel : 1.0f;
   const float storeScale = storageScale(buf) * releaseLevel;
 
   // What a coded sample's windows decode (DecodeScratch::groupReads): the
@@ -3197,6 +3218,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             tailLevels[k] = (levels[k] * ins[k]) * storeScale;
             attackLevels[k] = levels[k] * oldScale * gones[k];
           }
+          if (falls)
+            for (int k = 0; k < n; ++k) attackLevels[k] *= unfallen(i + k);
           v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
                                           tailLevels, out, numChannels, i, n, fbase, taps);
           v.xfadeOldCursor = renderOld(ob, old, attackLevels, i, n);
@@ -3538,7 +3561,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     if (tremMoving) envReal *= swingAt(i);
     // The attack side of a release crossfade sounds through this level while
     // the tail sounds through envReal below; the two meet in the middle.
-    const float xfadeEnv = envReal;
+    const float xfadeEnv = falls ? envReal * unfallen(i) : envReal;
     float xfadeOld = 0.0f;
     if (v.phase == VoicePhase::Release) {
       if (v.releaseIsSample) {
@@ -3986,6 +4009,22 @@ void VoiceEngine::setBusCount(int buses) {
   }
   makeTails();
   if (!workers_.empty()) setRenderThreads(lastThreads_, minVoicesPerThread_);
+}
+
+void VoiceEngine::keepToOutputs(int outputs, const std::function<int(Id pipeId)>& where) {
+  const auto moved = [&](int& mixBus, Id pipeId) {
+    if (mixBus < outputs) return false;
+    mixBus = std::clamp(where(pipeId), 0, std::max(0, outputs - 1));
+    return true;
+  };
+  for (size_t i = 0; i < scanEnd_; ++i) {
+    Voice& v = voices_[i];
+    if (!v.active() || !moved(v.mixBus, v.pipeId)) continue;
+    glances_[i].mixBus = static_cast<int16_t>(v.mixBus);
+    closeRun(i);
+  }
+  for (size_t i = 0; i < heldReleaseCount_; ++i) moved(heldReleases_[i].start.mixBus, heldReleases_[i].start.pipeId);
+  for (Awaited& a : awaited_) moved(a.start.mixBus, a.start.pipe->pipeId);
 }
 
 void VoiceEngine::setParallelTuning(const ParallelTuning& tuning) {

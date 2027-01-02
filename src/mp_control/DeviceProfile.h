@@ -133,6 +133,8 @@ struct DeviceProfile {
   // The pad a message comes from, or null: a note or controller on its channel.
   const DevicePad* padFor(MidiSourceKind kind, int channel, int number) const;
   bool matchesPort(const std::string& portName) const;
+  // One of the device's ports, the one its faders come on included.
+  bool isPort(const std::string& portName) const;
   // Each pad answers only to messages from the console `deviceId` (0 for
   // any), for a profile with ownDevice; others keep answering to any.
   void bindTo(int deviceId);
@@ -202,15 +204,23 @@ struct DeviceProfile {
   int offOf(const MidiMap& map, const DevicePad& pad) const;
   // The value that lights the pad, from its target's send, or -1.
   int lampOf(const MidiMap& map, const DevicePad& pad) const;
+  // The colours a pad lights in, on and off; what it works stays. A pad that
+  // works nothing has none.
+  void setColours(MidiMap& map, const DevicePad& pad, const std::string& output, int lamp, int off) const;
   // Takes the pad's message and its light off every target.
   void clear(MidiMap& map, const DevicePad& pad) const;
+  // Puts everything its pads and faders work, and their lights, back as
+  // `before` has it; the rest of the map stays as it is. `outputs` are where
+  // its lights were sent when a port's name does not tell.
+  void putBack(MidiMap& map, const MidiMap& before, const std::vector<std::string>& outputs) const;
   // Adds only the lamp: the target's send that lights the pad with it, kept
   // beside the target's other sends. False when one lights the pad already.
   bool addLamp(MidiMap& map, const DevicePad& pad, Id switchId, const std::string& output, int lamp = -1) const;
   bool addLamp(MidiMap& map, const DevicePad& pad, PadTarget target, const std::string& output, int lamp = -1) const;
   // A fader works a continuous control (a swell shoe, the crescendo), and
   // the control's position goes back to the fader on the given output so
-  // the device shows it. 0 clears the fader.
+  // the device shows it. 0 clears the fader. What another window learned for
+  // the fader counts as its own, as with a pad.
   void assignFader(MidiMap& map, const DeviceFader& fader, Id controlId, const std::string& output) const;
   // The control a fader works in the map, or 0.
   Id controlOf(const MidiMap& map, const DeviceFader& fader) const;
@@ -220,8 +230,9 @@ struct DeviceProfile {
   // the pad's message, on its channel or any, from this device's input or
   // any (#1763). None when the pad is free.
   PadTarget targetOf(const MidiMap& map, const DevicePad& pad) const;
-  // Whether a binding's message is the pad's.
+  // Whether a binding's message is the pad's, or the fader's.
   bool answers(const MidiMap& map, const MidiSource& source, const DevicePad& pad) const;
+  bool answers(const MidiMap& map, const MidiSource& source, const DeviceFader& fader) const;
 };
 
 // One device found on the computer's ports.

@@ -132,7 +132,7 @@ public:
   }
   void mouseUp(const juce::MouseEvent& e) override {
     longPress_.end();
-    if (longPress_.held()) return;
+    if (longPress_.held() || scroll_->moved(e)) return;
     // Released on the readout is a click (#1047), held a moment or with the
     // pointer moved a few pixels, as a touchpad click moves it.
     if (!getLocalBounds().contains(e.getPosition())) return;
@@ -145,6 +145,7 @@ public:
 
 private:
   LongPress longPress_;
+  juce::SharedResourcePointer<FingerScroll> scroll_;
 };
 
 // Asks for a frame number and goes there (#298). A number past the last
@@ -197,6 +198,7 @@ private:
   void headingText(juce::Label& l, const juce::String& text, Fold f);
   void timerCallback() override;
   void refreshSets();
+  void saveSetAs(const juce::String& name, bool replace);
   void refreshState();
   // Simple or Advanced, as the display mode is (#692). Simple shows the
   // sequencer as the generals: Set, GC, the ten generals, - and + through
@@ -334,6 +336,8 @@ private:
   void labelScoped(juce::Button& b, int n) const;
   void askName(const juce::String& title, const juce::String& hint, const std::string& now,
                std::function<void(const juce::String&)> save);
+  // Shows the question in namePrompt_; `save` gets the name typed.
+  void answerName(std::function<void(const juce::String&)> save);
   void labelDivisional(juce::Button& b, Id divisionId, int n) const;
   // The pistons' size from View > Piston size: 1, 1.4 or 1.8 times.
   int scaled(int px) const;

@@ -210,6 +210,8 @@ public:
     MP_CHECK(list.search("speakers", 2, &total).size() == 2 && total == 3, "the kind word finds all, within the limit");
     MP_CHECK(list.file("ADS L520", false) == file, "a cached file offline");
     MP_CHECK(list.file("KEF LS50 Meta", false).empty(), "an uncached file without the network");
+    dir.getChildFile("KEF LS50 Meta.txt").replaceWithText("<html><body>Sign in to this network</body></html>\n");
+    MP_CHECK(list.file("KEF LS50 Meta", false).empty(), "a network's own page kept in a file's place is no file");
     list.forget();
     MP_CHECK(list.names().empty(), "forgotten for a fresh fetch");
     dir.deleteRecursively();

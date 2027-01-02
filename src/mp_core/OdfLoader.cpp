@@ -21,6 +21,7 @@
 
 #include "CodmCompiler.h"
 #include "GrandOrgueImport.h"
+#include "PlainNumber.h"
 #include "ReadFile.h"
 #include "mp_jorgan/JOrganImport.h"
 #include "Temperament.h"
@@ -150,7 +151,7 @@ int fieldInt(const pugi::xml_node& row, const char* full, const char* code, int 
   const long r = std::strtol(v, &end, 10);
   if (end == v) return dflt;
   if (*end == '.' || *end == 'e' || *end == 'E') {
-    const double d = std::strtod(v, nullptr);
+    const double d = readNumber(v);
     if (std::isfinite(d) && std::fabs(d) < 2.0e9)
       return static_cast<int>(std::lround(d));
   }
@@ -171,7 +172,7 @@ int ceilingField(const pugi::xml_node& row, const char* full, const char* code, 
 double fieldDouble(const pugi::xml_node& row, const char* full, const char* code, double dflt) {
   const char* v = textOf(row, full, code);
   char* end = nullptr;
-  const double r = std::strtod(v, &end);
+  const double r = readNumber(v, &end);
   return end != v ? r : dflt;
 }
 
@@ -683,7 +684,7 @@ bool OdfLoader::loadFromDocument(const pugi::xml_document& doc, const std::strin
     const std::string licence = field(row, "LicenceSerialNumRequiredForSampleFile", "h");
     const char lc = licence.empty() ? 'n' : static_cast<char>(std::tolower(static_cast<unsigned char>(licence[0])));
     const bool licenceNumbered =
-        lc == 'y' || lc == 't' || (lc != 'n' && lc != 'f' && std::strtod(licence.c_str(), nullptr) != 0.0);
+        lc == 'y' || lc == 't' || (lc != 'n' && lc != 'f' && readNumber(licence) != 0.0);
     s.licenceRequired = !s.encrypted && licenceNumbered;
     if (s.licenceRequired) outModel.hasLicensedSamples = true;
     s.pitchHz = fieldDouble(row, "Pitch_ExactSamplePitch", "g", 0.0);
@@ -1735,7 +1736,7 @@ bool OdfLoader::loadFromDocument(const pugi::xml_document& doc, const std::strin
       const std::string raw = field(row, kNoteFields[i]);
       if (raw.empty()) continue;
       anyExplicit = true;
-      offsets[static_cast<size_t>(i)] = std::strtod(raw.c_str(), nullptr);
+      offsets[static_cast<size_t>(i)] = readNumber(raw);
     }
 
     if (anyExplicit) {
@@ -2050,7 +2051,8 @@ bool OdfLoader::loadFromDocument(const pugi::xml_document& doc, const std::strin
           fieldDouble(row, "FiltParamWhenClsd_ExtraAttnAtMinDb", "f", compact ? 12.0 : 0.0),
           fieldDouble(row, "FiltParamWhenOpen_MaxFreqHz", "g", compact ? 200.0 : 0.0),
           fieldDouble(row, "FiltParamWhenOpen_MinFreqHz", "h", compact ? 15000.0 : 0.0)};
-      if (v[1] > 0.0 || v[4] > 0.0)
+      // A level alone is a box with no filter.
+      if (v[0] > 0.0 || v[1] > 0.0 || v[4] > 0.0)
         shadeParams[encId].push_back(v);
     });
 

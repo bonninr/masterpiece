@@ -220,25 +220,19 @@ PartitionedConvolver::PartitionedConvolver(const std::vector<Path>& paths) {
 }
 
 void PartitionedConvolver::reset() {
-  const auto clear = [](std::vector<float>& v) { std::fill(v.begin(), v.end(), 0.0f); };
-  for (Stage* s : {&head_, &tail_}) {
-    for (Spectra* x : {&s->in[0], &s->in[1], &s->sum}) {
-      clear(x->re);
-      clear(x->im);
-    }
-    s->newest = 0;
-  }
   for (int c = 0; c < 2; ++c)
-    for (auto* v : {&window_[c], &tailIn_[c], &tailJob_[c], &tailOut_[c], &tailNext_[c]}) clear(*v);
-  at_ = segment_ = quietFrames_ = 0;
+    for (auto* v : {&window_[c], &tailIn_[c], &tailJob_[c], &tailOut_[c], &tailNext_[c]})
+      std::fill(v->begin(), v->end(), 0.0f);
+  quietFrames_ = 0;
   resting_ = true;
 }
 
 // Partitions `from` to `to` of a room over the inputs they meet: partition i
-// the input `i - skip` partitions before the newest one in the ring.
-void PartitionedConvolver::addProducts(const Spectra& in, int newest, int ring, const Spectra& room, int from,
-                                       int to, int skip, float* re, float* im) {
-  for (int i = from; i < std::min(to, room.count); ++i) {
+// the input `i - skip` partitions before the newest one in the ring, of which
+// the last `known` count.
+void PartitionedConvolver::addProducts(const Spectra& in, int newest, int ring, int known, const Spectra& room,
+                                       int from, int to, int skip, float* re, float* im) {
+  for (int i = from; i < std::min({to, room.count, known + skip}); ++i) {
     const int at = ((newest - (i - skip)) % ring + ring) % ring;
     addProduct(in.r(at), in.i(at), room.r(i), room.i(i), re, im, room.bins);
   }
@@ -250,8 +244,8 @@ void PartitionedConvolver::startSegment() {
   std::fill(head_.sum.re.begin(), head_.sum.re.end(), 0.0f);
   std::fill(head_.sum.im.begin(), head_.sum.im.end(), 0.0f);
   for (const Room& r : rooms_)
-    addProducts(head_.in[r.in], head_.newest, head_.count, r.head, 1, r.head.count, 1, head_.sum.r(r.out),
-                head_.sum.i(r.out));
+    addProducts(head_.in[r.in], head_.newest, head_.count, head_.known, r.head, 1, r.head.count, 1,
+                head_.sum.r(r.out), head_.sum.i(r.out));
   if (tail_.count > 0) tailStep(segment_);
 }
 
@@ -260,6 +254,7 @@ void PartitionedConvolver::tailStep(int step) {
   if (step < 2) {
     if (step == 0) {
       tail_.newest = (tail_.newest + 1) % tail_.count;
+      tail_.known = std::min(tail_.known + 1, tail_.count);
       std::fill(tail_.sum.re.begin(), tail_.sum.re.end(), 0.0f);
       std::fill(tail_.sum.im.begin(), tail_.sum.im.end(), 0.0f);
     }
@@ -268,7 +263,7 @@ void PartitionedConvolver::tailStep(int step) {
   } else if (step < 2 + kSums) {
     const int k = step - 2;
     for (const Room& r : rooms_)
-      addProducts(tail_.in[r.in], tail_.newest, tail_.count, r.tail, r.tail.count * k / kSums,
+      addProducts(tail_.in[r.in], tail_.newest, tail_.count, tail_.known, r.tail, r.tail.count * k / kSums,
                   r.tail.count * (k + 1) / kSums, 0, tail_.sum.r(r.out), tail_.sum.i(r.out));
   } else {
     const int c = step - 2 - kSums;
@@ -281,7 +276,8 @@ void PartitionedConvolver::process(float* left, float* right, int numFrames) {
   float* const io[2] = {left, right};
   const auto silent = [numFrames](const float* x) { return std::all_of(x, x + numFrames, [](float v) { return v == 0.0f; }); };
   if (!silent(left) || !silent(right)) {
-    if (resting_) at_ = segment_ = 0;
+    // All it has heard before is silence by now, or forgotten.
+    if (resting_) at_ = segment_ = head_.known = tail_.known = 0;
     resting_ = false;
     quietFrames_ = 0;
   } else if (resting_) {
@@ -305,7 +301,8 @@ void PartitionedConvolver::process(float* left, float* right, int numFrames) {
       std::copy_n(head_.sum.r(c), headFft_.bins(), sumRe_.begin());
       std::copy_n(head_.sum.i(c), headFft_.bins(), sumIm_.begin());
       for (const Room& r : rooms_)
-        if (r.out == c) addProducts(head_.in[r.in], now, head_.count, r.head, 0, 1, 0, sumRe_.data(), sumIm_.data());
+        if (r.out == c)
+          addProducts(head_.in[r.in], now, head_.count, 1, r.head, 0, 1, 0, sumRe_.data(), sumIm_.data());
       headFft_.inverse(sumRe_.data(), sumIm_.data(), time_.data(), scratch_.data());
       std::copy_n(time_.begin() + kHead + at_, n, io[c] + done);
       if (tail_.count > 0) {
@@ -319,6 +316,7 @@ void PartitionedConvolver::process(float* left, float* right, int numFrames) {
     if (at_ < kHead) continue;
     at_ = 0;
     head_.newest = now;
+    head_.known = std::min(head_.known + 1, head_.count);
     for (auto& w : window_) {
       std::copy_n(w.begin() + kHead, kHead, w.begin());
       std::fill(w.begin() + kHead, w.end(), 0.0f);

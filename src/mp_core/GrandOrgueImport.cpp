@@ -2,6 +2,7 @@
 #include "OrganModel.h"
 #include "GrandOrgueStockImages.h"
 #include "InParallel.h"
+#include "PlainNumber.h"
 #include "ReadFile.h"
 #include "Utf8Path.h"
 
@@ -154,12 +155,9 @@ public:
   }
   double real(std::string_view section, std::string_view key, double fallback) const {
     const std::string v = str(section, key);
-    if (v.empty()) return fallback;
-    try {
-      return std::stod(v);
-    } catch (...) {
-      return fallback;
-    }
+    char* end = nullptr;
+    const double n = readNumber(v.c_str(), &end);
+    return end == v.c_str() || !std::isfinite(n) ? fallback : n;
   }
   bool yes(std::string_view section, std::string_view key, bool fallback) const {
     const std::string v = lower(str(section, key));
@@ -1181,9 +1179,9 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       const int dest = ini.num(csec, "DestinationManual", m);
       const auto dIt = manualInfo.find(dest);
       if (dIt == manualInfo.end()) continue;
+      // Every key, or the lowest key held (Bass), or the highest (Melody).
       const std::string type = lower(ini.str(csec, "CouplerType", "Normal"));
-      if (type == "bass" || type == "melody")
-        note("bass and melody couplers couple every key, like normal ones");
+      const int keysTaken = type == "bass" ? 2 : type == "melody" ? 3 : 1;
       // A coupler that feeds the destination's own couplers reaches its
       // keyboard, whose key flow carries on; one that does not reaches its
       // pipes alone. GrandOrgue names five kinds of coupler it may pass
@@ -1206,7 +1204,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       Emitter::yn(ka, "DestIsKeyboardNotDivision", feedsOn);
       if (feedsOn) Emitter::set(ka, "DestKeyboardID", dIt->second.kb);
       else Emitter::set(ka, "DestDivisionID", dIt->second.kb);
-      Emitter::set(ka, "ActionTypeCode", 1);
+      Emitter::set(ka, "ActionTypeCode", keysTaken);
       Emitter::set(ka, "ActionEffectCode", 1);
       Emitter::set(ka, "MIDINoteNumOfFirstSourceKey", first);
       Emitter::set(ka, "NumberOfKeys", last - first);
@@ -2227,7 +2225,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
           if (!enclosureControls.count(e.enclosure)) continue;
           const std::string esec = "Enclosure" + n3(e.enclosure);
           const char style = static_cast<char>('A' + ini.num(sec, "EnclosureStyle", 1));
-          const int count = ini.num(sec, "BitmapCount", 16);
+          const int count = std::clamp(ini.num(sec, "BitmapCount", 16), 1, 128);
           std::vector<std::string> frames;
           for (int f = 1; f <= count; ++f) {
             char stock[32];

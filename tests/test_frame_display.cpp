@@ -60,12 +60,13 @@ public:
     };
     for (int i = 0; i < 4; ++i) block();
     MP_CHECK(!texts.empty(), "the display is written");
-    MP_CHECK(shows("001") || shows("000"), "with the frame number: " + (texts.empty() ? std::string() : texts.back()));
+    MP_CHECK(shows("---"), "with no frame yet: " + (texts.empty() ? std::string() : texts.back()));
     texts.clear();
     proc.stepperGoto(12);
     for (int i = 0; i < 4; ++i) block();
-    // In levels of generals the display shows the level and the general.
-    MP_CHECK(shows("012") || shows("L2 G2"), "and follows the sequencer: " + (texts.empty() ? std::string("nothing") : texts.back()));
+    // By the number the window shows, from 000; in levels of generals, the
+    // level and the general.
+    MP_CHECK(shows("011") || shows("L2 G2"), "and follows the sequencer: " + (texts.empty() ? std::string("nothing") : texts.back()));
     // Levels of generals on a two-line display (32 characters, 16 to a line).
     const bool wasLevels = proc.stepperLevels();
     proc.setStepperLevels(true);

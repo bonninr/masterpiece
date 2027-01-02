@@ -533,11 +533,9 @@ void TuningPanel::showMidiMenu() {
   int item = 1;
   for (const auto& target : targets) {
     juce::PopupMenu sub;
-    const auto existing = map.bindingsFor(target.kind, target.id);
-    if (existing.empty()) sub.addSectionHeader(TRANS("Not mapped"));
-    for (const MidiBinding* b : existing) sub.addSectionHeader(MidiEventDialog::describeBinding(*b));
+    const bool mapped = MidiEventDialog::addMappings(sub, map, target.kind, target.id);
     sub.addItem(item, TRANS("Learn"));
-    sub.addItem(item + 1, TRANS("Clear"), !existing.empty());
+    sub.addItem(item + 1, TRANS("Clear"), mapped);
     sub.addItem(item + 2, TRANS("MIDI window..."));
     menu.addSubMenu(target.name, sub);
     item += 3;
@@ -548,7 +546,7 @@ void TuningPanel::showMidiMenu() {
     const Target& target = targets[static_cast<size_t>((chosen - 1) / 3)];
     switch ((chosen - 1) % 3) {
       case 0: self->proc_.beginLearn(target.kind, target.id, false); break;
-      case 1: self->proc_.setObjectBindings(target.kind, target.id, {}); break;
+      case 1: self->proc_.clearObjectMapping(target.kind, target.id); break;
       default: MidiEventDialog::show(self->proc_, target.kind, target.id, target.name); break;
     }
   });

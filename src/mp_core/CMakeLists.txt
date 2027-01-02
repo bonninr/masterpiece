@@ -6,6 +6,7 @@ add_library(mp_core STATIC
   Temperament.h Temperament.cpp
   Perspectives.h Perspectives.cpp
   LoadPlan.h
+  LowerCase.h
   ObjectLabels.h ObjectLabels.cpp
   OrganStructure.h OrganStructure.cpp
   PathCase.h PathCase.cpp

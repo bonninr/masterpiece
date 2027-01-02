@@ -247,12 +247,68 @@ public:
     MP_CHECK(!sa::allowedPath("midi/console.mpmidi", sa::Scope::Organ, "console"), "the console map is no organ's");
     MP_CHECK(sa::allowedPath("midi/console.mpmidi", sa::Scope::All, {}), "but is the program's");
     MP_CHECK(!sa::allowedPath("organs\\Organ-A-12.mporgan", sa::Scope::All, {}), "backslashes refused");
+    for (const char* path : {"../Organ-A-12.mporgan", "combinations/..", "../combinations/Organ-A-12.mpcomb",
+                             "combinations/../Organ-A-12.mpcomb", "combinations/..Organ-A-12.mpcomb"})
+      MP_CHECK(!sa::allowedPath(path, sa::Scope::All, {}), std::string("no way out of the folder: ") + path);
+
+    // A set whose name holds two dots is the organ's like any other.
+    const juce::String dots = "combinations/Organ-B-7.Set..2.mpcomb";
+    put(root, dots, "general 5 12\n");
+    const juce::File zipB = out.getChildFile("b.zip");
+    MP_CHECK(sa::exportOrgan(root, "Organ-B-7", "Organ B", "9.9.9", zipB, error), "B exported: " + error.toStdString());
+    MP_CHECK(sa::inspect(zipB, c, error) && c.paths.contains(dots), "with the set \"Set..2\": " + error.toStdString());
+    MP_CHECK(sa::clear(root, "Organ-B-7", "9.9.9", backup, error) && !root.getChildFile(dots).existsAsFile(),
+             "B cleared, that set too");
+    MP_CHECK(sa::restore(zipB, root, "9.9.9", backup, error) &&
+                 root.getChildFile(dots).loadFileAsString() == "general 5 12\n",
+             "and restored with it: " + error.toStdString());
 
     root.deleteRecursively();
     out.deleteRecursively();
   }
 };
 static SettingsArchiveTest g_settingsArchive;
+
+// The mixer and voicing of another organ: its faders, mixes and tremulant
+// rates come with its routes, and none of this organ's own stay.
+class CopyMixerTest final : public mp::test::Test {
+public:
+  CopyMixerTest() : Test("functional.settings.copy-mixer", Category::Functional) {}
+  void run() override {
+    const juce::File root = freshRoot("mp-settings-copy-mixer");
+    put(root, "organs/Organ-A-12.mporgan",
+        "# Masterpiece per-organ settings\ntranspose 2\nrouting 2\nroute 101 bus 3\nmix 1 101 Flutes\n"
+        "livelevel rank 101 50\nlivelevel mix 1 60\ntremulantrate 7 5.10\neq 1 0\n");
+    const juce::String full =
+        "# Masterpiece per-organ settings\ntranspose -1\nrouting 2\nroute 201 bus 1\nmix 1 201,202 Reeds\n"
+        "livelevel rank 202 90\nlivelevel mix 1 80\nvoicingpipeeq a 5001 1 2\ntremulantrate 8 6.20\n";
+    put(root, "organs/Organ-B-7.mporgan", full);
+    const auto copied = [&root] {
+      juce::File backup;
+      juce::String error;
+      MP_CHECK(sa::copy(root, "Organ-B-7", "Organ-A-12", sa::MixerAndVoicing, "9.9.9", backup, error),
+               "copied: " + error.toStdString());
+      return root.getChildFile("organs/Organ-A-12.mporgan").loadFileAsString();
+    };
+    const auto now = copied();
+    for (const char* line : {"route 201 bus 1", "mix 1 201,202 Reeds", "livelevel rank 202 90", "livelevel mix 1 80",
+                             "tremulantrate 8 6.20", "transpose 2", "eq 1 0"})
+      MP_CHECK(juce::StringArray::fromLines(now).contains(line), std::string("there: ") + line + "\n" + now.toStdString());
+    for (const char* line : {"route 101", "mix 1 101", "livelevel rank 101", "livelevel mix 1 60", "tremulantrate 7",
+                             "transpose -1"})
+      MP_CHECK(!now.contains(line), std::string("gone: ") + line);
+    MP_CHECK(now.indexOf("routing 2") >= 0 && now.indexOf("routing 2") < now.indexOf("route 201"),
+             "its routes read as chosen by hand");
+    const auto ids = sa::voicingIds(root, "Organ-B-7");
+    MP_CHECK(ids.ranks.size() == 2 && ids.pipes.size() == 1, "two ranks and a pipe named");
+
+    // An older organ's file says nothing of its routes: neither does the copy.
+    put(root, "organs/Organ-B-7.mporgan", full.replace("routing 2\n", ""));
+    MP_CHECK(!copied().contains("routing"), "an older file's routes stay an older file's");
+    root.deleteRecursively();
+  }
+};
+static CopyMixerTest g_copyMixer;
 
 }  // namespace
 

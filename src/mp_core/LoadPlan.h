@@ -14,10 +14,12 @@
 #include "OrganModel.h"
 #include "Perspectives.h"
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace mp {
 
@@ -77,18 +79,17 @@ inline LoadPlan planLoad(const OrganModel& model, const std::set<std::string>& p
       std::unordered_set<Id> wanted;
       for (const auto& [stopId, stop] : model.stops)
         if (stopsOut.count(stopId) == 0)
-          for (const auto& e : stop.ranks) {
-            wanted.insert(e.rankId);
-            if (e.alternateRankId != 0) wanted.insert(e.alternateRankId);
-          }
+          for (const Id rankId : stop.everyRank()) wanted.insert(rankId);
       std::unordered_set<Id> leftOut;
       for (Id stopId : stopsOut) {
         const auto it = model.stops.find(stopId);
         if (it == model.stops.end()) continue;
+        // A coupler has nothing to leave out, and works as ever.
+        const auto ranks = it->second.everyRank();
+        if (ranks.empty()) continue;
         p.unloadedStops.insert(stopId);
-        for (const auto& e : it->second.ranks)
-          for (const Id rankId : {e.rankId, e.alternateRankId})
-            if (rankId != 0 && wanted.count(rankId) == 0) leftOut.insert(rankId);
+        for (const Id rankId : ranks)
+          if (wanted.count(rankId) == 0) leftOut.insert(rankId);
       }
       for (const auto& [rankId, rank] : model.ranks) {
         (void)rank;
@@ -96,13 +97,16 @@ inline LoadPlan planLoad(const OrganModel& model, const std::set<std::string>& p
       }
     }
     // A stop none of whose ranks came is as good as left out: the console
-    // dims it.
+    // dims it. One that plays through pallets names no rank but the noise of
+    // its own action.
     if (!out.empty() || (stops && p.onlyRanks.empty()))
       for (const auto& [stopId, stop] : model.stops) {
-        bool any = false;
-        for (const auto& e : stop.ranks)
-          if (p.onlyRanks.count(e.rankId) != 0) any = true;
-        if (!stop.ranks.empty() && !any) p.unloadedStops.insert(stopId);
+        std::vector<Id> sounding = stop.palletRanks;
+        if (sounding.empty())
+          for (const auto& e : stop.ranks) sounding.push_back(e.rankId);
+        if (!sounding.empty() &&
+            std::none_of(sounding.begin(), sounding.end(), [&p](Id r) { return p.onlyRanks.count(r) != 0; }))
+          p.unloadedStops.insert(stopId);
       }
     // Nothing left to read, though something was left out.
     const bool nothing = p.onlyRanks.empty() && (!out.empty() || stops);

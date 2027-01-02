@@ -570,7 +570,7 @@ public:
     const mp::MidiAction up = map.actionFor({K::ControlChange, 2, 20, 0}, 0);
     MP_CHECK(down.valid() && down.targetId == mixture && down.engage, "the press flips the Mixture on");
     MP_CHECK(up.valid() && up.targetId == mixture && !up.engage, "the release flips it off");
-    MP_CHECK(!map.actionFor({K::ControlChange, 2, 20, 0}, 64).valid(), "a value between does nothing");
+    MP_CHECK(!map.actionFor({K::ControlChange, 2, 20, 0}, 40).valid(), "a value between does nothing");
 
     // The swell on NRPN 25.
     const mp::MidiAction shoe = map.actionFor({K::Nrpn, 1, 25, 0}, 64);
@@ -609,6 +609,81 @@ public:
   }
 };
 static GrandOrgueMidiPanelImportTest g_grandOrgueMidiPanelImport;
+
+// Two events of one stop on one controller. A console that sends a value for
+// each tab, and another one when the tab goes up: both count. And a stop
+// learned with an event for the way down and one for the way up flips at both.
+class GrandOrgueMidiTwoValuesTest final : public mp::test::Test {
+public:
+  GrandOrgueMidiTwoValuesTest() : Test("functional.midi.grandorgue-import-two-values", Category::Functional) {}
+  void run() override {
+    std::string organ =
+        "[Organ]\nChurchName=Test\nHasPedals=N\nNumberOfManuals=1\nNumberOfWindchestGroups=1\nNumberOfRanks=1\n"
+        "[WindchestGroup001]\nName=Main\n"
+        "[Rank001]\nName=Principal 8\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=1\n"
+        "WindchestGroup=1\nPipe001=P8.wav\n"
+        "[Manual001]\nName=Great\nNumberOfLogicalKeys=1\nFirstAccessibleKeyMIDINoteNumber=36\n"
+        "NumberOfAccessibleKeys=1\nNumberOfStops=3\nStop001=1\nStop002=2\nStop003=3\n";
+    for (const char* stop : {"001]\nName=Principal 8\n", "002]\nName=Octave 4\n", "003]\nName=Mixture\n"})
+      organ += std::string("[Stop") + stop + "NumberOfRanks=1\nRank001=1\nFirstAccessiblePipeLogicalKeyNumber=1\n"
+               "NumberOfAccessiblePipes=1\n";
+    const mp::GrandOrgueImportReport rep = mp::convertGrandOrgueText(organ);
+    MP_CHECK(rep.ok, "conversion failed: " + rep.error);
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(rep.xml, "test.organ", o, m, d), "converted definition must load");
+    const mp::Id principal = m.grandOrgueObjects.at("stop001").id;
+    const mp::Id octave = m.grandOrgueObjects.at("stop002").id;
+    const mp::Id mixture = m.grandOrgueObjects.at("stop003").id;
+
+    // Tabs on controller 20: 1 and 2 draw the first two, 65 and 66 push them
+    // in. The Mixture on controller 21, which also lists one event twice.
+    const auto tab = [](const char* stop, int value) {
+      return std::string("[Stop") + stop + "]\nMIDIChannel001=1\nMIDIChannel002=1\n"
+             "MIDIEventType001=ControlChangeFixedOn\nMIDIEventType002=ControlChangeFixedOff\n"
+             "MIDIKey001=20\nMIDIKey002=20\nMIDIUpperLimit001=" + std::to_string(value) +
+             "\nMIDILowerLimit002=" + std::to_string(value + 64) + "\nNumberOfMIDIEvents=2\n";
+    };
+    const std::string cmb = tab("001", 1) + tab("002", 2) +
+        "[Stop003]\nMIDIChannel001=1\nMIDIChannel002=1\nMIDIChannel003=1\nMIDIEventType001=ControlChangeOn\n"
+        "MIDIEventType002=ControlChangeOff\nMIDIEventType003=ControlChangeOn\nMIDIKey001=21\nMIDIKey002=21\n"
+        "MIDIKey003=21\nMIDIUpperLimit001=100\nMIDILowerLimit002=10\nMIDIUpperLimit003=100\nNumberOfMIDIEvents=3\n"
+        "[Organ]\nChurchName=Test\n";
+    mp::MidiMap map;
+    const mp::GrandOrgueMidiReport r = mp::importGrandOrgueMidi(cmb, m, map);
+    MP_CHECK(r.ok, "a GrandOrgue settings file");
+    MP_CHECK(r.bindings == 6 && r.leftOut == 1,
+             "every event but the repeated one: " + std::to_string(r.bindings) + " taken, " + std::to_string(r.leftOut) +
+                 " left out");
+
+    using K = mp::MidiSourceKind;
+    mp::MidiMap again;
+    MP_CHECK(again.fromText(map.toText()), "the map reads back");
+    for (const mp::MidiMap* each : {&map, &again}) {
+      // The first control of the controller answers, with the others beside it.
+      const auto at = [&](int controller, int value) {
+        const mp::MidiAction first = each->actionFor({K::ControlChange, 1, controller, 0}, value);
+        if (!first.idle || first.alsoDrives == nullptr) return first;
+        for (const auto& other : *first.alsoDrives)
+          if (const mp::MidiAction more = each->switchAction(other, value); more.valid()) return more;
+        return mp::MidiAction{};
+      };
+      MP_CHECK(at(20, 1).valid() && at(20, 1).targetId == principal && at(20, 1).engage, "1 draws the Principal");
+      MP_CHECK(at(20, 65).valid() && at(20, 65).targetId == principal && !at(20, 65).engage, "65 pushes it in");
+      MP_CHECK(at(20, 2).valid() && at(20, 2).targetId == octave && at(20, 2).engage, "2 draws the Octave");
+      MP_CHECK(at(20, 66).valid() && at(20, 66).targetId == octave && !at(20, 66).engage, "66 pushes it in");
+      const mp::MidiAction down = at(21, 110);
+      const mp::MidiAction between = at(21, 50);
+      const mp::MidiAction up = at(21, 5);
+      MP_CHECK(down.valid() && down.targetId == mixture && down.engage, "the way down flips the Mixture on");
+      MP_CHECK(!between.valid(), "a value between does nothing");
+      MP_CHECK(up.valid() && up.targetId == mixture && !up.engage, "the way up flips it off");
+    }
+  }
+};
+static GrandOrgueMidiTwoValuesTest g_grandOrgueMidiTwoValues;
 
 // GrandOrgue's key codes in the program's words.
 class GrandOrgueKeyNamesTest final : public mp::test::Test {
@@ -779,6 +854,60 @@ public:
   }
 };
 static GrandOrgueNotSwitchTest g_grandOrgueNotSwitch;
+
+// A Bass coupler carries the lowest key held, a Melody coupler the highest,
+// and any other every key.
+class GrandOrgueBassMelodyTest final : public mp::test::Test {
+public:
+  GrandOrgueBassMelodyTest() : Test("functional.odf.grandorgue-bass-and-melody-couplers", Category::Functional) {}
+  void run() override {
+    std::string organ =
+        "[Organ]\nChurchName=T\nHasPedals=N\nNumberOfManuals=2\nNumberOfRanks=1\nNumberOfWindchestGroups=1\n"
+        "[WindchestGroup001]\nName=W\n"
+        "[Rank001]\nName=P\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=3\n"
+        "Pipe001=p.wav\nPipe002=p.wav\nPipe003=p.wav\n"
+        "[Manual001]\nName=Great\nNumberOfLogicalKeys=3\nNumberOfAccessibleKeys=3\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfCouplers=3\nCoupler001=1\nCoupler002=2\nCoupler003=3\n"
+        "[Manual002]\nName=Swell\nNumberOfLogicalKeys=3\nNumberOfAccessibleKeys=3\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfStops=1\nStop001=1\n"
+        "[Stop001]\nName=Principal\nNumberOfRanks=1\nRank001=1\nNumberOfAccessiblePipes=3\n";
+    const char* const types[] = {"Bass", "Melody", "Normal"};
+    for (int n = 1; n <= 3; ++n) {
+      const std::string type = types[n - 1];
+      organ += "[Coupler00" + std::to_string(n) + "]\nName=" + type + "\nDestinationManual=2\nCouplerType=" + type + "\n";
+    }
+    const auto rep = mp::convertGrandOrgueText(organ);
+    MP_CHECK(rep.ok, rep.error);
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(rep.xml, "t.organ", o, m, d), "converted definition must load");
+
+    mp::Id great = 0, swell = 0;
+    for (const auto& [id, k] : m.keyboards) (k.name == "Great" ? great : swell) = id;
+    mp::CouplerMatrix flow;
+    flow.reset(m);
+    mp::KeyFlowScratch scratch;
+    // Whether the coupler takes the middle key to the other manual, as the
+    // one of the keys held that `extreme` says.
+    const auto carries = [&](const std::string& coupler, int extreme) {
+      std::unordered_set<mp::Id> drawn;
+      for (const auto& [id, sw] : m.switches)
+        if (sw.name == coupler) drawn.insert(id);
+      std::vector<mp::ExpandedNote> out;
+      flow.expandInto(great, 37, 1.0f, drawn, scratch, out, extreme);
+      return std::any_of(out.begin(), out.end(), [&](const mp::ExpandedNote& n) { return n.divisionId == swell; });
+    };
+    using M = mp::CouplerMatrix;
+    MP_CHECK(carries("Bass", M::kLowestHeld) && !carries("Bass", 0) && !carries("Bass", M::kHighestHeld),
+             "the bass coupler carries the lowest key");
+    MP_CHECK(carries("Melody", M::kHighestHeld) && !carries("Melody", 0) && !carries("Melody", M::kLowestHeld),
+             "the melody coupler the highest");
+    MP_CHECK(carries("Normal", 0) && carries("Normal", M::kLowestHeld), "and the other every key");
+  }
+};
+static GrandOrgueBassMelodyTest g_grandOrgueBassMelody;
 
 // A GrandOrgue set's GCState, as GODrawstop::Reset reads it: a general cancel
 // puts a drawstop off by default, draws it at 1 and leaves it alone at -1.
@@ -2180,6 +2309,91 @@ public:
   }
 };
 static Rar4ChecksumRetryTest g_rar4ChecksumRetry;
+
+// Two threads read one package, each its share, and each stops on a file the
+// first reader cannot decode: both go on with the second one.
+class Rar4RetrySideBySideTest final : public mp::test::Test {
+public:
+  Rar4RetrySideBySideTest() : Test("functional.archive.rar4-retry-side-by-side", Category::Functional) {}
+  using T = SolidRar4Test;
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-rar4-side-by-side";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string packed("\x00\x90\xff\x10\x7f\xe4\xb9\xfc\x27\x83\x30\x3d\x2e\x1c\xd2", 15);
+    std::string b("Rar!\x1a\x07\x00", 7);
+    b += T::header(std::string("\x73", 1) + T::le(0, 2) + T::le(13, 2) + std::string(6, '\0'));
+    for (int i = 0; i < 2; ++i) {
+      const std::string whole = T::pattern(i, 20000), n = std::to_string(i);
+      b += Rar4ChecksumRetryTest::entry("P\\whole" + n + ".wav", whole, 20000, T::crc32(whole), 0x8000, '\x14', '\x30');
+      b += Rar4ChecksumRetryTest::entry("P\\bad" + n + ".wav", packed, 16, 1, 0x8020, '\x1d', '\x33');
+    }
+    b += T::header(std::string("\x7b", 1) + T::le(0x4000, 2) + T::le(7, 2));
+    std::ofstream(dir / "Twice.rar", std::ios::binary) << b;
+    mp::OrganArchive a;
+    std::string error;
+    MP_CHECK(a.open((dir / "Twice.rar").string(), error), "opened: " + error);
+
+    // Both have read their whole file before either comes to its bad one.
+    std::atomic<int> begun{0};
+    std::string why[2];
+    std::vector<std::thread> readers;
+    for (int i = 0; i < 2; ++i)
+      readers.emplace_back([&, i] {
+        const std::string n = std::to_string(i) + ".wav";
+        a.read(0, {mp::OrganArchive::key("P/whole" + n), mp::OrganArchive::key("P/bad" + n)},
+               [&begun](const std::string&, std::vector<char>&&) {
+                 ++begun;
+                 for (int waits = 0; begun < 2 && waits < 1000; ++waits)
+                   std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                 return true;
+               },
+               why[i]);
+      });
+    for (auto& t : readers) t.join();
+    MP_CHECK(begun == 2, "each whole file arrives once: " + std::to_string(begun.load()));
+    for (const auto& text : why)
+      MP_CHECK(text.find("does not decompress") != std::string::npos, "read again with the second reader: " + text);
+    fs::remove_all(dir, ec);
+  }
+};
+static Rar4RetrySideBySideTest g_rar4RetrySideBySide;
+
+// Two packages of one set with the same small file: the first one's copy is
+// unpacked, and every small file of the second one that is its own.
+class FirstCopyStaysTest final : public mp::test::Test {
+public:
+  FirstCopyStaysTest() : Test("functional.archive.first-copy-stays", Category::Functional) {}
+  using T = SolidRar4Test;
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-first-copy";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string in = "OrganInstallationPackages\\000123\\";
+    std::ofstream(dir / "01_Copies.rar", std::ios::binary) << T::rar4({{in + "info.xml", "first"}, {in + "a.png", "a"}}, false);
+    std::ofstream(dir / "02_Copies.rar", std::ios::binary)
+        << T::rar4({{in + "info.xml", "second"}, {in + "b.png", "b"}, {in + "c.png", "c"}}, false);
+    mp::OrganArchive a;
+    std::string error;
+    std::vector<std::string> damaged;
+    MP_CHECK(a.open((dir / "01_Copies.rar").string(), error) && a.archives().size() == 2, "both open: " + error);
+    MP_CHECK(a.unpackSmallFiles((dir / "out").string(), error, damaged) && damaged.empty(), "unpacked: " + error);
+    const fs::path out = dir / "out" / "OrganInstallationPackages" / "000123";
+    const std::vector<std::pair<std::string, std::string>> wanted = {
+        {"info.xml", "first"}, {"a.png", "a"}, {"b.png", "b"}, {"c.png", "c"}};
+    for (const auto& [name, text] : wanted) {
+      std::ifstream file(out / name, std::ios::binary);
+      const std::string got(std::istreambuf_iterator<char>(file), {});
+      MP_CHECK(got == text, name + " holds \"" + got + "\"");
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static FirstCopyStaysTest g_firstCopyStays;
 
 // A RAR 4 package whose names are stored in Unicode, read in the C locale, as
 // a program started from the macOS Finder is (#565, Kdousov): every file is

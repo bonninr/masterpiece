@@ -1500,6 +1500,14 @@ public:
              "a stop's ranks in its own order, each once");
     MP_CHECK(mp::ranksOfStop(m, 903).empty(), "a rank the organ does not have is left out");
     MP_CHECK((mp::ranksOfDivision(m, 801) == std::vector<mp::Id>{201, 202, 203}), "a division's ranks by id");
+    {
+      // What its tremulant swaps in, then the ranks behind its pallets.
+      auto more = m;
+      auto& flute = more.stops[902];
+      flute.ranks.front().alternateRankId = 202;
+      flute.palletRanks = {201, 203};
+      MP_CHECK((mp::ranksOfStop(more, 902) == std::vector<mp::Id>{203, 202, 201}), "a stop's ranks, every one it sounds");
+    }
     const auto chests = mp::windchestRanks(m);
     MP_CHECK(chests.size() == 2 && (chests.at("Hoofdwerk") == std::vector<mp::Id>{201}) &&
                  (chests.at("Rugwerk") == std::vector<mp::Id>{202, 203}),
@@ -1882,6 +1890,7 @@ public:
     // --- accents fold, because builders write them and lists often do not --
     MP_CHECK(mp::classifyStop("Rohrfl\xc3\xb6te 8") == StopFamily::Flute, "accented name");
     MP_CHECK(mp::classifyStop("Rohrfloete 8") == StopFamily::Flute, "and its transliteration");
+    MP_CHECK(mp::classifyStop("FL\xc3\x9b" "TE 8") == StopFamily::Flute, "and in capitals");
 
     // --- pitch ------------------------------------------------------------
     MP_CHECK(mp::stopFootage("Prestant 8") == 8.0, "plain footage");

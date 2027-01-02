@@ -92,13 +92,12 @@ inline RankMatrix rankMatrix(std::vector<RankMatrixRow> rows) {
 }
 
 // Every rank of every stop that sounds `rank`: the same stop's other mic
-// positions, and `rank` itself.
+// positions, the recordings its tremulant swaps in, and `rank` itself.
 inline std::vector<Id> stopSiblings(const OrganModel& model, Id rank) {
   std::set<Id> out{rank};
   for (const auto& [id, stop] : model.stops) {
-    const bool has = std::any_of(stop.ranks.begin(), stop.ranks.end(), [rank](const auto& r) { return r.rankId == rank; });
-    if (!has) continue;
-    for (const auto& r : stop.ranks) out.insert(r.rankId);
+    const auto ranks = stop.everyRank();
+    if (std::find(ranks.begin(), ranks.end(), rank) != ranks.end()) out.insert(ranks.begin(), ranks.end());
   }
   return {out.begin(), out.end()};
 }

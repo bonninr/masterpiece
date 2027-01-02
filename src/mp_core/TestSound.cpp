@@ -1,5 +1,7 @@
 #include "TestSound.h"
 
+#include "Utf8Path.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -608,6 +610,7 @@ void put32(std::string& s, uint32_t v) {
 bool writeFile(const fs::path& path, const std::string& bytes) {
   std::ofstream f(path, std::ios::binary);
   f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  f.close();  // the last of it goes out here: a full disk says so now
   return static_cast<bool>(f);
 }
 
@@ -866,8 +869,9 @@ BenchOrganOptions benchOrganFor(int processorThreads, int memoryMb) {
   return o;
 }
 
-TestSoundResult writeBenchOrgan(const fs::path& folder, const BenchOrganOptions& options,
+TestSoundResult writeBenchOrgan(const std::string& folderUtf8, const BenchOrganOptions& options,
                                 const std::function<bool(double)>& progress) {
+  const fs::path folder = pathOf(folderUtf8);
   TestSoundResult result;
   BenchOrganOptions o = options;
   o.sampleRate = std::clamp(o.sampleRate, 8000, 192000);
@@ -892,7 +896,7 @@ TestSoundResult writeBenchOrgan(const fs::path& folder, const BenchOrganOptions&
   }
   fs::create_directories(dir, ec);
   if (ec) {
-    result.error = "cannot create " + dir.string() + ": " + ec.message();
+    result.error = "cannot create " + utf8Of(dir) + ": " + ec.message();
     return result;
   }
   const std::vector<int> keys = benchKeys();
@@ -914,7 +918,7 @@ TestSoundResult writeBenchOrgan(const fs::path& folder, const BenchOrganOptions&
       const bool ok = writeNote(path, o.sampleRate, benchNote(rank, key, o.sampleRate), key);
       std::lock_guard<std::mutex> lock(reporting);
       if (!ok) {
-        if (firstError.empty()) firstError = "cannot write " + path.string();
+        if (firstError.empty()) firstError = "cannot write " + utf8Of(path);
         stop = true;
         return;
       }
@@ -927,12 +931,13 @@ TestSoundResult writeBenchOrgan(const fs::path& folder, const BenchOrganOptions&
   work();
   for (auto& th : pool) th.join();
   if (!stop.load()) {
-    const fs::path partial = organ.string() + ".part";
+    fs::path partial = organ;
+    partial += ".part";
     if (writeFile(partial, text)) {
       fs::rename(partial, organ, ec);
-      if (ec) firstError = "cannot write " + organ.string() + ": " + ec.message();
+      if (ec) firstError = "cannot write " + utf8Of(organ) + ": " + ec.message();
     } else {
-      firstError = "cannot write " + organ.string();
+      firstError = "cannot write " + utf8Of(organ);
     }
     fs::remove(partial, ec);
   }
@@ -952,8 +957,9 @@ int testSoundSourceKey(int key, const TestSoundOptions& options) {
   return best;
 }
 
-TestSoundResult writeTestSound(const fs::path& folder, const TestSoundOptions& options,
+TestSoundResult writeTestSound(const std::string& folderUtf8, const TestSoundOptions& options,
                                  const std::function<bool(double)>& progress) {
+  const fs::path folder = pathOf(folderUtf8);
   TestSoundResult result;
   TestSoundOptions o = options;
   o.firstKey = std::clamp(o.firstKey, 0, 127);
@@ -964,7 +970,7 @@ TestSoundResult writeTestSound(const fs::path& folder, const TestSoundOptions& o
   std::error_code ec;
   fs::create_directories(dir, ec);
   if (ec) {
-    result.error = "cannot create " + dir.string() + ": " + ec.message();
+    result.error = "cannot create " + utf8Of(dir) + ": " + ec.message();
     return result;
   }
 
@@ -993,7 +999,7 @@ TestSoundResult writeTestSound(const fs::path& folder, const TestSoundOptions& o
       }
       std::lock_guard<std::mutex> lock(reporting);
       if (!ok) {
-        if (!failed.exchange(true)) firstError = "cannot write " + path.string();
+        if (!failed.exchange(true)) firstError = "cannot write " + utf8Of(path);
         stop = true;
         return;
       }
@@ -1008,12 +1014,13 @@ TestSoundResult writeTestSound(const fs::path& folder, const TestSoundOptions& o
 
   // The definition last, so an organ list never shows a half-made organ.
   if (!stop.load()) {
-    const fs::path partial = organ.string() + ".part";
+    fs::path partial = organ;
+    partial += ".part";
     if (writeFile(partial, organText(o))) {
       fs::rename(partial, organ, ec);
-      if (ec) firstError = "cannot write " + organ.string() + ": " + ec.message();
+      if (ec) firstError = "cannot write " + utf8Of(organ) + ": " + ec.message();
     } else {
-      firstError = "cannot write " + organ.string();
+      firstError = "cannot write " + utf8Of(organ);
     }
     fs::remove(partial, ec);
   }

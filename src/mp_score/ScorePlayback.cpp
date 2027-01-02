@@ -1,5 +1,7 @@
 #include "ScorePlayback.h"
 
+#include "../mp_core/PlainNumber.h"
+
 #include <pugixml.hpp>
 
 #include <algorithm>
@@ -74,16 +76,43 @@ Measure readMeasure(const pugi::xml_node& measure) {
 
 // The order the measures are played in. Repeats are taken as often as they
 // say, each pass playing the ending numbered for it; after a da capo or a dal
-// segno the repeats are not taken again, the last ending is played, and the
-// playing stops at Fine or goes to the coda at To Coda.
+// segno the repeats are not taken again, a section is played as on its last
+// pass, and the playing stops at Fine or goes to the coda at To Coda.
+//
+// A repeat goes back to its forward sign, or to where the section before it
+// ended: after that one's backward sign, or after its last ending.
 std::vector<int> playOrder(const std::vector<Measure>& m) {
   const int n = static_cast<int>(m.size());
-  std::vector<int> endingLast(static_cast<size_t>(n), -1);
+  // The endings. Brackets side by side are a group, and one numbered 1 begins
+  // another; a bracket without a number has the one after those before it.
+  struct Ending {
+    int last = -1;             // its last measure
+    std::set<int> passes;      // the passes it is played on
+    bool closesGroup = false;  // no other bracket of its group follows
+  };
+  std::vector<Ending> endings(static_cast<size_t>(n));
+  // Of each measure under a bracket: how many passes its section is played.
+  std::vector<int> sectionPasses(static_cast<size_t>(n), 0);
   for (int i = 0; i < n; ++i) {
     if (!m[static_cast<size_t>(i)].endingStart) continue;
-    int j = i;
-    while (j < n - 1 && !m[static_cast<size_t>(j)].endingEnd && !m[static_cast<size_t>(j + 1)].endingStart) ++j;
-    endingLast[static_cast<size_t>(i)] = j;
+    const int groupStart = i;
+    int top = 0, brackets = 0;
+    for (bool more = true; more;) {
+      Ending& x = endings[static_cast<size_t>(i)];
+      x.passes = m[static_cast<size_t>(i)].endings;
+      if (x.passes.empty()) x.passes.insert(top + 1);
+      top = std::max(top, *x.passes.rbegin());
+      ++brackets;
+      int j = i;
+      while (j < n - 1 && !m[static_cast<size_t>(j)].endingEnd && !m[static_cast<size_t>(j + 1)].endingStart) ++j;
+      x.last = j;
+      more = j + 1 < n && m[static_cast<size_t>(j + 1)].endingStart &&
+             m[static_cast<size_t>(j + 1)].endings.count(1) == 0;
+      x.closesGroup = !more;
+      i = more ? j + 1 : j;
+    }
+    // One bracket alone: the last pass leaves it out and goes on after it.
+    std::fill(sectionPasses.begin() + groupStart, sectionPasses.begin() + i + 1, brackets == 1 ? top + 1 : top);
   }
   const auto findMark = [&](bool coda, const std::string& name, int from) {
     for (int pass = 0; pass < 2; ++pass)
@@ -96,25 +125,26 @@ std::vector<int> playOrder(const std::vector<Measure>& m) {
     return -1;
   };
   std::vector<int> out;
-  std::vector<int> taken(static_cast<size_t>(n), 0);  // passes back from each backward repeat
   int i = 0, repeatStart = 0, pass = 1;
   bool jumped = false, cameBack = false;
   const size_t guard = static_cast<size_t>(n) * 16 + 64;
+  const auto sectionFrom = [&](int measure) {
+    repeatStart = measure;
+    pass = 1;
+  };
+  int closing = -1;  // the last measure of a group's last ending, while it plays
   while (i >= 0 && i < n && out.size() < guard) {
     const auto& x = m[static_cast<size_t>(i)];
-    if (x.forward && !cameBack) {
-      repeatStart = i;
-      pass = 1;
-    }
+    if (x.forward && !cameBack) sectionFrom(i);
     cameBack = false;
     if (x.endingStart) {
-      const int last = endingLast[static_cast<size_t>(i)];
-      const bool another = last + 1 < n && m[static_cast<size_t>(last + 1)].endingStart;
-      const bool skip = jumped ? another : !x.endings.empty() && x.endings.count(pass) == 0;
-      if (skip) {
-        i = last + 1;
+      const Ending& ending = endings[static_cast<size_t>(i)];
+      if (ending.passes.count(jumped ? sectionPasses[static_cast<size_t>(i)] : pass) == 0) {
+        i = ending.last + 1;
+        if (ending.closesGroup) sectionFrom(i);
         continue;
       }
+      closing = ending.closesGroup ? ending.last : -1;
     }
     out.push_back(i);
     if (jumped && x.fine) break;
@@ -126,16 +156,15 @@ std::vector<int> playOrder(const std::vector<Measure>& m) {
       }
     }
     if (x.backward && !jumped) {
-      int& count = taken[static_cast<size_t>(i)];
-      if (count + 1 < x.times) {
-        ++count;
-        pass = count + 1;
+      if (pass < std::max(x.times, sectionPasses[static_cast<size_t>(i)])) {
+        ++pass;
         i = repeatStart;
         cameBack = true;
         continue;
       }
-      count = 0;
-      repeatStart = i + 1;
+      sectionFrom(i + 1);
+    } else if (i == closing) {
+      sectionFrom(i + 1);
     }
     if (!jumped && x.dacapo) {
       jumped = true;
@@ -296,7 +325,7 @@ bool ScorePlayback::load(const std::string& musicXml) {
         const int index = stepIndex(pitch.child_value("step")[0]);
         if (index < 0) continue;
         const int octave = std::atoi(pitch.child_value("octave"));
-        const int alter = static_cast<int>(std::lround(std::atof(pitch.child_value("alter"))));
+        const int alter = static_cast<int>(std::lround(readNumber(pitch.child_value("alter"))));
         o.pitch = 12 * (octave + 1) + semitoneOf(index) + alter;
         // An accidental over or under the sign names the neighbour's.
         int upperAlter = 99, lowerAlter = 99;

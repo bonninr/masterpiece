@@ -392,7 +392,7 @@ struct Voice {
   float releaseGain = 1.0f; // envelope during release crossfade
   // The release sample's own level, as GrandOrgue sets it at a note-off: lower
   // for a key let go during the attack, and falling to silence for a staccato
-  // note. Applied a block at a time; 1 and no fall unless switched on.
+  // note: in a line through each block. 1 and no fall unless switched on.
   float releaseLevel = 1.0f;
   float releaseLevelStep = 0.0f;  // fall per frame
   // The longest release its rank allows, in milliseconds; 0 is any (#1784).
@@ -1185,6 +1185,11 @@ public:
   // How many buses renderBuses() is given, so each thread has room for a
   // share of every one. Off the audio thread; restarts the threads.
   void setBusCount(int buses);
+  // There are `outputs` mixer outputs from the next block on. What sounds on
+  // one that is gone, or is still to begin there, goes on where `where` sends
+  // its pipe: a voice that no output renders is silent and never ends. Not
+  // while a block renders.
+  void keepToOutputs(int outputs, const std::function<int(Id pipeId)>& where);
   // Advance the block counter once per audio block. render() does this itself
   // when called for all voices; a caller rendering bus by bus must call it
   // exactly once instead, or voice ages drift by the number of buses.

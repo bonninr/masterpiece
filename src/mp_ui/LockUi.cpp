@@ -27,11 +27,19 @@ void askCode(const juce::String& title, const juce::String& text, const juce::St
 }
 
 void askToOpen(MasterpieceProcessor& proc, std::function<void()> then, bool wrongBefore = false) {
+  // A host can take the plug-in away with the question open.
+  const auto there = [alive = proc.aliveToken()] {
+    const auto token = alive.lock();
+    return token != nullptr && token->load();
+  };
   askCode(TRANS("Settings locked"),
           wrongBefore ? TRANS("That code is not right. Try again.") : TRANS("Type the code to change them."),
-          TRANS("Unlock"), true, [&proc, then](const juce::String& code) {
+          TRANS("Unlock"), true, [&proc, then, there](const juce::String& code) {
+            if (!there()) return true;
             if (!proc.settingsLock().open(code)) {
-              juce::MessageManager::callAsync([&proc, then] { askToOpen(proc, then, true); });
+              juce::MessageManager::callAsync([&proc, then, there] {
+                if (there()) askToOpen(proc, then, true);
+              });
               return false;
             }
             if (then) juce::MessageManager::callAsync(then);

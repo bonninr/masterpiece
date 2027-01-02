@@ -63,8 +63,8 @@ bool restore(const juce::File& zip, const juce::File& root, const juce::String& 
 enum Part { MidiMap = 1, Combinations = 2, MixerAndVoicing = 4 };
 // Copies those parts of organ `from`'s settings to organ `to`, replacing
 // `to`'s own; `to`'s files are saved to backups/ first. The mixer and
-// voicing are the route and voicing lines of the .mporgan file; the rest of
-// `to`'s file is kept.
+// voicing are the routes, mixes, faders, voicing and tremulant rates of the
+// .mporgan file; the rest of `to`'s file is kept.
 bool copy(const juce::File& root, const juce::String& from, const juce::String& to, int parts,
           const juce::String& program, juce::File& backup, juce::String& error);
 // Forgets everything kept for one organ, which opens as new from then on

@@ -80,8 +80,9 @@ std::vector<Id> stopGateSwitches(const OrganModel& model, const std::set<Id>& ca
 
 // The report to copy: the computer, the organ, the table, the best setup.
 juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceCheck& c);
-// Sets the best setup as the player's settings, saved.
-void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s);
+// Sets the best setup as the player's settings, saved. `effects`: the bypass
+// of the effects too, which is the organ's.
+void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s, bool effects = true);
 // The voices the best run sounded, as the player's polyphony limit, saved:
 // the limit the computer reached when a late block ended it, and never
 // lower than the limit already set when the chord ran out of keys first.
@@ -114,6 +115,8 @@ private:
 class PerformanceCheckWindow : public juce::DocumentWindow {
 public:
   explicit PerformanceCheckWindow(MasterpieceProcessor& p);
+  // A check under way ends: the registration and the settings are back.
+  void stop();
   void closeButtonPressed() override;
 };
 
@@ -141,7 +144,7 @@ public:
   void start();
   // Stopped: the best measured so far applied.
   void stop();
-  bool running() const { return phase_ == Phase::Preparing || phase_ == Phase::Measuring; }
+  bool running() const { return phase_ != Phase::Idle && phase_ != Phase::Done; }
   // Each change of what it does, in words, on the message thread.
   std::function<void(const juce::String&)> onStatus;
   std::function<void()> onDone;
@@ -160,19 +163,25 @@ public:
   void restorePrevious();
   // Whether the run under way plays through the sound card.
   bool throughCard() const { return card_ != nullptr; }
+  bool smallOrganForTest = false;
 
 private:
-  enum class Phase { Idle, Preparing, Measuring, Done };
+  // Waiting: for an organ that loads into the player's engine.
+  enum class Phase { Idle, Preparing, Waiting, Measuring, Done };
   void estimate(int64_t nowMs);
   void launch();
   void sampleConditions();
   void timerCallback() override;
   void prepared(const juce::File& organ, const juce::String& error);
+  void measure();
+  void endMeasuring();
+  void removeBench();
   void finish();
   void say(const juce::String& s) { if (onStatus) onStatus(s); }
 
   MasterpieceProcessor& player_;
   Phase phase_ = Phase::Idle;
+  juce::File folder_;  // the bench organ's
   std::unique_ptr<MasterpieceProcessor> bench_;
   std::unique_ptr<ProcessorPerfRig> rig_;
   std::unique_ptr<PerformanceCheck> check_;

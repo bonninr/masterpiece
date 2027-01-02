@@ -2,6 +2,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <set>
+
 namespace mp::ui {
 
 // Phones and tablets. One window at a time, filling the screen, worked by a
@@ -50,13 +52,14 @@ public:
     at_ = at;
     held_ = false;
     host_ = host;
+    from_ = onScreen(at);
     ringShown_ = false;
     startTimer(kMs / 2);
   }
   // A finger that moves is sliding or scrolling. True while it is still
-  // where it pressed.
+  // where it pressed: on the screen, as a page that scrolls takes `host` along.
   bool moved(juce::Point<int> to) {
-    if (isTimerRunning() && to.getDistanceFrom(at_) > 8) end();
+    if (isTimerRunning() && onScreen(to).getDistanceFrom(from_) > 8) end();
     return isTimerRunning();
   }
   void end() {
@@ -112,6 +115,7 @@ private:
     }
     fire();
   }
+  juce::Point<int> onScreen(juce::Point<int> p) const { return host_ != nullptr ? host_->localPointToGlobal(p) : p; }
   void showRing() {
     if (host_ == nullptr) return;
     ring_ = std::make_unique<Ring>();
@@ -123,11 +127,60 @@ private:
     if (ring_ != nullptr && ring_->getParentComponent() != nullptr) ring_->getParentComponent()->removeChildComponent(ring_.get());
     ring_.reset();
   }
-  juce::Point<int> at_;
+  juce::Point<int> at_, from_;
   bool held_ = false;
   bool ringShown_ = false;
   juce::Component::SafePointer<juce::Component> host_;
   std::unique_ptr<Ring> ring_;
+};
+
+// Which of several on the screen: the mouse 0, the fingers 1 and up, a pen
+// 1000. Down: pressed still, as far as the system has told.
+inline int fingerOf(const juce::MouseInputSource& s) {
+  return s.isTouch() ? 1 + s.getIndex() : s.getType() == juce::MouseInputSource::InputSourceType::pen ? 1000 : 0;
+}
+inline int fingerOf(const juce::MouseEvent& e) { return fingerOf(e.source); }
+bool fingerDown(int finger);
+
+// For what one finger works at a time: the first one down has it until it
+// lifts, and another, or the same one reported twice, does nothing.
+class OneFinger {
+public:
+  bool down(const juce::MouseEvent& e) {
+    if (finger_ >= 0 && !has(e) && fingerDown(finger_)) return false;
+    finger_ = fingerOf(e);
+    return true;
+  }
+  bool has(const juce::MouseEvent& e) const { return finger_ == fingerOf(e); }
+  bool up(const juce::MouseEvent& e) {
+    if (!has(e)) return false;
+    finger_ = -1;
+    return true;
+  }
+
+private:
+  int finger_ = -1;
+};
+
+// A finger on a page longer than its window: it moves the page.
+bool fingerScrolls(const juce::MouseEvent& e);
+
+// A page that scrolls takes along what the finger pressed, which then lies
+// under the finger as it lifts: JUCE clicked that button, and the stop of a
+// panel or the organ in a list was chosen. While one of these exists, a finger
+// that moved its page clicks no button, in any window. What is no button asks
+// moved().
+class FingerScroll : private juce::MouseListener {
+public:
+  FingerScroll() { juce::Desktop::getInstance().addGlobalMouseListener(this); }
+  ~FingerScroll() override { juce::Desktop::getInstance().removeGlobalMouseListener(this); }
+  bool moved(const juce::MouseEvent& e) const { return fingers_.count(fingerOf(e)) != 0 || movesPage(e); }
+
+private:
+  static bool movesPage(const juce::MouseEvent& e);
+  void mouseDown(const juce::MouseEvent& e) override { fingers_.erase(fingerOf(e)); }
+  void mouseDrag(const juce::MouseEvent& e) override;
+  std::set<int> fingers_;  // those that moved a page since they went down
 };
 
 // A component with a long press of its own, for a test to fire.
@@ -435,6 +488,12 @@ juce::File pickedFile(const juce::FileChooser& chooser);
 // nothing on Android.
 bool savePicked(const juce::FileChooser& chooser, const juce::String& extension,
                 const std::function<bool(const juce::File&)>& write, juce::File* saved = nullptr);
+
+// The file a chosen name stands for. The ending goes after the whole name:
+// "St. Anne" has a point in it and no ending. The chooser asked about a file
+// of the name given, so one that has this name already is kept, and the new
+// one is numbered.
+juce::File withEnding(const juce::File& chosen, const juce::String& extension);
 
 // What the two above do with a document. `name`: what the copy is called.
 // Another file of that name in the folder is left alone.

@@ -13,11 +13,11 @@
 //
 // JUCE-free and engine-free, so the fast tests can check it.
 #pragma once
+#include "../mp_core/LowerCase.h"
 #include "../mp_core/OrganModel.h"
 #include "PlayerCombinations.h"
 
 #include <algorithm>
-#include <cctype>
 #include <string>
 #include <vector>
 
@@ -34,8 +34,7 @@ namespace pedal_coupling {
 // Pedal in the languages organs are labelled in: pedal, pedale, pedaal,
 // p\xc3\xa9dale, pedalier, and the short "Ped." of a jamb.
 inline bool namedPedal(const std::string& name) {
-  std::string n;
-  for (char c : name) n.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  const std::string n = lowerCase(name);
   for (const char* word : {"pedal", "pedaal", "p\xc3\xa9" "dal", "ped."})
     if (n.find(word) != std::string::npos) return true;
   return n == "ped" || n == "p";
@@ -45,8 +44,7 @@ inline bool namedPedal(const std::string& name) {
 // Hauptwerk, Hoofdwerk, Huvudverk, Hovedv\xc3\xa6rk, Grand'Organo, Gran \xc3\x93rgano, and
 // the short "G.O.".
 inline bool namedGreat(const std::string& name) {
-  std::string n;
-  for (char c : name) n.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  const std::string n = lowerCase(name);
   for (const char* word : {"great", "grand orgue", "grand-orgue", "grand'orgue", "hauptwerk", "hoofdwerk",
                            "huvudverk", "hovedv", "grand'organo", "grande organo", "organo grande", "gran organo",
                            "gran \xc3\xb3rgano", "g.o."})
