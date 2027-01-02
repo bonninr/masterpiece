@@ -239,44 +239,5 @@ if(NOT contents MATCHES "askForFullScreen")
         peer->updateOtherWindows();
 ]=] contents "${contents}")
 
-  # The experiment: 2 sends no size along with the request, 5 marks the window before it is shown.
-  set(first [=[
-        setMinimised (false);
-
-        if (fullScreen != shouldBeFullScreen)
-        {
-            const auto usingNativeTitleBar = ((getStyleFlags() & windowHasTitleBar) != 0);
-]=])
-  string(FIND "${contents}" "${first}" at)
-  if(at EQUAL -1)
-    message(FATAL_ERROR "first does not fit")
-  endif()
-  string(REPLACE "${first}" [=[
-        const auto ways = SystemStats::getEnvironmentVariable ("MP_START", {});
-
-        if (ways.containsChar ('5') && shouldBeFullScreen)
-        {
-            auto* symbols = X11Symbols::getInstance();
-            auto* display = XWindowSystem::getInstance()->getDisplay();
-            XWindowSystemUtilities::ScopedXLock xLock;
-            XWindowAttributes attributes;
-
-            if (symbols->xGetWindowAttributes (display, windowH, &attributes) && attributes.map_state == IsUnmapped)
-            {
-                const ::Atom marks[] { XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_MAXIMIZED_HORZ"),
-                                       XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_MAXIMIZED_VERT") };
-                symbols->xChangeProperty (display, windowH, XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE"),
-                                          XA_ATOM, 32, PropModeReplace, reinterpret_cast<const unsigned char*> (marks), 2);
-                Logger::writeToLog ("start: marked before it is shown");
-            }
-        }
-
-        setMinimised (false);
-
-        if (fullScreen != shouldBeFullScreen)
-        {
-            const auto usingNativeTitleBar = ((getStyleFlags() & windowHasTitleBar) != 0);
-            const ScopedValueSetter<bool> scope { inConfigureNotifyHandler, inConfigureNotifyHandler || (ways.containsChar ('2') && usingNativeTitleBar && shouldBeFullScreen) };
-]=] contents "${contents}")
   file(WRITE "${source}" "${contents}")
 endif()
