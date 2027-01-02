@@ -19,7 +19,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { wm: xfwm4, package: xfwm4 }
+          - { wm: openbox, package: openbox }
+          - { wm: metacity, package: metacity }
+          - { wm: marco, package: marco mate-settings-daemon-common mate-desktop-common }
+          - { wm: mutter, package: mutter }
           - { wm: muffin, package: muffin cinnamon-desktop-data cinnamon-settings-daemon }
+          - { wm: kwin, package: kwin-x11 }
     steps:
       - uses: actions/checkout@v4
         with:

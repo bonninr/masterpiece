@@ -28,6 +28,8 @@ P
 shot() { import -window root "$O/$WM-$1.png"; }
 scene() { # <name> <settings window's title> <menu x> <item x> <item y> <button x> <button y> <file dialog's title>
   local s c r p
+  # Full screen the menus come once the mouse is at the top edge.
+  [ -n "$FULL" ] && { xdotool mousemove $3 400; sleep 0.3; xdotool mousemove $3 0; sleep 0.8; shot "$N-$1-band"; }
   click $main $3 18; sleep 1; click $main $4 $5; s=$(await "$2\"" 24)
   [ -z "$s" ] && { shot "$N-$1-none"; echo "$WM | $N | $1 | no such window"; xdotool key Escape Escape; return; }
   sleep 1; click $s $6 $7; c=$(await "$8" 40); sleep 1; shot "$N-$1-dialog"
@@ -44,10 +46,13 @@ for a in "$@"; do
   printf 'samplecache 0\ncompress 0\nupdatecheck 0\n' > "$HOME/.config/Masterpiece/settings.mpglobal"
   printf '# Masterpiece per-organ settings\n' > "$HOME/.config/Masterpiece/organs/Two-Screens-4711.mporgan"
   printf 'pcm.!default { type null }\nctl.!default { type null }\n' > "$HOME/.asoundrc"
-  "${a#*=}" --odf "$PWD/two/OrganDefinitions/TwoScreens.Organ_Hauptwerk_xml" > "$O/$WM-$N.out" 2>&1 & prog=$!
-  main=$(await "Two Screens" 120); [ -z "$main" ] && { shot "$N-start"; echo "$WM | $N | the program shows no window"; kill $prog; continue; }
-  sleep 2; shot "$N-start"
-  scene settings "\"Settings" 200 215 47 892 250 "sample cache be written"
-  scene organ-settings "\"Organ settings" 83 102 135 106 120 "Choose an impulse response"
-  kill $prog; wait $prog 2>/dev/null
+  for FULL in "" --fullscreen; do
+    f=${FULL:+full-}
+    "${a#*=}" --odf "$PWD/two/OrganDefinitions/TwoScreens.Organ_Hauptwerk_xml" $FULL > "$O/$WM-$N.out" 2>&1 & prog=$!
+    main=$(await "Two Screens" 120); [ -z "$main" ] && { shot "$N-${f}start"; echo "$WM | $N | ${f}the program shows no window"; kill $prog; continue; }
+    sleep 3; shot "$N-${f}start"; [ -n "$FULL" ] && echo "$WM | $N | full screen: $(xwininfo -id $main | awk '/Width/{w=$2} /Height/{h=$2} END{print w "x" h}') at $(at $main)"
+    scene ${f}settings "\"Settings" 200 215 47 892 250 "sample cache be written"
+    scene ${f}organ-settings "\"Organ settings" 83 102 135 106 120 "Choose an impulse response"
+    kill $prog; wait $prog 2>/dev/null
+  done
 done
