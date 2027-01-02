@@ -544,6 +544,15 @@ public:
   // Waits for the samples on their way in, or with `abandon` stops them
   // where they are, for another load or at quit.
   void finishFill(bool abandon);
+  // A render faster than real time: it reads the samples it plays itself
+  // (bring), and a cache being written does not wait for silence. Called once
+  // finishFill(false) is through. Any thread.
+  void setRendering(bool on) { rendering_.store(on); }
+  // Such a render, on its own thread: reads a sample left on the disk. The
+  // least used ones make room for it, those `reading` does not name. False
+  // when that is not enough, or the sample is damaged.
+  using Readers = std::function<void(std::unordered_set<const SampleBuffer*>&)>;
+  bool bring(Id sampleId, const Readers& reading);
   // Nothing more is read while `on`: the program is in the background on a
   // phone that ends an app busy there.
   void holdFill(bool on) { fillHeld_.store(on); }
@@ -825,6 +834,11 @@ private:
   // The threads that stay with an organ larger than the memory.
   void keepMostUsed(Fill& fill, LoadRoom& work);
   bool makeRoom(Fill& fill, int64_t bytes);
+  bool letGoUnread(Fill& fill, int64_t bytes, const Readers& reading);
+  // One sample read and put in place, once `room` has let go of others for it.
+  enum class Came { Yes, NoRoom, Damaged };
+  Came bringIn(Fill& fill, size_t slot, LoadRoom& work, const std::function<bool(int64_t)>& room);
+  std::atomic<bool> rendering_{false};
   std::function<uint64_t()> blockCount_;
   std::function<void()> beforeFree_;
   // The samples still on their way, for the cache being written.
@@ -867,7 +881,8 @@ private:
   CachePace cachePace_;
   std::shared_ptr<Beside> beside_;  // the load's own, while it runs
   std::function<bool()> cacheBusy_, playing_;
-  bool playing() const { return playing_ ? playing_() : cacheBusy_ && cacheBusy_(); }
+  // Somebody plays, and the cache write waits; not for a render.
+  bool playing() const { return !rendering_.load() && (playing_ ? playing_() : cacheBusy_ && cacheBusy_()); }
 
 
   // Static, so everything it depends on arrives as an argument: `loadMono`

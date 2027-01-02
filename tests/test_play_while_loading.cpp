@@ -634,13 +634,13 @@ public:
 };
 static MemoryFullTest g_memoryFull;
 
-// Eight pipes of one stop, a file each.
-juce::File writeEight(const juce::File& root, int frames = 48000) {
+// Eight pipes of one stop, a file each; with `releaseFrames` a release each.
+juce::File writeEight(const juce::File& root, int frames = 48000, int releaseFrames = 0) {
   const auto defs = root.getChildFile("OrganDefinitions");
   const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
   defs.createDirectory();
   pkg.createDirectory();
-  juce::String samples, pipes, layers, attacks;
+  juce::String samples, pipes, layers, attacks, releases;
   for (int i = 0; i < 8; ++i) {
     const juce::String file = "p" + juce::String(i) + ".wav";
     writeLoop(pkg.getChildFile(file), 220.0 + 20.0 * i, frames, 24);
@@ -651,6 +651,12 @@ juce::File writeEight(const juce::File& root, int frames = 48000) {
     layers << "<Pipe_SoundEngine01_Layer><LayerID>" << 401 + i << "</LayerID><PipeID>" << 301 + i << "</PipeID></Pipe_SoundEngine01_Layer>";
     attacks << "<Pipe_SoundEngine01_AttackSample><UniqueID>" << 501 + i << "</UniqueID><LayerID>" << 401 + i << "</LayerID><SampleID>"
             << 101 + i << "</SampleID></Pipe_SoundEngine01_AttackSample>";
+    if (releaseFrames <= 0) continue;
+    writeLoop(pkg.getChildFile("r" + file), 225.0 + 20.0 * i, releaseFrames, 24);
+    samples << "<Sample><SampleID>" << 121 + i << "</SampleID><InstallationPackageID>1</InstallationPackageID><SampleFilename>r" << file
+            << "</SampleFilename></Sample>";
+    releases << "<Pipe_SoundEngine01_ReleaseSample><UniqueID>" << 601 + i << "</UniqueID><LayerID>" << 401 + i << "</LayerID><SampleID>"
+             << 121 + i << "</SampleID></Pipe_SoundEngine01_ReleaseSample>";
   }
   const auto odf = defs.getChildFile("eight.Organ_Hauptwerk_xml");
   odf.replaceWithText(
@@ -664,6 +670,7 @@ juce::File writeEight(const juce::File& root, int frames = 48000) {
       "<ObjectList ObjectType=\"Pipe_SoundEngine01\">" + pipes + "</ObjectList>"
       "<ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\">" + layers + "</ObjectList>"
       "<ObjectList ObjectType=\"Pipe_SoundEngine01_AttackSample\">" + attacks + "</ObjectList>"
+      "<ObjectList ObjectType=\"Pipe_SoundEngine01_ReleaseSample\">" + releases + "</ObjectList>"
       "<ObjectList ObjectType=\"Keyboard\"><Keyboard><KeyboardID>701</KeyboardID><Name>I</Name>"
       "<DefaultInputOutputKeyboardAsgnCode>1</DefaultInputOutputKeyboardAsgnCode>"
       "<KeyGen_NumberOfKeys>61</KeyGen_NumberOfKeys><KeyGen_MIDINoteNumberOfFirstKey>36</KeyGen_MIDINoteNumberOfFirstKey></Keyboard></ObjectList>"
@@ -1164,6 +1171,97 @@ public:
   }
 };
 static KeyOnDiskTest g_keyOnDisk;
+
+// A bounce of an organ larger than the memory, without a silent moment in
+// it: every pipe starts in its place and goes into its own release, as with
+// the whole organ in memory, and the memory stays within its limit.
+class BouncePastMemoryTest final : public mp::test::Test {
+public:
+  BouncePastMemoryTest() : Test("functional.load.bounce-past-memory", Category::Functional) {}
+
+  struct Take {
+    std::vector<float> sound;
+    int onDisk = 0;
+    int64_t most = 0;  // bytes of samples in memory
+    bool fromCache = false;
+  };
+
+  static Take bounce(const juce::File& odf, int extraMB) {
+    Take t;
+    mp::MasterpieceProcessor p;
+    p.setCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+    p.prepareToPlay(48000.0, 256);
+    p.memoryProbe = [] { return int64_t{1} << 40; };
+    const int64_t voices = p.voicePoolBytes(p.voicePool(), mp::MasterpieceProcessor::kShortestRingSeconds);
+    p.overrideMemoryLimitMB(static_cast<int>(voices / (1024 * 1024)) + extraMB);
+    MP_CHECK(p.loadOrgan(odf, 0, false).ok, "the organ opens");
+    p.setStopEngaged(901, true);
+    p.finishLoadingSamples();
+    while (p.cacheWriting()) juce::Thread::sleep(5);
+    t.onDisk = p.samplesLeftOnDisk().samples;
+    t.fromCache = p.sampleLibrary().cacheBytesRead() > 0;
+    p.prepareToPlay(48000.0, 256);
+    p.setNonRealtime(true);
+    const auto block = [&](std::initializer_list<juce::MidiMessage> messages) {
+      juce::MidiBuffer midi;
+      for (const auto& m : messages) midi.addEvent(m, 0);
+      juce::AudioBuffer<float> buf(2, 256);
+      buf.clear();
+      p.processBlock(buf, midi);
+      t.sound.insert(t.sound.end(), buf.getReadPointer(0), buf.getReadPointer(0) + 256);
+      int64_t here = 0;
+      for (int i = 0; i < 8; ++i)
+        for (const int id : {101 + i, 121 + i})
+          if (const auto* s = p.sampleLibrary().describe(id); s->here()) here += s->residentBytes();
+      t.most = std::max(t.most, here);
+    };
+    // Every key three times, each let go once the next one sounds.
+    int before = 0;
+    for (int step = 0; step < 24; ++step) {
+      const int key = 36 + step * 5 % 8;
+      block({juce::MidiMessage::noteOn(1, key, 0.8f)});
+      for (int b = 0; b < 5; ++b) block({});
+      if (before != 0) block({juce::MidiMessage::noteOff(1, before)});
+      for (int b = 0; b < 20; ++b) block({});
+      before = key;
+    }
+    block({juce::MidiMessage::noteOff(1, before)});
+    for (int b = 0; b < 100; ++b) block({});
+    p.setNonRealtime(false);
+    return t;
+  }
+
+  void run() override {
+    Room room;
+    const juce::File odf = writeEight(room.dir, 480000, 12000);
+    const auto suiteCache = mp::MasterpieceProcessor::defaultCacheDirectory();
+    const auto cache = room.dir.getChildFile("cache");
+    cache.createDirectory();
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(cache);
+    const Take whole = bounce(odf, 1000);
+    MP_CHECK(whole.onDisk == 0, "with room for it the whole organ is in memory");
+    for (const bool fromCache : {false, true}) {
+      const std::string what = fromCache ? "from the cache: " : "from the files: ";
+      if (!fromCache) {
+        cache.deleteRecursively();
+        cache.createDirectory();
+      }
+      const Take part = bounce(odf, 6);
+      MP_CHECK(part.fromCache == fromCache, what + "read from there");
+      MP_CHECK(part.onDisk > 3, what + "most pipes are on the disk: " + std::to_string(part.onDisk) + " samples");
+      MP_CHECK(part.most < 6 * 1024 * 1024, what + "the memory stays within its limit: " + std::to_string(part.most) + " bytes");
+      // A release chosen at the note-off is added to the sum in another order
+      // than one chosen while it renders: the last bit may differ.
+      size_t at = 0;
+      while (at < whole.sound.size() && at < part.sound.size() && std::fabs(whole.sound[at] - part.sound[at]) < 1.0e-6f) ++at;
+      MP_CHECK(part.sound.size() == whole.sound.size() && at == whole.sound.size(),
+               what + "it sounds as with the organ in memory, up to frame " + std::to_string(at) + " of " +
+                   std::to_string(whole.sound.size()));
+    }
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(suiteCache);
+  }
+};
+static BouncePastMemoryTest g_bouncePastMemory;
 
 // How soon a real organ opens from its cache, run by hand: MP_PROBE_ODF names
 // the definition. A first load writes the cache, packed with Adaptive, and a

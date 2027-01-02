@@ -4310,6 +4310,10 @@ struct SampleLibrary::Fill {
   // player who goes on playing kept finishFill() waiting for ever.
   std::atomic<bool> settled{false};
   size_t settleAt = 0;  // `file` held
+  // Held by whoever brings a sample in with the memory full: the thread that
+  // serves the keys, or a render that reads for itself.
+  std::mutex turn;
+  std::unique_ptr<LoadRoom> work;  // such a render's own; `turn` held
   // Kept free for the samples keys ask for.
   int64_t aside() const {
     if (budget <= 0) return int64_t{256} << 20;
@@ -4337,6 +4341,28 @@ struct SampleLibrary::Fill {
   std::atomic<bool> memoryOut{false};
   std::vector<std::thread> threads;
   std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+
+  // A sample leaves in two steps, each with `file` held: first it is said not
+  // to be here, and how large it was; its memory goes once nobody reads it.
+  int64_t leave(uint32_t slot) {
+    SampleBuffer& buf = *slots[slot].buf;
+    const int64_t size = buf.residentBytes();
+    buf.comingBytes = size;
+    buf.comingCoded = buf.coded != nullptr;
+    buf.arrival.here.store(false);
+    return size;
+  }
+  void letGo(uint32_t slot) {
+    SampleBuffer& buf = *slots[slot].buf;
+    decltype(buf.pcm16)().swap(buf.pcm16);
+    decltype(buf.pcm24)().swap(buf.pcm24);
+    decltype(buf.pcm20)().swap(buf.pcm20);
+    decltype(buf.frames)().swap(buf.frames);
+    buf.coded.reset();
+    slots[slot].taken = false;
+    left.fetch_add(1);
+    bytesLeft.fetch_add(slots[slot].bytes);
+  }
 
   // The slot to read next, or -1 when each has a thread. `file` held.
   int64_t take(bool firstOnly) {
@@ -5540,20 +5566,15 @@ bool SampleLibrary::makeRoom(Fill& fill, int64_t bytes) {
     const std::lock_guard<std::mutex> lock(fill.file);
     while (!fill.held_.empty() && freed < bytes) {
       const uint32_t slot = fill.held_.front();
-      SampleBuffer& buf = *fill.slots[slot].buf;
-      const int64_t size = buf.residentBytes();
-      buf.comingBytes = size;
-      buf.comingCoded = buf.coded != nullptr;
       fill.held_.pop_front();
-      buf.arrival.here.store(false);
+      freed += fill.leave(slot);
       going.push_back(slot);
-      freed += size;
     }
   }
   if (going.empty()) return false;
   const uint64_t from = blockCount_ ? blockCount_() : 0;
   bool quiet = false;
-  for (int waited = 0; waited < 200 && !fill.stop.load(); ++waited) {
+  for (int waited = 0; waited < 200 && !fill.stop.load() && !rendering_.load(); ++waited) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     if (cacheBusy_ && cacheBusy_()) break;
     if (blockCount_ ? blockCount_() >= from + 3 : waited >= 5) {
@@ -5572,26 +5593,131 @@ bool SampleLibrary::makeRoom(Fill& fill, int64_t bytes) {
     }
     return false;
   }
-  for (const uint32_t slot : going) {
-    SampleBuffer& buf = *fill.slots[slot].buf;
-    decltype(buf.pcm16)().swap(buf.pcm16);
-    decltype(buf.pcm24)().swap(buf.pcm24);
-    decltype(buf.pcm20)().swap(buf.pcm20);
-    decltype(buf.frames)().swap(buf.frames);
-    buf.coded.reset();
-    fill.slots[slot].taken = false;
-    fill.left.fetch_add(1);
-    fill.bytesLeft.fetch_add(fill.slots[slot].bytes);
-  }
+  for (const uint32_t slot : going) fill.letGo(slot);
   fill.used.fetch_sub(freed);
   return true;
 }
 
-void SampleLibrary::keepMostUsed(Fill& fill, LoadRoom& work) {
-  std::unique_ptr<char[]> shared;
+// The same for a render that waits here meanwhile, sounding or not: its
+// voices stand still, and say which samples they read.
+bool SampleLibrary::letGoUnread(Fill& fill, int64_t bytes, const Readers& reading) {
+  // The cache being written reads them too.
+  while (cacheWriting_.load() && !fill.stop.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  std::unordered_set<const SampleBuffer*> read;
+  reading(read);
+  std::vector<uint32_t> going;
+  int64_t freed = 0;
+  {
+    const std::lock_guard<std::mutex> lock(fill.file);
+    std::deque<uint32_t> kept;
+    while (!fill.held_.empty() && freed < bytes) {
+      const uint32_t slot = fill.held_.front();
+      fill.held_.pop_front();
+      if (read.count(fill.slots[slot].buf.get()) != 0) {
+        kept.push_back(slot);
+        continue;
+      }
+      freed += fill.leave(slot);
+      going.push_back(slot);
+    }
+    fill.held_.insert(fill.held_.begin(), kept.begin(), kept.end());
+  }
+  if (going.empty()) return false;
+  // As above: the window adds up the samples' sizes now and then.
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  if (beforeFree_) beforeFree_();
+  const std::lock_guard<std::mutex> lock(fill.file);
+  for (const uint32_t slot : going) fill.letGo(slot);
+  fill.used.fetch_sub(freed);
+  return true;
+}
+
+SampleLibrary::Came SampleLibrary::bringIn(Fill& fill, size_t slot, LoadRoom& work,
+                                           const std::function<bool(int64_t)>& room) {
+  Fill::Slot& s = fill.slots[slot];
+  const auto within = [&](int64_t bytes) { return fill.budget <= 0 || fill.used.load() + bytes <= fill.budget; };
+  const auto noRoom = [&] {
+    const std::lock_guard<std::mutex> lock(fill.file);
+    s.taken = false;
+    return Came::NoRoom;
+  };
+  // Its size here is an estimate. With nothing left to let go it is read
+  // all the same, and weighed below for what it really takes.
+  const auto nothingHeld = [&] {
+    const std::lock_guard<std::mutex> lock(fill.file);
+    return fill.held_.empty();
+  };
+  if (!fill.fits(s.bytes, 0) && (!room(s.bytes + fill.aside() / 2) || !within(s.bytes)) && !nothingHeld())
+    return noRoom();
+  bool read = false;
   CacheRecord r;
-  const auto room = [](int64_t) { return true; };
+  if (fill.fromFiles()) {
+    // A file that throws costs its own sample; refused memory, the thread.
+    try {
+      read = readJob(fill, slot, work, r.buf);
+    } catch (const std::bad_alloc&) {
+      throw;
+    } catch (...) {
+    }
+  } else {
+    std::unique_ptr<char[]> shared;
+    {
+      const std::lock_guard<std::mutex> lock(fill.file);
+      fill.is.clear();
+      fill.is.seekg(static_cast<std::streamoff>(s.at));
+      read = readRecord(fill.is, fill.version, fill.fileBytes, r, shared, [](int64_t) { return true; }) &&
+             r.id == s.id && r.buf != nullptr;
+    }
+    read = read && keepRecord(r) && r.buf->pcmScale == s.buf->pcmScale;
+  }
+  if (!read || !sameShape(*r.buf, *s.buf, fill.fromFiles())) {
+    // Left taken: a damaged sample is not read over and over.
+    if (fill.damaged.fetch_add(1) == 0) fillFailed_.store(true);
+    return Came::Damaged;
+  }
+  // Its size was an estimate until now: room for what it really takes.
+  const int64_t takes = r.buf->residentBytes();
+  if (!within(takes) && (!room(fill.used.load() + takes - fill.budget) || !within(takes))) return noRoom();
+  const std::lock_guard<std::mutex> lock(fill.file);
+  fill.used.fetch_add(takes);
+  putInPlace(*s.buf, *r.buf);
+  fill.held_.push_back(static_cast<uint32_t>(slot));
+  fill.left.fetch_sub(1);
+  fill.bytesLeft.fetch_sub(s.bytes);
+  return Came::Yes;
+}
+
+bool SampleLibrary::bring(Id sampleId, const Readers& reading) {
+  Fill* const fill = fill_.load(std::memory_order_acquire);
+  const SampleBuffer* const buf = describe(sampleId);
+  if (fill == nullptr || buf == nullptr || !fill->full.load() || fill->stop.load()) return false;
+  const std::lock_guard<std::mutex> turn(fill->turn);
+  if (buf->here()) return true;
+  const auto slot = static_cast<size_t>(buf->coming);
+  if (slot >= fill->slots.size() || fill->slots[slot].buf.get() != buf) return false;
+  const auto taken = [&](bool now) {
+    const std::lock_guard<std::mutex> lock(fill->file);
+    return std::exchange(fill->slots[slot].taken, now);
+  };
+  if (taken(true)) return false;  // damaged
+  try {
+    if (fill->work == nullptr) fill->work = std::make_unique<LoadRoom>();
+    return bringIn(*fill, slot, *fill->work, [&](int64_t bytes) { return letGoUnread(*fill, bytes, reading); }) == Came::Yes;
+  } catch (...) {
+    taken(false);  // memory refused
+    return false;
+  }
+}
+
+void SampleLibrary::keepMostUsed(Fill& fill, LoadRoom& work) {
   while (!fill.stop.load()) {
+    // A render that reads for itself: nothing to do beside it. The first
+    // samples come in all the same, finishFill() waits for them.
+    if (rendering_.load() && fill.settled.load()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(4));
+      continue;
+    }
+    const std::lock_guard<std::mutex> turn(fill.turn);
     int64_t slot = -1;
     if (!fillHeld_.load()) {
       const std::lock_guard<std::mutex> lock(fill.file);
@@ -5609,56 +5735,9 @@ void SampleLibrary::keepMostUsed(Fill& fill, LoadRoom& work) {
       std::this_thread::sleep_for(std::chrono::milliseconds(4));
       continue;
     }
-    Fill::Slot& s = fill.slots[static_cast<size_t>(slot)];
-    const auto back = [&] {
-      const std::lock_guard<std::mutex> lock(fill.file);
-      s.taken = false;
-    };
-    const auto within = [&] { return fill.budget <= 0 || fill.used.load() + s.bytes <= fill.budget; };
-    // Its size here is an estimate. With nothing left to let go it is read
-    // all the same, and weighed below for what it really takes.
-    const auto nothingHeld = [&] {
-      const std::lock_guard<std::mutex> lock(fill.file);
-      return fill.held_.empty();
-    };
-    if (!fill.fits(s.bytes, 0) && (!makeRoom(fill, s.bytes + fill.aside() / 2) || !within()) && !nothingHeld()) {
-      // Asked for again as long as its key is down.
-      back();
+    // Without room it is asked for again as long as its key is down.
+    if (bringIn(fill, static_cast<size_t>(slot), work, [&](int64_t bytes) { return makeRoom(fill, bytes); }) == Came::NoRoom)
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
-      continue;
-    }
-    bool read = false;
-    r = CacheRecord{};
-    if (fill.fromFiles()) {
-      read = readJob(fill, static_cast<size_t>(slot), work, r.buf);
-    } else {
-      {
-        const std::lock_guard<std::mutex> lock(fill.file);
-        fill.is.clear();
-        fill.is.seekg(static_cast<std::streamoff>(s.at));
-        read = readRecord(fill.is, fill.version, fill.fileBytes, r, shared, room) && r.id == s.id && r.buf != nullptr;
-      }
-      read = read && keepRecord(r) && r.buf->pcmScale == s.buf->pcmScale;
-    }
-    if (!read || !sameShape(*r.buf, *s.buf, fill.fromFiles())) {
-      // Left taken: a damaged sample is not read over and over.
-      if (fill.damaged.fetch_add(1) == 0) fillFailed_.store(true);
-      continue;
-    }
-    // Its size was an estimate until now: room for what it really takes.
-    const int64_t takes = r.buf->residentBytes();
-    const auto takesRoom = [&] { return fill.budget <= 0 || fill.used.load() + takes <= fill.budget; };
-    if (!takesRoom() && (!makeRoom(fill, fill.used.load() + takes - fill.budget) || !takesRoom())) {
-      back();
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
-      continue;
-    }
-    const std::lock_guard<std::mutex> lock(fill.file);
-    fill.used.fetch_add(takes);
-    putInPlace(*s.buf, *r.buf);
-    fill.held_.push_back(static_cast<uint32_t>(slot));
-    fill.left.fetch_sub(1);
-    fill.bytesLeft.fetch_sub(s.bytes);
   }
 }
 

@@ -164,6 +164,10 @@ MasterpieceProcessor::MasterpieceProcessor()
   // Memory given back with the organ playing (LoadOrder::keepMostUsed).
   samples_.setBlockCount([this] { return blocksBegun_.load(); });
   samples_.setBeforeFree([this] { voices_.dropWants(); });
+  // A bounce of an organ larger than the memory (#1466).
+  voices_.setSampleBringer([this](Id id) {
+    return samples_.bring(id, [this](std::unordered_set<const SampleBuffer*>& read) { voices_.samplesRead(read); });
+  });
   clockKeeper_.log = [](const std::string& line) { juce::Logger::writeToLog(juce::String(line)); };
   blockHints_.log = clockKeeper_.log;
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
@@ -13910,6 +13914,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
       voices_.setFilling(false);
     }
   }
+  samples_.setRendering(offline);
   hostParams_->onBlock();
   readPluginBuses();
 

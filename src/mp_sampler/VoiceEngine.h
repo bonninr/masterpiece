@@ -42,6 +42,7 @@
 #include <mutex>
 #include <thread>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace mp {
@@ -781,6 +782,13 @@ public:
   void takeRelease(Id pipeId, const int32_t* slots, int count, int list);
   static constexpr int kAwaited = 1 << 30;
   void setSampleArriving(SampleArriving arriving) { arriving_ = std::move(arriving); }
+  // For a render faster than real time (setWaitForStreams), with samples left
+  // on the disk: reads one at once, on the audio thread. True when it is in
+  // memory then, and the pipe starts in its place.
+  using SampleBringer = std::function<bool(Id)>;
+  void setSampleBringer(SampleBringer bring) { bring_ = std::move(bring); }
+  // The samples whose frames a voice reads. Audio thread, between two events.
+  void samplesRead(std::unordered_set<const SampleBuffer*>& out) const;
   // On while samples are on their way in; any thread. Off, a start asks
   // nothing more than it always did.
   void setFilling(bool on) { filling_.store(on, std::memory_order_relaxed); }
@@ -2021,7 +2029,17 @@ private:
   uint64_t stealBlock_ = 0;
   SampleProvider provider_;
   SampleArriving arriving_;
+  SampleBringer bring_;
   std::atomic<bool> filling_{false};
+  bool bringsSamples() const {
+    return filling_.load(std::memory_order_relaxed) && waitsForStreams() && bring_ != nullptr;
+  }
+  // The sample, read now where the render can wait for it; null when it is
+  // not in memory.
+  const SampleBuffer* sampleNow(Id id) const {
+    const SampleBuffer* const buf = provider_ ? provider_(id) : nullptr;
+    return buf == nullptr && bringsSamples() && bring_(id) ? provider_(id) : buf;
+  }
   // The held keys whose pipe's sample is on its way in. The audio thread's
   // own; room made in prepare().
   struct Awaited {

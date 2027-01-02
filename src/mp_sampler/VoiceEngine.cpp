@@ -1138,11 +1138,19 @@ void VoiceEngine::askReleases(const PipeLayer& layer) const {
   for (const ReleaseSample& r : layer.releases) (void)provider_(r.sample.sampleId);
 }
 
+void VoiceEngine::samplesRead(std::unordered_set<const SampleBuffer*>& out) const {
+  for (const Voice& v : voices_) {
+    if (!v.active()) continue;
+    out.insert(v.buffer);
+    if (v.xfadeBuf != nullptr) out.insert(v.xfadeBuf);
+  }
+}
+
 void VoiceEngine::startAwaited() {
   for (size_t i = 0; i < awaited_.size();) {
     const VoiceStart& s = awaited_[i].start;
     const Id sample = s.layer->attacks[static_cast<size_t>(s.attackIndex)].sample.sampleId;
-    if (provider_(sample) == nullptr) {
+    if (sampleNow(sample) == nullptr) {
       // Still on its way, or its file was damaged and it never comes.
       if (filling_.load(std::memory_order_relaxed) && arriving_ && arriving_(sample)) ++i;
       else dropAwaited(i);
@@ -1179,8 +1187,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   const AttackSample& attack =
       start.layer->attacks[static_cast<size_t>(start.attackIndex)];
 
-  const SampleBuffer* buf =
-      provider_ ? provider_(attack.sample.sampleId) : nullptr;
+  const SampleBuffer* buf = sampleNow(attack.sample.sampleId);
   const bool filling = filling_.load(std::memory_order_relaxed);
   if (buf == nullptr || buf->numFrames <= 0) {
     // On its way in: the key waits for it. A noise does not, it would sound
@@ -1195,7 +1202,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     ++stats_.samplesMissing;
     return -1;
   }
-  if (filling) askReleases(*start.layer);
+  if (filling && !bringsSamples()) askReleases(*start.layer);
   // Held coded, and the pool was made without the windows to read it through.
   if (buf->coded != nullptr && windows_.empty()) {
     ++stats_.samplesMissing;
@@ -1876,8 +1883,9 @@ void VoiceEngine::releaseHeldSlot(size_t slot, uint64_t noteId, const NoteReleas
 void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool independent) {
   const size_t slot = static_cast<size_t>(&v - voices_.data());
   // A release that is a voice of its own, or is logged, is chosen here: the
-  // caller reads its outcome, and the log's ring has one writer.
-  const bool now = !lazyStarts_ || independent || logReleases_.load(std::memory_order_acquire) ||
+  // caller reads its outcome, and the log's ring has one writer. So is one
+  // that may have to be read from the disk first.
+  const bool now = !lazyStarts_ || independent || logReleases_.load(std::memory_order_acquire) || bringsSamples() ||
                    pendingRelease_.size() != voices_.size() || pendingChosen_.size() != voices_.size();
   if (now && v.pending != 0) settleVoice(v, false);
   setSpeaking(slot, SpeakingPipe{});
@@ -1950,8 +1958,8 @@ int VoiceEngine::chooseRelease(const Voice& v, const NoteRelease& release, bool 
 }
 
 const SampleBuffer* VoiceEngine::releaseBufferFor(const Voice& v, int chosen) const {
-  if (chosen < 0 || v.layer == nullptr || !provider_) return nullptr;
-  const SampleBuffer* b = provider_(v.layer->releases[static_cast<size_t>(chosen)].sample.sampleId);
+  if (chosen < 0 || v.layer == nullptr) return nullptr;
+  const SampleBuffer* b = sampleNow(v.layer->releases[static_cast<size_t>(chosen)].sample.sampleId);
   // Held coded, with no windows to read it through: as if not resident.
   if (b != nullptr && b->coded != nullptr && windows_.empty()) return nullptr;
   return b;
