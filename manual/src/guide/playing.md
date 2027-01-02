@@ -936,7 +936,7 @@ opens a score straight away.
 | **Manuals...** | One row per staff (**Staff 1**, with the part's name when the score gives one): the manual that staff plays, or **None**, and **Mute**. |
 | **Mark...** | Adds a mark on the note the cursor marks; see [Marks](#marks). |
 | **<**, registration name, **>** | The registration or combination mark before and the next one, set at once. |
-| **View...** | **Pages** or **One line, scrolling with the playing**; **Two pages** side by side; **Invert**, the page light on dark. With the panel detached, also **Keep this window on top**. |
+| **View...** | **Pages** or **One line, scrolling with the playing**; **Two pages** side by side; **Invert**, the page light on dark; **Hold fermatas**, off to play the fermatas and caesuras straight through. With the panel detached, also **Keep this window on top**. |
 | **Buttons...** | Console buttons for the score; see [Keys and console buttons](#keys-and-console-buttons). |
 | **Detach**, **Attach** | Moves the panel into a window of its own and back. Absent on phones and tablets. |
 
@@ -964,6 +964,12 @@ opens a score straight away.
   mordents and inverted mordents, turns and inverted turns. The neighbouring
   notes come from the key, or from an accidental over the sign. The ornament's
   notes are thirty-seconds of the score's beat, between 50 and 125 ms.
+- **Fermatas.** A note, a rest or a barline under a fermata lasts twice its
+  written length. The angled signs are shorter (1.5 and 1.25 times), the square
+  ones longer (3 and 4 times). A voice that still moves under the sign arrives
+  first. In a piece with a D.C. or D.S. the fermata in the bar of the Fine is
+  held at the end alone.
+- **Caesuras.** One beat of silence after the note.
 - **A note already sounding** where the playing starts is struck at once.
 - **Manual changes in the score's text.** Staff text that names a manual moves
   the staff to that manual from that note: **Man. II** or **Manual 2** (the
@@ -1016,7 +1022,7 @@ panel's page and a score app's page.
 The panel writes the marks and the score's settings into the score's own file,
 a second after each change and when the panel closes: the tempo when changed,
 each staff's manual (by its place on the console) and mute, the one-line view,
-two pages, the zoom and **Invert**. A `.mxl` file keeps them inside the same
+two pages, the zoom, **Invert** and **Hold fermatas**. A `.mxl` file keeps them inside the same
 zip. Other score programs show nothing extra. The file as it was before the
 first change is kept once beside it as `<file>.bak`. The file can also hold a
 cream paper (`paper cream`) and blue staff lines (`lines blue`); the panel has

@@ -440,6 +440,34 @@ public:
     player.setSpeed(10.0);
     MP_CHECK(player.speed() == mp::ScorePlayer::kMaxSpeed, "the speed stays within four times the score's");
     player.setSpeed(1.0);
+
+    // Under a fermata, from 10 to 20 ms, twice as long: the note held there
+    // lasts 960 samples, and what follows comes 480 later than written. The
+    // position keeps to the score's time.
+    const std::vector<E> melody = {{0.0, 7, 60, true},   {0.010, 7, 60, false}, {0.010, 7, 62, true},
+                                   {0.020, 7, 62, false}, {0.020, 7, 64, true},  {0.030, 7, 64, false}};
+    const auto times = [](const std::vector<Played>& list) {
+      std::string out;
+      for (const auto& p : list) out += (out.empty() ? "" : " ") + std::to_string(p.at);
+      return out;
+    };
+    player.play(melody, 0.0, {}, {{0.010, 0.020, 2.0}});
+    MP_CHECK(times(drive(player, 12)) == "0 480 480 1440 1440 1920", "a fermata holds its note twice as long");
+    player.play(melody, 0.0, {}, {{0.010, 0.020, 2.0}});
+    (void)drive(player, 4);  // 1,024 samples: 480 written, 544 at half the pace
+    MP_CHECK(std::abs(player.positionSeconds() - 752.0 / 48000.0) < 1e-9, "the position stays in the score's time");
+    player.stop();
+    (void)drive(player, 1);
+    player.setSpeed(0.5);
+    player.play(melody, 0.0, {}, {{0.010, 0.020, 2.0}});
+    MP_CHECK(times(drive(player, 16)) == "0 960 960 2880 2880 3840", "at half speed everything twice as long again");
+    player.setSpeed(1.0);
+    // Two fermatas, the second begun in the block where the first ends; and a
+    // start in the middle of one.
+    player.play(melody, 0.0, {}, {{0.0, 0.010, 1.5}, {0.010, 0.020, 3.0}});
+    MP_CHECK(times(drive(player, 14)) == "0 720 720 2160 2160 2640", "one after the other");
+    player.play({{0.015, 7, 62, true}, {0.020, 7, 62, false}}, 0.015, {}, {{0.010, 0.020, 2.0}});
+    MP_CHECK(times(drive(player, 12)) == "0 480", "a start inside one");
   }
 };
 static ScorePlayerTest g_scorePlayer;
@@ -1387,6 +1415,127 @@ public:
   }
 };
 static ScoreRepeatRestsTest g_scoreRepeatRests;
+
+// Fermatas and caesuras: read by their shape, held once for all the voices
+// together, and played straight through when the player says so.
+class ScoreFermataTest final : public mp::test::Test {
+public:
+  ScoreFermataTest() : Test("functional.score.fermata", Category::Functional) {}
+  static std::string note(const char* id, char step, int quarters, const std::string& sign = {}, int voice = 1) {
+    return std::string("<note id=\"") + id + "\">" +
+           (step == 'R' ? std::string("<rest/>")
+                        : std::string("<pitch><step>") + step + "</step><octave>4</octave></pitch>") +
+           "<duration>" + std::to_string(quarters) + "</duration><voice>" + std::to_string(voice) + "</voice><type>" +
+           (quarters == 4 ? "whole" : quarters == 2 ? "half" : "quarter") + "</type>" +
+           (sign.empty() ? std::string() : "<notations>" + sign + "</notations>") + "</note>";
+  }
+  static std::string back(int quarters) { return "<backup><duration>" + std::to_string(quarters) + "</duration></backup>"; }
+
+  void run() override {
+    const std::string fermata = "<fermata type=\"upright\"/>";
+    const auto read = [](const std::vector<std::string>& measures) {
+      auto p = std::make_unique<mp::ScorePlayback>();
+      p->load(practiceScore(measures));
+      return p;
+    };
+    const auto times = [&](const std::string& shape) {
+      const auto p = read({note("a", 'C', 4, "<fermata>" + shape + "</fermata>")});
+      return p->fermatas().count("a") != 0 ? p->fermatas().at("a").times : 0.0;
+    };
+    MP_CHECK(times("") == 2.0 && times("normal") == 2.0, "the round one: twice the length");
+    MP_CHECK(times("angled") == 1.5 && times("double-angled") == 1.25, "the angled ones are short");
+    MP_CHECK(times("square") == 3.0 && times("double-square") == 4.0, "the square ones are long");
+    {
+      const auto p = read({note("a", 'C', 2) + note("r", 'R', 2, fermata), note("b", 'D', 4) + barline("right", fermata),
+                           note("c", 'E', 4, "<articulations><caesura/></articulations>")});
+      MP_CHECK(p->fermatas().size() == 2 && p->fermatas().count("r") == 1, "one over a rest");
+      MP_CHECK(p->fermatas().count("b") == 1, "one over a barline belongs to the note before it");
+      MP_CHECK(p->caesuras().size() == 1 && p->caesuras().count("c") == 1, "and a caesura");
+    }
+    {
+      const auto p = read({note("a", 'C', 4, fermata),
+                           note("b", 'D', 4, fermata) + "<sound fine=\"yes\"/>",
+                           note("c", 'E', 4) + "<sound dacapo=\"yes\"/>"});
+      MP_CHECK(p->fermatas().at("b").lastTimeOnly && !p->fermatas().at("a").lastTimeOnly,
+               "the one in the bar of the Fine marks the end");
+    }
+
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto fonts = unpackedFonts();
+    ScoreOrgan organ;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, kBlock);
+    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+    mp::ui::ScorePanel panel(proc, fonts);
+    panel.setSize(1000, 600);
+    const auto holds = [&](const std::vector<std::string>& measures) {
+      const std::string xml = practiceScore(measures);
+      MP_CHECK(panel.openData(juce::MemoryBlock(xml.data(), xml.size()), "fermata.musicxml"), "the score opens");
+      std::string out;
+      for (const auto& h : panel.playedHolds())
+        out += (out.empty() ? "" : " ") + juce::String(h.from, 2).toStdString() + "-" +
+               juce::String(h.to, 2).toStdString() + "x" + juce::String(h.times, 1).toStdString();
+      return out;
+    };
+    // At 60 quarters a minute, a second each (practiceScore's own tempo).
+    MP_CHECK(holds({note("a", 'C', 2) + note("b", 'D', 2, fermata), note("c", 'E', 4)}) == "2.00-4.00x2.0",
+             "the half note under it, twice as long: " + holds({note("a", 'C', 2) + note("b", 'D', 2, fermata), note("c", 'E', 4)}));
+    MP_CHECK(holds({note("a", 'C', 2) + note("r", 'R', 2, fermata), note("c", 'E', 4)}) == "2.00-4.00x2.0", "a rest the same");
+    // Two voices, each with its fermata; the lower one moves on under the
+    // upper one's long note, and the last beat is what is held.
+    MP_CHECK(holds({note("a", 'C', 4, fermata) + back(4) + note("b", 'E', 2, "", 2) + note("c", 'F', 1, "", 2) +
+                    note("d", 'G', 1, fermata, 2)}) ==
+                 "3.00-4.00x2.0",
+             "one hold for both voices, once both have arrived");
+    MP_CHECK(holds({note("a", 'C', 4, fermata) + back(4) + note("b", 'E', 2, "", 2) + note("c", 'F', 2, "", 2)}) == "2.00-4.00x2.0",
+             "a voice without one arrives first as well");
+    MP_CHECK(holds({kForward + note("a", 'C', 4, fermata) + kBackward, note("b", 'D', 4)}) == "0.00-4.00x2.0 4.00-8.00x2.0",
+             "on each pass of a repeat");
+    MP_CHECK(holds({note("a", 'C', 4, fermata) + "<sound fine=\"yes\"/>", note("b", 'D', 4) + "<sound dacapo=\"yes\"/>"}) ==
+                 "8.00-12.00x2.0",
+             "at the Fine only where the piece ends");
+
+    // A caesura: the key comes up, a beat of silence, and the next note.
+    const auto cut = holds({note("a", 'C', 4, "<articulations><caesura/></articulations>"), note("b", 'D', 4)});
+    MP_CHECK(panel.playedHolds().size() == 1, "a caesura: " + cut);
+    const auto silence = panel.playedHolds().front();
+    MP_CHECK(std::abs((silence.to - silence.from) * silence.times - 1.0) < 0.001, "lasts a beat");
+    double up = -1, down = -1;
+    for (const auto& e : panel.playedEvents()) {
+      if (e.note == 60 && !e.on) up = e.seconds;
+      if (e.note == 62 && e.on) down = e.seconds;
+    }
+    MP_CHECK(up >= 0 && up <= silence.from + 1e-9 && down >= silence.to,
+             "every key is up in it: up at " + std::to_string(up) + ", silent from " + std::to_string(silence.from) + " to " +
+                 std::to_string(silence.to) + ", down at " + std::to_string(down));
+
+    // A trill under a fermata goes on at its own speed, twice as long: twice
+    // the notes, give or take the last pair, and each as long as before.
+    const auto strokes = [&](const std::string& sign) {
+      (void)holds({note("a", 'A', 4, sign + "<ornaments><trill-mark/></ornaments>")});
+      std::vector<double> at;
+      for (const auto& e : panel.playedEvents())
+        if (e.on) at.push_back(e.seconds);
+      return at;
+    };
+    const auto plain = strokes(""), held = strokes(fermata);
+    MP_CHECK(plain.size() > 8 && std::abs(static_cast<int>(held.size()) - 2 * static_cast<int>(plain.size())) <= 2,
+             "a trill: " + std::to_string(plain.size()) + " notes, " + std::to_string(held.size()) + " held");
+    MP_CHECK(std::abs((held[1] - held[0]) * 2.0 - (plain[1] - plain[0])) < 1e-6, "at its own speed");
+
+    // Turned off, and kept with the score.
+    (void)holds({note("a", 'C', 4, fermata), note("b", 'D', 4)});
+    MP_CHECK(panel.holdFermatas() && panel.settingsText().find("fermatas") == std::string::npos, "held unless turned off");
+    panel.setHoldFermatas(false);
+    MP_CHECK(panel.playedHolds().empty() && panel.settingsText().find("fermatas off\n") != std::string::npos,
+             "played straight through, and kept so: " + panel.settingsText());
+    panel.applySettings("fermatas off\n");
+    MP_CHECK(!panel.holdFermatas(), "read back");
+    panel.applySettings("");
+    MP_CHECK(panel.holdFermatas(), "a score with nothing kept holds them");
+  }
+};
+static ScoreFermataTest g_scoreFermata;
 
 // The panel as a player practises with it (#1012): the repeats and a trill
 // played, a staff muted, a measure back and on, the jump marks, a console's

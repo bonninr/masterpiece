@@ -1,8 +1,8 @@
 // What a score asks of the playing beyond its notes (#1012): the order its
 // measures are played in, with the repeats, the first and second endings,
-// da capo, dal segno, fine and the coda followed; and the ornaments on its
-// notes (trills, mordents, turns), which the engraver's MIDI leaves as plain
-// notes.
+// da capo, dal segno, fine and the coda followed; the ornaments on its notes
+// (trills, mordents, turns), which the engraver's MIDI leaves as plain notes;
+// and its fermatas and caesuras, which that MIDI plays straight through.
 //
 // Read from the engraving copy ScoreMarks makes, where every note has an id
 // of its own. The page shows the score as written; the playing goes through
@@ -15,6 +15,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,12 @@ struct ScoreOrnament {
   int pitch = 60;   // the note's own, as MIDI
   int upper = 2;    // semitones to the note above it in the key
   int lower = -2;   // and below it
+};
+
+// A fermata over a note or a rest.
+struct ScoreFermata {
+  double times = 2.0;       // how long it is held, in written lengths
+  bool lastTimeOnly = false;  // in the bar of the Fine: held where the piece ends
 };
 
 class ScorePlayback {
@@ -50,6 +57,11 @@ public:
 
   // The ornaments, by note id.
   const std::map<std::string, ScoreOrnament>& ornaments() const { return ornaments_; }
+  // The fermatas, by the id of the note or the rest under them; one over a
+  // barline belongs to the last note before it.
+  const std::map<std::string, ScoreFermata>& fermatas() const { return fermatas_; }
+  // The notes and rests a caesura follows.
+  const std::set<std::string>& caesuras() const { return caesuras_; }
 
   // A note's id on the page, from its id in the playing.
   static std::string originalId(const std::string& id);
@@ -61,6 +73,8 @@ private:
   std::vector<std::string> numbers_;
   bool repeats_ = false;
   std::map<std::string, ScoreOrnament> ornaments_;
+  std::map<std::string, ScoreFermata> fermatas_;
+  std::set<std::string> caesuras_;
 };
 
 }  // namespace mp

@@ -30,6 +30,13 @@ public:
     uint8_t note = 60;
     bool on = true;
   };
+  // A stretch of the score the playing takes longer over than written, as
+  // under a fermata: its time runs `times` slower there. The position keeps to
+  // the score's own time, which the cursor and the marks go by.
+  struct Hold {
+    double from = 0.0, to = 0.0;  // seconds of the score
+    double times = 2.0;
+  };
   static constexpr int kFirstDirect = 17;
   static constexpr int kDirectSlots = 16;
   // A note for a direct slot's keyboard, handed to the processor each block.
@@ -43,8 +50,10 @@ public:
 
   // Message thread. `events` sorted by time, note-offs before note-ons at the
   // same moment (orderEvents() does it). Starts at `fromSeconds`. `direct`
-  // names the keyboard of each direct slot, channel 17 first.
-  void play(std::vector<Event> events, double fromSeconds, std::array<int, kDirectSlots> direct = {});
+  // names the keyboard of each direct slot, channel 17 first. `holds` in
+  // order, each past the end of the one before.
+  void play(std::vector<Event> events, double fromSeconds, std::array<int, kDirectSlots> direct = {},
+            std::vector<Hold> holds = {});
   // Stops; the keys it holds are let go in the next block.
   void stop();
   bool isPlaying() const { return playing_.load(std::memory_order_acquire); }
@@ -85,6 +94,7 @@ private:
   juce::SpinLock lock_;
   // Guarded by lock_.
   std::vector<Event> events_;
+  std::vector<Hold> holds_;
   std::array<int, kDirectSlots> slots_{};
   // Audio thread: the block's direct notes, taken by the processor. Room for
   // every direct key at once, so a release always fits in one block.
@@ -101,6 +111,7 @@ private:
   double pos_ = 0.0;
   std::atomic<double> speed_{1.0};
   size_t index_ = 0;
+  size_t hold_ = 0;  // the first hold whose end is still to come
   // How many of the playing's notes hold each key, by channel and note: two
   // staves given the same manual share keys, and a key goes up only when the
   // last of them lets go.

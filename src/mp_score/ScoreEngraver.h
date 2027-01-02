@@ -47,8 +47,8 @@ public:
   std::string midiBase64();
   // When each note starts and stops, by element id, in milliseconds of the
   // MIDI above: a JSON array of {"tstamp": ms, "on": [ids], "off": [ids], ...},
-  // and "measureOn" where a measure starts. A note played again on a repeat
-  // has an entry for each time.
+  // "restsOn" and "restsOff" for the rests, and "measureOn" where a measure
+  // starts. A note played again on a repeat has an entry for each time.
   // The MIDI is what the keys play, so the cursor keeps to it (#964).
   std::string timemapJson();
   // The page an element is engraved on, 0 if none. Searches the whole
