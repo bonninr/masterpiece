@@ -569,7 +569,7 @@ SampleLibrary::SampleLibrary() {
   // WAV and AIFF cover ADR-003's v1 scope. WavPack (.wv) joins here at ADR-011
   // by registering its own AudioFormat.
   registerSampleFormats(formats_);
-  publish(std::make_shared<const Store>()); // start with an empty generation
+  publish(std::make_shared<Store>()); // start with an empty generation
 }
 
 SampleLibrary::~SampleLibrary() {
@@ -585,7 +585,9 @@ void SampleLibrary::finishCacheWrite(bool abandon) {
   cacheStop_.store(false);
 }
 
-void SampleLibrary::publish(std::shared_ptr<const Store> next) {
+void SampleLibrary::publish(std::shared_ptr<Store> next) {
+  next->byId.reset(next->size());
+  for (const auto& [id, buffer] : *next) next->byId.put(id, buffer.get());
   const Store* raw = next.get();
   {
     std::lock_guard<std::mutex> lock(publishMutex_);
@@ -5935,15 +5937,12 @@ int64_t SampleLibrary::streamedBytesSaved() const {
 }
 
 SampleProvider SampleLibrary::provider() const {
-  // One acquire load and a hash lookup — no lock, no refcount, no allocation.
+  // One acquire load and a place in a table — no lock, no refcount, no allocation.
   // Capturing `this` is safe because the library outlives the engine it feeds.
   return [this](Id sampleId) -> const SampleBuffer* {
     const Store* store = live_.load(std::memory_order_acquire);
-    if (store == nullptr) return nullptr;
-    const auto it = store->find(sampleId);
-    if (it == store->end()) return nullptr;
-    const SampleBuffer* const buf = it->second.get();
-    if (buf->here()) return buf;
+    const SampleBuffer* const buf = store != nullptr ? store->byId.find(sampleId) : nullptr;
+    if (buf == nullptr || buf->here()) return buf;
     // Still on its way in: asked for, ahead of the others.
     if (Fill* const fill = fill_.load(std::memory_order_acquire); fill != nullptr) fill->ask(buf->coming);
     return nullptr;
@@ -6008,7 +6007,7 @@ void SampleLibrary::clear() {
   finishFill(true);
   if (part) finishCacheWrite(true);
   fill_.store(nullptr, std::memory_order_release);
-  publish(std::make_shared<const Store>());
+  publish(std::make_shared<Store>());
   retireOldGenerations();
 }
 

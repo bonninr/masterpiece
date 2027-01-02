@@ -9191,7 +9191,7 @@ void MasterpieceProcessor::shareChord(Chord& chord, void (*part)(void*, int), in
 
 // What each pipe of a part reads, asked for together, so no pipe waits alone
 // for memory: its name, the pipe, its place and its first layer, that layer's
-// recordings.
+// recordings, where the first of them stands and the recording itself.
 void MasterpieceProcessor::fetchPart(const Chord& chord, size_t first, size_t last) const {
   for (size_t k = first; k < last; ++k) prefetchLines(&chord.pipe(k), sizeof(NetworkPipe));
   for (size_t k = first; k < last; ++k) prefetchLines(chord.pipe(k).pipe, sizeof(Pipe));
@@ -9208,6 +9208,15 @@ void MasterpieceProcessor::fetchPart(const Chord& chord, size_t first, size_t la
     if (!pipe.layers.empty() && !pipe.layers.front().attacks.empty())
       prefetchLines(pipe.layers.front().attacks.data(), sizeof(AttackSample));
   }
+  std::array<Id, kPartPipes> samples;
+  size_t count = 0;
+  for (size_t k = first; k < last; ++k) {
+    const Pipe& pipe = *chord.pipe(k).pipe;
+    if (pipe.layers.empty() || pipe.layers.front().attacks.empty()) continue;
+    samples[count] = pipe.layers.front().attacks.front().sample.sampleId;
+    samples_.prefetchPlace(samples[count++]);
+  }
+  for (size_t i = 0; i < count; ++i) samples_.prefetchSample(samples[i]);
 }
 
 // A chord's pipes started (VoiceEngine::chordsTogether): which voices they

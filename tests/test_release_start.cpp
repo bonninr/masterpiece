@@ -6,6 +6,7 @@
 #include "MpTest.h"
 
 #ifdef MP_TEST_HAS_SAMPLER
+#include "../src/mp_core/FlatIdMap.h"
 #include "../src/mp_core/FlatIdSet.h"
 #include "../src/mp_sampler/ReleaseAlign.h"
 
@@ -318,6 +319,46 @@ public:
   }
 };
 const FlatIdSetTest g_flatIdSet;
+
+// A table that finds the same as a map, whatever the ids, and nothing for an
+// id it was never given.
+class FlatIdMapTest final : public mp::test::Test {
+public:
+  FlatIdMapTest() : Test("functional.core.flat-id-map", Category::Functional) {}
+  void run() override {
+    std::mt19937_64 rng(13);
+    FlatIdMap<const int> flat;
+    flat.prefetch(5);
+    MP_CHECK(flat.find(5) == nullptr && flat.size() == 0, "an empty table holds nothing");
+    std::vector<int> things(3000);
+    for (int round = 0; round < 300; ++round) {
+      // Ids in a row, spread out, and below zero, 0 among them.
+      const size_t count = rng() % things.size();
+      std::unordered_map<int64_t, const int*> plain;
+      while (plain.size() < count) {
+        const auto id = static_cast<int64_t>(rng() % 2 == 0 ? rng() % 8000 : rng() % 50000000) - 2000;
+        plain.emplace(id, &things[plain.size()]);
+      }
+      flat.reset(count);
+      for (const auto& [id, thing] : plain) flat.put(id, thing);
+      MP_CHECK(flat.size() == count, "every id taken");
+      for (const auto& [id, thing] : plain) MP_CHECK(flat.find(id) == thing, "each one found");
+      for (int i = 0; i < 500; ++i) {
+        const auto id = static_cast<int64_t>(rng() % 9000) - 2500;
+        flat.prefetch(id);
+        const auto it = plain.find(id);
+        MP_CHECK(flat.find(id) == (it == plain.end() ? nullptr : it->second), "the same as the map");
+      }
+    }
+    // Filled beyond its room, it takes no more, and still ends a search.
+    flat.reset(2);
+    for (int i = 1; i <= 100; ++i) flat.put(i, &things[0]);
+    MP_CHECK(flat.size() == 8 && flat.find(1) != nullptr && flat.find(100) == nullptr, "half its places at most");
+    flat.reset(2);
+    MP_CHECK(flat.size() == 0 && flat.find(1) == nullptr, "empty again");
+  }
+};
+const FlatIdMapTest g_flatIdMap;
 
 }  // namespace
 #endif  // MP_TEST_HAS_SAMPLER

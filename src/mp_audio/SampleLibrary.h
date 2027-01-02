@@ -14,6 +14,7 @@
 // kept alive until retireOldGenerations() is called from the message thread
 // with audio stopped, because a voice may still hold a pointer into one.
 #pragma once
+#include "../mp_core/FlatIdMap.h"
 #include "../mp_core/OrganModel.h"
 #include "../mp_core/LoadProgress.h"
 #include "../mp_core/SparseLoading.h"
@@ -678,6 +679,16 @@ public:
   // allocation-free: safe to call from the audio thread. Null for a sample
   // still on its way in, which it asks for.
   SampleProvider provider() const;
+  // A chord's recordings fetched into the processor's cache before the
+  // provider is asked for them: where each stands first, then the record.
+  void prefetchPlace(Id sampleId) const {
+    if (const Store* const store = live_.load(std::memory_order_acquire)) store->byId.prefetch(sampleId);
+  }
+  void prefetchSample(Id sampleId) const {
+    const Store* const store = live_.load(std::memory_order_acquire);
+    const SampleBuffer* const buf = store != nullptr ? store->byId.find(sampleId) : nullptr;
+    if (buf != nullptr) prefetchLines(buf, size_t{4} * 64);  // down to its loop
+  }
   // What a sample is, its frames in memory or still on their way.
   const SampleBuffer* describe(Id sampleId) const;
 
@@ -704,9 +715,12 @@ public:
 private:
   // One immutable generation of the sample set. Swapping the pointer is how a
   // reload becomes visible without ever mutating what the audio thread reads.
-  using Store = std::unordered_map<Id, std::shared_ptr<SampleBuffer>>;
+  struct Store : std::unordered_map<Id, std::shared_ptr<SampleBuffer>> {
+    // The same for the audio thread, filled as the generation goes live.
+    FlatIdMap<const SampleBuffer> byId;
+  };
 
-  void publish(std::shared_ptr<const Store> next);
+  void publish(std::shared_ptr<Store> next);
 
   // Everything that changes the resident bytes, in one string. If it differs,
   // the cache is not ours.
