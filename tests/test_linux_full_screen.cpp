@@ -6,6 +6,7 @@
 #if defined(__linux__) && !defined(__ANDROID__) && defined(MP_TEST_HAS_AUDIO)
 
 #include <functional>
+#include <vector>
 
 #include "MpTest.h"
 
@@ -38,8 +39,7 @@ struct Desk {
   bool taken() const { return property(root(), atom("_NET_SUPPORTING_WM_CHECK"), XA_WINDOW) != 0; }
 
   void offerFullScreen(bool on) const {
-    const Atom one = on ? atom("_NET_WM_STATE_FULLSCREEN") : atom("_NET_WM_STATE");
-    set(root(), "_NET_SUPPORTED", one);
+    set(root(), "_NET_SUPPORTED", {atom(on ? "_NET_WM_STATE_FULLSCREEN" : "_NET_WM_STATE")});
   }
 
   // The last request about full screen for this window since the one before:
@@ -58,9 +58,13 @@ struct Desk {
     return asked;
   }
 
-  // Full screen's state on the window, or none.
-  void mark(const juce::Component& window, bool fullScreen) const {
-    set(handle(window), "_NET_WM_STATE", atom(fullScreen ? "_NET_WM_STATE_FULLSCREEN" : "_NET_WM_STATE_FOCUSED"));
+  enum class State { Plain, Maximised, FullScreen };
+  void mark(const juce::Component& window, State state) const {
+    if (state == State::Maximised)
+      set(handle(window), "_NET_WM_STATE", {atom("_NET_WM_STATE_MAXIMIZED_HORZ"), atom("_NET_WM_STATE_MAXIMIZED_VERT")});
+    else
+      set(handle(window), "_NET_WM_STATE",
+          {atom(state == State::FullScreen ? "_NET_WM_STATE_FULLSCREEN" : "_NET_WM_STATE_FOCUSED")});
   }
   void place(const juce::Component& window, juce::Rectangle<int> r) const {
     x->xMoveResizeWindow(display, handle(window), r.getX(), r.getY(), (unsigned)r.getWidth(), (unsigned)r.getHeight());
@@ -100,6 +104,19 @@ struct Desk {
     return true;
   }
 
+  // JUCE knows the names of the states that were there as it began, and a
+  // screen without a desktop has none. For as long as this lives it has them.
+  struct StateNames {
+    explicit StateNames(const Desk& d)
+        : list(names().windowState, d.atom("_NET_WM_STATE")),
+          wide(names().windowStateMaximisedHorz, d.atom("_NET_WM_STATE_MAXIMIZED_HORZ")),
+          high(names().windowStateMaximisedVert, d.atom("_NET_WM_STATE_MAXIMIZED_VERT")) {}
+    static juce::XWindowSystemUtilities::Atoms& names() {
+      return const_cast<juce::XWindowSystemUtilities::Atoms&>(juce::XWindowSystem::getInstance()->getAtoms());
+    }
+    const juce::ScopedValueSetter<Atom> list, wide, high;
+  };
+
   static ::Window handle(const juce::Component& window) {
     auto* peer = window.getPeer();
     return peer != nullptr ? (::Window) reinterpret_cast<juce::pointer_sized_uint>(peer->getNativeHandle()) : 0;
@@ -115,9 +132,9 @@ private:
     x->xSync(juce::XWindowSystem::getInstance()->getDisplay(), False);
     x->xSync(display, False);
   }
-  void set(::Window window, const char* list, Atom only) const {
+  void set(::Window window, const char* list, const std::vector<Atom>& names) const {
     x->xChangeProperty(display, window, atom(list), XA_ATOM, 32, PropModeReplace,
-                       reinterpret_cast<const unsigned char*>(&only), 1);
+                       reinterpret_cast<const unsigned char*>(names.data()), (int)names.size());
     x->xSync(display, False);
   }
   unsigned long property(::Window window, Atom name, Atom type) const {
@@ -185,7 +202,7 @@ public:
     MP_CHECK(desk.placeOf(console) == before, "and sizes the window by itself");
     MP_CHECK(tied(floating) && tied(dialog) && tied(settings), "what belongs in front of the console is tied to it");
     MP_CHECK(free(page) && free(console), "a page in a window of its own is not");
-    desk.mark(console, true);
+    desk.mark(console, Desk::State::FullScreen);
     desk.place(console, screen);
     MP_CHECK(desk.comes([&] { return console.getBounds() == screen; }), "the console fills the screen");
     {
@@ -204,24 +221,52 @@ public:
     MP_CHECK(free(floating) && free(dialog), "the windows are let go");
     MP_CHECK(tied(settings), "the one tied for good stays so");
     // The desktop does it in two steps, the second one a move alone, and may take its time.
-    desk.mark(console, false);
+    desk.mark(console, Desk::State::Plain);
     desk.place(console, before.withPosition(0, 0));
     MP_CHECK(desk.comes([&] { return console.getBounds() == before.withPosition(0, 0); }), "the size first");
     juce::Thread::sleep(1050);
     desk.place(console, before);
     MP_CHECK(desk.comes([&] { return console.getBounds() == before; }), "then the place");
     MP_CHECK(desk.placeOf(settings) == settingsAt, "the window beside it has not moved");
-    desk.place(console, before.translated(30, 20));
-    MP_CHECK(desk.comes([&] { return console.getBounds() == before.translated(30, 20); }), "a move after that");
+    const auto own = before.translated(30, 20);
+    desk.place(console, own);
+    MP_CHECK(desk.comes([&] { return console.getBounds() == own; }), "a move after that");
     MP_CHECK(desk.placeOf(settings) == settingsAt.translated(30, 20), "takes the window along");
+
+    // Maximised before full screen: for the next start the program saves that
+    // and the place the window has otherwise, right after full screen too.
+    {
+      const Desk::StateNames names(desk);
+      const auto saved = [&] { return console.getWindowStateAsString(); };
+      const auto large = screen.withTrimmedTop(20);
+      desk.mark(console, Desk::State::Maximised);
+      desk.place(console, large);
+      MP_CHECK(desk.comes([&] { return console.getBounds() == large; }), "the window is maximised");
+      MP_CHECK(saved().startsWith("fs " + own.toString()), "and saved so, with its own place");
+      desktop.setKioskModeComponent(&console, false);
+      desk.mark(console, Desk::State::FullScreen);
+      desk.place(console, screen);
+      MP_CHECK(desk.comes([&] { return console.getBounds() == screen; }), "full screen from there");
+      desktop.setKioskModeComponent(nullptr, false);
+      MP_CHECK(console.getBounds() == large, "the maximised window is back");
+      MP_CHECK(saved().startsWith("fs " + own.toString()), "and saved as before");
+      desk.mark(console, Desk::State::Maximised);
+      desk.place(console, large);
+      (void)desk.comes([] { return false; }, 200);
+      MP_CHECK(saved().startsWith("fs " + own.toString()), "also once the desktop has put it back");
+      desk.mark(console, Desk::State::Plain);
+      desk.place(console, own);
+      MP_CHECK(desk.comes([&] { return console.getBounds() == own; }), "no longer maximised");
+      MP_CHECK(saved().startsWith(own.toString()), "it is saved at its own place alone");
+    }
 
     // The desktop ends full screen by itself: the window stays where it put it.
     desktop.setKioskModeComponent(&console, false);
-    desk.mark(console, true);
+    desk.mark(console, Desk::State::FullScreen);
     desk.place(console, screen);
     MP_CHECK(desk.comes([&] { return console.getBounds() == screen; }), "full screen again");
     const juce::Rectangle<int> half(0, 0, 640, 480);
-    desk.mark(console, false);
+    desk.mark(console, Desk::State::Plain);
     desk.place(console, half);
     MP_CHECK(desk.comes([&] { return console.getBounds() == half; }), "the desktop takes it out");
     desktop.setKioskModeComponent(nullptr, false);

@@ -85,8 +85,8 @@ if(NOT contents MATCHES "askForFullScreen")
 
     bool isTied = false;
 
-    // On the way to full screen or back: when the window last took a step, and its place before.
-    bool isGoing = false;
+    // On the way to full screen or back: when the window last took a step, and how it was before.
+    bool isGoing = false, wasMaximised = false;
     std::optional<uint32> lastStep;
     Rectangle<int> boundsBeforeFullScreen;
 
@@ -140,17 +140,22 @@ if(NOT contents MATCHES "askForFullScreen")
         // The desktop has ended it already: the window stays where it is now.
         const auto isOver = ! on && lastStep.has_value() && ! namesFullScreen (windowH, "_NET_WM_STATE");
 
-        if (isOver)
-            boundsToReturnTo = component.getBounds();
-
         if (on)
         {
             boundsBeforeFullScreen = physicalBounds;
+            wasMaximised = fullScreen;
         }
         else
         {
-            const ScopedValueSetter<bool> scope { inConfigureNotifyHandler, true };
-            component.setBounds (boundsToReturnTo);
+            // Noted with its state, which JUCE calls fullScreen: the place of a maximised window is not
+            // the one it has otherwise.
+            if (! isOver)
+            {
+                const ScopedValueSetter<bool> scope { inConfigureNotifyHandler, true };
+                forceSetBoundsPhysical (boundsBeforeFullScreen, wasMaximised);
+            }
+
+            boundsToReturnTo = component.getBounds();
         }
 
         isGoing = ! isOver;

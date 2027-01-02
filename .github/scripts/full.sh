@@ -84,10 +84,19 @@ scenes() {
   m=$(win '"Masterpiece'); n=$(win '"Loading'); say "start in full screen | console $(box $m) $(state $m) | loading window ${n:-none} $([ -n "$n" ] && echo "in front: $(over $n $m)")"
   await "$CONSOLE" 400 > /dev/null; sleep 1; main=$(win "$CONSOLE"); shot loaded; say "loaded | console $(box $main) $(state $main)"; stop
 }
-# Closed while maximised, started again, and once through full screen.
+max() { wmctrl -i -r $main -b $1,maximized_vert,maximized_horz; sleep 1; }
+# What the window goes through as it starts: each change of its size and state, for about four seconds.
+trace() { local w n l; for i in $(seq 50); do w=$(win '"Masterpiece'); [ -n "$w" ] && { n="$(box $w) $(state $w)"; [ "$n" != "$l" ] && echo "$WM | $N | at the start | $n"; l=$n; }; sleep 0.05; done; }
+# Maximised, once through full screen, closed and started again; then closed in full screen and started again. The window comes back
+# maximised each time, and has its own size once it is no longer maximised.
 again() {
-  local i j k; start "$ODF"; wmctrl -i -r $main -b add,maximized_vert,maximized_horz; sleep 1; i="$(box $main) $(state $main)"; stop; cp "$HOME/.config/Masterpiece/window.txt" "$O/$WM-$N-window.txt"
-  start "$ODF"; j="$(box $main) $(state $main)"; key F11; k=$(box $main); key F11; say "maximised, then started again | maximised $i | the new start $j | full $k | after $(box $main) $(state $main)"; stop
+  local a i j k t s="$HOME/.config/Masterpiece/window.txt"; rm -f "$s"
+  start "$ODF"; a=$(box $main); max add; i="$(box $main) $(state $main)"; key F11; key F11; j="$(box $main) $(state $main)"; stop; k=$(cat "$s")
+  case $WM in mutter|wayland) trace & t=$! ;; esac
+  start "$ODF"; [ -n "$t" ] && wait $t
+  say "maximised, through full screen, started again | own size $a | maximised $i | back from full screen $j | saved $k | the new start $(box $main) $(state $main) | no longer maximised $(max remove; box $main)"
+  max add; key F11; stop; k=$(cat "$s"); start "$ODF"
+  say "closed in full screen, started again | saved $k | the new start $(box $main) $(state $main) | no longer maximised $(max remove; box $main)"; stop
 }
 # The console closed with Settings open beside it: the question is answered, and the program ends by itself.
 closing() {
