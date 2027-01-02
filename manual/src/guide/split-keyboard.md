@@ -177,7 +177,7 @@ Each control has a learn button and an **x** button:
 - **x** forgets the control.
 - One message operates one control; learning it for a second control clears the first. The message is stored with the name of its input, so a control can be tied to one console.
 
-A controller acts on a value above 0, a note on a note-on, and a program change on every arrival. The controls are saved in `split-keyboard.txt`.
+A controller acts on a value above 0, and a pedal that runs through its range acts once. A note on a note-on, and a program change on every arrival. The controls are saved in `split-keyboard.txt`.
 
 ## Exclusive input
 

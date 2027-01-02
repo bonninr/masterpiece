@@ -70,7 +70,7 @@ The plugin has no first-load settings step. The standalone program opens **Organ
 
 ## What the plugin saves in the host's project
 
-The state that the plugin hands to the host holds one item: the full path of the definition file of the organ the instance has loaded. An instance with no organ stores no path.
+The state that the plugin hands to the host holds the full path of the definition file of the organ the instance has loaded, and the value of each [host parameter](#host-parameters) that reaches something on it: the stops drawn, the swell shoes, the levels, the pan and tuning of the ranks, the transposer and the reverb. An instance with no organ stores no path.
 
 When the project opens, the host hands the state back and the instance loads that organ again:
 
@@ -83,7 +83,8 @@ An instance that already holds that organ does not load it again. A state with n
 |---|---|
 | The organ's path | In the host's project. The organ opens again when the project opens. |
 | Master gain | In the organ's file `organs/<organ>.mporgan`, line `gain`. It returns when the organ is opened again. |
-| Stops drawn, couplers, pistons | Combinations in `combinations/<organ>.mpcomb`; the starting registration with **Organ > Save starting stops**, which writes the organ's file. |
+| Stops and couplers drawn, swell shoes, levels | In the host's project, as the values of the host parameters. |
+| Combinations, starting registration | `combinations/<organ>.mpcomb`; the starting registration with **Organ > Save starting stops**, which writes the organ's file. |
 | MIDI mapping | `midi/<organ>.mpmidi` and `midi/console.mpmidi` |
 | Last organ used | `lastorgan` in `settings.mpglobal`. The plugin writes this line on every successful load. |
 
@@ -168,7 +169,7 @@ All instances share the files in the settings folder. With **Sample cache** **On
 
 ## Limitations
 
-- The host's project stores the organ's path and nothing else; the stops drawn and the settings come from the files in the settings folder.
+- The host's project stores the organ's path and the values of the host parameters. The settings and the combinations come from the files in the settings folder.
 - The settings window has no **Device**, **Keyboards**, **Pedals**, **Console MIDI** or **Remote control** page and Organ settings has no **Keyboards** page, because the host owns the audio and MIDI devices.
 - The output compressor and the output limiter are left to the host, which chains its own effects. The Organ EQ and the voicing work as in the standalone program.
 - No log is written, so a fault inside a host leaves no `masterpiece.log`. Reproduce it in the standalone program and attach that log, as described in [Troubleshooting and caveats](troubleshooting.md).

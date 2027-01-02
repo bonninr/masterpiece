@@ -54,7 +54,7 @@ Menus and alerts keep windows of their own. On Android, the back button closes t
 
 ### Playing on the screen
 
-The drawn console takes touches: drawstops, pistons, shoes and keys. A stop changes as the finger lifts. A finger held still for half a second opens what a right-click opens on a desktop, on the drawn console and on the generated panels, such as a stop's MIDI menu; the stop under the finger stays as it was.
+The drawn console takes touches: drawstops, pistons, shoes and keys. A stop changes as the finger lifts. Two fingers work two controls at once, such as two stops or **Set** and a piston. A finger held still for half a second opens what a right-click opens on a desktop, on the drawn console and on the generated panels, such as a stop's MIDI menu; the stop under the finger stays as it was.
 
 On Android, a console label whose typeface the set names and the device lacks is drawn in the system's default typeface.
 

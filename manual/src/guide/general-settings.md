@@ -105,7 +105,7 @@ sequencer, the volume and the choice of an organ.
 
 | Setting | What it does |
 |---|---|
-| **Lock settings** | Asks for a code of four characters or more and puts the lock on. It covers **Settings**, **Organ settings**, the right-click MIDI menus, MIDI learning, the panels' **Edit**, **Arrange top bar**, the import of settings and the removal of an organ. |
+| **Lock settings** | Asks for a code of four characters or more and puts the lock on. It covers **Settings**, **Organ settings**, the right-click MIDI menus, MIDI learning, the panels' **Edit**, **Arrange top bar**, the keyboard and the manuals of the **Split keyboard** window, the import of settings and the removal of an organ. |
 | **Lock combinations** | Covers the combinations too: **Set**, clearing, naming, and the frames and sets of the Combinations window. Recalling stays free. |
 | **Change code** | Asks for a new code. |
 
@@ -196,7 +196,7 @@ The outputs of the machine, with a strip for each. Up to 1,024 outputs can be se
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Outputs** | The number of outputs. Lowering the count sends the ranks that played on a removed output to the default destination. | **1 output** | **1 output** to **1024 outputs** | At once |
+| **Outputs** | The number of outputs. Lowering the count sends the ranks that played on a removed output to the default destination. The output's fader and its place in the groups come back with it. | **1 output** | **1 output** to **1024 outputs** | At once |
 | **Ranks play through** | The default destination: where every rank with no route of its own plays, on every organ. | Output 1 | Each output, each speaker group | At once |
 | **Narrow strips** | More strips in view: the scales keep their ticks, without numbers. | Off | On, off | At once; global file `narrowstrips 1` |
 | Status line | **N ranks, N routed by hand**, with **N stale** when a rank points at an output that no longer exists. | | | |
@@ -571,7 +571,7 @@ The **File** menu holds three items for the settings, on computers. The **Organ*
 | **Export organ settings...** | Writes a zip file holding the loaded organ's own settings: its MIDI map, its combinations, its split keyboard and its organ settings. |
 | **Export settings...** | Writes a zip file holding every setting, the program's own and each organ's. The audio device stays with the computer. |
 | **Import settings...** | Reads a zip file written by one of the export items and puts the settings back. A file that is not one of ours is refused, and nothing changes. |
-| **Copy settings from another organ...** | Takes the MIDI map, the combinations, or the mixer and voicing from another organ, each on its own toggle. |
+| **Copy settings from another organ...** | Takes the MIDI map, the combinations, or the mixer and voicing from another organ, each on its own toggle. The mixer and voicing are the speakers and levels of the ranks, the mixes, the voicing and the tremulant speeds. |
 | **Clear organ settings...** | Makes the organ loaded open as new: everything set for it goes. For an organ whose settings went wrong, and for the next organist at the same computer. |
 
 Every import, every copy and every clearing saves what was there first, in the `backups` folder, and says where. **Import settings...** brings a file from that folder back. The export and import dialogs start in the folder used last.

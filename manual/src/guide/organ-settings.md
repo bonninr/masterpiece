@@ -116,8 +116,8 @@ Each row has a tick box and, at the right, the memory it takes. A stop whose ran
 | Control | What it does | Default | Takes effect |
 |---|---|---|---|
 | **All stops** | Ticks every stop, including the effects and noises. | | At once |
-| **No stops** | Unticks every drawn stop. Effects and noises keep their state. | | At once |
-| **Only the stops drawn now** | Loads only the stops drawn on the console at this moment. Effects and noises keep their state. | | At once |
+| **No stops** | Unticks every drawn stop. Couplers, tremulants, effects and noises keep their state. | | At once |
+| **Only the stops drawn now** | Loads only the stops drawn on the console at this moment. Couplers, tremulants, effects and noises keep their state. | | At once |
 | Filter box | Shows only the perspectives, stops and ranks whose name holds the text, and the ranks of a division whose name holds it. The placeholder reads **Filter, for example: Rear, tremmed, Pedal**. Division headings are hidden while a filter is active. | Empty | At once |
 | **Load only shown ranks** | Ticks every rank in the filtered list and unticks every other rank: filter for `middle`, then this button, to load one perspective. | | At once |
 | **Load shown ranks** | Ticks every rank in the filtered list; the other ranks keep their state. | | At once |
@@ -127,7 +127,7 @@ Each row has a tick box and, at the right, the memory it takes. A stop whose ran
 | **Load the organ** | Loads the organ again with the choice. Highlighted when the choice differs from what is loaded. Closes the window. | | At once |
 | Total line | **About N for this choice**, with **(the limit is N)** appended; red when the figure exceeds the limit. Reads **Estimating the memory each stop takes...** until the sample files have been measured. The figure is worked out as the load works it out, at the settings of the Loading tab: a sample a loaded rank shares counts once. When every single rank left out would leave nothing to play, it adds **The ranks left out would leave nothing to play, so they load**. | | Updated twice a second |
 
-All stops are ticked by default. The keys work as follows: Space ticks or unticks the focused stop; Up and Down move to the previous and next stop shown; with Shift held, the arrows carry the focused stop's state onto each stop they reach. A press on a stop dragged across others gives them its new state.
+All stops are ticked by default. The keys work as follows: Space ticks or unticks the focused stop; Up and Down move to the previous and next stop shown; with Shift held, the arrows carry the focused stop's state onto each stop they reach. A press on a stop dragged across others gives them its new state. On a touch screen the finger scrolls a list longer than the window.
 
 **Stored.** In the organ file: `skipstop <stop id>`, `skipperspective <name>` and `skiprank <rank id>`, one line for each item left out. The file is written shortly after a change.
 
@@ -235,7 +235,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division, a windchest, a perspective or the whole organ at once. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **By windchest** is offered on an organ with two windchests or more, and **By perspective** on a set recorded from several places. | **One rank** | **One rank**, **By stop**, **By division**, **By windchest**, **By perspective**, **All ranks** | At once |
+| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division, a windchest, a perspective or the whole organ at once. A stop's ranks include the recordings its tremulant plays. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **By windchest** is offered on an organ with two windchests or more, and **By perspective** on a set recorded from several places. | **One rank** | **One rank**, **By stop**, **By division**, **By windchest**, **By perspective**, **All ranks** | At once |
 | Rank box | The rank, stop, division, windchest or perspective, with the ranks it reaches. Ranks left out of the load are not offered. | The first | The items of the loaded organ | At once |
 | **Test note** | A key plays what is chosen here alone; another key moves it there, and the same key again stops it. The keys drawn on screen sound it on every manual. It switches off when you leave the **Voicing** page. | Off | On, off | At once |
 | **Keys choose the note** | A key played chooses its pipe, with the test note or without it. Off, the pipe chosen stays, and the test note plays its neighbours beside it. Cleared when **Applies to** leaves **One pipe**. | Off | On, off | At once |
@@ -254,7 +254,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **Copy to other** | Copies the live slot to the other, so that B starts as a variation of A. | | | At once |
 | **Reset this** | Returns the selected rank or pipe to 0 dB and 0 cents, and a rank's EQ to its two shelves at 0 dB. | | | On the next note |
 | **Reset everything** | Clears every adjustment in the live slot. | | | On the next note |
-| **Copy to ranks...** | Gives the rank shown, with each of its pipes, to the ranks chosen: **Every other rank** or one rank by name. Each pipe goes to the pipe on the same key; a key the target lacks is skipped, and a target pipe on a key the source lacks returns to neutral. With more than one rank chosen above, it asks for one. | | | At once |
+| **Copy to ranks...** | Gives the rank shown, with each of its pipes and their EQ, to the ranks chosen: **Every other rank** or one rank by name. Each pipe goes to the pipe on the same key; a key the target lacks is skipped, and a target pipe on a key the source lacks returns to neutral. With more than one rank chosen above, it asks for one. | | | At once |
 | **Rank EQ...** | The parametric EQ of each rank chosen: **On**, the bands, and **Flat** (a bass shelf and a brightness shelf at 0 dB, as the EQ comes). Its two shelves are **Bass** and **Brightness**. Heard at once, on the pipes sounding too. | Two shelves at 0 dB | | At once |
 | **Pipe EQ...** | A parametric EQ of the chosen pipe's own, on its attack, sustain and release: **On**, the bands, and **Flat** (two bands at 0 dB, as the pipe's EQ comes). Heard at once on the pipe sounding. On a rank it opens for the pipe at the note in **MIDI note**. | Off | | At once |
 | **Tremulant rate...** | The rate of each tremulant that Masterpiece makes itself: the tremulant, its rate on a slider or as a number, the original rate of the definition, and **Reset** to return to it. The rate is the same in both slots, and is saved with the organ. Shown on an organ with such a tremulant; a tremulant recorded in the samples keeps its own rate. | The definition's | 1.0 to 10.0 Hz in steps of 0.1 | At once, on the pipes sounding too |
@@ -320,9 +320,9 @@ Every stop, coupler, tremulant, piston and other control of the organ in a list,
 | **Mapped only** | Shows only what has a mapping. |
 | **Learn** | The row chosen waits for a control of the console: press it, or move it. The button reads **Stop** while it waits. A double-click on a row does the same. |
 | **Learn in turn** | Learns the rows one after another from the row chosen: press the first control, then the next. **Skip** leaves a row as it is and goes on. |
-| **Clear** | Removes the mapping of the row chosen. |
+| **Clear** | Removes the mapping of the row chosen. Its computer key and its Send events go too. |
 | **MIDI window...** | Opens the row's [MIDI window](midi.md), with every choice for one mapping. |
-| **Clear all** | Removes the mappings of every row of the list. |
+| **Clear all** | Removes the mappings of every row of the list. Their computer keys and Send events go too. |
 
 A control already in use elsewhere asks before it moves or is shared.
 

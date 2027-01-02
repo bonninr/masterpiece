@@ -156,7 +156,7 @@ The setting has a small effect. In an organ sample the loop runs nearly to the e
 
 ### Mono
 
-The **Sound** list folds stereo files to one channel as they are read. **All mono** folds every one. **Mono pedal** folds the ranks of the pedal and the noises; a rank that a manual's stop plays too stays in stereo. The channels are averaged, which avoids the clipping a sum of two correlated channels can cause. A streamed tail is folded the same way, so the join from the resident head to the tail does not step from a downmix to one bare channel.
+The **Sound** list folds stereo files to one channel as they are read. **All mono** folds every one. **Mono pedal** folds the ranks of the pedal, their tremulant recordings and the noises; a rank that a manual's stop plays too stays in stereo. The channels are averaged, which avoids the clipping a sum of two correlated channels can cause. A streamed tail is folded the same way, so the join from the resident head to the tail does not step from a downmix to one bare channel.
 
 **Default:** **Full stereo**. **Takes effect:** at the next load. The settings file stores `mono 1` for **All mono** and `monopedal 1` for **Mono pedal**.
 

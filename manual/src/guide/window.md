@@ -442,7 +442,7 @@ start with the environment variable `MASTERPIECE_UPDATE_CHECK=0`.
 | Control | What it does | Default and range |
 |---|---|---|
 | Volume slider | The master volume, with a readout in dB to its right. It widens with the window, from 160 px to 320 px. The bottom of the slider, -40 dB, is silence. Each organ keeps its own volume. | 0 dB; -40 to +24 dB in steps of 0.1 dB |
-| Level meter | Two rows of 14 lamps, left and right, showing the output level after the master fader. The scale starts at -48 dB; lamps 10 to 12 are amber and lamps 13 and 14 are red. The 14th lamp lights when an output goes over full scale, and stays lit for two seconds. The meter is hidden when less than 40 px remain for it. | |
+| Level meter | Two rows of 14 lamps, left and right, showing the output level after the master fader. The left row shows the loudest of the outputs 1, 3, 5 and so on, the right row the loudest of 2, 4, 6. The scale starts at -48 dB; lamps 10 to 12 are amber and lamps 13 and 14 are red. The 14th lamp lights when an output goes over full scale, and stays lit for two seconds. The meter is hidden when less than 40 px remain for it. | |
 | **Set** | Stores what is drawn into the piston or step chosen last. See [Capture](playing.md#capture). | |
 | **<**, frame readout, **>** | The sequencer. The readout shows the current frame, **003**, large in pale orange, and **---** before the first frame. With the sequencer set to levels of generals, and always in the **Simple** display mode, it shows two large numbers, the level in pale green and the general in pale orange, and the level with a dash (**1 -**) before the first general. A click on the readout asks for a frame number. See [The sequencer](playing.md#the-sequencer-and-its-frames). | Frames 000 to 998 |
 | Tuning button | Shows the temperament, the pitch of A and the transposition, for example `Equal  A 439.8`, or `Equal  A 440.0  +2` with a transposition. A click opens the tuning panel. See [Transposer, temperament and pitch](playing.md#transposer-temperament-and-pitch). | |
@@ -619,7 +619,8 @@ a piston, a shoe or the crescendo.
 On a phone or tablet a finger held still for half a second opens what a
 right-click opens, on the drawn console and on the panels. A finger that moves
 more than 8 pixels is sliding and opens nothing. A stop changes as the finger
-lifts, so a stop held for its menu stays as it was. The environment variable
+lifts, so a stop held for its menu stays as it was. Two fingers work two
+controls at once, such as two stops or **Set** and a piston. The environment variable
 `MASTERPIECE_TOUCH=1` makes presses work the same way on a computer.
 
 ### Stops that make no sound

@@ -349,27 +349,27 @@ for the pistons of a piece: one press, no looking.
 - The frame readout in the top bar shows the current frame alone, **003**,
   large in pale orange, and **---** before the first frame. The one in the
   Combinations window reads **Frame 003 of 012**: the second number is the last
-  frame that holds anything, or the current frame if that is higher. With no
-  frame current it reads **No frames** when none is stored, and **- of 012**
-  otherwise.
-- Stepping forward stops at the last frame that holds anything, and stepping
-  back stops at frame 000. It never wraps. The first step forward with no frame
-  current goes to frame 000.
-- With **Set** on, stepping captures what is drawn into the frame it lands on,
-  and may run past the last frame up to frame 998. Keep **Set** on, walk forwards
-  and set each frame as you go: that is how a sequence for a piece is built.
+  frame that holds anything. A frame that holds nothing reads **Frame 013,
+  empty**. With no frame current it reads **No frames** when none is stored, and
+  **- of 012** otherwise.
+- Every frame is there, set or not. Stepping forward stops at frame 998, and
+  stepping back stops at frame 000. It never wraps. The first step forward with
+  no frame current goes to frame 000.
+- A frame that holds nothing leaves the stops as they are. With **Empty
+  combinations clear the stops** on, it cancels them.
+- With **Set** on, stepping captures what is drawn into the frame it lands on.
+  Keep **Set** on, walk forwards and set each frame as you go: that is how a
+  sequence for a piece is built.
 - **--** goes back before frame 000 and leaves the stops as they are. **>** then
   recalls frame 000.
-- **\|<** goes to frame 000, **>\|** to the last frame that holds anything,
-  **-10** and **+10** move by ten frames and stop at the ends.
+- **\|<** goes to frame 000, **>\|** to the last frame that holds anything.
+  **-10** and **+10** move by ten frames and stop at frames 000 and 998.
 - The digits **0** to **9** pick among the ten frames the current one belongs
   to, by the last figure of the number: from frame 012, **5** goes to frame 015
-  and **0** to frame 010. Outside capture they stop at the last frame that holds
-  anything. With **Set** on, the digit goes to its frame and stores what is
-  drawn into it, the digit of the current frame included.
+  and **0** to frame 010. With **Set** on, the digit goes to its frame and stores
+  what is drawn into it, the digit of the current frame included.
 - A click on the readout, in either place, asks for a frame number of up to 3
-  digits (**Go to a frame**, **A frame number, 000 to 012:**). A number past the
-  last frame goes to the last frame, unless **Set** is on.
+  digits (**Go to a frame**, **A frame number, 000 to 998:**).
 - A program change can choose the frame: see
   [Frame numbers from an app](midi.md#frame-numbers-from-an-app).
 - **Insert** copies the current frame into a new one just after it, and the
@@ -421,12 +421,13 @@ chooses **Levels from 1** or **Levels from 0**; the
 ### Combination sets
 
 A combination set is a whole registration book: a recital's, a service's. An
-organ has the default set and any number of named sets.
+organ has the default set and any number of named sets. **Set** turns off when
+the set in use changes.
 
 | Control | What it does |
 |---|---|
 | **Set in use** | Chooses the set. The set being left is saved first. The default set is listed as **(default)**. The choice is kept for the organ. |
-| **Save as...** | Asks for a name (**A name for this registration set:**), writes a copy of the live registrations under it and switches to it. |
+| **Save as...** | Asks for a name (**A name for this registration set:**), writes a copy of the live registrations under it and switches to it. Masterpiece asks first when a set has that name already. |
 | **Delete** | Deletes the set in use and returns to the default set. The default set cannot be deleted. |
 
 A set holds the organ's own pistons that were captured, the player's generals,
@@ -827,8 +828,8 @@ it records. Its close button hides it.
 | **Play** | Plays the take from the start through the organ. Pressed again, it starts over. Disabled with an empty take. |
 | **Stop** | Stops recording and playback. |
 | **Save MIDI...** | Writes the take to a `.mid` file; asks before overwriting. Disabled with an empty take. |
-| **Load MIDI...** | Reads a `.mid` or `.midi` file and replaces the take. The file's tempo events time the notes; meta events (tempo, names) are not kept in the take. |
-| **Clear** | Discards the take. |
+| **Load MIDI...** | Reads a `.mid` or `.midi` file and replaces the take. Masterpiece asks first before it drops an unsaved take. The file's tempo events time the notes; meta events (tempo, names) are not kept in the take. |
+| **Clear** | Discards the take. Masterpiece asks first before it drops an unsaved take. |
 | **Save for a sequencer...** | Writes the take as a `.mid` file for a sequencer or a notation program. See [A file for other programs](#a-file-for-other-programs). |
 | **Write the registration as markers** | With **Save for a sequencer...**: each stop or coupler change as a marker named after it. On by default. |
 | **MIDI...** | **Record** and **Play**, each with **Learn** and **Clear**: a button on the console for each. |
@@ -1016,7 +1017,7 @@ menu, or Ctrl+Z takes a change back.
 |---|---|---|
 | **Add a note here** | A yellow sticky note | Text of your own. An empty note is removed. |
 | **Add a registration here (the organ as it is now)** | A stop knob: orange when set now, blue when it holds this organ, grey when it holds only other organs | Holds the drawn stops and switches, the volume, the Organ EQ and the swell and crescendo pedals, one line per organ. The box offers **Set now**, **Store** (this organ's state now), **Forget organ** and **Delete**, and lists the other organs it is set for. |
-| **Add a combination here (a general or a sequencer step, for every organ)** | A square piston, **G** or **S**: orange when set now | Presses a general, or goes to a sequencer step, by number: the same on every organ. The box offers **General** or **Sequencer step**, the number, **Set now** and **Delete**. |
+| **Add a combination here (a general or a sequencer step, for every organ)** | A square piston, **G** or **S**: orange when set now | Presses a general, or goes to a sequencer step, by the number the sequencer shows: the same on every organ. The box offers **General** or **Sequencer step**, the number, **Set now** and **Delete**. |
 | **Add a jump mark here** | A green flag | A named place, **Jump 1** and on. The up and down keys go from one to the next. The box offers **Go there** and **Delete**. |
 | **Add a manual change here (each staff on the manual set now)** | A keyboard on a teal square | From that note on, each staff plays the manual chosen in its box (**From this note on**), on each pass of a repeat. The manual is kept by its place on the console, so the change works on another organ too. |
 

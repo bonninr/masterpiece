@@ -116,7 +116,7 @@ When the `.organ` file sits in another folder, the **Organ folder** row names th
 
 **File > Install organ package...** puts an organ's packages into the organs folder, as an installed organ. It asks for the package first, reads it (**Reading the package...**), and lists its components: organ definitions, sample packages and other files. Each row has the **Action**, the **Type**, the version **In the package**, the version **Installed**, and the **Size**. The action is **Install**, **Upgrade**, **Reinstall**, **Install the older version**, **Skip** or **Leave as it is**, as the versions say. The file dialog offers `.rar`, `.orgue`, `.CompPkg_Hauptwerk_rar`, `.HauptwerkOrgan` and `.zip` files.
 
-- The organs folder: `Documents/Masterpiece/Organs` by default, on any drive. The first install asks where organs go before anything is written: **Organs folder: \<folder\> (\<free\> free)**, with **Install here** and **Choose a folder...**.
+- The organs folder: `Documents/Masterpiece/Organs` by default, on any drive. An install that fails puts back every file it replaced. The first install asks where organs go before anything is written: **Organs folder: \<folder\> (\<free\> free)**, with **Install here** and **Choose a folder...**.
 - A line under the list gives the size of the install and the room on the drive: **Installs N component(s), \<size\>**.
 - **Sample storage** sets how the installed samples are stored: **Keep as shipped**, the default, or **Lossless WavPack**, every sample re-encoded bit for bit in less space. Each sample is encoded beside the original, decoded back and checked before it replaces the original: the same audio bit for bit, the same length, loops and markers. A sample already in WavPack, a sample in another format than 16- or 24-bit PCM, and a sample that fails the check stay as shipped. A converted sample keeps its file name, so the organ definition stays as it is. **Storing the samples with WavPack...** shows the progress. **Cancel** stops the conversion: the organ stays installed, and each sample is either as shipped or fully converted. At the end, **Install report** gives the size of the samples before and after, the time taken, and each sample kept as shipped with the reason. Other programs that read the same organs folder need WavPack support for converted samples.
 - At the end: **Installed: \<organ\>. It is listed in Open, under Installed.**, with a button that opens it. **Install another package...** closes the window and asks for the next package, for several organs or packages in a row.
@@ -245,7 +245,7 @@ Sets found in archives are joined to the composite's own archives and read from 
 
 ## GrandOrgue organs
 
-A GrandOrgue organ opens from its `.organ` file in a folder or from an `.orgue` package. The converter translates the organ's manuals, stops, ranks, couplers, tremulants, enclosures and panels into the model the loader reads. Sample and image paths stay relative to the folder of the `.organ` file. Where the two formats differ, the semantics are GrandOrgue's: a manual is a keyboard and a division at once, a pipe's release defaults to the tail of its own attack file found at the file's cue point, loops stated in the definition take the place of the file's own, and an enclosure lowers the level of its windchest groups with no filter.
+A GrandOrgue organ opens from its `.organ` file in a folder or from an `.orgue` package. The converter translates the organ's manuals, stops, ranks, couplers, tremulants, enclosures and panels into the model the loader reads. Sample and image paths stay relative to the folder of the `.organ` file. Where the two formats differ, the semantics are GrandOrgue's: a manual is a keyboard and a division at once, a pipe's release defaults to the tail of its own attack file found at the file's cue point, loops stated in the definition take the place of the file's own, and an enclosure lowers the level of its windchest groups with no filter. A Bass coupler carries the lowest key held and a Melody coupler the highest.
 
 Every manual of a GrandOrgue organ plays, each on a channel of its own by default. In a package whose `.organ` file lies in a folder below the package's root, the samples are found in the archive.
 
@@ -435,6 +435,8 @@ The log records the time in each phase after the load, as `stage: <phase name>  
 | Saving the cache | **Skip cache** | The organ opens, and the detail line reads **The organ opens without its cache**. The next load reads the samples again. |
 
 A load cancelled while samples are being read keeps the samples already read. The organ plays with the stops whose samples arrived, and the status line ends with **INCOMPLETE (load cancelled)**.
+
+A file that is missing or cannot be read leaves the organ before it playing.
 
 A load cancelled before any sample is read leaves no organ. The status line reads **Load cancelled - no organ is loaded**. Masterpiece then loads the console of the same organ without audio, so Organ settings can be opened from the **Organ** menu. The same happens when the computer has too little memory free for the samples, after the dialog **Not enough memory for this organ**.
 

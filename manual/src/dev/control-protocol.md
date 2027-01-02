@@ -248,7 +248,7 @@ Every data byte is 7 bits, as MIDI requires.
 | Set | type, index, value | type, index, value now |
 | Press | type, index | type, index |
 | Dump | type, first, count (up to 280 for bits, 16 for values) | type, first, count, then bits 7 to a byte, low bit first, or values |
-| Subscribe, Unsubscribe | a type mask (3 bytes, as a value: bit n for type n) | the mask now |
+| Subscribe, Unsubscribe | a type mask, bit n for type n, 7 bits to a byte, low 7 bits first: 3 bytes for types 0 to 20, 4 bytes for types 0 to 27 | the mask now, in as many bytes |
 | Event | | type, index, value |
 | Error | | operation, error code |
 

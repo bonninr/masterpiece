@@ -93,7 +93,7 @@ The processor holds the output ports, so lamps, motorised faders, key echo and c
 
 | Name | What it does | Default | Options | Takes effect |
 |---|---|---|---|---|
-| **Send stop changes on the MIDI output** | For a stop, coupler or piston that has no event on its **Send** tab, sends the stop's state back on the message that operates it, however the stop moved: from the console, a click on screen, a piston, the crescendo or the control API. A console that echoes the message lights the lamp. A note binding sends note on at the **Lit** velocity, and note off or the **Unlit** velocity; a controller binding sends the same values. The channel is the binding's, or 1 when the binding listens on any channel. | Off | On, off | At once; saved in `settings.mpglobal` (`midifeedback 1`, written only while on) and restored at the next start. A console that echoes what it receives can latch itself into a loop, which is why the option is off until it is switched on. |
+| **Send stop changes on the MIDI output** | For a stop, coupler or piston that has no event on its **Send** tab, sends the stop's state back on the message that operates it, however the stop moved: from the console, a click on screen, a piston, the crescendo or the control API. A console that echoes the message lights the lamp. A stop learned on several buttons lights each of them. A note binding sends note on at the **Lit** velocity, and note off or the **Unlit** velocity; a controller binding sends the same values. The channel is the binding's, or 1 when the binding listens on any channel. | Off | On, off | At once; saved in `settings.mpglobal` (`midifeedback 1`, written only while on) and restored at the next start. A console that echoes what it receives can latch itself into a loop, which is why the option is off until it is switched on. |
 | **Lit**, **Unlit** | The velocity or value sent when a stop comes on (on a pad grid it picks the colour), and what is sent when it goes off: **Note Off**, or a velocity for a dimmer colour. | 127; **Note Off** | 1 to 127; **Note Off**, 0 to 127 | At once; `midifeedbackvalues <lit> <unlit>` in `settings.mpglobal`, `-1` for Note Off. |
 | **Send events leave out a console's own message** | For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message. | Off | On, off | At once; `midisendsholdecho 1`. |
 | **Sustain pedal: controller 64 holds the notes let go** | While a sustain pedal (controller 64, on any channel) is down, the keys let go keep sounding until it is lifted: for directing a choir from the bench. A controller 64 learned for something else keeps doing that. | Off | On, off | At once; saved in `settings.mpglobal` (`sustainpedal 1`). |
@@ -162,7 +162,7 @@ Every edit takes effect at once and is saved with the organ. A new entry listens
 | **Keys** | The lowest and highest incoming note the entry accepts, shown as a name with the note number, for example `C4 (60)`. | 0 to 127 | 0 to 127 each |
 | **Transpose** | Moves every accepted note before it reaches the manual. A note moved outside 0 to 127 is dropped. Use it to bring the upper part of a keyboard that serves a short manual back into range, or to match a compass that starts somewhere other than the keyboard's. | 0 | -48 to 48 semitones |
 | **Velocity** | The lowest and highest note velocity the entry accepts. When low is below high, the velocities between them scale to 0 to 127, so a keyboard that tops out at 100 reaches full velocity. When low is above high, the sense reverses: the entry accepts every velocity outside the window, which is how a normally-closed key contact is read. When both are equal, only that velocity is accepted, and it passes unchanged. | 1 to 127 | 0 to 127 each |
-| **Debounce** | Ignores a repeat of the same key within this time. Old contacts chatter and retrigger the pipe. | 0 ms (off) | 0 to 200 ms |
+| **Debounce** | Ignores a repeat of the same key within this time. Old contacts chatter and retrigger the pipe. A key that bounces on its way down still plays. | 0 ms (off) | 0 to 200 ms |
 | **Ignore velocity (tracker action)** | Reports every key as velocity 127 when down. A velocity-switched sample set would pick the wrong layer from a velocity the keyboard never sent. A manual mapped while **Ignore velocity on newly mapped manuals** is on in **Settings > MIDI > Keyboards...** starts with it on. | Off | On, off |
 | **Short octave** | Applies a short-octave layout to the range: the lowest four keys of the range are silent, and the keys at positions 5, 7 and 9 (counting from the low key) sound 4 semitones lower. The transposition is applied afterwards. | Off | On, off |
 
@@ -222,7 +222,7 @@ Right-click a drawn stop, coupler, tremulant or piston on the console. The same 
 | **Learn** | Arms a learn; the next message from a console is mapped. For a latching switch (a stop or coupler) it learns **Toggle**. For a switch the organ declares as a momentary button (a piston) it learns **While held**, and the item reads **Learn (while held)**. |
 | **MIDI window...** | Opens the [MIDI window](#the-midi-window-for-one-object): several messages, what the console is sent, a key. |
 | **Keep on** | Holds a stop, a coupler or a machine on through pistons, cancels and the next load. See [Keep on](playing.md#keep-on). A piston has no such item. |
-| **Clear mapping** | Removes every mapping of the object and saves. |
+| **Clear mapping** | Removes every mapping of the object and saves. Its computer key and its Send events go too. The lamp it lit goes dark. |
 
 ### One message for several controls
 
@@ -313,15 +313,15 @@ The profiles are files in the `consoles` folder of the data folder, one per prof
 
 | Message | Number | Counts as a press when | Release |
 |---|---|---|---|
-| Note | 0 to 127; for a shoe also **Any note** | Velocity 64 or more | Note off, or note on with velocity 63 or less |
-| Controller | 0 to 127 | Value 64 or more | Value 63 or less |
+| Note | 0 to 127; for a shoe also **Any note** | Velocity 64 or more; for a piston any velocity above 0 | Note off, or note on with velocity 63 or less |
+| Controller | 0 to 127 | Value 64 or more; for a piston any value above 0 | Value 63 or less |
 | Controller, one value | 0 to 127, with the value for on and the value for off | The **On at** value, and no other | The **Off at** value; every other value is for another object |
 | Controller, one bit | 0 to 127, with the bit, 0 for the lowest | The switch follows its bit on every message | |
 | RPN, NRPN | A parameter number, 0 to 16383 | As a controller, on the data entry value | As a controller |
 | Program change | Shown from 1, with its bank when one is given (`21 bank 1024`); a shoe or the crescendo also takes **Range of programs**: the first program closed, the last fully open, one program a step. A program outside the range leaves the shoe where it is. | Every time it arrives | None |
 | System exclusive | Identified by all of its bytes; shown as **Learned message** | Every time it arrives | None |
 
-The press threshold is the middle of the binding's value window (above 63 for the default window of 0 to 127). A console that sends 64 for a press registers. Each distinct system exclusive message is one button; a console that sends its pistons this way maps each piston by learning it.
+The press threshold is the middle of the binding's value window (above 63 for the default window of 0 to 127). A console that sends 64 for a press registers. A pedal that runs through its range presses a piston, a page turn or a sequencer button once. Each distinct system exclusive message is one button; a console that sends its pistons this way maps each piston by learning it.
 
 **Controller, one value** lets one controller work many objects, a value each: a console that sends controller 20 with a value per tab, or a notation or sequencer program that sends a value per combination. It is offered for stops and switches, and for the generals, divisionals, cancels and sequencer buttons. Divisionals of several divisions learned on one controller and one value press together, as one console button for the same piston on each manual; a new value for one of them leaves the others on theirs. **Controller, one bit** is for a console that reports a group of tabs as one value, bit 0 for the first tab.
 
@@ -340,7 +340,7 @@ The MIDI window's **What it does** sets the behaviour of each event.
 | Label | What happens |
 |---|---|
 | **Toggle** | A press flips the switch from its state at that moment. The release is ignored. After a cancel or a click has moved the stop, the next press flips it from its actual state. A piston toggled this way is pressed and released on each press. |
-| **On/Off toggle** | The on value flips the switch, and so does the off value: for a tab that sends one message going down and another coming up, each a change. Offered in the MIDI window. |
+| **On/Off toggle** | The on value flips the switch, and so does the off value: for a tab that sends one message going down and another coming up, each a change. On the whole range of 0 to 127 a value from 64 up is the on value. Offered in the MIDI window. |
 | **While held** | The switch is on while the button is down and off on the release. This is a piston's behaviour. On a latching stop, a program change or system exclusive message (which have no release) leaves the stop drawn. |
 | **Draw only** | The press draws the switch; the release is ignored. |
 | **Cancel only** | The press cancels the switch; the release is ignored. |
@@ -429,9 +429,11 @@ Click the key button (it reads **None** or the current key), then press the key,
 | **Closes it** (shoes) | Moves the shoe down by the step. | **None** | Any key |
 | **Each press moves it by** (shoes) | The size of one step on the 0 to 127 travel. | 8 | 1 to 64 |
 
-A stored key operates organ switches (stops, couplers, tremulants and the organ's own pistons) and shoes, and the player's generals, divisionals, cancels, setter and sequencer buttons, as their MIDI message does: a console whose pistons are wired to a computer-keyboard encoder plays them this way.
+A stored key operates organ switches (stops, couplers, tremulants and the organ's own pistons) and shoes, and the player's generals, divisionals, cancels, setter and sequencer buttons, as their MIDI message does. It works the program's own buttons too, **Quit** and **Power off** excepted: a console whose pistons are wired to a computer-keyboard encoder plays them this way.
 
 ## Sending to a console
+
+Every lamp goes dark when Masterpiece closes. When another organ opens, the lamps it does not use go dark.
 
 These send to the MIDI outputs: the events of the **Send** tabs (lamps, faders, key echo), the echo option of the Keyboards page, the text displays, the ready lamp, the messages on organ load and unload, and the score page turns. All of them need a port ticked under **MIDI outputs**.
 
