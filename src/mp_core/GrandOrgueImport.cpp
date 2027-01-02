@@ -328,6 +328,20 @@ bool isGrandOrgueDefinition(const std::string& path) {
   return dot != std::string::npos && lower(path.substr(dot)) == ".organ";
 }
 
+// Whether the ranks name synthetic stops (StopType=) and not one pipe.
+static bool onlySyntheticStops(const std::string& text) {
+  std::istringstream lines(text);
+  bool synthetic = false;
+  for (std::string line; std::getline(lines, line);) {
+    const auto from = line.find_first_not_of(" \t");
+    if (from == std::string::npos) continue;
+    const std::string l = lower(line.substr(from, 16));
+    if (l.rfind("pipe", 0) == 0 && l.size() > 4 && l[4] >= '0' && l[4] <= '9') return false;
+    synthetic = synthetic || l.rfind("stoptype=", 0) == 0;
+  }
+  return synthetic;
+}
+
 GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
                                              bool headerOnly) {
   GrandOrgueImportReport rep;
@@ -373,6 +387,12 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     out.doc.save(xml, "  ", pugi::format_indent, pugi::encoding_utf8);
     rep.xml = xml.str();
     rep.ok = true;
+    return rep;
+  }
+  // An organ whose ranks name a synthetic stop and no pipe has no samples to
+  // play: it opened with a console and stayed silent (D#1757).
+  if (onlySyntheticStops(text)) {
+    rep.error = "this organ has no samples, only the names of synthetic stops";
     return rep;
   }
   const double organCents = centsAt(ini, "Organ");
@@ -738,6 +758,13 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     Emitter::set(sw, "SwitchID", id);
     Emitter::set(sw, "Name", name);
     Emitter::yn(sw, "DefaultToEngaged", engaged);
+  };
+  // The first number from this one on that no switch has. The keys drawn on a
+  // panel and the second drawings of a stop count up from bases of their own,
+  // and the bases of an organ with many panels reach each other.
+  auto freeSwitch = [&](int from) {
+    while (switchRows.count(from) != 0) ++from;
+    return from;
   };
   auto link = [&](int source, int dest, int condition, bool sourceEngaged, int engageCode = 1,
                   int disengageCode = 2) {
@@ -1422,8 +1449,9 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       return std::string("stock:") + buf;
     };
 
-    int nextSet = 1, nextInstance = 1, nextText = 1, nextStyle = 1, nextMirror = 1;
+    int nextSet = 1, nextInstance = 1, nextText = 1, nextStyle = 1, nextMirror = 30001;
     std::map<std::string, int> setMemo, styleMemo;
+    std::set<int> stagedSets;  // the shoes' image sets whose positions are written
     auto imageSet = [&](const std::vector<std::string>& files, int clickL, int clickT, int clickW, int clickH) {
       std::string key;
       for (const auto& f : files) key += f + "|";
@@ -1491,7 +1519,8 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     auto attach = [&](int switchId, int inst, bool clickable) {
       int id = switchId;
       if (!drawnSwitches.insert(switchId).second) {
-        id = 30000 + nextMirror++;
+        id = freeSwitch(nextMirror);
+        nextMirror = id + 1;
         const auto src = switchRows.find(switchId);
         const bool on = src != switchRows.end() &&
                         std::string(src->second.child("DefaultToEngaged").text().get()) == "Y";
@@ -1793,6 +1822,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       Element(Kind k, std::string s) : kind(k), sec(std::move(s)) {}
       Kind kind;
       std::string sec;       // where its own settings are
+      std::string object;    // Kind::Button: the section of the control it shows
       int switchId = 0;
       bool piston = false;
       bool readOnly = false;
@@ -1803,6 +1833,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     auto isReadOnly = [&](const std::string& objectSec) { return switchInputCount(ini, objectSec) > 0; };
     auto button = [&](const std::string& sec, const std::string& objectSec, int sw, bool piston) {
       Element e{Kind::Button, sec};
+      e.object = objectSec;
       e.switchId = sw;
       e.piston = piston;
       e.readOnly = isReadOnly(objectSec);
@@ -2061,7 +2092,9 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
           const int image = ini.num(sec, "DispImageNum", piston ? (e.readOnly ? 3 : 1) : (e.readOnly ? 4 : 1));
           std::string on = ini.str(sec, "ImageOn", stockName(piston ? "piston%02d_on" : "drawstop%02d_on", image));
           std::string off = ini.str(sec, "ImageOff", stockName(piston ? "piston%02d_off" : "drawstop%02d_off", image));
-          if (ini.yes(sec, "DisplayInInvertedState", false)) std::swap(on, off);
+          // The control's own section says it, wherever a panel shows the
+          // control, as in GrandOrgue (D#1721).
+          if (ini.yes(e.object, "DisplayInInvertedState", false)) std::swap(on, off);
           // A reversible piston shows its drawstop the way that drawstop is
           // displayed, inverted when it is.
           if (const auto rev = reversibleObject.find(e.switchId);
@@ -2121,13 +2154,17 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
             Emitter::set(cc, "ImageSetInstanceID", inst);
             Emitter::yn(cc, "Clickable", true);
             Emitter::yn(cc, "ClickingHigherIncreasesValue", true);
+          } else {
+            // The same shoe on another panel: it follows the control too.
+            cc.append_child("MasterpieceOtherInstanceID").text().set(inst);
+          }
+          if (stagedSets.insert(set).second)
             for (int f = 1; f <= count; ++f) {
               auto st = out.row("ContinuousControlImageSetStage");
               Emitter::set(st, "ImageSetID", set);
               Emitter::set(st, "HighestContinuousControlValue", (f * 128) / count - 1);
               Emitter::set(st, "ImageSetIndex", f);
             }
-          }
           int r = 0x80, g = 0, b = 0;
           parseColour(ini.str(sec, "DispLabelColour", "Dark Red"), r, g, b);
           int tl = ini.num(sec, "TextRectLeft", 0);
@@ -2200,7 +2237,8 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
           const int left = ini.num(sec, "PositionX", row.x + 1), top = ini.num(sec, "PositionY", row.keysY);
           for (int k = 0; k < count; ++k) {
             const Key& key = keys[k];
-            const int sw = nextKeySwitch++;
+            const int sw = freeSwitch(nextKeySwitch);
+            nextKeySwitch = sw + 1;
             emitSwitch(sw, ini.str(msec, "Name", msec) + " key " + std::to_string(midi[k]), false);
             auto kk = out.row("KeyboardKey");
             Emitter::set(kk, "KeyboardID", mi->second.kb);

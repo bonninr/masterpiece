@@ -38,7 +38,7 @@ public:
     for (const auto k : {mp::MidiTargetKind::StepperNext, mp::MidiTargetKind::StepperPrev,
                          mp::MidiTargetKind::StepperFirst, mp::MidiTargetKind::StepperLast,
                          mp::MidiTargetKind::StepperForward10, mp::MidiTargetKind::StepperBack10,
-                         mp::MidiTargetKind::StepperCurrent})
+                         mp::MidiTargetKind::StepperCurrent, mp::MidiTargetKind::StepperOff})
       MP_CHECK(mp::MidiMap::hasSendState(k), "a sequencer button has a Send tab");
     mp::MidiSend send;
     send.kind = mp::MidiSourceKind::SysEx;

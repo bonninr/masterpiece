@@ -5,6 +5,7 @@
 #endif
 #include "Mobile.h"
 #include "CalloutGrip.h"
+#include "ScrollHost.h"
 
 #include <algorithm>
 #include <atomic>
@@ -503,6 +504,16 @@ void fitToScreen(juce::DocumentWindow& window) {
   // Inside the main window it fills the layer it is in (setPanelHost).
   if (auto* parent = window.getParentComponent()) window.setBounds(parent->getLocalBounds());
   else window.setBounds(screenArea());
+}
+
+void popUp(std::unique_ptr<juce::Component> panel, juce::Rectangle<int> area) {
+  auto screen = screenArea();
+  if (!kMobile)
+    if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(area))
+      screen = d->userBounds.getLargestIntegerWithin();
+  // JUCE draws a border around the panel, with the arrow in it.
+  constexpr int kBorder = 20;
+  juce::CallOutBox::launchAsynchronously(fitted(std::move(panel), screen.reduced(kBorder)), area, nullptr);
 }
 
 void setPanelHost(juce::Component* host) { hostPointer() = host; }

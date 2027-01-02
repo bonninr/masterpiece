@@ -87,6 +87,73 @@ std::vector<float> play(double hz, double kHz, double widthPct, double db, int b
   return y;
 }
 
+// The tone under a tremulant, in blocks of `block` frames, struck `late` frames
+// into the first. The swing is made of straight lines 2048 frames long, and
+// the engine is told each block's part of one as the mixer tells it: where the
+// swing starts and its step a frame.
+std::vector<float> swung(double db, int block, int late = 0) {
+  mp::SampleBuffer buf = tone(1000.0);
+  mp::Pipe pipe;
+  pipe.pipeId = 100;
+  pipe.midiNote = 60;
+  mp::PipeLayer layer;
+  layer.layerId = 1;
+  layer.voicingShelfKHz = 4.0;
+  layer.voicingShelfWidthPct = 100.0;
+  layer.voicingShelfDb = db;
+  mp::AttackSample a;
+  a.id = 11;
+  a.sample.sampleId = 1;
+  a.sample.resolvedPitchHz = 1000.0;
+  layer.attacks.push_back(a);
+  pipe.layers.push_back(std::move(layer));
+  mp::VoiceEngine eng;
+  eng.prepare(kRate, 4, 1, 2048);
+  eng.setSampleProvider([&](mp::Id id) -> const mp::SampleBuffer* { return id == 1 ? &buf : nullptr; });
+  mp::VoiceStart start;
+  start.pipe = &pipe;
+  start.layer = &pipe.layers[0];
+  start.velocity = 127;
+  start.ratio = 1.0;
+  start.gain = 1.0f;
+  start.tremIndex = 0;
+  start.tremAmpDepth = 0.3f;
+  start.tremPitchDepth = 0.2;
+  const double corners[] = {0.0, 0.7, 1.0, 0.7, 0.0, -0.7, -1.0, -0.7};
+  const auto swing = [&](int frame) {
+    const int k = frame / 2048;
+    const double part = (frame % 2048) / 2048.0;
+    return corners[k % 8] * (1.0 - part) + corners[(k + 1) % 8] * part;
+  };
+  std::vector<float> y(12 * 2048, 0.0f);
+  for (int from = 0; from < static_cast<int>(y.size()); from += block) {
+    mp::VoiceEngine::TremMod mod;
+    mod.pitchStart = swing(from);
+    mod.pitchStep = (swing(from + block / 2) - swing(from)) / (block / 2);
+    mod.ampStart = static_cast<float>(mod.pitchStart);
+    mod.ampStep = static_cast<float>(mod.pitchStep);
+    eng.setTremMods(&mod, 1);
+    if (from <= late && late < from + block) {
+      start.startOffset = late - from;
+      if (eng.startVoice(start, 7) < 0) return {};
+    }
+    float* out[1] = {y.data() + from};
+    eng.render(out, 1, block);
+  }
+  return y;
+}
+
+// The largest difference of two takes, as a part of the first one's peak.
+double apart(const std::vector<float>& a, const std::vector<float>& b) {
+  if (a.size() != b.size() || a.empty()) return 1.0e9;
+  double most = 0.0, worst = 0.0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    most = std::max(most, static_cast<double>(std::fabs(a[i])));
+    worst = std::max(worst, static_cast<double>(std::fabs(a[i] - b[i])));
+  }
+  return most > 0.0 ? worst / most : 1.0e9;
+}
+
 double rmsDb(const std::vector<float>& y) {
   double s = 0.0;
   int n = 0;
@@ -99,6 +166,29 @@ std::string fmt(double v) {
   std::snprintf(b, sizeof b, "%.3f", v);
   return b;
 }
+
+// A voice with a shelf of its own is rendered in pieces of 256 frames. In a
+// longer block each piece goes on with the tremulant's swing where the one
+// before it left off, as a voice with no shelf does. Begun again in each
+// piece, the swing is off by a fifth of the tone at 512 frames and by more
+// than the tone at 2048.
+class ShelvedTremulantTest final : public mp::test::Test {
+public:
+  ShelvedTremulantTest() : Test("functional.sampler.shelf-under-tremulant", Category::Functional) {}
+  void run() override {
+    constexpr double kLimit = 0.03;
+    const auto plain = swung(0.0, 128);
+    MP_CHECK(rmsDb(plain) > -20.0, "the tone sounds: " + fmt(rmsDb(plain)) + " dB");
+    for (const int block : {128, 256, 512, 1024, 2048}) {
+      const double off = apart(plain, swung(0.0, block)), shelved = apart(plain, swung(0.001, block));
+      MP_CHECK(off < kLimit, "blocks of " + std::to_string(block) + " frames follow the tremulant: " + fmt(off));
+      MP_CHECK(shelved < kLimit, "and so does a voice with a shelf: " + fmt(shelved));
+    }
+    // Struck in the middle of a block, it takes the swing from there.
+    const double late = apart(swung(0.0, 1024, 1024), swung(0.0, 2048, 1024));
+    MP_CHECK(late < kLimit, "a voice struck part-way into a block takes the tremulant from there: " + fmt(late));
+  }
+} shelvedTremulantTest;
 
 class VoicingShelfTest final : public mp::test::Test {
 public:

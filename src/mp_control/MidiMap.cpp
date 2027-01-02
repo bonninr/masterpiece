@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <map>
 #include <cstdio>
 #include <set>
 #include <sstream>
@@ -160,12 +161,16 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::StepperNext: return "stepper-next";
     case MidiTargetKind::StepperPrev: return "stepper-prev";
     case MidiTargetKind::StepperFirst: return "stepper-first";
+    case MidiTargetKind::StepperOff: return "stepper-off";
     case MidiTargetKind::StepperLast: return "stepper-last";
     case MidiTargetKind::DivisionalLevelUp: return "divisional-level-up";
     case MidiTargetKind::DivisionalLevelDown: return "divisional-level-down";
     case MidiTargetKind::StepperForward10: return "stepper-forward-10";
     case MidiTargetKind::StepperBack10: return "stepper-back-10";
     case MidiTargetKind::StepperDigit: return "stepper-digit";
+    case MidiTargetKind::StepperHundred: return "stepper-hundred";
+    case MidiTargetKind::StepperForward100: return "stepper-forward-100";
+    case MidiTargetKind::StepperBack100: return "stepper-back-100";
     case MidiTargetKind::ConsoleNextPage: return "console-next-page";
     case MidiTargetKind::ConsolePrevPage: return "console-prev-page";
     case MidiTargetKind::ConsoleNextLayout: return "console-next-layout";
@@ -221,6 +226,8 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::StepperFrame: return "stepper-frame";
     case MidiTargetKind::CrescendoUp: return "crescendo-up";
     case MidiTargetKind::CrescendoDown: return "crescendo-down";
+    case MidiTargetKind::VolumeUp: return "volume-up";
+    case MidiTargetKind::VolumeDown: return "volume-down";
     case MidiTargetKind::None: break;
   }
   return "none";
@@ -234,12 +241,16 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "stepper-next") return MidiTargetKind::StepperNext;
   if (s == "stepper-prev") return MidiTargetKind::StepperPrev;
   if (s == "stepper-first") return MidiTargetKind::StepperFirst;
+  if (s == "stepper-off") return MidiTargetKind::StepperOff;
   if (s == "stepper-last") return MidiTargetKind::StepperLast;
   if (s == "divisional-level-up") return MidiTargetKind::DivisionalLevelUp;
   if (s == "divisional-level-down") return MidiTargetKind::DivisionalLevelDown;
   if (s == "stepper-forward-10") return MidiTargetKind::StepperForward10;
   if (s == "stepper-back-10") return MidiTargetKind::StepperBack10;
   if (s == "stepper-digit") return MidiTargetKind::StepperDigit;
+  if (s == "stepper-hundred") return MidiTargetKind::StepperHundred;
+  if (s == "stepper-forward-100") return MidiTargetKind::StepperForward100;
+  if (s == "stepper-back-100") return MidiTargetKind::StepperBack100;
   if (s == "console-next-page") return MidiTargetKind::ConsoleNextPage;
   if (s == "console-prev-page") return MidiTargetKind::ConsolePrevPage;
   if (s == "console-next-layout") return MidiTargetKind::ConsoleNextLayout;
@@ -294,6 +305,8 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "stepper-frame") return MidiTargetKind::StepperFrame;
   if (s == "crescendo-up") return MidiTargetKind::CrescendoUp;
   if (s == "crescendo-down") return MidiTargetKind::CrescendoDown;
+  if (s == "volume-up") return MidiTargetKind::VolumeUp;
+  if (s == "volume-down") return MidiTargetKind::VolumeDown;
   return MidiTargetKind::None;
 }
 
@@ -856,12 +869,16 @@ MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, c
     case MidiTargetKind::StepperNext:
     case MidiTargetKind::StepperPrev:
     case MidiTargetKind::StepperFirst:
+    case MidiTargetKind::StepperOff:
     case MidiTargetKind::StepperLast:
     case MidiTargetKind::DivisionalLevelUp:
     case MidiTargetKind::DivisionalLevelDown:
     case MidiTargetKind::StepperForward10:
     case MidiTargetKind::StepperBack10:
     case MidiTargetKind::StepperDigit:
+    case MidiTargetKind::StepperHundred:
+    case MidiTargetKind::StepperForward100:
+    case MidiTargetKind::StepperBack100:
     case MidiTargetKind::StepperCurrent:
     case MidiTargetKind::CrescendoUp:
     case MidiTargetKind::CrescendoDown:
@@ -898,6 +915,8 @@ MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, c
     case MidiTargetKind::MetronomeBeats:
     case MidiTargetKind::PitchStep:
     case MidiTargetKind::Panic:
+    case MidiTargetKind::VolumeUp:
+    case MidiTargetKind::VolumeDown:
       // These fire on the press. Acting on the release too would move two
       // frames, or turn a page and turn it straight back -- exactly the
       // failure an organist would notice mid-piece and could not explain.
@@ -1383,6 +1402,7 @@ bool MidiMap::sendsOnOff(MidiTargetKind k) {
     // The sequencer's digit whose frame is shown, as GrandOrgue lights it:
     // 4 while frame 004, 014 or 024 is the current one (#1172).
     case MidiTargetKind::StepperDigit:
+    case MidiTargetKind::StepperHundred:
       return true;
     default:
       return false;
@@ -1980,6 +2000,40 @@ std::unordered_map<Id, Id> switchMidiOwners(const OrganModel& model) {
     if (found == 1) owners[copyId] = owner;
   }
   return owners;
+}
+
+std::unordered_map<Id, Id> switchesTogether(const OrganModel& model) {
+  std::set<std::pair<Id, Id>> follows;
+  for (const auto& l : model.switchLinkages) {
+    if (l.conditionSwitchId != 0 || !l.sourceWhenEngaged || l.sourceSwitchId == l.destSwitchId) continue;
+    if ((l.engageAction == 1 || l.engageAction == 4) && (l.disengageAction == 2 || l.disengageAction == 7))
+      follows.insert({l.sourceSwitchId, l.destSwitchId});
+  }
+  std::map<Id, std::vector<Id>> beside;  // lowest first
+  for (const auto& [from, to] : follows)
+    if (follows.count({to, from}) != 0) beside[from].push_back(to);
+  std::unordered_map<Id, Id> together;
+  for (const auto& [first, others] : beside) {
+    (void)others;
+    if (together.count(first) != 0) continue;
+    std::set<Id> group{first};
+    std::vector<Id> next{first};
+    while (!next.empty()) {
+      const Id id = next.back();
+      next.pop_back();
+      for (const Id other : beside[id])
+        if (group.insert(other).second) next.push_back(other);
+    }
+    Id one = first;
+    for (const Id id : group) {
+      const auto sw = model.switches.find(id);
+      if (sw == model.switches.end() || !sw->second.latching || sw->second.computed) continue;
+      one = id;
+      break;
+    }
+    for (const Id id : group) together[id] = one;
+  }
+  return together;
 }
 
 int moveSwitchMidiToOwners(MidiMap& map, const std::unordered_map<Id, Id>& owners) {

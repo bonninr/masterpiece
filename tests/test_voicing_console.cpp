@@ -170,6 +170,18 @@ public:
     MP_CHECK(std::abs(again / a - 1.0) < 0.03, "the key plays stop A again");
     block(note(36, false));
     run(400);
+
+    // A key drawn on screen, of a manual no channel reaches, sounds it too.
+    proc.setTestNote(true);
+    proc.pressKeyDirect(701, 36, true);
+    proc.pressKeyDirect(701, 36, false);
+    run(400);
+    MP_CHECK(voices() == 1 && proc.testNoteKey() == 36, "a drawn key sounds the test note");
+    proc.pressKeyDirect(701, 36, true);
+    proc.pressKeyDirect(701, 36, false);
+    run(400);
+    MP_CHECK(voices() == 0 && proc.testNoteKey() == -1, "and stops it");
+    proc.setTestNote(false);
   }
 };
 

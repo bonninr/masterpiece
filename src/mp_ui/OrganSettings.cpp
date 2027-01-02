@@ -3,6 +3,7 @@
 #include "OrganSettings.h"
 #include "MidiEventDialog.h"
 #include "MixerStrip.h"
+#include "TextRoom.h"
 #include "../mp_core/LoadPlan.h"
 
 #include <algorithm>
@@ -46,7 +47,7 @@ StopsLoadPanel::StopsLoadPanel(MasterpieceProcessor& p, std::function<void()> re
   drawn_.onClick = [this] {
     std::set<Id> out;
     for (const auto& r : rows_)
-      if (r.effect ? !r.toggle->getToggleState() : !proc_.shownStopEngaged(r.stopId))
+      if (r.effect ? !r.toggle->getToggleState() : !proc_.shownStopOut(r.stopId))
         out.insert(r.stopId);
     choose(std::move(out));
   };
@@ -55,7 +56,11 @@ StopsLoadPanel::StopsLoadPanel(MasterpieceProcessor& p, std::function<void()> re
   filter_.setTextToShowWhenEmpty(TRANS("Filter, for example: Rear, tremmed, Pedal"), kTextDim);
   filter_.setTooltip(TRANS("Shows only the perspectives, stops and ranks whose name holds this text"));
   filter_.onTextChange = [this] { applyFilter(); };
-  for (auto* b : {&onlyShown_, &loadShown_, &leaveShown_}) addAndMakeVisible(*b);
+  for (auto* b : {&onlyShown_, &loadShown_, &leaveShown_, &monoShown_, &stereoShown_}) addAndMakeVisible(*b);
+  monoShown_.onClick = [this] { setShownMono(true); };
+  stereoShown_.onClick = [this] { setShownMono(false); };
+  monoShown_.setTooltip(TRANS("Hold every rank in the list as it is filtered now in mono"));
+  stereoShown_.setTooltip(TRANS("Hold every rank in the list as it is filtered now in stereo, as recorded"));
   onlyShown_.onClick = [this] { setShownRanks(true, true); };
   loadShown_.onClick = [this] { setShownRanks(true); };
   leaveShown_.onClick = [this] { setShownRanks(false); };
@@ -69,7 +74,7 @@ StopsLoadPanel::StopsLoadPanel(MasterpieceProcessor& p, std::function<void()> re
 
   addAndMakeVisible(total_);
   total_.setColour(juce::Label::textColourId, kText);
-  total_.setTooltip(TRANS("Estimated from the sample files, at the settings on the Loading tab. The choices "
+  total_.setTooltip(TRANS("Estimated from the sample files, at the settings in Settings > Sample loading. The choices "
                           "here are saved for this organ and take effect when it is loaded again."));
   addAndMakeVisible(reloadNow_);
   reloadNow_.onClick = [this] {
@@ -128,7 +133,7 @@ void StopsLoadPanel::build() {
       row.size = std::make_unique<juce::Label>();
       row.size->setJustificationType(juce::Justification::centredRight);
       row.size->setColour(juce::Label::textColourId, kTextDim);
-      row.size->setTooltip(TRANS("The memory these ranks take once loaded, at the settings on the Loading tab. "
+      row.size->setTooltip(TRANS("The memory these ranks take once loaded, at the settings in Settings > Sample loading. "
                                  "A compressed or 16-bit sample file takes more room in memory than on disk."));
       row.samples = proc_.samplesOfRanks(ranks);
       list_.addAndMakeVisible(*row.toggle);
@@ -235,11 +240,15 @@ void StopsLoadPanel::build() {
     list_.addAndMakeVisible(*ranksHeading_);
   }
   const auto& ranksOutNow = proc_.excludedRanks();
+  const auto& monoNow = proc_.monoRanks();
   for (const auto& [name, rankId] : byName) {
     RankRow row;
     row.rankId = rankId;
     row.own = ranksOutNow.count(rankId) == 0;
     if (const auto it = stopIdsOfRank.find(rankId); it != stopIdsOfRank.end()) row.stops = it->second;
+    for (const Id stopId : row.stops)
+      if (const auto d = divisions.find(model.stops.at(stopId).divisionId); d != divisions.end())
+        row.divisions.addIfNotAlreadyThere(juce::String(d->second.name));
     row.toggle = std::make_unique<juce::ToggleButton>(name.isEmpty() ? TRANS("Rank %1").replace("%1", juce::String(rankId)) : name);
     row.toggle->setToggleState(row.own, juce::dontSendNotification);
     const auto users = stopsOfRank.find(rankId);
@@ -274,13 +283,21 @@ void StopsLoadPanel::build() {
     row.size = std::make_unique<juce::Label>();
     row.size->setJustificationType(juce::Justification::centredRight);
     row.size->setColour(juce::Label::textColourId, kTextDim);
-    row.size->setTooltip(TRANS("The memory this rank takes once loaded, at the settings on the Loading tab. "
+    row.size->setTooltip(TRANS("The memory this rank takes once loaded, at the settings in Settings > Sample loading. "
                                "A sample file that several pipes play counts once."));
     row.samples = proc_.samplesOfRanks({rankId});
+    row.mono = std::make_unique<juce::ToggleButton>(TRANS("Mono"));
+    row.mono->setToggleState(monoNow.count(rankId) != 0, juce::dontSendNotification);
+    row.mono->setTitle(row.toggle->getButtonText() + ", " + TRANS("Mono"));
+    row.mono->setTooltip(TRANS("Holds this rank in mono: about half the memory, and the sound in the middle. A sample "
+                               "file that a stereo rank also plays stays stereo."));
+    row.mono->onClick = [this] { applyMono(); };
     list_.addAndMakeVisible(*row.toggle);
+    list_.addAndMakeVisible(*row.mono);
     list_.addAndMakeVisible(*row.size);
     ranks_.push_back(std::move(row));
   }
+  findMonoSamples(monoNow);
   applyFilter();
   refreshFigures();
 }
@@ -304,8 +321,11 @@ void StopsLoadPanel::applyFilter() {
   }
   bool anyRank = false;
   for (auto& r : ranks_) {
-    const bool on = shown(r.toggle->getButtonText());
+    // By its division too: "Pedal" finds the pedal's ranks whatever they are called.
+    const bool on = shown(r.toggle->getButtonText()) ||
+                    std::any_of(r.divisions.begin(), r.divisions.end(), [this](const auto& d) { return shown(d); });
     r.toggle->setVisible(on);
+    r.mono->setVisible(on);
     r.size->setVisible(on);
     anyRank = anyRank || on;
   }
@@ -317,6 +337,8 @@ void StopsLoadPanel::applyFilter() {
   onlyShown_.setEnabled(anyRank && filtering);
   loadShown_.setEnabled(anyRank);
   leaveShown_.setEnabled(anyRank);
+  monoShown_.setEnabled(anyRank);
+  stereoShown_.setEnabled(anyRank);
   resized();
 }
 
@@ -330,6 +352,32 @@ void StopsLoadPanel::setShownRanks(bool load, bool onlyThese) {
     else out.insert(r.rankId);
   }
   proc_.setExcludedRanks(std::move(out));
+  refreshFigures();
+}
+
+void StopsLoadPanel::setShownMono(bool mono) {
+  for (auto& r : ranks_)
+    if (r.toggle->isVisible()) r.mono->setToggleState(mono, juce::dontSendNotification);
+  applyMono();
+}
+
+std::set<Id> StopsLoadPanel::ranksMono() const {
+  std::set<Id> mono;
+  for (const auto& r : ranks_)
+    if (r.mono->getToggleState()) mono.insert(r.rankId);
+  return mono;
+}
+
+void StopsLoadPanel::findMonoSamples(std::set<Id> ranks) {
+  estimatedPedal_ = proc_.monoPedal();
+  if (estimatedPedal_) ranks.merge(MasterpieceProcessor::pedalAndNoiseRanks(proc_.organModel()));
+  monoSamples_ = SampleLibrary::monoSamplesOf(proc_.organModel(), ranks);
+}
+
+void StopsLoadPanel::applyMono() {
+  auto ranks = ranksMono();
+  findMonoSamples(ranks);
+  proc_.setMonoRanks(std::move(ranks));
   refreshFigures();
 }
 
@@ -468,6 +516,7 @@ void StopsLoadPanel::timerCallback() {
     shapes_.clear();
     startEstimate();
   }
+  if (proc_.monoPedal() != estimatedPedal_) findMonoSamples(proc_.monoRanks());
   refreshFigures();
 }
 
@@ -528,7 +577,7 @@ bool StopsLoadPanel::choicePending() const {
   for (const auto& r : rows_)
     if (!proc_.stopLoaded(r.stopId)) loaded.insert(r.stopId);
   return loaded != proc_.excludedStops() || perspectivesOut() != proc_.perspectivesLeftOut() ||
-         ranksOut() != proc_.ranksLeftOut();
+         ranksOut() != proc_.ranksLeftOut() || ranksMono() != proc_.monoRanksLoaded();
 }
 
 void StopsLoadPanel::refreshFigures() {
@@ -546,7 +595,7 @@ void StopsLoadPanel::refreshFigures() {
   }
   auto bytesOf = [this](Id sampleId) -> int64_t {
     const auto it = shapes_.find(sampleId);
-    return it == shapes_.end() ? 0 : proc_.residentBytesFor(it->second);
+    return it == shapes_.end() ? 0 : proc_.residentBytesFor(it->second, monoSamples_.count(sampleId) != 0);
   };
   // The sample the load reads for this one: samples sharing a file are read
   // once, so they count once (#639).
@@ -626,18 +675,20 @@ void StopsLoadPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBackground)); }
 void StopsLoadPanel::resized() {
   auto r = getLocalBounds().reduced(12);
   auto top = r.removeFromTop(28);
-  all_.setBounds(top.removeFromLeft(90).reduced(0, 2));
+  all_.setBounds(top.removeFromLeft(roomFor(all_, 90, 24)).reduced(0, 2));
   top.removeFromLeft(6);
-  none_.setBounds(top.removeFromLeft(90).reduced(0, 2));
+  none_.setBounds(top.removeFromLeft(roomFor(none_, 90, 24)).reduced(0, 2));
   top.removeFromLeft(6);
   drawn_.setBounds(top.removeFromLeft(210).reduced(0, 2));
+  stereoShown_.setBounds(top.removeFromRight(170).reduced(0, 2));
+  top.removeFromRight(6);
+  monoShown_.setBounds(top.removeFromRight(170).reduced(0, 2));
   r.removeFromTop(6);
   auto find = r.removeFromTop(28);
-  leaveShown_.setBounds(find.removeFromRight(170).reduced(0, 2));
-  find.removeFromRight(6);
-  loadShown_.setBounds(find.removeFromRight(140).reduced(0, 2));
-  find.removeFromRight(6);
-  onlyShown_.setBounds(find.removeFromRight(170).reduced(0, 2));
+  const int only = roomFor(onlyShown_, 170, 24), load = roomFor(loadShown_, 140, 24), leave = roomFor(leaveShown_, 170, 24);
+  // The box to filter with keeps 160 px.
+  layAcross(find.removeFromRight(juce::jmin(only + load + leave + 12, find.getWidth() - 166)).reduced(0, 2), 6,
+            {{&onlyShown_, only}, {&loadShown_, load}, {&leaveShown_, leave}});
   find.removeFromRight(6);
   filter_.setBounds(find.reduced(0, 2));
   r.removeFromTop(8);
@@ -677,7 +728,13 @@ void StopsLoadPanel::resized() {
   if (!ranks_.empty()) {
     y += 6;
     head(ranksHeading_.get());
-    for (auto& r : ranks_) place(*r.toggle, *r.size);
+    for (auto& r : ranks_) {
+      place(*r.toggle, *r.size);
+      if (!r.toggle->isVisible()) continue;
+      auto name = r.toggle->getBounds();
+      r.mono->setBounds(name.removeFromRight(76));
+      r.toggle->setBounds(name);
+    }
   }
   list_.setSize(width, y);
 }
@@ -703,7 +760,23 @@ juce::String voicingEqPresetName(const VoicingEqPreset& p) {
   }
 }
 
-VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
+// The EQ written where this panel's edits go, and heard at once.
+void VoicingEqPanel::setEq(const VoicingEqSettings& eq) {
+  if (forAll_) {
+    proc_.setDefaultVoicingEq(eq);
+    ++ownChanges_;
+  } else {
+    proc_.setVoicingEq(eq);
+    proc_.voicingEqEdited();
+  }
+}
+
+int VoicingEqPanel::presetNow() const {
+  const auto& eq = eqNow();
+  return eq.on ? proc_.voicingEqPresets().matching(eq) : 0;
+}
+
+VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p, bool forAll) : proc_(p), forAll_(forAll) {
   addAndMakeVisible(on_);
   on_.setTooltip(TRANS("A correction for the room and the speakers, on the whole organ"));
   on_.onClick = [this] { apply(); };
@@ -712,18 +785,21 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
   presetLabel_.setColour(juce::Label::textColourId, juce::Colour(0xffb9c2d0));
   addAndMakeVisible(presets_);
   presets_.setTooltip(TRANS("The program's presets, then your own. Choosing one sets the EQ at once "
-                            "and turns it on; Save for this organ or Save for all organs keeps it."));
+                            "and turns it on."));
   presets_.onChange = [this] {
     const int id = presets_.getSelectedId();
     if (id >= kCorrectionId) {
       chooseCorrection(id - kCorrectionId);
       return;
     }
-    if (id <= 0 || id == proc_.currentVoicingEqPreset()) return;
-    proc_.recallVoicingEqPreset(id);
+    if (id <= 0 || id == presetNow()) return;
+    if (forAll_) {
+      if (const auto* preset = proc_.voicingEqPresets().find(id)) setEq(preset->eq);
+    } else {
+      proc_.recallVoicingEqPreset(id);
+      proc_.voicingEqEdited();
+    }
     showValues();
-    save_.setButtonText(TRANS("Save for this organ"));
-    saveDefault_.setButtonText(TRANS("Save for all organs"));
     repaint(curveArea_);
   };
   addAndMakeVisible(search_);
@@ -783,23 +859,13 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(midiPreset_);
   midiPreset_.setTooltip(TRANS("Map a MIDI button to this preset, or to the next and the previous one"));
   midiPreset_.onClick = [this] { presetMidiMenu(); };
-  addAndMakeVisible(save_);
-  save_.setTooltip(TRANS("Keep this EQ with this organ for the next time it is loaded"));
-  save_.onClick = [this] {
-    save_.setButtonText(proc_.saveVoicingEqForOrgan() ? TRANS("Saved") : TRANS("Could not save"));
-  };
-  addAndMakeVisible(saveDefault_);
-  saveDefault_.setTooltip(TRANS("Start every organ with this EQ, unless one is saved for it: "
-                                "a correction for your speakers and room"));
-  saveDefault_.onClick = [this] {
-    saveDefault_.setButtonText(proc_.saveVoicingEqAsDefault() ? TRANS("Saved") : TRANS("Could not save"));
-  };
   addAndMakeVisible(reset_);
-  reset_.setTooltip(TRANS("Back to the default EQ, and forget the one saved for this organ"));
+  reset_.setTooltip(forAll_ ? TRANS("Off, and every band back to 0 dB")
+                            : TRANS("Back to the EQ for all organs, and forget the one saved for this organ"));
   reset_.onClick = [this] {
-    proc_.resetVoicingEqToDefault();
+    if (forAll_) setEq({});
+    else proc_.resetVoicingEqToDefault();
     showValues();
-    save_.setButtonText(TRANS("Save for this organ"));
     repaint(curveArea_);
   };
   auto style = [this](juce::Slider& sl, juce::Label* name, const juce::String& text) {
@@ -871,6 +937,12 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
     };
     addAndMakeVisible(*sl);
   }
+  // The presets are kept, and the attack set, with an organ playing.
+  if (forAll_)
+    for (juce::Component* c : std::initializer_list<juce::Component*>{&savePreset_, &updatePreset_, &duplicatePreset_,
+                                                                      &renamePreset_, &deletePreset_, &midiPreset_,
+                                                                      &attackName_, &attack_, &attackOver_, &attackMs_})
+      c->setVisible(false);
   showValues();
   // A preset recalled from MIDI while the panel is open, and the spectrum.
   startTimerHz(20);
@@ -898,14 +970,14 @@ void VoicingEqPanel::followSpectrum() {
 }
 
 void VoicingEqPanel::showValues() {
-  const auto& eq = proc_.voicingEq();
+  const auto& eq = eqNow();
   on_.setToggleState(eq.on, juce::dontSendNotification);
   strip_.show(eq);
   gain_.setValue(eq.gainDb, juce::dontSendNotification);
   attack_.setValue(proc_.attackDb(), juce::dontSendNotification);
   attackMs_.setValue(proc_.attackMs(), juce::dontSendNotification);
   fillPresets();
-  seenChanges_ = proc_.voicingEqChanges();
+  seenChanges_ = changesNow();
 }
 
 VoicingEqSettings VoicingEqPanel::shown() const {
@@ -917,12 +989,9 @@ VoicingEqSettings VoicingEqPanel::shown() const {
 }
 
 void VoicingEqPanel::apply() {
-  proc_.setVoicingEq(shown());
-  proc_.voicingEqEdited();
-  seenChanges_ = proc_.voicingEqChanges();
+  setEq(shown());
+  seenChanges_ = changesNow();
   fillPresets();
-  save_.setButtonText(TRANS("Save for this organ"));
-  saveDefault_.setButtonText(TRANS("Save for all organs"));
   repaint(curveArea_);
 }
 
@@ -941,13 +1010,11 @@ juce::String VoicingEqPanel::correctionName(int index) const {
 void VoicingEqPanel::chooseCorrection(int index) {
   const auto& all = bundledEqCorrections().entries();
   if (index < 0 || static_cast<size_t>(index) >= all.size()) return;
-  proc_.setVoicingEq(all[static_cast<size_t>(index)].eq());
+  setEq(all[static_cast<size_t>(index)].eq());
   juce::Logger::writeToLog("voicing EQ: headphone correction " + correctionName(index));
   correction_ = index;
-  correctionChanges_ = proc_.voicingEqChanges();
+  correctionChanges_ = changesNow();
   showValues();
-  save_.setButtonText(TRANS("Save for this organ"));
-  saveDefault_.setButtonText(TRANS("Save for all organs"));
   repaint(curveArea_);
 }
 
@@ -984,13 +1051,13 @@ void VoicingEqPanel::fillPresets() {
     else if (total > found.size())
       addNote(TRANS("%1 more: type more of the name").replace("%1", juce::String(total - found.size())));
   }
-  const int now = proc_.currentVoicingEqPreset();
+  const int now = presetNow();
   if (now != 0)
     presets_.setSelectedId(now, juce::dontSendNotification);
-  else if (correction_ >= 0 && proc_.voicingEqChanges() == correctionChanges_)
+  else if (correction_ >= 0 && changesNow() == correctionChanges_)
     presets_.setText(correctionName(correction_), juce::dontSendNotification);
   else
-    presets_.setText(proc_.voicingEq().on ? TRANS("Edited") : TRANS("Off"), juce::dontSendNotification);
+    presets_.setText(eqNow().on ? TRANS("Edited") : TRANS("Off"), juce::dontSendNotification);
 
   const auto* last = bank.find(proc_.lastVoicingEqPreset());
   const bool own = last != nullptr && !last->factory();
@@ -1004,7 +1071,7 @@ void VoicingEqPanel::fillPresets() {
 
 void VoicingEqPanel::timerCallback() {
   followSpectrum();
-  if (proc_.voicingEqChanges() == seenChanges_) return;
+  if (changesNow() == seenChanges_) return;
   showValues();
   repaint(curveArea_);
 }
@@ -1083,29 +1150,36 @@ void VoicingEqPanel::presetMidiMenu() {
 void VoicingEqPanel::resized() {
   auto r = getLocalBounds().reduced(12);
   auto top = r.removeFromTop(28);
-  on_.setBounds(top.removeFromLeft(70));
-  save_.setBounds(top.removeFromRight(150).reduced(2, 0));
-  saveDefault_.setBounds(top.removeFromRight(150).reduced(2, 0));
-  reset_.setBounds(top.removeFromRight(70).reduced(2, 0));
+  on_.setBounds(top.removeFromLeft(roomFor(on_, 70, 28)));
+  reset_.setBounds(top.removeFromRight(roomFor(reset_, 66, 28) + 4).reduced(2, 0));
   r.removeFromTop(4);
   auto row = r.removeFromTop(28);
-  presetLabel_.setBounds(row.removeFromLeft(60));
-  midiPreset_.setBounds(row.removeFromRight(70).reduced(2, 0));
-  deletePreset_.setBounds(row.removeFromRight(70).reduced(2, 0));
-  renamePreset_.setBounds(row.removeFromRight(90).reduced(2, 0));
-  duplicatePreset_.setBounds(row.removeFromRight(90).reduced(2, 0));
-  updatePreset_.setBounds(row.removeFromRight(80).reduced(2, 0));
-  savePreset_.setBounds(row.removeFromRight(130).reduced(2, 0));
+  if (!forAll_) {
+    const std::pair<juce::TextButton*, int> buttons[] = {{&midiPreset_, 66},      {&deletePreset_, 66}, {&renamePreset_, 86},
+                                                         {&duplicatePreset_, 86}, {&updatePreset_, 76}, {&savePreset_, 126}};
+    int wanted = 0;
+    for (const auto& [b, least] : buttons) wanted += roomFor(*b, least, 28) + 4;
+    // Longer words than the list leaves room for: the buttons on a row of their own.
+    auto& at = wanted > row.getWidth() - 340 ? top : row;
+    if (&at == &top) {
+      top = r.removeFromTop(4 + 28);
+      top.removeFromTop(4);
+    }
+    const double share = juce::jmin(1.0, static_cast<double>(at.getWidth()) / wanted);
+    for (const auto& [b, least] : buttons)
+      b->setBounds(at.removeFromRight(static_cast<int>((roomFor(*b, least, 28) + 4) * share)).reduced(2, 0));
+  }
+  presetLabel_.setBounds(row.removeFromLeft(roomFor(presetLabel_, 60)));
   search_.setBounds(row.removeFromLeft(juce::jmin(180, row.getWidth() / 2)).reduced(2, 0));
   presets_.setBounds(row.reduced(2, 0));
   curveArea_ = r.removeFromTop(130).reduced(0, 4);
   r.removeFromTop(6);
-  {
+  if (!forAll_) {
     auto attackRow = r.removeFromBottom(28);
     r.removeFromBottom(6);
-    attackName_.setBounds(attackRow.removeFromLeft(60));
+    attackName_.setBounds(attackRow.removeFromLeft(roomFor(attackName_, 60)));
     attack_.setBounds(attackRow.removeFromLeft(attackRow.getWidth() / 2).reduced(2, 2));
-    attackOver_.setBounds(attackRow.removeFromLeft(44));
+    attackOver_.setBounds(attackRow.removeFromLeft(roomFor(attackOver_, 44)));
     attackMs_.setBounds(attackRow.reduced(2, 2));
   }
   // The bands' columns, then the gain's.
@@ -1184,59 +1258,142 @@ void VoicingEqPanel::paint(juce::Graphics& g) {
   g.strokePath(after, juce::PathStrokeType(1.5f));
 }
 
+std::unique_ptr<juce::Component> makeEqForAllOrgans(MasterpieceProcessor& p) {
+  return std::make_unique<VoicingEqPanel>(p, true);
+}
+
+// -------------------------------------------------------------- RealismPanel
+
+RealismPanel::RealismPanel(MasterpieceProcessor& p) : proc_(p), tuning_(p) {
+  addAndMakeVisible(tuning_);
+  addChildComponent(goTremulantPitch_);
+  goTremulantPitch_.setToggleState(proc_.grandOrgueTremulantPitch(), juce::dontSendNotification);
+  goTremulantPitch_.setTooltip(TRANS("Adds a pitch swing to this organ's tremulants, in step with the level "
+                                     "swing its definition sets"));
+  goTremulantPitch_.onClick = [this] { proc_.setGrandOrgueTremulantPitch(goTremulantPitch_.getToggleState()); };
+  addChildComponent(goSwellFilter_);
+  goSwellFilter_.setToggleState(proc_.grandOrgueSwellFilter(), juce::dontSendNotification);
+  goSwellFilter_.setTooltip(TRANS("Darkens the tone of this organ's swell boxes as they close, on top of the "
+                                  "level change its definition sets"));
+  goSwellFilter_.onClick = [this] { proc_.setGrandOrgueSwellFilter(goSwellFilter_.getToggleState()); };
+  timerCallback();
+  startTimerHz(2);
+}
+
+RealismPanel::~RealismPanel() { stopTimer(); }
+
+void RealismPanel::timerCallback() {
+  if (goSwellFilter_.isVisible() == proc_.grandOrgueSet()) return;
+  for (auto* b : {&goTremulantPitch_, &goSwellFilter_}) b->setVisible(proc_.grandOrgueSet());
+  if (auto* host = findParentComponentOfClass<ScrollHost>()) host->fit();
+}
+
+void RealismPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBackground)); }
+
+void RealismPanel::resized() {
+  auto r = getLocalBounds();
+  // As wide as the top bar's panel at most: a slider across a whole window is
+  // no easier to set.
+  tuning_.setBounds(r.removeFromTop(kTuningHeight).withWidth(juce::jmin(r.getWidth(), 760)));
+  r = r.reduced(12, 0);
+  goTremulantPitch_.setBounds(r.removeFromTop(28));
+  goSwellFilter_.setBounds(r.removeFromTop(28));
+}
+
 // -------------------------------------------------------- OrganSettingsWindow
+
+std::vector<std::pair<juce::String, juce::StringArray>> OrganSettingsWindow::sections(bool standalone) {
+  juce::StringArray midi;
+  if (standalone) midi.add(TRANS("Keyboards"));
+  midi.addArray({TRANS("Expression pedals"), TRANS("Stops and controls")});
+  return {{TRANS("Loading"), {TRANS("Load"), TRANS("Sample loading"), TRANS("Stops, ranks and perspectives")}},
+          {TRANS("Audio"),
+           {TRANS("Levels"), TRANS("Rank routing"), TRANS("Organ EQ"), TRANS("Division EQ"), TRANS("Voicing")}},
+          {TRANS("MIDI"), midi},
+          {TRANS("Realism"), {}},
+          {TRANS("Reverb"), {}}};
+}
 
 OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<void()> reload,
                                          juce::AudioDeviceManager* devices)
-    : reload_(std::move(reload)), engine_(p), stops_(p, [this] { reloadOnClose(); }), outputs_(p), voicing_(p),
-      eq_(p), reverb_(p) {
+    : proc_(p),
+      reload_(std::move(reload)),
+      engine_(p, EnginePanel::Part::Organ),
+      loading_(p),
+      stops_(p, [this] { reloadOnClose(); }),
+      levels_(p, MixerPanel::Part::Organ),
+      routing_([&p] { return makeRankRoutingPanel(p); }, [&p] { return organSignature(p) + outputsSignature(p); }, 340),
+      eq_(p),
+      divisionEq_([&p] { return makeDivisionEqPanel(p); }, [&p] { return organSignature(p); }),
+      voicing_(p),
+      pedals_(p, MidiListPanel::Of::OrganPedals),
+      controls_(p, MidiListPanel::Of::OrganControls),
+      realism_(p),
+      reverb_(p),
+      tabs_(kBackground) {
   addAndMakeVisible(tabs_);
-  tabs_.getTabbedButtonBar().setLookAndFeel(&tabNamesLook_);
-  // Every tab says which organs it reaches (D#1214); Outputs holds both kinds
-  // and tags each itself.
-  const auto add = [&](const juce::String& name, juce::Component& content) {
+  tabs_.setNamesLook(&tabNamesLook_);
+  // Every page is this organ's, says so, and has its one Save (D#1214).
+  const auto saved = [this](juce::Component& content, std::function<bool()> save = {}) -> juce::Component& {
     scoped_.push_back(std::make_unique<ScopedTab>(content, SettingScope::ThisOrgan));
-    addStyledTab(tabs_, name, kBackground, scoped_.back().get(), false);
+    if (!save) save = [this] { return proc_.saveOrganSettings(); };
+    scoped_.back()->addAction(TRANS("Save"), TRANS("Keeps these settings now, for this organ"), std::move(save));
+    return *scoped_.back();
   };
   engine_.onReload = [this] { reloadOnClose(); };
+  engine_.onSampleLoading = [this] { showTab(TRANS("Sample loading")); };
+  loading_.panel().onReload = [this] { reloadOnClose(); };
   engine_.alsoPending = [this] { return stops_.choicePending(); };
+  loading_.panel().alsoPending = [this] { return stops_.choicePending(); };
+  // What changes on Sample loading counts here too.
   stops_.alsoPending = [this] { return engine_.changesPending(); };
-  add(TRANS("Loading"), engineTab_);
+  const auto loading = TRANS("Loading"), audio = TRANS("Audio"), midi = TRANS("MIDI");
+  tabs_.addPage(loading, TRANS("Load"), saved(engineTab_));
+  // Has the Save buttons of its own: for every organ, or for this one.
+  tabs_.addPage(loading, TRANS("Sample loading"), loading_);
   // Named for all three, so a first-time player finds the ranks here (#565).
-  add(TRANS("Stops, ranks and perspectives"), stops_);
-  addStyledTab(tabs_, TRANS("Outputs"), kBackground, &outputs_, false);
-  add(TRANS("Voicing"), voicing_);
-  add(TRANS("Organ EQ"), eq_);
-  add(TRANS("Reverb"), reverb_);
+  tabs_.addPage(loading, TRANS("Stops, ranks and perspectives"), saved(stops_));
+  tabs_.addPage(audio, TRANS("Levels"), saved(levels_));
+  tabs_.addPage(audio, TRANS("Rank routing"), saved(routing_));
+  tabs_.addPage(audio, TRANS("Organ EQ"), saved(eqScroll_, [this] { return proc_.saveVoicingEqForOrgan(); }));
+  tabs_.addPage(audio, TRANS("Division EQ"), saved(divisionEq_));
+  tabs_.addPage(audio, TRANS("Voicing"), saved(voicingScroll_));
   if (devices != nullptr) {
     midi_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Organ);
     midiScroll_ = std::make_unique<ScrollHost>(*midi_, 0, [this] { return midi_->contentHeight(); });
-    add(TRANS("MIDI"), *midiScroll_);
+    tabs_.addPage(midi, TRANS("Keyboards"), saved(*midiScroll_));
   }
+  tabs_.addPage(midi, TRANS("Expression pedals"), saved(pedals_));
+  tabs_.addPage(midi, TRANS("Stops and controls"), saved(controls_));
+  tabs_.addPage(TRANS("Realism"), saved(realismScroll_));
+  tabs_.addPage(TRANS("Reverb"), saved(reverb_));
+  const juce::String page = "guide/organ-settings.html#";
   help_ = std::make_unique<TabHelpButton>(
       tabs_,
       std::map<juce::String, juce::String>{
-          {TRANS("Loading"), "guide/organ-settings.html#loading"},
-          {TRANS("Stops, ranks and perspectives"), "guide/organ-settings.html#stops-ranks-and-perspectives"},
-          {TRANS("Outputs"), "guide/organ-settings.html#outputs"},
-          {TRANS("Voicing"), "guide/organ-settings.html#voicing"},
-          {TRANS("Organ EQ"), "guide/organ-settings.html#equalizer"},
-          {TRANS("Reverb"), "guide/audio.html#the-room"},
-          {TRANS("MIDI"), "guide/organ-settings.html#midi"}},
+          {TRANS("Load"), page + "loading"},
+          {TRANS("Sample loading"), "guide/general-settings.html#sample-loading"},
+          {TRANS("Stops, ranks and perspectives"), page + "stops-ranks-and-perspectives"},
+          {TRANS("Levels"), page + "levels"},
+          {TRANS("Rank routing"), page + "rank-routing"},
+          {TRANS("Organ EQ"), page + "equalizer"},
+          {TRANS("Division EQ"), page + "division-eq"},
+          {TRANS("Voicing"), page + "voicing"},
+          {TRANS("Keyboards"), page + "keyboards"},
+          {TRANS("Expression pedals"), page + "expression-pedals"},
+          {TRANS("Stops and controls"), page + "stops-and-controls"},
+          {TRANS("Realism"), page + "realism"},
+          {TRANS("Reverb"), "guide/audio.html#the-room"}},
       "guide/organ-settings.html");
   addAndMakeVisible(*help_);
-  // Wide enough for a keyboard's row on the MIDI tab: name, what plays it and
-  // its MIDI window button (#493, #850). The tabs scroll, so
-  // the height stays what a 720-pixel screen holds whole.
-  setSize(780, 560);
+  // Wide enough for a rank's strip row and the voicing desk. The tabs scroll,
+  // so the height stays what a 720-pixel screen holds whole.
+  setSize(900, 600);
 }
 
-void OrganSettingsWindow::showTab(const juce::String& name) {
-  if (const int i = tabs_.getTabNames().indexOf(name); i >= 0) tabs_.setCurrentTabIndex(i);
-}
+void OrganSettingsWindow::showTab(const juce::String& name) { tabs_.showTab(name); }
 
 OrganSettingsWindow::~OrganSettingsWindow() {
-  tabs_.getTabbedButtonBar().setLookAndFeel(nullptr);
   // Posted, not called: the window is still being torn down here.
   if (onClosed) {
     juce::MessageManager::callAsync(std::move(onClosed));
@@ -1246,25 +1403,8 @@ OrganSettingsWindow::~OrganSettingsWindow() {
     // A change that rebuilds the cache, and the window closed without loading
     // the organ again: asked now, once, for everything changed. Not accepted,
     // the window opens again, where the change can be undone.
-    juce::MessageManager::callAsync([reload = std::move(reload_), reopen = std::move(onReopen)] {
-      juce::AlertWindow::showAsync(
-          juce::MessageBoxOptions()
-              .withIconType(juce::MessageBoxIconType::QuestionIcon)
-              .withTitle(TRANS("Rebuild the sample cache?"))
-              .withMessage(TRANS("This changes the samples the cache holds. The organ is loaded again "
-                                 "now, and its cache is built anew."))
-              .withButton(juce::MessageBoxButtonOptions(TRANS("Rebuild and load again"), 1)
-                              .withPreferredAction())
-              .withButton(juce::MessageBoxButtonOptions(TRANS("Back to settings"), 0)
-                              .withRole(juce::MessageBoxButtonRole::cancel)),
-          [reload, reopen](int result) {
-            if (result == 1) {
-              if (reload) reload();
-            } else if (reopen) {
-              reopen();
-            }
-          });
-    });
+    juce::MessageManager::callAsync(
+        [reload = std::move(reload_), reopen = std::move(onReopen)] { askCacheRebuild(reload, reopen); });
   }
 }
 

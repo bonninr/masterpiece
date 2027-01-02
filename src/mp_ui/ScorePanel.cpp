@@ -1,4 +1,5 @@
 #include "ScorePanel.h"
+#include "LockUi.h"
 #include "MpScoreFonts.h"
 #include "Mobile.h"
 #include "ScoreRegistration.h"
@@ -1184,6 +1185,7 @@ void ScorePanel::chooseView() {
 // A console's buttons for the score, learned as any other: the menu names
 // what each is mapped to; choosing one learns it, or clears it.
 void ScorePanel::chooseConsoleButtons() {
+  if (settingsHeld(proc_)) return;
   auto& map = proc_.midiMap();
   if (map.learning()) {
     proc_.cancelLearn();
@@ -1516,7 +1518,7 @@ void ScorePanel::chooseManuals() {
   for (const Id kb : proc_.playableKeyboards())
     keyboards.emplace_back(kb, juce::String::fromUTF8(proc_.keyboardName(kb).c_str()));
   auto dialog = std::make_unique<ManualsDialog>(juce::Component::SafePointer<ScorePanel>(this), staves_, keyboards, -1);
-  juce::CallOutBox::launchAsynchronously(std::move(dialog), manuals_.getScreenBounds(), nullptr);
+  popUp(std::move(dialog), manuals_.getScreenBounds());
 }
 
 // --- manual changes (#1273) ------------------------------------------------
@@ -2367,7 +2369,7 @@ void ScorePanel::openMark(int index, bool fresh) {
     editor = std::make_unique<MarkPlaceEditor>(safe, index);
   auto area = markBounds(index).toNearestInt();
   if (area.isEmpty()) area = getLocalBounds().withSizeKeepingCentre(1, 1);
-  juce::CallOutBox::launchAsynchronously(std::move(editor), localAreaToGlobal(area), nullptr);
+  popUp(std::move(editor), localAreaToGlobal(area));
 }
 
 void ScorePanel::addMarkMenu(const std::string& note, juce::Rectangle<int> screenArea) {

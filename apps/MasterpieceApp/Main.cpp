@@ -153,7 +153,7 @@ public:
           "  --fullscreen             start in full screen\n"
           "  --storage <format>       int16, int20, int24 or float32 samples in memory\n"
           "  --load-mono <on|off>     load samples as mono\n"
-          "  --compress-samples <light|medium|max|on|off>  hold samples compressed, lossless\n"
+          "  --compress-samples <adaptive|medium|max|on|off>  hold samples compressed, lossless\n"
           "  --stream-releases <on|off>  stream release tails from disk\n"
           "  --preload-head <frames>  minimum head of every sample (0 = whole file)\n"
           "  --load-rate <Hz>         convert samples to this rate as they load\n"
@@ -428,6 +428,7 @@ public:
     // Read the global file first in any case: it is also what says whether
     // the last session ended cleanly.
     proc_->loadGlobalDefaults();
+    proc_->readConsoleMidi();
     // The master volume the player chose to start at (D#1774); an organ
     // reopened below with a volume of its own loads at that.
     proc_->applyStartVolume();
@@ -776,15 +777,17 @@ public:
         proc_->overrideSetting("mono");
       } else if (args[i] == "--compress-samples" && i + 1 < args.size()) {
         const auto v = args[++i].unquoted().trim().toLowerCase();
-        // The presets by name; the codec's own levels by theirs.
+        // The presets by name, Adaptive by the name of the one before it too;
+        // the codec's own levels by theirs.
         mp::SplitRiceLevel level = mp::presetLevel(mp::CompressPreset::Maximum);
-        const bool preset = v == "light" || v == "medium" || v == "max" || v == "maximum";
+        const bool adaptive = v == "adaptive" || v == "light";
+        const bool preset = adaptive || v == "medium" || v == "max" || v == "maximum";
         if (preset)
-          level = mp::presetLevel(v == "light"    ? mp::CompressPreset::Light
+          level = mp::presetLevel(adaptive        ? mp::CompressPreset::Adaptive
                                   : v == "medium" ? mp::CompressPreset::Medium
                                                   : mp::CompressPreset::Maximum);
         const bool named = preset || mp::splitRiceLevelFromName(v.toRawUTF8(), level);
-        const bool numbered = v.containsOnly("0123456") && v.getIntValue() >= 1;
+        const bool numbered = v.containsOnly("01234568") && v.getIntValue() >= 1;
         if (numbered) level = mp::levelFromCompressSetting(v.getIntValue());
         proc_->setCodeSamples(named || numbered || v == "on" || v == "true" || v == "yes");
         proc_->setCodeLevel(level);
@@ -1250,6 +1253,7 @@ private:
       };
       // View > Full screen, on a desktop: the window over the whole display
       // with no title bar, and back where it was.
+      if (!mp::ui::kMobile) ed->onMinimise = [this] { setMinimised(true); };
       if (!mp::ui::kMobile)
         ed->onFullScreen = [this](bool on) {
          #if JUCE_MAC
@@ -1388,8 +1392,14 @@ private:
 
     void showSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {},
                       const juce::String& tab = {}) {
+      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, onClosed, tab] {
+            if (safe != nullptr) safe->showSettings(proc, onClosed, tab);
+          }))
+        return;
       auto panel = std::make_unique<mp::ui::SettingsWindow>(proc, &devices_);
       panel->onClosed = std::move(onClosed);
+      panel->onReload = [this] { editor_->reloadOrgan(); };
+      panel->onReopen = [this, &proc] { showSettings(proc, {}, TRANS("Sample loading")); };
       if (tab.isNotEmpty()) panel->showTab(tab);
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
@@ -1403,6 +1413,15 @@ private:
 
     void showOrganSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {},
                            const juce::String& tab = {}) {
+      // Locked, an organ's first load goes on with the settings as they are.
+      if (onClosed && proc.settingsLock().closed()) {
+        onClosed();
+        return;
+      }
+      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, tab] {
+            if (safe != nullptr) safe->showOrganSettings(proc, {}, tab);
+          }))
+        return;
       // Open beside the console already: brought to the front, at the tab asked.
       if (auto* open = organSettings_.getComponent(); open != nullptr && open->isVisible() && !onClosed) {
         if (auto* panel = dynamic_cast<mp::ui::OrganSettingsWindow*>(open->getContentComponent());
@@ -1432,8 +1451,12 @@ private:
     }
 
     void showWizard(mp::MasterpieceProcessor& proc, bool keyboardsOnly = false) {
+      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, keyboardsOnly] {
+            if (safe != nullptr) safe->showWizard(proc, keyboardsOnly);
+          }))
+        return;
       auto panel = std::make_unique<mp::ui::WizardPanel>(proc, devices_, keyboardsOnly);
-      panel->setSize(560, 520);
+      panel->setSize(mp::ui::WizardPanel::kWidth, mp::ui::WizardPanel::kHeight);
       // Opening the organ is the application's business: the file dialog and
       // what happens after a load both live out here.
       panel->onOpenOrgan = [this] { editor_->chooseAndLoadOrgan(); };

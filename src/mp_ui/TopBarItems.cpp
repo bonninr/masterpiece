@@ -1,5 +1,8 @@
 #include "TopBarItems.h"
+#include "LockUi.h"
 
+#include "BarReadouts.h"
+#include "HeldButton.h"
 #include "Mobile.h"
 
 #include <algorithm>
@@ -22,15 +25,22 @@ const Known kKnown[] = {
     {"set", [] { return TRANS("Set"); }, 56, 64},
     {"frame", [] { return TRANS("Frame and steps"); }, 156, 184},
     {"tuning", [] { return TRANS("Tuning"); }, 110, 110},
-    {"save", [] { return TRANS("Save state"); }, 38, 46},
+    {"save", [] { return TRANS("Save"); }, 38, 46},
     {"panic", [] { return TRANS("Panic"); }, 38, 46},
     {"cancel", [] { return TRANS("General cancel"); }, 48, 56},
     {"record", [] { return TRANS("Record"); }, 44, 52},
     {"showscope", [] { return TRANS("Show scope"); }, 84, 92},
     {"setscope", [] { return TRANS("Set scope"); }, 76, 84},
     {"metronome", [] { return TRANS("Metronome"); }, 84, 92},
-    {"midi", [] { return TRANS("MIDI light"); }, 52, 60},
+    {"midi", [] { return TRANS("MIDI light"); }, 66, 74},
+    {"voices", [] { return TRANS("Voices"); }, 62, 70},
+    {"processor", [] { return TRANS("Processor"); }, 70, 78},
+    {"memory", [] { return TRANS("Memory"); }, 70, 78},
     {"fullscreen", [] { return TRANS("Full screen"); }, 84, 92},
+    {"minimise", [] { return TRANS("Minimise"); }, 84, 92},
+    {"quit", [] { return TRANS("Quit"); }, 60, 68},
+    {"poweroff", [] { return TRANS("Power off"); }, 84, 92},
+    {"lock", [] { return TRANS("Lock"); }, 38, 46},
     {kTopBarSpace, [] { return TRANS("Space"); }, 12, 12},
 };
 constexpr size_t kStandardCount = 6;
@@ -117,36 +127,57 @@ int topBarPlaceAt(const std::vector<juce::Rectangle<int>>& places, juce::Point<i
 
 // ---------------------------------------------------------------- MIDI light
 
-MidiLight::MidiLight(MasterpieceProcessor& p) : proc_(p), seen_(p.midiInCount()) {
-  setTooltip(TRANS("Lit on each MIDI message that arrives"));
+MidiLight::MidiLight(MasterpieceProcessor& p) : proc_(p) {
+  in_.seen = p.midiInCount();
+  out_.seen = p.midiOutCount();
+  setTooltip(TRANS("The left light shows each MIDI message that arrives, the right one each message sent"));
   startTimerHz(30);
 }
 
 void MidiLight::look() {
-  const auto now = proc_.midiInCount();
-  const bool was = lit();
-  if (now != seen_) lit_ = 4;  // long enough to see one short message
-  else if (lit_ > 0) --lit_;
-  seen_ = now;
-  if (was != lit()) repaint();
+  const bool in = in_.look(proc_.midiInCount()), out = out_.look(proc_.midiOutCount());
+  if (in || out) repaint();
 }
 
 void MidiLight::paint(juce::Graphics& g) {
   auto r = getLocalBounds().toFloat().reduced(4.0f, 0.0f);
-  const auto dot = r.removeFromLeft(10.0f).withSizeKeepingCentre(9.0f, 9.0f);
-  g.setColour(lit() ? juce::Colour(0xff6fe06f) : juce::Colour(0xff343a44));
-  g.fillEllipse(dot);
-  g.setColour(juce::Colours::black.withAlpha(0.4f));
-  g.drawEllipse(dot, 1.0f);
+  const auto lamp = [&g](juce::Rectangle<float> at, bool on, juce::Colour colour) {
+    const auto dot = at.withSizeKeepingCentre(9.0f, 9.0f);
+    g.setColour(on ? colour : juce::Colour(0xff343a44));
+    g.fillEllipse(dot);
+    g.setColour(juce::Colours::black.withAlpha(0.4f));
+    g.drawEllipse(dot, 1.0f);
+  };
+  lamp(r.removeFromLeft(10.0f), lit(), juce::Colour(0xff6fe06f));
+  lamp(r.removeFromRight(10.0f), outLit(), juce::Colour(0xffffb03a));
   g.setColour(juce::Colour(0xffb9c2d0));
   g.setFont(juce::Font(juce::FontOptions(12.0f)));
-  g.drawText("MIDI", r.withTrimmedLeft(4.0f), juce::Justification::centredLeft, false);
+  g.drawText("MIDI", r, juce::Justification::centred, false);
 }
 
 // ---------------------------------------------------------------- the extras
 
 std::unique_ptr<juce::Component> TopBarExtras::make(const std::string& key) {
   if (key == "midi") return std::make_unique<MidiLight>(proc_);
+  if (key == "voices" || key == "processor" || key == "memory") {
+    using Kind = BarReadout::Kind;
+    auto r = std::make_unique<BarReadout>(proc_, key == "voices"      ? Kind::Voices
+                                                 : key == "processor" ? Kind::Processor
+                                                                      : Kind::Memory);
+    r->onOpen = [this] {
+      if (onStatistics) onStatistics();
+    };
+    return r;
+  }
+  if (key == "lock") {
+    auto b = std::make_unique<PadlockButton>(proc_);
+    b->onClosed = [this] {
+      proc_.setCaptureMode(false);
+      closeModelessDialogs();
+      if (onStatus) onStatus(TRANS("Settings locked"));
+    };
+    return b;
+  }
   if (key == "record") {
     auto b = std::make_unique<RecordButton>(TRANS("Record"));
     b->setTooltip(TRANS("Record a take of what is played; press again to stop. A take not yet saved is "
@@ -157,6 +188,25 @@ std::unique_ptr<juce::Component> TopBarExtras::make(const std::string& key) {
         onStatus(TRANS("The take was saved as %1").replace("%1", saved.getFileName()));
     };
     b->onRightClick = [this, raw = b.get()] { showBarMidiMenu(proc_, *raw, MidiTargetKind::RecorderRecord, 0); };
+    return b;
+  }
+  if (key == "quit" || key == "poweroff") {
+    const bool off = key == "poweroff";
+    auto b = std::make_unique<HeldButton>(topBarItemName(key), MasterpieceProcessor::kPowerHoldSeconds);
+    b->setTooltip(off ? TRANS("Held for three seconds, it saves everything and shuts the computer down")
+                      : TRANS("Held for three seconds, it saves everything and quits Masterpiece"));
+    b->onTooShort = [this] {
+      if (onStatus) onStatus(TRANS("Hold the quit or power-off button three seconds"));
+    };
+    b->onHeld = [this, off] {
+      // The permission the MIDI button and the web console need too.
+      if (off && !proc_.remoteSettings().allowPowerOff) {
+        if (onStatus)
+          onStatus(TRANS("Shutting the computer down is not allowed: turn it on in Settings, Remote control"));
+        return;
+      }
+      if (proc_.onPowerRequest) proc_.onPowerRequest(off);
+    };
     return b;
   }
   auto b = std::make_unique<PistonButton>(key == "cancel" ? TRANS("GC") : topBarItemName(key));
@@ -182,6 +232,11 @@ std::unique_ptr<juce::Component> TopBarExtras::make(const std::string& key) {
     };
     b->onRightClick = [this] {
       if (onMetronomeWindow) onMetronomeWindow();
+    };
+  } else if (key == "minimise") {
+    b->setTooltip(TRANS("Masterpiece goes to the taskbar and keeps playing"));
+    b->onClick = [this] {
+      if (onMinimise) onMinimise();
     };
   } else if (key == "fullscreen") {
     b->setTooltip(TRANS("The console alone on the whole screen, and back (F11)"));
@@ -236,6 +291,10 @@ void TopBarExtras::refresh(bool fullScreen) {
   look("setscope", proc_.scopeArmed(), true);
   look("metronome", proc_.metronome().enabled(), false);
   look("fullscreen", fullScreen, false);
+  look("minimise", false, false);
+  look("quit", false, false);
+  look("poweroff", false, false);
+  if (auto* b = dynamic_cast<PadlockButton*>(find("lock"))) b->look();
   if (auto* b = dynamic_cast<RecordButton*>(find("record"))) showRecording(*b, proc_.recorder().isRecording());
 }
 

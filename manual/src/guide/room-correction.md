@@ -40,7 +40,7 @@ FIR filters from filter design programs are impulse responses too, and load in t
 
 ## Loading the correction
 
-Each output pair has its own correction, so the main speakers and a pair at the back of the room can each have theirs. You find them in **Organ settings > Outputs**: open **Output EQ...** for the pair, and the **Room correction** row is at the bottom.
+Each output pair has its own correction, so the main speakers and a pair at the back of the room can each have theirs. You find them in **Settings > Audio > Output EQ...**: choose the pair, and the **Room correction** row is at the bottom.
 
 | Control | What it does |
 |---|---|

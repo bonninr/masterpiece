@@ -1,0 +1,4 @@
+"Minimise" = "Riduci a icona"
+"Masterpiece goes to the taskbar and keeps playing" = "Masterpiece va nella barra delle applicazioni e continua a suonare"
+"Held for three seconds, it saves everything and quits Masterpiece" = "Tenuto premuto per tre secondi, salva tutto e chiude Masterpiece"
+"Held for three seconds, it saves everything and shuts the computer down" = "Tenuto premuto per tre secondi, salva tutto e spegne il computer"

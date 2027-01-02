@@ -6,6 +6,7 @@
 #include "MidiEventDialog.h"
 #include "Mobile.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 namespace mp::ui {
 
@@ -182,9 +183,9 @@ void ProfileMatchPanel::resized() {
   note_.setBounds(r.removeFromTop(36));
   auto buttons = r.removeFromBottom(kButtonH);
   r.removeFromBottom(kMargin);
-  apply_.setBounds(buttons.removeFromRight(130));
+  apply_.setBounds(buttons.removeFromRight(roomFor(apply_, 130, kButtonH)));
   buttons.removeFromRight(kMargin);
-  all_.setBounds(buttons.removeFromRight(110));
+  all_.setBounds(buttons.removeFromRight(roomFor(all_, 110, kButtonH)));
   list_.setBounds(r);
 }
 
@@ -590,21 +591,20 @@ void ConsoleProfilePanel::resized() {
   auto r = getLocalBounds().reduced(kMargin);
   auto top = r.removeFromTop(kButtonH);
   chooserLabel_.setBounds(top.removeFromLeft(120));
-  delete_.setBounds(top.removeFromRight(80));
+  delete_.setBounds(top.removeFromRight(roomFor(delete_, 80, kButtonH)));
   top.removeFromRight(6);
-  rename_.setBounds(top.removeFromRight(90));
+  rename_.setBounds(top.removeFromRight(roomFor(rename_, 90, kButtonH)));
   top.removeFromRight(6);
-  new_.setBounds(top.removeFromRight(80));
+  new_.setBounds(top.removeFromRight(roomFor(new_, 80, kButtonH)));
   top.removeFromRight(6);
   chooser_.setBounds(top);
   r.removeFromTop(6);
   note_.setBounds(r.removeFromTop(40));
   auto buttons = r.removeFromBottom(kButtonH);
   r.removeFromBottom(kMargin);
-  addTab_.setBounds(buttons.removeFromLeft(90));
-  buttons.removeFromLeft(6);
-  addOrgan_.setBounds(buttons.removeFromLeft(200));
-  mapNow_.setBounds(buttons.removeFromRight(140));
+  mapNow_.setBounds(buttons.removeFromRight(juce::jmin(buttons.getWidth() / 3, roomFor(mapNow_, 140, kButtonH))));
+  buttons.removeFromRight(6);
+  layAcross(buttons, 6, {{&addTab_, roomFor(addTab_, 90, kButtonH)}, {&addOrgan_, roomFor(addOrgan_, 200, kButtonH)}});
   list_.setBounds(r);
 }
 

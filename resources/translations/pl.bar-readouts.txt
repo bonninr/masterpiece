@@ -1,0 +1,4 @@
+"Voices sounding now, red at the voice limit. A click opens the statistics" = "Głosy brzmiące teraz, na czerwono przy limicie głosów. Kliknięcie otwiera statystyki"
+"The part of its time the slowest audio blocks take, red when one is late. A click opens the statistics" = "Część czasu, którą zajmują najwolniejsze bloki audio, na czerwono przy spóźnionym bloku. Kliknięcie otwiera statystyki"
+"Memory the samples of this organ take. A click opens the statistics" = "Pamięć zajęta przez próbki tych organów. Kliknięcie otwiera statystyki"
+"The left light shows each MIDI message that arrives, the right one each message sent" = "Lewa lampka pokazuje każdy przychodzący komunikat MIDI, prawa każdy wysłany"

@@ -1,0 +1,8 @@
+"Load cancelled" = "Laden geannuleerd"
+"Not enough memory" = "Niet genoeg geheugen"
+"This organ has no sound yet." = "Dit orgel heeft nog geen klank."
+"Load again" = "Opnieuw laden"
+"Open another organ" = "Ander orgel openen"
+"Show console" = "Speeltafel tonen"
+"The console of this organ, without sound" = "De speeltafel van dit orgel, zonder klank"
+"Recent organs" = "Recente orgels"

@@ -73,9 +73,13 @@ struct PanelLayout {
   // Names the player gave elements, by element key: a switch the organ names
   // "SW_GO_TRMLT" can read "Tremulant" (#276). The organ's own name otherwise.
   std::map<std::string, std::string> names;
+  // Sections whose elements the player moved: the keys in the order chosen,
+  // by section key. An element not listed comes after them, as the organ has it.
+  std::map<std::string, std::vector<std::string>> order;
   // The panel's own name, on its tab and its window; "Panel 1" when empty.
   std::string title;
   bool detached = false;
+  bool tabHidden = false;  // off the tab strip; the View menu brings it back
   int x = 0, y = 0, w = 0, h = 0;  // the detached window, when it is one
   int scheme = 0;                  // PanelScheme, as a number
   // The panel's size, as a percentage of the sizes it had before: 100 is
@@ -93,6 +97,12 @@ struct PanelLayout {
   bool fromText(const std::string& text);
   bool operator==(const PanelLayout& o) const;
 };
+
+// The sections' elements in the order the layout gives them.
+void orderSections(std::vector<PanelSection>& sections, const PanelLayout& layout);
+// Moves the element `from` to the place of `to`, in one section, and writes
+// the section's order into the layout. False when either is not in it.
+bool moveElement(PanelSection& section, PanelLayout& layout, const std::string& from, const std::string& to);
 
 // Up to ten panels per organ, in Masterpiece/organs/<organ>.mppanels. The
 // View menu numbers them in blocks of a hundred, so the count stays below that.
@@ -146,6 +156,9 @@ public:
   // The panel's new name, saved at once (#1430): a reload kept the old one
   // unless Save was pressed after.
   void rename(const juce::String& name);
+  // The name this panel shows for one element; empty gives it the organ's name
+  // back. `keep` saves it at once, as the right-click menu does (D#1890).
+  void nameElement(const PanelElement& e, const juce::String& name, bool keep);
   // Set by the editor: write every panel's layout now.
   std::function<void()> onSave;
   // Set by the editor: detach into a window, or come back to the tab strip.
@@ -157,6 +170,9 @@ public:
   }
   // The same, written down as it is: moving the window is not an edit, and
   // Save keeps no asterisk for it.
+  // Off the tab strip, or back on it. In the saved copy too: not an edit of
+  // the panel, which may have some not saved yet.
+  void setTabHidden(bool hidden) { layout_.tabHidden = saved_.tabHidden = hidden; }
   void keepWindowPlace(juce::Rectangle<int> b) {
     setWindowBounds(b);
     saved_.x = layout_.x; saved_.y = layout_.y; saved_.w = layout_.w; saved_.h = layout_.h;
@@ -179,8 +195,8 @@ private:
   void layoutSections();
   void setEditing(bool editing);
   void changed();
-  // Ask for a new name for one element; empty gives it the organ's name back.
-  void askForName(const PanelElement& e);
+  // Ask for a new name for one element, and `keep` it at once.
+  void askForName(const PanelElement& e, bool keep = false);
   // The element as shown: the player's name when it has one.
   PanelElement shown(const PanelElement& e) const;
 
@@ -198,6 +214,9 @@ private:
   // The element the drag is on: set once as the pointer enters it, since the
   // state shown lags a moment behind a change.
   const juce::Component* dragOn_ = nullptr;
+  // Edit mode: the element whose place the one being dragged would take.
+  juce::Component::SafePointer<juce::Component> dropOn_;
+  void setDropOn(juce::Component* c);
 
   // Tick boxes: each shows or hides its section, and read as switches where
   // buttons were taken for tabs (#634).

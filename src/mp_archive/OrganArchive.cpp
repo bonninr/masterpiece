@@ -1,4 +1,5 @@
 #include "OrganArchive.h"
+#include "../mp_core/LoadPriority.h"
 #include "../mp_core/Utf8Path.h"
 
 #include <archive.h>
@@ -125,6 +126,14 @@ std::string stemOf(const std::string& fileName) {
   std::string s = lower(fileName);
   static const std::regex volume(R"(\.part\d+\.rar$|\.r\d\d$)");
   s = std::regex_replace(s, volume, "");
+  // "Name_Data.part01.CompPkg_Hauptwerk_rar" and "Name_Organ.CompPkg_Hauptwerk_rar":
+  // an organ's samples in volumes and its definition apart.
+  static const std::regex newer(R"((\.part\d+)?\.comppkg[._]hauptwerk_rar$)");
+  if (std::regex_search(s, newer)) {
+    s = std::regex_replace(s, newer, "");
+    static const std::regex half(R"([_ -](data|organ)$)");
+    s = std::regex_replace(s, half, "");
+  }
   if (endsWith(s, ".rar")) s.resize(s.size() - 4);
   static const std::regex suffix(R"(\.(custom)?organ\.comppkg[._]hauptwerk.*$|\.comppkg[._]hauptwerk.*$)");
   s = std::regex_replace(s, suffix, "");
@@ -150,10 +159,11 @@ std::string originalOf(const std::string& fileName) {
 }
 
 // The volume number of a multi-volume member, or -1. "Name.part3.rar" is 3;
-// the old scheme's "Name.rar" is 0 and "Name.r00" is 1.
+// the old scheme's "Name.rar" is 0 and "Name.r00" is 1. Hauptwerk's newer
+// packages put their own ending last: "Name.part03.CompPkg_Hauptwerk_rar".
 int volumeNumber(const std::string& fileName, std::string& setName) {
   // Up to six digits: a longer number is not a volume, and would not fit an int.
-  static const std::regex partN(R"(^(.*)\.part(\d{1,6})\.rar$)", std::regex::icase);
+  static const std::regex partN(R"(^(.*)\.part(\d{1,6})(?:\.CompPkg[._]Hauptwerk_rar|\.rar)$)", std::regex::icase);
   static const std::regex rNN(R"(^(.*)\.r(\d\d)$)", std::regex::icase);
   std::smatch m;
   if (std::regex_match(fileName, m, partN)) {
@@ -164,6 +174,23 @@ int volumeNumber(const std::string& fileName, std::string& setName) {
     setName = lower(m[1].str());
     return std::stoi(m[2].str()) + 1;
   }
+  return -1;
+}
+
+// The number in a package's name where volumeNumber finds none, or -1:
+// "Name.part03.CompPkg_Hauptwerk_rar", "Name_part03.rar", "03_Name.rar",
+// "Name-003.rar". Whole packages are numbered this way too, so it says a
+// volume only for a file whose header says it is one.
+int numberInName(const std::string& fileName, std::string& setName) {
+  static const std::regex part(R"(^(.*[._ -])part(\d{1,6})([._ -].*)$)", std::regex::icase);
+  static const std::regex lead(R"(^()(\d{1,3})([_ -].*)$)");
+  static const std::regex tail(R"(^(.*[_ -])(\d{1,3})(\.rar)$)", std::regex::icase);
+  std::smatch m;
+  for (const auto* pattern : {&part, &tail, &lead})
+    if (std::regex_match(fileName, m, *pattern)) {
+      setName = lower(m[1].str() + "*" + m[3].str());
+      return std::stoi(m[2].str());
+    }
   return -1;
 }
 
@@ -1336,7 +1363,7 @@ std::vector<std::string> OrganArchive::carryingIn(const std::vector<std::string>
       if (!isOrganArchive(name) || !originalOf(name).empty()) continue;
       // A later volume of a set: "Name.part2.rar", "Name.r00". "Name.part1.rar"
       // and the old scheme's "Name.rar" are first volumes.
-      static const std::regex partOne(R"(\.part0*1\.rar$)", std::regex::icase);
+      static const std::regex partOne(R"(\.part0*1(\.CompPkg[._]Hauptwerk_rar|\.rar)$)", std::regex::icase);
       std::string setName;
       const int volume = volumeNumber(name, setName);
       if (volume > 1 || (volume == 1 && !std::regex_search(name, partOne))) continue;
@@ -1407,9 +1434,14 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
       if (stemOf(original) == stem) renamed.push_back(name);
     }
     std::string setName;
-    const int vol = volumeNumber(name, setName);
+    int vol = volumeNumber(name, setName);
     if (vol < 0 && !isOrganArchive(name)) continue;
     if (stemOf(name) != stem) continue;
+    // Packages numbered this way that are whole archives each, not volumes.
+    if (vol >= 0 && endsWith(lower(name), "_hauptwerk_rar")) {
+      const ArchiveKind kind = inspectArchive(mp::utf8Of(e.path()));
+      if (kind.format != ArchiveKind::Format::Unknown && !kind.multiVolume) vol = -1;
+    }
     if (vol >= 0) volumeSets[setName][vol] = mp::utf8Of(e.path());
     else singles.push_back(mp::utf8Of(e.path()));
   }
@@ -1425,6 +1457,20 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
       ++it;
     }
   }
+  // Volumes under names of another form, such as Hauptwerk's own ending after
+  // the part number: their headers tell them from numbered packages (D#1811).
+  std::set<std::string> byHeader;
+  for (auto it = singles.begin(); it != singles.end();) {
+    std::string setName;
+    const int n = numberInName(mp::utf8Of(mp::pathOf(*it).filename()), setName);
+    if (n >= 0 && inspectArchive(*it).multiVolume) {
+      volumeSets[setName][n] = *it;
+      byHeader.insert(setName);
+      it = singles.erase(it);
+    } else {
+      ++it;
+    }
+  }
   std::sort(singles.begin(), singles.end());
   for (const auto& s : singles) archives_.push_back({s});
   for (const auto& [name, vols] : volumeSets) {
@@ -1432,9 +1478,9 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
     // name what is missing rather than letting the reader stop in the middle
     // with "truncated data". The part scheme counts from 1, the old one from
     // the plain .rar (0).
-    const bool partScheme =
+    const bool partScheme = byHeader.count(name) != 0 ||
         lower(mp::utf8Of(mp::pathOf(vols.rbegin()->second).filename())).find(".part") != std::string::npos;
-    const int first = partScheme ? 1 : 0;
+    const int first = partScheme && vols.begin()->first > 0 ? 1 : 0;
     std::vector<int> missing;
     for (int n = first; n <= vols.rbegin()->first; ++n)
       if (vols.count(n) == 0) missing.push_back(n);
@@ -1759,6 +1805,7 @@ bool OrganArchive::indexVolumesAtOnce(size_t archive, const Progress& scanned,
     std::vector<std::thread> pool;
     for (size_t t = 0; t < (std::min)(threads, count); ++t)
       pool.emplace_back([&] {
+        runBehindTheDesktop();
         for (size_t k; (k = next.fetch_add(1)) < count;) {
           if (!stop.load()) {
             try {
@@ -2201,6 +2248,37 @@ bool OrganArchive::unpackSmallFiles(const std::string& dir, std::string& error,
     }
   }
   return notify();
+}
+
+std::vector<std::unordered_set<std::string>> OrganArchive::runs(size_t archiveIndex,
+                                                               const std::unordered_set<std::string>& wanted,
+                                                               size_t parts) const {
+  if (archiveIndex >= archives_.size() || wanted.empty()) return {};
+  const auto& volumes = archives_[archiveIndex];
+  const auto kind = inspectArchive(volumes.front());
+  if (parts < 2 || kind.solid || kind.format == ArchiveKind::Format::Unknown) return {wanted};
+  std::vector<std::pair<std::string, int64_t>> files;  // in the archive's order
+  std::unordered_set<std::string> seen;
+  int64_t bytes = 0;
+  for (const auto& e : entries_) {
+    if (e.archive != archiveIndex) continue;
+    std::string k = key(e.path);
+    if (!wanted.count(k) || !seen.insert(k).second) continue;
+    bytes += e.size;
+    files.emplace_back(std::move(k), e.size);
+  }
+  const int64_t each = bytes / static_cast<int64_t>(parts) + 1;
+  std::vector<std::unordered_set<std::string>> out(1);
+  int64_t held = 0;
+  for (auto& [k, size] : files) {
+    if (held >= each) {
+      out.emplace_back();
+      held = 0;
+    }
+    out.back().insert(std::move(k));
+    held += size;
+  }
+  return out;
 }
 
 bool OrganArchive::read(size_t archiveIndex, const std::unordered_set<std::string>& wanted,

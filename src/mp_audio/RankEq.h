@@ -49,7 +49,8 @@ struct ShelfEq {
   VoicingEqSettings eq = toneeq::asComes();  // heard while on
   float pan = 0.0f;    // -1 left, +1 right
   float width = 1.0f;  // 0 mono, 1 as recorded, 2 twice as wide
-  bool flat() const { return !toneeq::heard(eq) && pan == 0.0f && width == 1.0f; }
+  float spread = 0.0f;  // a rank's C side this far to the left, its C# side as far to the right (#1820)
+  bool flat() const { return !toneeq::heard(eq) && pan == 0.0f && width == 1.0f && spread == 0.0f; }
   // The two shelves of earlier versions, a bass below 200 Hz and a
   // brightness above 3 kHz, with a pan and a width.
   static ShelfEq tone(float bassDb, float brightDb, float pan = 0.0f, float width = 1.0f) {
@@ -147,18 +148,25 @@ public:
   // given the enclosure bus it would otherwise play into.
   // `pipe` the pipe's slot in setPipeEqs(), or -1: a pipe with an EQ heard
   // plays into a group of its own, with its rank's shelves too.
-  int busFor(int rank, int parentBus, int pipe = -1) {
+  // `side` the side of the chest it stands on, -1 the C side and +1 the C#
+  // side: a rank with a spread has a group for each.
+  int busFor(int rank, int parentBus, int pipe = -1, int side = 0) {
     if (rank >= rankCount()) rank = -1;
     if (pipe >= 0 && !pipeWanted(pipe)) pipe = -1;
     const int owner = pipe >= 0 ? -1 : rank < 0 ? -1 : ownerOfRank_[static_cast<size_t>(rank)];
     if (owner < 0 && pipe < 0) return parentBus;
-    int free = -1;
+    const int rankOwner = rank < 0 ? -1 : ownerOfRank_[static_cast<size_t>(rank)];
+    if (rankOwner < 0 || rankOwner >= rankCount() || ranks_[static_cast<size_t>(rankOwner)].spread == 0.0f) side = 0;
+    int free = -1, otherSide = -1;
     for (int i = 0; i < kMaxGroups; ++i) {
       const Group& g = groups_[static_cast<size_t>(i)];
-      if (g.used && g.parent == parentBus && (pipe >= 0 ? g.pipe == pipe : g.pipe < 0 && g.owner == owner))
-        return baseBuses_ + i;
+      if (g.used && g.parent == parentBus && (pipe >= 0 ? g.pipe == pipe : g.pipe < 0 && g.owner == owner)) {
+        if (g.side == side) return baseBuses_ + i;
+        otherSide = i;
+      }
       if (!g.used && free < 0) free = i;
     }
+    if (free < 0 && otherSide >= 0) return baseBuses_ + otherSide;  // every bus taken: with its EQ, on the other side
     if (free < 0) return parentBus;  // every bus taken: this pipe plays without its EQ
     Group& g = groups_[static_cast<size_t>(free)];
     // Its memory kept, cleared: the audio thread makes nothing.
@@ -171,6 +179,7 @@ public:
     g.parent = parentBus;
     g.pipe = pipe;
     g.rank = rank;
+    g.side = side;
     if (pipe >= 0) designPipe(g);
     else design(g, owner);
     highWater_ = std::max(highWater_, free + 1);
@@ -272,6 +281,7 @@ private:
     int owner = -1;   // a rank's index, or rankCount() + a division's; -1 for a pipe's
     int pipe = -1;    // a pipe's slot, for a pipe's own EQ
     int rank = -1;    // that pipe's rank
+    int side = 0;     // -1 the C side, +1 the C# side, of a rank with a spread
     int parent = 0;   // the enclosure bus it adds into
     bool bypass = true;
     int filters = 0;  // in use, from the first
@@ -300,6 +310,7 @@ private:
   static ShelfEq clamp(ShelfEq e) {
     e.pan = std::clamp(e.pan, -1.0f, 1.0f);
     e.width = std::clamp(e.width, 0.0f, kMaxWidth);
+    e.spread = std::clamp(e.spread, -1.0f, 1.0f);
     return e;
   }
   int ownerFor(int r) const {
@@ -333,7 +344,7 @@ private:
     if (owner >= 0 && owner < rankCount()) {
       const ShelfEq& r = ranks_[static_cast<size_t>(owner)];
       const int d = rankDivision_[static_cast<size_t>(owner)];
-      pan = r.pan;
+      pan = std::clamp(r.pan + r.spread * static_cast<float>(g.side), -1.0f, 1.0f);
       width = r.width;
       if (d >= 0) {
         const ShelfEq& div = divisions_[static_cast<size_t>(d)];

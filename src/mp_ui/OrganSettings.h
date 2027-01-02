@@ -15,6 +15,7 @@
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "Settings.h"
 #include "EqBandStrip.h"
+#include "TuningPanel.h"
 #include "../mp_audio/EqCorrections.h"
 
 #include <functional>
@@ -69,8 +70,9 @@ private:
     // a rank whose perspective is left out, or whose every stop is, does not
     // load whatever its own choice, and shows so (#53).
     bool own = true;
-    std::vector<Id> stops;  // the stops that play it
-    std::unique_ptr<juce::ToggleButton> toggle;
+    std::vector<Id> stops;        // the stops that play it
+    juce::StringArray divisions;  // and their divisions, for the filter
+    std::unique_ptr<juce::ToggleButton> toggle, mono;
     std::unique_ptr<juce::Label> size;
     std::vector<Id> samples;
   };
@@ -102,6 +104,14 @@ private:
   // every rank the filter hides is left out as well (#1207).
   void setShownRanks(bool load, bool onlyThese = false);
   std::set<Id> ranksOut() const;
+  // The ranks in the filtered list held in mono, or in stereo (#1807).
+  void setShownMono(bool mono);
+  std::set<Id> ranksMono() const;
+  void applyMono();
+  // The samples the ticks hold in mono, worked out as a tick changes.
+  std::unordered_set<Id> monoSamples_;
+  void findMonoSamples(std::set<Id> ranks);
+  bool estimatedPedal_ = false;  // the pedal counted in mono, as the sound choice has it
   void refreshFigures();
   void startEstimate();
   // The Loading tab changes the figures (16-bit, mono, streaming) without a
@@ -122,7 +132,8 @@ private:
   std::unique_ptr<juce::Label> ranksHeading_;
   juce::TextEditor filter_;
   juce::TextButton onlyShown_{TRANS("Load only shown ranks")}, loadShown_{TRANS("Load shown ranks")},
-      leaveShown_{TRANS("Leave out shown ranks")};
+      leaveShown_{TRANS("Leave out shown ranks")}, monoShown_{TRANS("Shown ranks mono")},
+      stereoShown_{TRANS("Shown ranks stereo")};
   std::set<std::string> perspectivesOut() const;
 
   // About stops only: perspectives and ranks keep their own choices (#53).
@@ -148,13 +159,21 @@ juce::String voicingEqPresetName(const VoicingEqPreset& p);
 // program's ten and the player's own.
 class VoicingEqPanel : public juce::Component, private juce::Timer {
 public:
-  explicit VoicingEqPanel(MasterpieceProcessor& p);
+  // `forAll` edits the EQ of every organ with none of its own (Settings >
+  // Audio > EQ for all organs) instead of this organ's.
+  explicit VoicingEqPanel(MasterpieceProcessor& p, bool forAll = false);
   ~VoicingEqPanel() override;
   void resized() override;
+  // Under these the bands' faders grow too short to set: the page scrolls.
+  static constexpr int kLeastHeight = 500, kLeastHeightForAll = 440;
   void paint(juce::Graphics& g) override;
 
 private:
   void apply();
+  const VoicingEqSettings& eqNow() const { return forAll_ ? proc_.defaultVoicingEq() : proc_.voicingEq(); }
+  void setEq(const VoicingEqSettings& eq);
+  int presetNow() const;
+  int changesNow() const { return forAll_ ? ownChanges_ : proc_.voicingEqChanges(); }
   void showValues();
   void fillPresets();
   void presetMidiMenu();
@@ -163,10 +182,11 @@ private:
                std::function<void(const juce::String&)> then);
   void timerCallback() override;
   MasterpieceProcessor& proc_;
+  const bool forAll_;
+  int ownChanges_ = 0;
   int seenChanges_ = -1;
   juce::ToggleButton on_{TRANS("On")};
-  juce::TextButton reset_{TRANS("Reset")}, saveDefault_{TRANS("Save for all organs")},
-      save_{TRANS("Save for this organ")};
+  juce::TextButton reset_{TRANS("Reset")};
   juce::Label presetLabel_;
   juce::ComboBox presets_;
   // The headphone corrections (#1440): typing filters them into the list,
@@ -201,10 +221,34 @@ private:
   juce::Slider attackMs_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
 };
 
+// Settings > Audio > EQ for all organs.
+std::unique_ptr<juce::Component> makeEqForAllOrgans(MasterpieceProcessor& p);
+
+// Organ settings > Realism: the temperament, the pitch, the unevenness and the
+// wind of this organ, as the top bar's Tuning button shows them, and what a
+// GrandOrgue set can have added to its tremulants and swell boxes (#833).
+class RealismPanel : public juce::Component, private juce::Timer {
+public:
+  explicit RealismPanel(MasterpieceProcessor& p);
+  ~RealismPanel() override;
+  void resized() override;
+  void paint(juce::Graphics& g) override;
+  // The tuning's rows, and under them the two boxes of a GrandOrgue set.
+  int contentHeight() const { return kTuningHeight + (goSwellFilter_.isVisible() ? 64 : 0); }
+
+private:
+  static constexpr int kTuningHeight = 452;
+  void timerCallback() override;
+  MasterpieceProcessor& proc_;
+  TuningPanel tuning_;
+  juce::ToggleButton goTremulantPitch_{TRANS("Tremulant pitch")};
+  juce::ToggleButton goSwellFilter_{TRANS("Swell filter")};
+};
+
 class OrganSettingsWindow : public juce::Component {
 public:
-  // `devices` gives the MIDI tab its inputs; without it (a plugin host owns
-  // the devices) the tab is left out.
+  // `devices` gives the Keyboards page its inputs; without it (a plugin host
+  // owns the devices) the page is left out.
   OrganSettingsWindow(MasterpieceProcessor& p, std::function<void()> reload,
                       juce::AudioDeviceManager* devices = nullptr);
   ~OrganSettingsWindow() override;
@@ -212,7 +256,8 @@ public:
   void paint(juce::Graphics& g) override;
   // Organ > Reverb opens the window on its tab.
   void showTab(const juce::String& name);
-  juce::String currentTab() const { return tabs_.getCurrentTabName(); }
+  juce::String currentTab() const { return tabs_.currentTab(); }
+  juce::StringArray pages() const { return tabs_.pages(); }
 
   // Run once the window has closed, on the message thread: an organ's first
   // load waits here for these choices.
@@ -221,34 +266,44 @@ public:
   // the cache, the player is asked, and "Back to settings" comes here.
   std::function<void()> onReopen;
 
+  // The sections with their pages, for the Organ menu.
+  static std::vector<std::pair<juce::String, juce::StringArray>> sections(bool standalone);
+
 private:
   // "Load the organ" closes the window; the load follows the close, so
   // on a first load -- where closing loads anyway -- it happens once.
   void reloadOnClose();
+  MasterpieceProcessor& proc_;
   std::function<void()> reload_;
   bool reloadOnClose_ = false;
-  // Eight names in 780 pixels: each word kept whole, as in Settings.
+  // Each word of a tab's name kept whole, as in Settings.
   TabNamesLook tabNamesLook_;
-  juce::TabbedComponent tabs_{juce::TabbedButtonBar::TabsAtTop};
   EnginePanel engine_;
-  // Tall enough for every row, the buttons and the whole note above them
-  // (about 740 without the note, which runs to six paragraphs); a smaller
+  // Tall enough for every row, the buttons and the note above them; a smaller
   // window scrolls.
   ScrollHost engineScroll_{engine_, 0, [this] { return engine_.contentHeight(); }};
   FooterHost engineTab_{engineScroll_, engine_.footer(), EnginePanel::kFooterHeight};
+  // How samples are held, the same page as in Settings (#1871).
+  SampleLoadingPage loading_;
   StopsLoadPanel stops_;
-  MixerPanel outputs_;
+  MixerPanel levels_;
+  RebuiltPage routing_;
+  VoicingEqPanel eq_;
+  ScrollHost eqScroll_{eq_, VoicingEqPanel::kLeastHeight};
+  RebuiltPage divisionEq_;
   VoicingPanel voicing_;
-  // Which channel plays which of this organ's manuals: the same panel as in
-  // General settings, here too, where a player setting up one organ looks
-  // (#90). Both edit the same mapping.
+  ScrollHost voicingScroll_{voicing_, VoicingPanel::kLeastHeight};
+  // Which channel plays which of this organ's manuals (#90).
   std::unique_ptr<MidiPanel> midi_;
   std::unique_ptr<ScrollHost> midiScroll_;  // after midi_: it goes first
-  VoicingEqPanel eq_;
+  MidiListPanel pedals_, controls_;
+  RealismPanel realism_;
+  ScrollHost realismScroll_{realism_, 0, [this] { return realism_.contentHeight(); }};
   // The room: saved with this organ, so it is here with the rest of it
   // (#637). Its combination sets are in the Combinations window (#853).
   ReverbPanel reverb_;
-  std::vector<std::unique_ptr<ScopedTab>> scoped_;  // after the tabs' contents: they go first
+  std::vector<std::unique_ptr<ScopedTab>> scoped_;
+  SectionTabs tabs_;  // after its pages: it goes first
   std::unique_ptr<TabHelpButton> help_;  // last: it points at tabs_
 };
 

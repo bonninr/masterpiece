@@ -102,6 +102,14 @@ struct DecodeScratch {
   };
   Block blocks[2];
   int next = 0;
+  // Groups of adaptive samples, for the same reads.
+  struct Group {
+    uint64_t serial = 0;
+    int64_t group = -1;
+    int32_t values[kSplitRiceGroupFrames * kSplitRiceMaxChannels];
+  };
+  Group groups[8];
+  int nextGroup = 0;
   // The shared blocks the frame-by-frame reads hold on to (loop seams,
   // crossfades): pinned until replaced, so a seam every held voice reads
   // round after round is decoded once. Kept with the cache's generation.
@@ -120,12 +128,49 @@ struct DecodeScratch {
   // an attack up to its loop, a tail. A loop's blocks come from the cache, as
   // they are read round after round.
   bool groupReads = true;
+  // Adaptive samples so whatever groupReads says. A struck chord unpacked a
+  // block of 4096 frames for each pipe's first few hundred.
+  bool adaptiveReads = false;
+  bool byGroups(const SplitRiceStream& s) const {
+    return (groupReads || (adaptiveReads && splitRiceIsAdaptive(s))) && splitRiceHasGroups(s);
+  }
   bool groupTails = true;  // and the tails so, or whole from the cache
   int64_t onceBefore = 0;  // frames before this one are played once by the voice rendered
+  int64_t loopFrames = 0;  // the frames from one read of a loop's block to the next; 0 for a voice in no loop
   bool onceUnlessCached = false;  // a tail: from the cache when its block is there, else by groups
   int64_t ahead = 0;       // frames the voice rendered plays in this audio block
   // The blocks every voice shares, when the engine keeps them (#1343).
   DecodedBlockCache* cache = nullptr;
+  // Where adaptive samples unpack: two windows of the thread's own, lent to
+  // the voice it renders and used again for the next. A window for each of
+  // thousands of voices was written to memory and read back from it, which
+  // cost more than unpacking the voice's groups again in the next block.
+  bool shareWindows = true;
+  // Adaptive samples read as the light level's are: loops, and tails whose
+  // block is there, from the blocks every voice shares. Off, every read
+  // unpacks its groups.
+  bool shareBlocks = true;
+  std::vector<unsigned char> shared[2];
+  DecodedWindow* sharedBy[2] = {nullptr, nullptr};
+};
+
+// Takes back the thread's windows lent to a voice, when its rendering ends.
+class SharedWindows {
+public:
+  explicit SharedWindows(DecodeScratch* scratch) : scratch_(scratch) {}
+  ~SharedWindows() {
+    if (scratch_ == nullptr) return;
+    for (auto*& w : scratch_->sharedBy)
+      if (w != nullptr) {
+        w->clear();
+        w = nullptr;
+      }
+  }
+  SharedWindows(const SharedWindows&) = delete;
+  SharedWindows& operator=(const SharedWindows&) = delete;
+
+private:
+  DecodeScratch* scratch_;
 };
 
 // Makes the window hold frames `first` to `last` of the sample, both clamped

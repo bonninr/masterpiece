@@ -1,0 +1,6 @@
+# Single ranks in mono, in Organ settings
+"Shown ranks mono" = "File mostrate in mono"
+"Shown ranks stereo" = "File mostrate in stereo"
+"Hold every rank in the list as it is filtered now in mono" = "Carica in mono tutte le file dell'elenco filtrato"
+"Hold every rank in the list as it is filtered now in stereo, as recorded" = "Carica in stereo, come registrate, tutte le file dell'elenco filtrato"
+"Holds this rank in mono: about half the memory, and the sound in the middle. A sample file that a stereo rank also plays stays stereo." = "Carica questa fila in mono: circa metà della memoria e il suono al centro. Un file che suona anche una fila stereo resta stereo."

@@ -47,86 +47,108 @@ def shade(c, f):
     return tuple(max(0, min(255, int(v * f))) for v in c[:3]) + (c[3] if len(c) > 3 else 255,)
 
 
-# ---- drawstops: a round knob seen from the front; drawn out, it is lit ------
-# The names on them are black, so every face is a light one.
+# ---- drawstops: a white plastic cap in a turned ring, lit from behind when on
+# The names on them are dark, so every cap is a light one.
+WHITE_CAP = ((238, 234, 224), (255, 250, 232), (255, 205, 120), (255, 164, 50))
+RED_CAP = ((236, 150, 136), (255, 214, 200), (255, 110, 84), (255, 110, 84))
+GREEN_CAP = ((172, 208, 160), (232, 255, 218), (130, 220, 110), (130, 220, 110))
+GOLD_CAP = ((230, 196, 96), (255, 240, 176), (255, 180, 40), (255, 180, 40))
 KNOB_STYLES = [
-    # rim, face, ring
-    ((70, 40, 22), (236, 226, 200), (120, 82, 50)),     # 1 ivory on walnut
-    ((24, 22, 20), (236, 226, 200), (60, 56, 50)),      # 2 ivory on ebony
-    ((70, 40, 22), (232, 138, 124), (120, 82, 50)),     # 3 red face
-    ((70, 40, 22), (164, 204, 152), (120, 82, 50)),     # 4 green face (read-only)
-    ((150, 118, 60), (236, 226, 200), (196, 164, 96)),  # 5 ivory on brass
-    ((62, 60, 58), (240, 234, 228), (172, 170, 168)),   # 6 pale face on steel
-    ((70, 40, 22), (230, 190, 70), (120, 82, 50)),      # 7 gold face
+    # side, ring, (cap in plain light, lit in the middle, lit at the edge, its light on the wood)
+    ((70, 40, 22), (120, 82, 50), WHITE_CAP),     # 1 white on walnut
+    ((24, 22, 20), (60, 56, 50), WHITE_CAP),      # 2 white on ebony
+    ((70, 40, 22), (120, 82, 50), RED_CAP),       # 3 red
+    ((70, 40, 22), (120, 82, 50), GREEN_CAP),     # 4 green (read-only)
+    ((150, 118, 60), (196, 164, 96), WHITE_CAP),  # 5 white on brass
+    ((58, 50, 42), (158, 146, 128), WHITE_CAP),   # 6 white on pewter
+    ((70, 40, 22), (120, 82, 50), GOLD_CAP),      # 7 gold
 ]
 
 
 def drawstop(n, on):
-    # A drawknob seen from the front, lit from the top left: a wooden or
-    # ebony collar with fine turning lines, a dark groove, and a flat face
-    # with a fine bevel at its edge, close to the jamb with a soft contact
-    # shadow. Drawn out, it comes towards the player: a little larger and
-    # brighter.
+    # Seen from a little above and to the left. Off, only the room lights the
+    # cap. On, the knob stays where it is; a lamp behind the cap shines through
+    # the plastic, and the light falls on the ring's inner lip and on the wood
+    # around it.
     import numpy as np
     w = h = 65
     s = SS
     W = w * s
-    rim, face, ring = KNOB_STYLES[n - 1]
-    cx = cy = 32.5 * s
-    # Drawn out, the face comes towards the player: a little larger.
-    r = (28.0 if on else 27.0) * s
+    side, ring, cap_colours = KNOB_STYLES[n - 1]
+    side, ring = np.array(side, np.float32), np.array(ring, np.float32)
+    plastic, core, edge, spill = (np.array(c, np.float32) for c in cap_colours)
     yy, xx = np.mgrid[0:W, 0:W].astype(np.float32)
-    dx, dy = (xx - cx) / r, (yy - cy) / r
-    d = np.sqrt(dx * dx + dy * dy)
-    # Light from the top left, as a direction in the picture's plane.
-    lx, ly = -0.62, -0.78
+    xx, yy = (xx + 0.5) / s, (yy + 0.5) / s
     out = np.zeros((W, W, 4), np.float32)
 
-    # A contact shadow: soft and close, where the collar meets the jamb.
-    off = 0.6 * s
-    blur = (2.2 if on else 1.6) * s
-    sd = np.sqrt(((xx - cx - off) / r) ** 2 + ((yy - cy - off) / r) ** 2)
-    shadow = np.clip((1.0 + blur / r - sd) / (2 * blur / r), 0, 1) ** 1.6 * 0.42
-    out[..., 3] = shadow
+    def over(mask, rgb):
+        a = np.clip(mask, 0, 1)[..., None]
+        below = out[..., 3:].copy()
+        both = a + below * (1 - a)
+        out[..., :3] = np.where(both > 1e-6, (rgb * a + out[..., :3] * below * (1 - a)) / np.maximum(both, 1e-6), 0)
+        out[..., 3:] = both
 
-    def paint(mask, rgb):
-        a = mask[..., None]
-        out[..., :3] = out[..., :3] * (1 - a) + rgb * a
-        out[..., 3] = out[..., 3] * (1 - mask) + mask
+    def dist(cx, cy):
+        return np.hypot(xx - cx, yy - cy)
 
-    def edge(inner, outer):
-        # 1 inside [inner, outer], with one supersampled pixel of soft edge.
-        e = 1.0 / r
-        return np.clip((d - inner) / e + 0.5, 0, 1) * np.clip((outer - d) / e + 0.5, 0, 1)
+    def disc(cx, cy, r):
+        return np.clip((r - dist(cx, cy)) / 0.3 + 0.5, 0, 1)
 
-    # Collar: rim colour blended to the ring colour, lit along the slope.
-    col_rim = np.array(rim, np.float32)
-    col_ring = np.array(ring, np.float32)
-    t = np.clip((1.0 - d) / 0.11, 0, 1)[..., None]
-    base = col_rim * (1 - t) + col_ring * t
-    lit = 0.80 + 0.30 * np.clip((dx * lx + dy * ly) / np.maximum(d, 1e-3), -1, 1)[..., None]
-    turning = 1.0 + 0.05 * np.sin(d * 140.0)[..., None]
-    paint(edge(0.0, 1.0), np.clip(base * lit * turning, 0, 255))
+    # The room's light comes from the top left.
+    lx, ly = -0.62 / math.hypot(0.62, 0.78), -0.78 / math.hypot(0.62, 0.78)
+    fx = fy = 32.5                              # the middle of the face, where the name goes
+    reach = 2.0                                 # how far the knob stands out
+    bx, by = fx - reach * 0.45, fy - reach * 0.8
+    r_ring, r_cap = 25.4, 21.9
+    r_base = r_ring * 0.98
 
-    # Groove between collar and face.
-    paint(edge(0.86, 0.89), np.array(rim, np.float32) * 0.45)
+    # The shadow on the wood, faded out before the picture's edge.
+    soft = 3
+    shadow = np.clip((r_base + 3 + soft / 2 - dist(bx + 1.2 + reach * 0.6, by + 1.8 + reach * 0.95)) / soft, 0, 1)
+    over(shadow ** 1.5 * 0.36 * np.clip((64.6 - np.maximum(xx, yy)) / 4, 0, 1), np.zeros(3))
+    d = dist(fx, fy)
+    if on:
+        fall = np.exp(-np.clip(d - r_ring, 0, None) ** 2 / 30)
+        over(fall * 0.88 * np.clip((32.4 - d) / 3.5, 0, 1), spill)
 
-    # Face: a flat disc with a narrow bevel at its edge. The flat part is lit
-    # evenly with a slight fall-off away from the light; the bevel catches
-    # the light at the top left and turns away from it at the bottom right.
-    fr = 0.86
-    fd = d / fr
-    along = (dx * lx + dy * ly) / np.sqrt(lx * lx + ly * ly)   # +1 towards the light
-    col_face = np.array(face, np.float32) * (1.0 if on else 0.80)
-    flat = 0.97 + 0.08 * (-along * fr)                           # brighter towards the light
-    bevel_t = np.clip((fd - 0.90) / 0.10, 0, 1)                  # 0 inside, 1 at the edge
-    slope = np.clip((dx * lx + dy * ly) / np.maximum(d, 1e-3) / np.sqrt(lx * lx + ly * ly), -1, 1)
-    bevel = 1.0 + 0.35 * slope * bevel_t
-    sheen = np.exp(-((dx + 0.30) ** 2 + (dy + 0.35) ** 2) / 0.10) * (0.10 if on else 0.05)
-    rgb = col_face * (flat * bevel)[..., None] + 255.0 * sheen[..., None]
-    paint(edge(0.0, fr), np.clip(rgb, 0, 255))
+    # The knob's side, from the wood to the ring.
+    for i in range(41):
+        t = i / 40
+        cx, cy = bx + (fx - bx) * t, by + (fy - by) * t
+        towards = ((xx - cx) * lx + (yy - cy) * ly) / np.maximum(dist(cx, cy), 1e-3)
+        over(disc(cx, cy, r_base + (r_ring - r_base) * t),
+             np.clip(side * (0.62 + 0.3 * t) * (1 + 0.45 * towards)[..., None], 0, 255))
 
-    img = Image.fromarray(np.clip(out * np.array([1, 1, 1, 255], np.float32), 0, 255).astype(np.uint8), 'RGBA')
+    # The ring, rounded: its outer half faces the room, its inner half the cap.
+    along = (xx - fx) * lx + (yy - fy) * ly
+    towards = along / np.maximum(d, 1e-3)
+    u = np.clip((d - r_cap) / (r_ring - r_cap), 0, 1)
+    facing = (u - 0.5) * 2                      # -1 towards the cap, +1 outwards
+    colour = ring * (0.80 + 0.42 * towards * facing + 0.10 * (1 - facing * facing))[..., None]
+    if on:
+        lip = (1 - u) ** 1.5 * np.clip(0.35 - 0.75 * facing, 0, 1)
+        colour = colour + (ring * 0.55 + 70) / 255 * edge * (1.25 * lip)[..., None]
+    over(disc(fx, fy, r_ring), np.clip(colour, 0, 255))
+    over(disc(fx, fy, r_cap + 0.9), edge * 0.92 if on else side * 0.3)  # the gap round the cap
+
+    # The cap, with a narrow bevel and the room's faint reflection.
+    q = np.clip(d / r_cap, 0, 1)
+    bevel = np.clip((q - 0.84) / 0.16, 0, 1)
+    gloss = np.exp(-(((xx - fx + 6) / 9) ** 2 + ((yy - fy + 10) / 4.2) ** 2))[..., None]
+    if on:
+        k = (q ** 2.6)[..., None]
+        colour = (core * (1 - k) + edge * k) * (1 + 0.05 * towards * bevel - 0.10 * bevel)[..., None] + gloss * 8
+    else:
+        colour = plastic * 0.74 * (1 + 0.07 * along / r_cap + 0.30 * towards * bevel)[..., None] + gloss * 22
+    over(disc(fx, fy, r_cap), np.clip(colour, 0, 255))
+
+    # Averaged with the colour weighted by its opacity: no dark fringe.
+    out[..., :3] *= out[..., 3:]
+    small = out.reshape(h, s, w, s, 4).mean((1, 3))
+    alpha = small[..., 3:]
+    small[..., :3] = np.where(alpha > 1e-6, small[..., :3] / np.maximum(alpha, 1e-6), 0)
+    small[..., 3] *= 255
+    img = Image.fromarray(np.clip(small + 0.5, 0, 255).astype(np.uint8), 'RGBA')
     save(img, w, h, 'drawstop%02d_%s' % (n, 'on' if on else 'off'))
 
 

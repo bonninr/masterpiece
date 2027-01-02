@@ -8,7 +8,9 @@
 #include "../mp_audio/DataFolder.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "ScrollHost.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 namespace mp::ui {
 
@@ -84,7 +86,25 @@ juce::String padTargetName(const MasterpieceProcessor& p, PadTarget t) {
     case MidiTargetKind::StepperPrev: return TRANS("Previous frame");
     case MidiTargetKind::StepperNext: return TRANS("Next frame");
     case MidiTargetKind::StepperFirst: return TRANS("First frame");
+    case MidiTargetKind::StepperOff: return TRANS("No frame");
     case MidiTargetKind::StepperLast: return TRANS("Last frame");
+    // A name of the player's own first, as the piston itself shows it.
+    case MidiTargetKind::PlayerReversible: {
+      const auto own = juce::String::fromUTF8(p.playerCombinations().reversibleName(static_cast<int>(t.id)).c_str());
+      return own.isNotEmpty() ? own : TRANS("Reversible %1").replace("%1", juce::String(t.id));
+    }
+    case MidiTargetKind::PlayerScoped: {
+      const auto own = juce::String::fromUTF8(p.playerCombinations().scopedName(static_cast<int>(t.id)).c_str());
+      return own.isNotEmpty() ? own : TRANS("Scoped piston %1").replace("%1", juce::String(t.id));
+    }
+    case MidiTargetKind::ScopeShow: return TRANS("Show scope");
+    case MidiTargetKind::ScopeSet: return TRANS("Set scope");
+    case MidiTargetKind::StepperBack10: return "-10";
+    case MidiTargetKind::StepperForward10: return "+10";
+    case MidiTargetKind::StepperBack100: return "-100";
+    case MidiTargetKind::StepperForward100: return "+100";
+    case MidiTargetKind::StepperHundred:
+      return TRANS("Frame %1").replace("%1", juce::String::formatted("%02d", static_cast<int>(t.id)));
     default: return MidiEventDialog::targetName(p, t.kind, t.id);
   }
 }
@@ -249,6 +269,18 @@ ControlPicker::ControlPicker(MasterpieceProcessor& p, bool controls, juce::Strin
     add(MidiTargetKind::StepperNext, 0, sequencer);
     add(MidiTargetKind::StepperFirst, 0, sequencer);
     add(MidiTargetKind::StepperLast, 0, sequencer);
+    add(MidiTargetKind::StepperOff, 0, sequencer);
+    for (const auto k : {MidiTargetKind::StepperBack10, MidiTargetKind::StepperForward10, MidiTargetKind::StepperBack100,
+                         MidiTargetKind::StepperForward100})
+      add(k, 0, sequencer);
+    for (int n = 0; n < proc_.frameButtons(); ++n) add(MidiTargetKind::StepperHundred, n, sequencer);
+    // As many as the combinations window shows (D#1721).
+    for (int n = 1; n <= pc.reversibleCount(); ++n) add(MidiTargetKind::PlayerReversible, n, general);
+    for (int n = 1; n <= pc.scopedCount(); ++n) add(MidiTargetKind::PlayerScoped, n, general);
+    if (pc.scopedCount() > 0) {
+      add(MidiTargetKind::ScopeShow, 0, cancel);
+      add(MidiTargetKind::ScopeSet, 0, juce::Colour(0xffe05050));
+    }
     for (const auto& d : pc.divisions()) {
       for (int n = 1; n <= pc.divisionalCount(); ++n)
         add(MidiTargetKind::PlayerDivisional, playerDivisionalTarget(d.divisionId, n), general);
@@ -277,7 +309,8 @@ ControlPicker::ControlPicker(MasterpieceProcessor& p, bool controls, juce::Strin
       styleSegment(*b, kTabGroup);
       if (g == Pistons) b->setTooltip(TRANS("The pistons in the sample set's own definition"));
       if (g == Program)
-        b->setTooltip(TRANS("The program's generals, divisionals, Set, General cancel and sequencer steps"));
+        b->setTooltip(TRANS("The program's generals, divisionals, reversibles, scoped pistons, Set, General cancel and "
+                              "sequencer steps"));
       b->setEnabled(std::any_of(items_.begin(), items_.end(), [g](const Item& it) { return it.group == g; }));
       b->setToggleState(g == 0, juce::dontSendNotification);
       b->onClick = [this, g] {
@@ -840,20 +873,18 @@ juce::Rectangle<float> ControllersPanel::faderBounds(size_t index) const {
 void ControllersPanel::resized() {
   auto r = getLocalBounds().reduced(kEdge);
   auto top = r.removeFromTop(kRow);
-  deviceName_.setBounds(top.removeFromLeft(60));
+  deviceName_.setBounds(top.removeFromLeft(roomFor(deviceName_, 60)));
   device_.setBounds(top.removeFromLeft(280));
   top.removeFromLeft(12);
-  outputName_.setBounds(top.removeFromLeft(70));
+  outputName_.setBounds(top.removeFromLeft(roomFor(outputName_, 70)));
   output_.setBounds(top.removeFromLeft(280));
   r.removeFromTop(6);
   auto second = r.removeFromTop(kRow);
-  setUp_.setBounds(second.removeFromLeft(150));
-  second.removeFromLeft(8);
-  faders_.setBounds(second.removeFromLeft(90));
-  second.removeFromLeft(8);
-  open_.setBounds(second.removeFromLeft(170));
-  second.removeFromLeft(8);
-  undo_.setBounds(second.removeFromLeft(90));
+  layAcross(second, 8,
+            {{&setUp_, roomFor(setUp_, 150, kRow)},
+             {&faders_, roomFor(faders_, 90, kRow)},
+             {&open_, roomFor(open_, 170, kRow)},
+             {&undo_, roomFor(undo_, 90, kRow)}});
   hint_.setBounds(getLocalBounds().removeFromBottom(30).reduced(kEdge, 4));
 
   const int sx = getWidth() - kSide - kEdge, w = kSide - 28, half = w / 2 - 4, third = w / 3;
@@ -896,7 +927,9 @@ int ControllersPanel::lampForColour(const char* name) const {
 int ControllersPanel::lampForTarget(PadTarget t) const {
   switch (t.kind) {
     case MidiTargetKind::Switch: return lampForName(MidiEventDialog::targetName(proc_, t.kind, t.id));
-    case MidiTargetKind::Setter: return lampForColour("Red");
+    case MidiTargetKind::Setter:
+    case MidiTargetKind::ScopeSet: return lampForColour("Red");
+    case MidiTargetKind::ScopeShow:
     case MidiTargetKind::PlayerGeneralCancel:
     case MidiTargetKind::PlayerDivisionalCancel: return lampForColour("Orange");
     default: return lampForColour("Yellow");
@@ -1406,7 +1439,14 @@ void ControllersPanel::openProfile() {
 ControllersWindow::ControllersWindow(MasterpieceProcessor& p)
     : juce::DocumentWindow(TRANS("Controllers"), kBackground, juce::DocumentWindow::closeButton) {
   setUsingNativeTitleBar(true);
-  setContentOwned(new ControllersPanel(p), true);
+  // On a small screen the pads narrow, down to 700, and the page scrolls to the
+  // last of its buttons, 640 down. The title bar takes up to 40.
+  auto panel = std::make_unique<ControllersPanel>(p);
+  const auto screen = screenArea().withTrimmedTop(40);
+  const int w = juce::jmin(panel->getWidth(), screen.getWidth()), h = juce::jmin(panel->getHeight(), screen.getHeight());
+  auto page = std::make_unique<ScrollHost>(std::move(panel), 700, 640);
+  page->setSize(w, h);
+  setContentOwned(page.release(), true);
   setResizable(false, false);
   fitToScreen(*this);
 }

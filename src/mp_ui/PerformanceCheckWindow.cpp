@@ -13,6 +13,7 @@
 #include "Mobile.h"
 #include "Panels.h"
 #include "Styles.h"
+#include "TextRoom.h"
 #include "UpdateCheck.h"
 
 namespace mp::ui {
@@ -100,6 +101,8 @@ std::vector<PerformanceCheck::Option> ProcessorPerfRig::available(bool firstStar
 }
 
 PerfSetup ProcessorPerfRig::save() {
+  // Every pipe in memory first: a check of an organ half loaded measures the disk.
+  proc_.finishLoadingSamples();
   setup_.faster = proc_.fasterEngine();
   setup_.realtime = proc_.realtimeThreads();
   setup_.everyProcessor = proc_.everyProcessor();
@@ -118,7 +121,7 @@ PerfSetup ProcessorPerfRig::save() {
     const juce::ScopedLock lock(proc_.getCallbackLock());
     std::map<Id, std::vector<Id>> byDivision;
     for (const auto& e : proc_.stopList()) {
-      stops_.emplace_back(e.stopId, proc_.stopEngaged(e.stopId));
+      stops_.push_back({e.stopId, proc_.stopOut(e.stopId), proc_.stopEngaged(e.stopId)});
       if (e.playable && !e.control) byDivision[e.divisionId].push_back(e.stopId);
     }
     order_.clear();
@@ -208,8 +211,8 @@ void ProcessorPerfRig::fullOrgan() {
   if (autoVoices_) proc_.setAutoVoiceLimit(false);
   // The computer's limit is what is measured, not the player's.
   proc_.liftPolyphonyForCheck(true);
-  for (const auto& [id, on] : stops_)
-    if (!on) proc_.setStopEngaged(id, true);
+  for (const auto& s : stops_)
+    if (!s.speaking) proc_.setStopEngaged(s.id, true);
   for (const auto& [id, on] : switches_)
     if (!on) proc_.setSwitchEngaged(id, true);
 }
@@ -218,7 +221,7 @@ void ProcessorPerfRig::drawStops(int n) {
   n = std::clamp(n, 0, stopCount());
   for (int i = 0; i < stopCount(); ++i) {
     const Id id = order_[static_cast<size_t>(i)];
-    if (proc_.stopEngaged(id) != (i < n)) proc_.setStopEngaged(id, i < n);
+    if (proc_.stopEngaged(id) != (i < n)) proc_.setStopEngaged(id, i < n, true);
   }
 }
 
@@ -256,8 +259,11 @@ void ProcessorPerfRig::restore() {
   const juce::ScopedLock lock(proc_.getCallbackLock());
   for (const auto& [id, on] : switches_)
     if (proc_.switchEngaged(id) != on) proc_.setSwitchEngaged(id, on);
-  for (const auto& [id, on] : stops_)
-    if (proc_.stopEngaged(id) != on) proc_.setStopEngaged(id, on);
+  for (const auto& s : stops_) {
+    // A stop that waited for its call waits again: in, and out once more.
+    if (s.out && !s.speaking) proc_.setStopEngaged(s.id, false);
+    if (proc_.stopOut(s.id) != s.out) proc_.setStopEngaged(s.id, s.out);
+  }
   saved_ = false;
 }
 
@@ -352,7 +358,8 @@ juce::String padLeft(juce::String s, int width) {
 // compression, streaming (#1579).
 static juce::String loadingSummary(const MasterpieceProcessor& p) {
   juce::StringArray parts;
-  parts.add(p.loadMono() ? "mono" : "stereo");
+  parts.add(p.loadMono() ? "mono" : p.monoPedal() ? "mono pedal" : "stereo");
+  if (p.shortReleases()) parts.add("short releases");
   switch (p.sampleStorage()) {
     case SampleStorage::Float32: parts.add("32-bit float samples"); break;
     case SampleStorage::Int24: parts.add("24-bit samples"); break;
@@ -409,6 +416,8 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
   out << juce::String("Sound realism") << ": " << soundRealismName(p.windRealism()) << "\n";
   if (std::abs(p.pipeFlow() - 1.0f) > 0.001f)
     out << juce::String("Pipe wind flow") << ": " << juce::roundToInt(100.0f * p.pipeFlow()) << "%\n";
+  if (std::abs(p.windDarkening() - 1.0f) > 0.001f)
+    out << juce::String("Wind darkening") << ": " << juce::roundToInt(100.0f * p.windDarkening()) << "%\n";
   if (p.pipeDetuneCents() > 0.0f || p.windSwayCents() > 0.0f || p.pipeDriftCents() > 0.0f)
     out << juce::String("Unevenness") << ": detune " << juce::String(p.pipeDetuneCents(), 1) << ", sway "
         << juce::String(p.windSwayCents(), 1) << ", drift " << juce::String(p.pipeDriftCents(), 1) << " cents\n";
@@ -584,11 +593,7 @@ void PerformanceCheckPanel::resized() {
   intro_.setBounds(r.removeFromTop(70));
   r.removeFromTop(6);
   auto row = r.removeFromTop(28);
-  start_.setBounds(row.removeFromLeft(100));
-  row.removeFromLeft(8);
-  apply_.setBounds(row.removeFromLeft(190));
-  row.removeFromLeft(8);
-  copy_.setBounds(row.removeFromLeft(120));
+  layAcross(row, 8, {{&start_, roomFor(start_, 100, 28)}, {&apply_, roomFor(apply_, 190, 28)}, {&copy_, roomFor(copy_, 120, 28)}});
   r.removeFromTop(6);
   status_.setBounds(r.removeFromTop(24));
   r.removeFromTop(6);
@@ -623,7 +628,7 @@ public:
       : juce::Thread("performance bench"), bench_(bench), folder_(std::move(folder)), rate_(rate),
         cancelled_(cancelled), done_(std::move(done)) {}
   void run() override {
-    BenchOrganOptions o;
+    BenchOrganOptions o = benchOrganFor(juce::SystemStats::getNumCpus(), juce::SystemStats::getMemorySizeInMegabytes());
     o.sampleRate = rate_;
     const auto made = writeBenchOrgan(folder_.getFullPathName().toStdString(), o,
                                       [this](double) { return !cancelled_.load() && !threadShouldExit(); });
@@ -861,7 +866,7 @@ void BenchCheck::prepared(const juce::File& organ, const juce::String& error) {
     return;
   }
   // Past any voice limit: the check measures the computer.
-  bench_->setPolyphonyLimit(MasterpieceProcessor::maxPolyphonySetting());
+  bench_->setPolyphonyLimit(MasterpieceProcessor::checkPolyphony());
   // Through the sound card when it plays at the bench's rate (#1685); else
   // at the device's pace on a thread of its own, as in a plugin.
   auto* devices = audioDevices();

@@ -1,3 +1,2 @@
-"Light compression" = "Lichte compressie"
+"Adaptive compression" = "Adaptieve compressie"
 "Medium compression" = "Gemiddelde compressie"
-"Maximum compression" = "Maximale compressie"

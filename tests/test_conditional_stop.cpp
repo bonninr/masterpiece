@@ -5,7 +5,12 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "MpTest.h"
+#include "../src/mp_audio/HostParameters.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#if MP_HAS_SCORE
+#include "../src/mp_ui/ScoreRegistration.h"
+#endif
+#include "../src/mp_ui/Ui.h"
 
 #include <cmath>
 
@@ -203,6 +208,187 @@ public:
   }
 };
 static SetBehindCallTest g_setBehindCall;
+
+// A stop waiting for its call is drawn, as its knob is, wherever the program
+// shows it or moves it. Nancy's Cromorne: a click in the stop list drew the
+// knob and left the list's button up, and the second click made the pipes
+// speak with the Anches Positif in.
+class WaitingStopTest final : public mp::test::Test {
+public:
+  WaitingStopTest() : Test("functional.control.waiting-stop", Category::Functional) {}
+  void run() override {
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-waiting-stop");
+    const juce::File odf = writeOrgan(root);
+    {
+      mp::MasterpieceProcessor proc;
+      auto& host = proc.hostParameters();
+      proc.prepareToPlay(48000.0, 256);
+      const juce::File settings = proc.settingsFileFor(odf);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      const auto block = [&proc] {
+        juce::AudioBuffer<float> out(2, 256);
+        juce::MidiBuffer midi;
+        proc.processBlock(out, midi);
+      };
+      // Its knob out, its own switch in, no sound.
+      const auto waits = [&proc] {
+        return proc.switchEngaged(1116) && !proc.switchEngaged(1216) && !proc.stopEngaged(902);
+      };
+      mp::ui::StopJamb jamb(proc);
+      mp::ui::StopButton* clairon = nullptr;
+      for (int i = 0; i < jamb.stopCount(); ++i)
+        if (jamb.stopButtonAt(i)->getButtonText() == "Clairon") clairon = jamb.stopButtonAt(i);
+      MP_CHECK(clairon != nullptr, "the Clairon is in the stop list");
+      const auto click = [&] {
+        clairon->setToggleState(!clairon->getToggleState(), juce::dontSendNotification);
+        clairon->onClick();
+        block();
+        jamb.refresh();
+      };
+      int slot = -1;
+      host.update();
+      for (int i = 0; i < host.size() && slot < 0; ++i)
+        if (host.parameter(i).getName(100).contains("Clairon")) slot = i;
+      MP_CHECK(slot >= 0, "and has a slot for the host");
+
+      click();
+      MP_CHECK(waits(), "one click: the knob out, the call in, the Clairon silent");
+      MP_CHECK(proc.stopOut(902) && proc.shownStopOut(902), "it counts as drawn");
+      MP_CHECK(clairon->getToggleState(), "the list shows it drawn");
+      host.update();
+      MP_CHECK(host.parameter(slot).getValue() == 1.0f, "the host too");
+      proc.setStopEngaged(902, true);
+      block();
+      MP_CHECK(waits(), "drawn once more, it still waits");
+      click();
+      MP_CHECK(!proc.switchEngaged(1116) && !proc.stopOut(902) && !clairon->getToggleState(),
+               "the next click puts the knob in");
+
+      click();
+      proc.setSwitchEngaged(1131, true);
+      block();
+      jamb.refresh();
+      MP_CHECK(proc.stopEngaged(902) && clairon->getToggleState(), "the call drawn: it speaks");
+      proc.setSwitchEngaged(1131, false);
+      block();
+      jamb.refresh();
+      MP_CHECK(waits() && clairon->getToggleState(), "the call in: silent, and drawn as before");
+
+      // The host puts a waiting stop back in.
+      host.update();
+      host.parameter(slot).setValue(0.0f);
+      for (int i = 0; i < 4; ++i) block();
+      host.update();
+      MP_CHECK(!proc.switchEngaged(1116) && host.parameter(slot).getValue() == 0.0f, "the host puts the knob in");
+
+      // A stop on its own drawstop is drawn while it speaks, and only then.
+      proc.setStopEngaged(901, true);
+      block();
+      MP_CHECK(proc.stopEngaged(901) && proc.stopOut(901) && proc.shownStopOut(901), "the Montre speaks at once");
+      proc.setStopEngaged(901, false);
+      block();
+      MP_CHECK(!proc.stopOut(901) && !proc.shownStopOut(901), "and goes in");
+      // As one whose drawstop is known by its name alone.
+      proc.setStopEngaged(903, true);
+      MP_CHECK(proc.stopEngaged(903) && proc.switchEngaged(1103), "the Bourdon speaks, its knob out");
+      proc.setStopEngaged(903, true);
+      MP_CHECK(proc.stopEngaged(903), "and keeps speaking");
+      settings.deleteFile();
+    }
+    root.deleteRecursively();
+  }
+};
+static WaitingStopTest g_waitingStop;
+
+// A knob that chooses a stop's pitch is registration (#1805): Hereford's
+// Clarinet plays at 8' or, with the "16" beside it, at 16'. A general and a
+// mark in the score brought the Clarinet back at 8'.
+class PitchSelectorTest final : public mp::test::Test {
+public:
+  PitchSelectorTest() : Test("functional.combinations.pitch-selector", Category::Functional) {}
+  void run() override {
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-pitch-selector");
+    const juce::File odf = writeOrgan(root);
+    // The Clairon's knob, 1116, draws stop 902 with the selector 1140 off and
+    // stop 904 with it on.
+    auto text = odf.loadFileAsString();
+    const auto edit = [&text](const juce::String& from, const juce::String& to) {
+      MP_CHECK(text.contains(from), "the organ's text has " + from.toStdString());
+      text = text.replaceFirstOccurrenceOf(from, to);
+    };
+    edit("<Stop><StopID>903</StopID>",
+         "<Stop><StopID>904</StopID><Name>Clairon 16</Name><DivisionID>801</DivisionID>"
+         "<ControllingSwitchID>1217</ControllingSwitchID></Stop><Stop><StopID>903</StopID>");
+    // A stop of no pipes cannot be drawn: the new one takes the same rank.
+    edit("<StopRank><StopID>902</StopID>",
+         "<StopRank><StopID>904</StopID><RankID>201</RankID>"
+         "<MIDINoteNumOfFirstMappedDivisionInputNode>36</MIDINoteNumOfFirstMappedDivisionInputNode>"
+         "<NumberOfMappedDivisionInputNodes>1</NumberOfMappedDivisionInputNodes></StopRank>"
+         "<StopRank><StopID>902</StopID>");
+    edit("<Switch><SwitchID>10001</SwitchID>",
+         "<Switch><SwitchID>1140</SwitchID><Name>16</Name><Latching>Y</Latching><Clickable>Y</Clickable>"
+         "<Disp_ImageSetInstanceID>1140</Disp_ImageSetInstanceID></Switch>"
+         "<Switch><SwitchID>1217</SwitchID><Name>Clairon at 16</Name><Latching>Y</Latching><Clickable>N</Clickable>"
+         "<AccessibleForInput>N</AccessibleForInput></Switch><Switch><SwitchID>10001</SwitchID>");
+    edit("<ConditionSwitchID>1131</ConditionSwitchID><SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged>"
+         "<ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>",
+         "<ConditionSwitchID>1140</ConditionSwitchID><SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged>"
+         "<ConditionSwitchLinkIfEngaged>N</ConditionSwitchLinkIfEngaged>");
+    edit("<SwitchLinkage><SourceSwitchID>1125</SourceSwitchID>",
+         "<SwitchLinkage><SourceSwitchID>1116</SourceSwitchID><DestSwitchID>1217</DestSwitchID>"
+         "<ConditionSwitchID>1140</ConditionSwitchID><SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged>"
+         "<ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
+         "<ReevaluateIfCondSwitchChangesState>Y</ReevaluateIfCondSwitchChangesState>"
+         "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode>"
+         "</SwitchLinkage><SwitchLinkage><SourceSwitchID>1125</SourceSwitchID>");
+    odf.replaceWithText(text);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      const juce::File settings = proc.settingsFileFor(odf);
+      const juce::File combos = proc.combinationFileFor(odf);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      const auto plays = [&proc](bool at8, bool at16) {
+        return proc.stopEngaged(902) == at8 && proc.stopEngaged(904) == at16;
+      };
+      proc.setSwitchEngaged(1116, true);
+      MP_CHECK(plays(true, false), "the Clairon speaks at 8'");
+      proc.setCaptureMode(true);
+      proc.pressGeneral(1);
+      proc.setCaptureMode(false);
+#if MP_HAS_SCORE
+      const auto mark8 = mp::ui::captureScoreState(proc);
+#endif
+      proc.setSwitchEngaged(1140, true);
+      MP_CHECK(plays(false, true), "with the selector on, at 16'");
+      proc.setCaptureMode(true);
+      proc.pressGeneral(2);
+      proc.setCaptureMode(false);
+#if MP_HAS_SCORE
+      const auto mark16 = mp::ui::captureScoreState(proc);
+#endif
+
+      proc.pressGeneral(1);
+      MP_CHECK(plays(true, false) && !proc.switchEngaged(1140), "General 1 brings it back at 8'");
+      proc.pressGeneral(2);
+      MP_CHECK(plays(false, true) && proc.switchEngaged(1140), "General 2 at 16'");
+      proc.pressGeneralCancel();
+      MP_CHECK(plays(false, false) && !proc.switchEngaged(1140), "a general cancel puts both knobs in");
+#if MP_HAS_SCORE
+      mp::ui::applyScoreState(proc, mark16);
+      MP_CHECK(plays(false, true), "a mark in the score at 16'");
+      mp::ui::applyScoreState(proc, mark8);
+      MP_CHECK(plays(true, false), "and one at 8'");
+#endif
+      settings.deleteFile();
+      combos.deleteFile();
+    }
+    root.deleteRecursively();
+  }
+};
+static PitchSelectorTest g_pitchSelector;
 
 }  // namespace
 

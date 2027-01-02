@@ -451,14 +451,19 @@ public:
     // Started before the wait ends and still running after: seen out, so the
     // request's variables outlive it.
     value = 0;
-    const auto atOnce = [&thread](std::function<void()> call) {
+    // The wait begins once the work has: a busy computer may take longer than
+    // the wait to start a thread.
+    std::atomic<bool> begun{false};
+    const auto atOnce = [&thread, &begun](std::function<void()> call) {
       thread = std::thread([call = std::move(call)] { call(); });
+      while (!begun) std::this_thread::yield();
       return true;
     };
     const auto start = std::chrono::steady_clock::now();
     const bool done = ApiServer::runAndWait(
         atOnce,
-        [&value] {
+        [&value, &begun] {
+          begun = true;
           std::this_thread::sleep_for(std::chrono::milliseconds(200));
           value = 9;
         },

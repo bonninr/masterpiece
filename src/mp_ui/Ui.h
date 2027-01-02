@@ -21,6 +21,7 @@
 #include "SplitKeyboardWindow.h"
 #include "TunerWindow.h"
 #include "StatisticsWindow.h"
+#include "MidiMonitorWindow.h"
 #include "VirtualDisplaysWindow.h"
 #include "ControllersWindow.h"
 #include "PerformanceCheckWindow.h"
@@ -36,9 +37,11 @@
 #endif
 #include "Icons.h"
 #include "Mobile.h"
+#include "StartScreen.h"
 #include "UpdateCheck.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace mp::ui {
@@ -261,11 +264,15 @@ private:
 // rather than a continuous bar because the eye reads a count at a glance and
 // has to measure a length; on an instrument whose loud registrations sit
 // pinned near the top, "how many lamps" is the useful question.
-class LevelMeter : public juce::Component, private juce::Timer {
+class LevelMeter : public juce::Component, public juce::SettableTooltipClient, private juce::Timer {
 public:
   explicit LevelMeter(MasterpieceProcessor& p);
   ~LevelMeter() override;
   void paint(juce::Graphics& g) override;
+  // One look at the levels, as its timer takes ten times a second.
+  void look();
+  // The last lamp of a channel: over full scale in the last two seconds.
+  bool over(int channel) const { return overTicks_[channel & 1] > 0; }
 
 private:
   void timerCallback() override;
@@ -273,6 +280,8 @@ private:
   // What was last painted, so a still meter does not repaint 30 times a
   // second behind a console that is doing real work.
   int lit_[2] = {-1, -1};
+  uint32_t oversSeen_[2] = {0, 0};
+  int overTicks_[2] = {0, 0};  // looks left with the last lamp lit
   int darkTicks_ = 0;
 };
 
@@ -322,9 +331,9 @@ constexpr int kFrameWidth = 96;
 // Around a menu's name: the button's 2 px margin and the text's own inset
 // on each side, with a little air.
 constexpr int kMenuPadding = 20;
-// The widest a menu button grows. A longer translated name is drawn
-// narrower to fit, and past that shortened with an ellipsis: the row holds
-// whatever length a language gives a word.
+// The widest a menu grows where the row has no room for every whole name. A
+// longer one is drawn narrower to fit, and past that shortened with an
+// ellipsis: the row holds whatever length a language gives a word.
 constexpr int kMenuMaxWidth = 88;
 // File, Organ, View, Settings, Window, Help.
 constexpr size_t kMenuCount = 6;
@@ -414,6 +423,7 @@ public:
   void loadOrgan(const juce::File& odf, bool graphicsOnly = false, bool settingsFirst = false);
   // "Masterpiece 0.8.1 is out", at the right of the status bar for 30 s.
   void showUpdateNotice(const juce::String& latest);
+  StartScreen& startScreen() { return startScreen_; }
   // The load itself, past the first-time settings.
   void startLoad(const juce::File& odf, bool graphicsOnly);
   // Ask for an organ file and load it. Shared with the first-run wizard.
@@ -433,10 +443,14 @@ public:
   void showConsolePage(int oneBased);
 
 private:
+  // `playable`: the organ plays already and the rest of its samples come in.
+  // The window then stands beside the console and takes no click from it.
   void showLoadingDialog(const juce::File& file);
   // The message-thread half of a load, run once the loader thread is done.
   void finishLoad(const juce::File& odf, bool graphicsOnly,
                   const MasterpieceProcessor::LoadResult& result);
+  // Its last part: the tabs, the panels, the manuals and the view.
+  void takeInOrgan();
   // Non-owning: the dialog window owns itself once launched async, and this
   // is how it gets closed when the load ends. A close from the system
   // (Alt+F4) deletes it sooner, and this then reads null.
@@ -475,6 +489,8 @@ public:
   // display without its title bar, or back where it was. Unset, on a phone
   // or tablet and in a plug-in, the View menu does not offer it.
   std::function<void(bool on)> onFullScreen;
+  // Set by the program on a desktop: the window to the taskbar.
+  std::function<void()> onMinimise;
   // Full screen: the console alone. The menus and the top bar come over it
   // while the mouse is at the top edge, with a button to leave; Escape and
   // F11 leave too.
@@ -497,8 +513,25 @@ public:
     return menuBar_ != nullptr ? menuBar_->getBounds() : fileMenu_.getBounds();
   }
   juce::MenuBarModel* menuBarForTest() { return menuModel_.get(); }
+  // A menu taller than the room under its name opens over that name, and the
+  // release of the same click then chooses the item under the mouse (#1840).
+  // Splits it into columns that fit; returns how many.
+  static int fitMenu(juce::PopupMenu& menu, int room, juce::LookAndFeel& look);
+  // What the update check says of the newest version, empty without an answer.
+  static juce::String updateAnswer(const juce::String& latest);
+  juce::Rectangle<int> updateNoticeBoundsForTest() const { return updateNotice_.getBounds(); }
+  // For tests: a line for the player, and the line as the timer leaves it.
+  void showAnswerForTest(const juce::String& text) { showAnswer(text); }
+  void refreshForTest() { timerCallback(); }
+  juce::String statusForTest() { return top_.statusLabel().getText(); }
   juce::Rectangle<int> menuBarBoundsForTest() const {
     return menuBar_ != nullptr ? menuBar_->getBounds() : juce::Rectangle<int>();
+  }
+  // Where the last menu's name ends in the bar.
+  int menuBarNamesEndForTest() const {
+    return menuBar_ != nullptr && menuBar_->getNumChildComponents() > 0
+               ? menuBar_->getChildComponent(menuBar_->getNumChildComponents() - 1)->getRight()
+               : 0;
   }
   bool menuButtonsShownForTest() const { return fileMenu_.isVisible(); }
   bool exitFullScreenShownForTest() const { return exitFullScreen_.isVisible(); }
@@ -508,6 +541,7 @@ public:
   void loadPanelsForTest() { loadPanels(); }
   // For tests: View > New panel, and how many panels there are.
   void addPanelForTest() { addPanel(); }
+  void hidePanelTabForTest(int index) { setPanelTabHidden(index, true); }
   int panelCountForTest() const { return static_cast<int>(panels_.size()); }
   juce::DocumentWindow* panelWindowForTest(int index) const {
     return index >= 0 && index < static_cast<int>(panelWindows_.size())
@@ -545,6 +579,10 @@ public:
   void organLoadedForTest(const MasterpieceProcessor::LoadResult& loaded, bool graphicsOnly) {
     finishLoad(proc_.loadedOrganFile(), graphicsOnly, loaded);
   }
+  // The window a load shows, as it opens; and the one there is now.
+  void showLoadingForTest() { showLoadingDialog(proc_.loadedOrganFile()); }
+  juce::TextButton& cancelFillForTest() { return cancelFill_; }
+  juce::DialogWindow* loadWindowForTest() const { return loadWindow_.getComponent(); }
   MainView viewForTest() const { return view_; }
   int currentTabForTest() const { return pageTabs_.getCurrentTabIndex(); }
   int tabCountForTest() const { return pageTabs_.getNumTabs(); }
@@ -558,6 +596,9 @@ public:
   juce::String drawnForTest() const;
   // Load the organ that is loaded now again, with whatever its settings say.
   void reloadOrgan();
+  // The organ open in the processor, in a window made after it was loaded: a
+  // plugin's window opened again.
+  void showOpenOrgan();
   // File > Import and Export, Organ > Copy settings (SettingsBackup.cpp): the
   // organ's settings or all of them to one file and back, and parts of another
   // organ's copied to this one.
@@ -601,6 +642,9 @@ private:
   juce::uint32 unplayedUntil_ = 0;
   juce::String powerText_;
   juce::uint32 powerUntil_ = 0;
+  // A line for the player, in place of the live line until its time.
+  juce::String answerText_;
+  juce::uint32 answerUntil_ = 0;
   // The computer-keyboard shortcuts set in an object's MIDI window. Listened
   // for on the top-level window, so a key reaches them whatever has focus,
   // unless that thing uses the key itself.
@@ -634,9 +678,13 @@ private:
   MasterpieceProcessor& proc_;
   TopBar top_;
   UpdateNotice updateNotice_{proc_};
+  // Over the console of an organ whose load ended without its sound (#1844).
+  StartScreen startScreen_{proc_};
+  std::optional<StartScreen::Reason> silentBecause_;
   // At the left of the status line: the highest voice count and the late
   // blocks back to zero (#1370).
   juce::TextButton resetCounters_;
+  juce::TextButton cancelFill_;
   ConsoleView console_;
   // A learn that took, shown briefly over the console (#1508).
   LearnToast learnToast_;
@@ -694,6 +742,10 @@ private:
   MenuChoice settingsMenu();
   MenuChoice helpMenu();
   MenuChoice topMenu(size_t index);
+  // The room for a menu between the menus and the bottom of the screen.
+  int roomBelowMenus() const;
+  void showAnswer(const juce::String& text);
+  void showUpdateAnswer(const juce::String& latest);
   void showTopMenu(size_t index);
   class TopMenus;
   std::unique_ptr<juce::MenuBarModel> menuModel_;
@@ -735,6 +787,7 @@ private:
   // page off the strip (#1293).
   std::vector<int> pageTabPages_;
   void hidePageTab(int page);
+  void setPanelTabHidden(int index, bool hidden);
 #if MP_HAS_SCORE
   // The score panel: made when it is first opened from the View menu, then
   // kept for the session, a tab after the panels' or a window of its own.
@@ -787,8 +840,10 @@ private:
   void toggleTuner();
   // Live statistics (#1421): the computer and the engine while playing.
   std::unique_ptr<juce::DocumentWindow> statisticsWindow_;
+  std::unique_ptr<juce::DocumentWindow> midiMonitorWindow_;
   std::unique_ptr<juce::DocumentWindow> virtualDisplaysWindow_;
   void toggleStatistics();
+  void toggleMidiMonitor();
   void toggleVirtualDisplays();
   std::unique_ptr<juce::DocumentWindow> controllersWindow_;
   void toggleControllers();
@@ -827,9 +882,9 @@ private:
   IconButton panicButton_{Icon::Panic, TRANS("Panic"),
                           TRANS("Panic: silence every note still sounding. Right-click to map it to a piston"),
                           juce::Colour(0xfff2c94c)};
-  // Records the stops as they are now as the organ's starting state.
-  IconButton saveStateButton_{Icon::Save, TRANS("Save state"),
-                              TRANS("Save the stops as they are now: the organ starts with them"),
+  // Every setting written now, the program's and the organ's (#1777).
+  IconButton saveStateButton_{Icon::Save, TRANS("Save"),
+                              TRANS("Save all settings: the program's and this organ's"),
                               juce::Colour(0xffb8bcc4)};
   // The registration sequencer. Two thumb pistons and a frame number, which is
   // all an organist wants from it: the point of a sequencer is that you press
@@ -898,11 +953,17 @@ private:
   // read from, those this window can show, and the ones beyond the standard
   // bar's.
   std::string topBarSeen_;
+  bool lockSeen_ = false;
   std::vector<std::string> topBarKeys_;
   TopBarExtras topBarExtras_;
   std::unique_ptr<TopBarEditor> topBarEditor_;
   void readTopBarSetting();
-  bool topBarOffers(const std::string& key) const { return key != "fullscreen" || onFullScreen != nullptr; }
+  bool topBarOffers(const std::string& key) const { 
+    if (key == "lock") return proc_.settingsLock().on();
+    if (key == "minimise") return onMinimise != nullptr;
+    if (key == "quit" || key == "poweroff") return !kMobile && proc_.onPowerRequest != nullptr;
+    return key != "fullscreen" || onFullScreen != nullptr;
+  }
   ExpressionBar expression_;
   juce::MidiKeyboardComponent keyboard_;
   juce::Viewport jambView_;

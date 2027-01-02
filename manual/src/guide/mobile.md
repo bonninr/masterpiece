@@ -33,7 +33,7 @@ Controls are enlarged for a finger. The code states the target as about 48 logic
 | Icon on a page's tab that opens the page in its own window | 44 wide, the tab's full height | 16 wide |
 | Sequencer step buttons (previous, next) | 44 wide | 30 |
 | **Set** button | 64 wide | 56 |
-| **Panic** and **Save state** buttons | 46 wide | 38 |
+| **Panic** and **Save** buttons | 46 wide | 38 |
 | Favourites row | 56 high | 46 |
 | **Rename** and **Remove** buttons in the favourites | 86 wide | 74 |
 | Search field and bottom bar of the favourites window | 44 high | 34 |
@@ -45,6 +45,8 @@ The top bar is one row while the volume fader keeps at least 174 pixels beside t
 ### Panels and dialogs
 
 Every panel and dialog opens inside the main window, in a layer over the console. One window is on screen at a time, filling the screen, with a 48-pixel title bar and a close button within reach. Dialogs have a fixed size, and a dialog keeps no remembered size. The windows that float over the console on a desktop (**Recorder**, **Combinations**, **Split keyboard**, and a page opened in its own window) open the same way, as full-screen panels.
+
+Drag a page beside its controls to reach the rows below the screen. A finger on a slider moves the slider alone.
 
 The pop-out button of a panel is hidden, and panels cannot be detached into windows of their own.
 
@@ -119,7 +121,7 @@ The build enables file sharing and the document browser, so a package can also b
 
 Audio goes through the device's audio system. On Android the low-latency interface needs Android 8.0 (API level 26), the minimum of the app. The iPhone and iPad app declares background audio: the organ keeps sounding when the screen locks or another app comes to the front.
 
-The first start picks the default output, a rate of at least 44.1 kHz and a buffer of about 20 ms; see [Installing Masterpiece](installing.md#first-start). **Settings > Audio...** opens the **Audio** tab. See [Audio, room and mixer](audio.md).
+The first start picks the default output, a rate of at least 44.1 kHz and a buffer of about 20 ms; see [Installing Masterpiece](installing.md#first-start). **Settings > Audio > Device...** opens the audio settings. See [Audio, room and mixer](audio.md).
 
 The engine renders with the NEON vector unit on 64-bit ARM, so the **Faster audio engine** box applies on a phone as on a Raspberry Pi. The Android emulator (`x86_64`) uses AVX2 or SSE2.
 
@@ -132,7 +134,7 @@ At the start the app opens every MIDI input the system reports, except those swi
 | Android | The system's MIDI interface (Android 6.0 and later; the app needs 8.0). The manifest declares USB host and Bluetooth LE as optional features and requests the Bluetooth permissions. |
 | iPhone and iPad | The inputs CoreMIDI reports. |
 
-**Bluetooth MIDI...** on **Settings > MIDI...** opens the system's pairing window for a Bluetooth MIDI keyboard. One window opens at a time; once it closes, the next press opens it again. A paired keyboard appears among the inputs.
+**Bluetooth MIDI...** on **Settings > MIDI > Keyboards...** opens the system's pairing window for a Bluetooth MIDI keyboard. One window opens at a time; once it closes, the next press opens it again. A paired keyboard appears among the inputs.
 
 The program remembers an input between sessions by a lasting identifier. On iOS it is the CoreMIDI identifier. Android numbers its devices afresh at each start, so there Masterpiece knows an input by its name, and two keyboards of the same model look alike.
 
@@ -156,21 +158,21 @@ The limit is measured against the device's total memory. On iPhone and iPad an o
 
 The code gives no per-device figure. The measured sizes of a large organ are in [Memory, loading and streaming](memory.md); Friesach, a 44-stop set of 17 GB on disk, takes these amounts of sample memory:
 
-| **Quality** (on **Organ settings > Loading**) | Samples in memory |
+| Settings (on **Settings > Sample loading...**) | Samples in memory |
 |---|---|
-| **Best** (24-bit) | 16.2 GB |
-| **Recommended** | 4.65 GB |
+| **Uncompressed**, 24-bit | 16.2 GB |
+| 16-bit stereo, releases streamed | 4.65 GB |
 | 16-bit mono, releases streamed | 2.33 GB |
 
-**Small** adds lossless compression to the last row, and **Smallest** keeps the short releases alone. Opened straight from its RAR package, where every release is held whole, Friesach takes 1.66 GB under **Small** and 3.30 GB under **Compact**, measured with Masterpiece 0.9.0.
+**Full compression** takes less still. Opened straight from its RAR package, where every release is held whole, Friesach takes 1.66 GB at 16-bit mono and 3.30 GB at 16-bit stereo, both compressed, measured with Masterpiece 0.9.0.
 
-On a phone or tablet, start from **Small**, choose **Fewest voices** under **Performance** on **Settings > Performance...**, and leave out the stops and perspectives that the repertoire leaves unused (**Stops, ranks and perspectives**). See [Small, medium and large organs](sizing.md).
+On a phone or tablet, start from **Full compression** with **All mono** and **Releases from disk**, choose **Fewest voices** under **Performance** on **Settings > Performance...**, and leave out the stops and perspectives that the repertoire leaves unused (**Stops, ranks and perspectives**). See [Small, medium and large organs](sizing.md).
 
-The voice pool counts against the limit. With streamed release tails each voice holds a ring as long as the **Release buffer**: on **Automatic**, the default, a quarter of a second on a solid-state drive (96 KB at 48 kHz) and up to 2 seconds on a slower disk (768 KB). The default pool is 1,536 voices, about 150 MB of rings at a quarter of a second and 1.1 GB at 2 seconds. With streaming off, the default pool is 725 voices per processor thread, at least 1,536. **Polyphony limit** on the same tab lists the memory of each pool size in its choices (256, 512, 768, 1,024 voices and more up to 10,240) and takes any number typed into it; it applies at once. A smaller pool leaves more of the limit to the samples, and thins a full registration. The code sets no separate pool default for phones.
+The voice pool counts against the limit. With streamed release tails each voice holds a ring as long as the **Release buffer**: on **Automatic**, the default, a quarter of a second on a solid-state drive (96 KB at 48 kHz) and up to 2 seconds on a slower disk (768 KB). The default pool is 1,536 voices, about 150 MB of rings at a quarter of a second and 1.1 GB at 2 seconds. With streaming off, the default pool is 1,450 voices per processor thread, at least 1,536. **Polyphony limit** on the same tab lists the memory of each pool size in its choices (256, 512, 768, 1,024 voices and more up to 10,240) and takes any number typed into it; it applies at once. A smaller pool leaves more of the limit to the samples, and thins a full registration. The code sets no separate pool default for phones.
 
 ### The sample cache
 
-The sample cache stores the decoded samples so that the next load of the same organ reads one file. Its default folder is `cache` in the app's data folder. The cache settings are on **Settings > General...**: **Cache folder** shows the path, **Choose...** picks another folder through the system chooser, and **Default** returns to the standard one. The cache is as large as the samples held in memory. **Sample cache** offers **One cache, replaced as organs change** (the default), **One cache per organ (uses more disk)** and **Off**; **Off** frees the storage and makes every load decode the package again. **Cache saving** chooses **Before playing** or **During silences**; the second writes the cache at the lowest background priority.
+The sample cache stores the decoded samples so that the next load of the same organ reads one file. Its default folder is `cache` in the app's data folder. The cache settings are on **Settings > General...**: **Cache folder** shows the path, **Choose...** picks another folder through the system chooser, and **Default** returns to the standard one. The cache is as large as the samples held in memory. **Sample cache** is **On** (the default, one cache for each organ) or **Off**; **Off** makes every load decode the package again. **Delete all caches** frees the storage. **Cache saving** chooses **Before playing** or **During silences**; the second writes the cache at the lowest background priority.
 
 On Android, iPhone and iPad the `Masterpiece` folder lies in the app's own application-data folder. **Run the checks** on the **Diagnostics** tab lists the cache folder and the size of the cache files.
 

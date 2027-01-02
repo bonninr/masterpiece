@@ -1,2 +1,1 @@
 "Bass reduction" = "Basreductie"
-"The program's presets, then your own. Choosing one sets the EQ at once and turns it on; Save for this organ or Save for all organs keeps it." = "De presets van het programma, daarna uw eigen. Een preset kiezen stelt de equalizer meteen in en zet hem aan; Voor dit orgel opslaan of Voor alle orgels opslaan bewaart hem."

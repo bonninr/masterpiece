@@ -1,0 +1,2 @@
+"Wind darkening" = "Ztmavení větrem"
+"How much darker the pipes sound while their wind sags, as a share of the organ's own figures. A larger share softens the high stops at full organ. Works with Sound realism at Most realistic. Saved for this organ." = "O kolik tmavěji znějí píšťaly, když jim klesá vzduch, jako podíl vlastních údajů varhan. Větší podíl změkčí vysoké rejstříky v plném stroji. Funguje, když je Realismus zvuku na Nejrealističtější. Ukládá se pro tyto varhany."

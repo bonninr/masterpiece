@@ -2,5 +2,5 @@
 "Large" = "Grande"
 "Larger" = "Più grande"
 "Stop list size" = "Dimensione dell'elenco dei registri"
-"Piston size" = "Dimensione dei pistoni"
+"Piston size" = "Dimensione dei pistoncini"
 "Large frame number" = "Numero di passo grande"

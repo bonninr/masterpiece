@@ -249,6 +249,9 @@ public:
     juce::MessageManager::getInstance();
     const juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-bench-organ");
     root.deleteRecursively();
+    MP_CHECK(mp::benchOrganFor(4, 16000).stopsPerManual == 12 && mp::benchOrganFor(16, 4000).stopsPerManual == 12 &&
+                 mp::benchOrganFor(8, 7900).stopsPerManual == 32,
+             "the large one only for a processor and a memory with room for it");
     mp::BenchOrganOptions o;
     o.stopsPerManual = 2;
     const auto made = mp::writeBenchOrgan(root.getFullPathName().toStdString(), o);

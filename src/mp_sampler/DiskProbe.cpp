@@ -31,7 +31,8 @@ double transferShare(const TailReadCost& cost, double sampleRate) {
 }
 }  // namespace
 
-TailReadCost measureTailReads(const std::vector<TailToTime>& tails, int maxFiles) {
+TailReadCost measureTailReads(const std::vector<TailToTime>& tails, int maxFiles,
+                              const std::function<double()>& nowMs) {
   TailReadCost cost;
   // A short read, for the fixed part, and half a second, for the rest.
   constexpr int kShort = 1024;
@@ -53,13 +54,16 @@ TailReadCost measureTailReads(const std::vector<TailToTime>& tails, int maxFiles
 
   // Each read at its own place in the tail, a third of it from the others,
   // so no read finds the frames an earlier one brought in.
-  const auto timed = [&dest](const TailToTime& t, double where, int frames) {
+  const auto now = [&nowMs] {
+    return nowMs ? nowMs()
+                 : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  };
+  const auto timed = [&dest, &now](const TailToTime& t, double where, int frames) {
     const int64_t room = t.tail->totalFrames - t.resident - frames;
     const int64_t at = t.resident + static_cast<int64_t>(where * static_cast<double>(room));
-    const auto t0 = std::chrono::steady_clock::now();
+    const double t0 = now();
     const int64_t got = t.tail->read(at, frames, dest.data(), std::max(1, t.channels));
-    const double ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const double ms = now() - t0;
     return got == frames ? ms : -1.0;
   };
   std::vector<double> opens, shorts, longs;

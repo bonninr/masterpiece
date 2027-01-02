@@ -1334,6 +1334,60 @@ public:
 };
 static ScoreMarksKindsTest g_scoreMarksKinds;
 
+// Rests and trills inside a repeat (#1012): each time through starts its trills
+// where the page does, and an accidental over one sign stays with that sign.
+class ScoreRepeatRestsTest final : public mp::test::Test {
+public:
+  ScoreRepeatRestsTest() : Test("functional.score.repeat-rests", Category::Functional) {}
+  void run() override {
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto fonts = unpackedFonts();
+    ScoreOrgan organ;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, kBlock);
+    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+    const std::string rest = "<note><rest/><duration>1</duration><type>quarter</type></note>";
+    const auto trill = [](const char* id, const std::string& mark) {
+      return std::string("<note id=\"") + id + "\"><pitch><step>A</step><octave>4</octave></pitch>"
+             "<duration>3</duration><type>half</type><dot/><notations><ornaments><trill-mark/>" + mark +
+             "</ornaments></notations></note>";
+    };
+    // In F: |: rest, A trilled with B flat | A trilled with B natural, rest :|
+    const std::string xml = practiceScore(
+        {kForward + rest + trill("t1", ""),
+         trill("t2", "<accidental-mark>natural</accidental-mark>") + rest + kBackward},
+        {}, -1);
+    mp::ui::ScorePanel panel(proc, fonts);
+    panel.setSize(1000, 600);
+    MP_CHECK(panel.openData(juce::MemoryBlock(xml.data(), xml.size()), "rests.musicxml"), "the score opens");
+    // Four trills: where each starts and ends, and the note it alternates with.
+    const double from[] = {1.0, 4.0, 9.0, 12.0};
+    const int other[] = {70, 71, 70, 71};
+    double first[] = {99, 99, 99, 99};
+    int strokes[] = {0, 0, 0, 0};
+    std::string stray;
+    for (const auto& e : panel.playedEvents()) {
+      if (!e.on) continue;
+      int at = -1;
+      for (int i = 0; i < 4; ++i)
+        if (e.seconds > from[i] - 0.02 && e.seconds < from[i] + 3.0 - 0.001) at = i;
+      if (at < 0 || (e.note != 69 && e.note != other[at])) {
+        stray += " " + std::to_string(e.note) + "@" + std::to_string(e.seconds);
+        continue;
+      }
+      first[at] = std::min(first[at], e.seconds);
+      if (e.note == other[at]) ++strokes[at];
+    }
+    MP_CHECK(stray.empty(), "nothing sounds in the rests, and no other note:" + stray);
+    for (int i = 0; i < 4; ++i) {
+      MP_CHECK(std::abs(first[i] - from[i]) < 0.01,
+               "trill " + std::to_string(i + 1) + " starts at " + std::to_string(first[i]) + " s");
+      MP_CHECK(strokes[i] > 3, "and alternates with " + std::to_string(other[i]) + ": " + std::to_string(strokes[i]));
+    }
+  }
+};
+static ScoreRepeatRestsTest g_scoreRepeatRests;
+
 // The panel as a player practises with it (#1012): the repeats and a trill
 // played, a staff muted, a measure back and on, the jump marks, a console's
 // buttons, the settings kept, one line, the paper.

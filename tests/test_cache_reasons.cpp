@@ -9,10 +9,12 @@
 #include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/SampleLibrary.h"
+#include "../src/mp_core/Temperament.h"
 #include "../src/mp_core/Utf8Path.h"
 
 #include <cmath>
 #include <cstring>
+#include <functional>
 
 using mp::test::Category;
 
@@ -21,7 +23,11 @@ namespace {
 struct CapturedLog final : juce::Logger {
   CapturedLog() : previous(juce::Logger::getCurrentLogger()) { juce::Logger::setCurrentLogger(this); }
   ~CapturedLog() override { juce::Logger::setCurrentLogger(previous); }
-  void logMessage(const juce::String& message) override { lines.add(message); }
+  // The load's own threads write to the log too.
+  void logMessage(const juce::String& message) override {
+    const juce::ScopedLock lock(writing);
+    lines.add(message);
+  }
   bool has(const juce::String& text) const {
     for (const auto& line : lines)
       if (line.contains(text)) return true;
@@ -29,6 +35,7 @@ struct CapturedLog final : juce::Logger {
   }
   std::string all() const { return lines.joinIntoString(" | ").toStdString(); }
   juce::Logger* previous;
+  juce::CriticalSection writing;
   juce::StringArray lines;
 };
 
@@ -65,6 +72,15 @@ public:
              "a setting that differs is named: " + L::cacheDifference(base, "v1|definition 00aa|100|w3|m0|r0"));
     MP_CHECK(L::cacheDifference(base, base + "|z1") == "was written with other settings: - -> z1",
              "a setting only one side has is named");
+    // A tuning is no loading setting (#1896).
+    MP_CHECK(L::cacheDifference(base + "|b48000h:aa", base + "|b48000h:bb") ==
+                 "was written for another pitch or temperament: b48000h:aa -> b48000h:bb",
+             "a tuning is named: " + L::cacheDifference(base + "|b48000h:aa", base + "|b48000h:bb"));
+    MP_CHECK(L::cacheDifference(base + "|b48000h:aa", base + "|b96000H:aa").find("another sample rate of the audio device") !=
+                 std::string::npos,
+             "a device's rate is named");
+    MP_CHECK(L::cacheDifference(base + "|b48000h:aa", base).find("other settings: b48000h:aa -> -") != std::string::npos,
+             "the tuning at load turned off is a setting");
     // A cache from a build before #1659: no setting changed (#1695).
     const std::string before = "v1|definition 00aa|100|w1|l0|s0|c0|r2", after = "v1|definition 00aa|100|w1|l0|c1|s0|c0|r2";
     for (const auto& [from, to] : {std::pair{before, after}, std::pair{after, before}})
@@ -439,5 +455,151 @@ public:
   }
 };
 static CacheEarlierStampTest g_cacheEarlierStamp;
+
+// Save writes every setting of the program and of the organ. What it writes
+// makes no cache out of date unless the samples themselves would differ
+// (#1896). A small organ, a change, Save, and the next load.
+class CacheAfterSaveTest final : public mp::test::Test {
+public:
+  CacheAfterSaveTest() : Test("functional.load.cache-after-save", Category::Functional) {}
+
+  void run() override {
+    using Proc = mp::MasterpieceProcessor;
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_cache_after_save");
+    dir.deleteRecursively();
+    const auto data = dir.getChildFile("data");
+    data.createDirectory();
+    const auto previous = mp::dataFolder();
+    mp::setDataFolder(data);
+    const auto odf = writeInstalledOrgan(dir.getChildFile("organ"));
+    const auto wav = dir.getChildFile("organ/OrganInstallationPackages/000001/tone.wav");
+    const auto cacheFile = Proc::defaultCacheDirectory().getChildFile("samples-Moved-1106.mpcache");
+    cacheFile.deleteFile();
+
+    // One session: the organ loads, the change is made, Save is pressed.
+    // Returns what the log said of the cache at the load.
+    const auto session = [&](const std::function<void(Proc&)>& change, double rate = 48000.0) {
+      CapturedLog log;
+      Proc proc;
+      proc.prepareToPlay(rate, 256);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      juce::StringArray said;
+      for (const auto& line : log.lines)
+        if (line.contains("cache: not read") || line.contains("cache: saved") || line.contains("another compression"))
+          said.add(line);
+      if (change) change(proc);
+      MP_CHECK(proc.saveEverything(), "Save writes the settings");
+      return said.joinIntoString(" | ").toStdString();
+    };
+    MP_CHECK(session({}).find("there is no cache") != std::string::npos, "the first load writes the cache");
+
+    const std::vector<std::pair<std::string, std::function<void(Proc&)>>> harmless{
+        {"nothing", {}},
+        {"the volume", [](Proc& p) { p.apvts().getParameter("masterGain")->setValueNotifyingHost(0.3f); }},
+        {"the transposer", [](Proc& p) { p.setTranspose(2); }},
+        {"the drift of the pipes", [](Proc& p) { p.setPipeDetuneCents(3.0f); }},
+        {"the registration", [](Proc& p) { p.saveCurrentState(); }},
+        {"the definition written again, the same",
+         [&](Proc&) {
+           const auto text = odf.loadFileAsString();
+           odf.replaceWithText(text);
+           odf.setLastModificationTime(juce::Time::getCurrentTime() + juce::RelativeTime::hours(3));
+         }},
+    };
+    for (const auto& [name, change] : harmless) {
+      session(change);
+      const auto said = session({});
+      MP_CHECK(said.empty(), "the cache is read after Save with a change to " + name + ": " + said);
+    }
+
+    // The samples are held tuned: these make it out of date once, by name.
+    const std::vector<std::pair<std::string, std::function<void(Proc&)>>> tunings{
+        {"the pitch", [](Proc& p) { p.setMasterPitchHz(430.0); }},
+        {"the temperament", [this](Proc& p) {
+           MP_CHECK(p.setTemperament("cents:" + mp::formatCents("Test", {0, -10, -7, -4, -14, -2, -12, -4, -8, -11, -4, -8})), "the temperament is set");
+         }},
+    };
+    for (const auto& [name, change] : tunings) {
+      session(change);
+      const auto once = session({});
+      MP_CHECK(once.find("another pitch or temperament") != std::string::npos,
+               name + " is named as the reason: " + once);
+      MP_CHECK(once.find("other settings") == std::string::npos, "and not as a loading setting: " + once);
+      const auto twice = session({});
+      MP_CHECK(twice.empty(), "and the load after it reads the cache: " + twice);
+    }
+    // A 48 kHz file is held in the same frames with the device at 48 and at
+    // 96 kHz: one cache serves both.
+    for (const double rate : {96000.0, 48000.0, 96000.0}) {
+      const auto other = session({}, rate);
+      MP_CHECK(other.empty(), "the cache serves the device at " + std::to_string(rate) + ": " + other);
+    }
+    const auto third = session({}, 44100.0);
+    MP_CHECK(third.find("another sample rate of the audio device") != std::string::npos,
+             "a rate that needs other frames is named: " + third);
+    session({});
+
+    // A sample file another program wrote again counts as changed.
+    wav.setLastModificationTime(juce::Time::getCurrentTime() + juce::RelativeTime::hours(3));
+    const auto touched = session({});
+    MP_CHECK(touched.find("was written for other sample files") != std::string::npos,
+             "a sample file with another date is named: " + touched);
+    MP_CHECK(session({}).empty(), "once");
+
+    cacheFile.deleteFile();
+    mp::setDataFolder(previous);
+    dir.deleteRecursively();
+  }
+};
+static CacheAfterSaveTest g_cacheAfterSave;
+
+// The Light compression of 0.11 opens as Adaptive. Its caches are compressed
+// anew from the cache, once, and the sample files are not decoded (#1896).
+class CacheFromLightTest final : public mp::test::Test {
+public:
+  CacheFromLightTest() : Test("functional.load.cache-from-light", Category::Functional) {}
+
+  void run() override {
+    using L = mp::SampleLibrary;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_cache_from_light");
+    root.deleteRecursively();
+    const auto cacheDir = root.getChildFile("cache");
+    cacheDir.createDirectory();
+    mp::OrganModel model;
+    for (int i = 1; i <= 6; ++i) {
+      const auto name = "s" + std::to_string(i) + ".wav";
+      writeWav(root.getChildFile(name));
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = name;
+      model.samples[i] = ref;
+    }
+    const auto load = [&](mp::SplitRiceLevel level) {
+      CapturedLog log;
+      L lib;
+      lib.setLoadThreads(1);
+      lib.setCodeSamples(true);
+      lib.setCodeLevel(level);
+      lib.setCacheDir(cacheDir.getFullPathName().toStdString());
+      lib.setCacheMode(L::CacheMode::PerOrgan);
+      lib.setCacheIdentity("Organ-5", "definition 00aa|100");
+      const auto report = lib.loadAll(model, root.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest);
+      lib.finishCacheWrite(false);
+      MP_CHECK(report.loaded == 6, "every sample loads");
+      return log.all();
+    };
+    MP_CHECK(load(mp::SplitRiceLevel::UltraLight).find("cache: saved") != std::string::npos, "a Light cache is written");
+    const auto first = load(mp::SplitRiceLevel::Adaptive);
+    MP_CHECK(first.find("compressed anew from the cache") != std::string::npos &&
+                 first.find("not read") == std::string::npos,
+             "it is converted, not made from the files: " + first);
+    const auto second = load(mp::SplitRiceLevel::Adaptive);
+    MP_CHECK(second.find("anew") == std::string::npos && second.find("not read") == std::string::npos &&
+                 second.find("cache: saved") == std::string::npos,
+             "once: the next load reads the new one: " + second);
+    root.deleteRecursively();
+  }
+};
+static CacheFromLightTest g_cacheFromLight;
 
 #endif  // MP_TEST_HAS_AUDIO

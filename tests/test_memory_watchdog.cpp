@@ -170,10 +170,23 @@ int keysThatSound(mp::MasterpieceProcessor& proc) {
   return sounding;
 }
 
+// The stops of a load at the memory's limit: Play while loading off, and the
+// load told to stop when the memory is full. The default again after it.
+struct WholeLoad {
+  static void set(bool keepMostUsed) {
+    mp::MasterpieceProcessor p;
+    p.setPlayWhileLoading(false);
+    p.setKeepMostUsed(keepMostUsed);
+  }
+  WholeLoad() { set(false); }
+  ~WholeLoad() { set(true); }
+};
+
 class StoppedLoadPlaysTest final : public mp::test::Test {
 public:
   StoppedLoadPlaysTest() : Test("functional.memory.stopped-load-plays", Category::Functional) {}
   void run() override {
+    const WholeLoad whole;
     const juce::File root =
         juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-watchdog");
     const juce::File odf = writeOrgan(root);
@@ -294,6 +307,7 @@ class ThrowingLoadTest final : public mp::test::Test {
 public:
   ThrowingLoadTest() : Test("functional.memory.load-survives-throws", Category::Functional) {}
   void run() override {
+    const WholeLoad whole;
     const juce::File root =
         juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-watchdog-throw");
     const juce::File odf = writeOrgan(root);

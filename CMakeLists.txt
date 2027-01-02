@@ -68,6 +68,7 @@ option(MP_BUILD_STANDALONE "Build Masterpiece standalone app" ON)
 option(MP_BUILD_PLUGIN "Build Masterpiece plugin (VST3 and AU on macOS, VST3 and LV2 elsewhere)" ON)
 option(MP_BUILD_VALIDATOR "Build mp-validate-odf CLI" ON)
 option(MP_BUILD_TESTS "Build + register CTest unit tests" ON)
+option(MP_PRECOMPILED_HEADERS "Precompile the header most tests share (needs mp_audio)" ON)
 option(MP_ENABLE_DSP "Compile full DSP (wind/trem/enclosure/voicing/IR). Runtime-togglable." ON)
 option(MP_ENABLE_STREAMING "Compile disk-streaming sampler (for low-memory machines)" ON)
 option(MP_BUILD_ASAN "Enable ASan+UBSan (GNU/Clang: Linux/macOS CI jobs)" OFF)
@@ -150,7 +151,8 @@ if(MP_FETCH_JUCE)
     add_subdirectory(${MP_JUCE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/_juce)
   else()
     # The desktop's window order decides a click on Linux, and a touch presses
-    # once, applied as the source is fetched (#1639).
+    # once, applied as the source is fetched (#1639). A window placed with no
+    # screen there is no crash.
     FetchContent_Declare(
       juce
       GIT_REPOSITORY ${MP_JUCE_REPO_URL}
@@ -161,6 +163,8 @@ if(MP_FETCH_JUCE)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxWindowOrder.cmake"
         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxTouch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceNoScreen.cmake"
     )
     FetchContent_MakeAvailable(juce)
   endif()
@@ -234,11 +238,14 @@ if(MP_FETCH_LIBARCHIVE)
   set(POSIX_REGEX_LIB "NONE" CACHE STRING "" FORCE)
   # 3.8.10 and 3.8.11 report every file after an empty last RAR5 block as
   # damaged; the upstream fix, applied as the source is fetched (#1204).
+  # Neither notices a damaged file that a RAR 4 archive stores uncompressed.
   set(_mp_libarchive_patch)
   if(MP_LIBARCHIVE_TAG MATCHES "^v3\\.8\\.1[01]$")
     list(APPEND _mp_libarchive_patch PATCH_COMMAND
       "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibarchiveRar5.cmake")
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibarchiveRar5.cmake"
+      COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibarchiveRarStored.cmake")
   endif()
   FetchContent_Declare(
     libarchive
@@ -524,7 +531,13 @@ endif()
 # The network trace simulator, beside the test suite: mp_core and mp_control
 # only, no JUCE.
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/mp-trace")
-  add_subdirectory(tools/mp-trace)
+  # With link-time optimisation its link generates the whole engine's code
+  # again, beside the program's and the tests'. It is then built by name only.
+  if(MP_ENABLE_LTO)
+    add_subdirectory(tools/mp-trace EXCLUDE_FROM_ALL)
+  else()
+    add_subdirectory(tools/mp-trace)
+  endif()
 endif()
 
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")

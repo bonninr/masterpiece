@@ -517,7 +517,8 @@ void DeviceProfile::assign(MidiMap& map, const DevicePad& pad, PadTarget target,
   // screen does; a program button fires on the press, as the MIDI window
   // binds it.
   const bool isSwitch = target.kind == MidiTargetKind::Switch;
-  const bool flips = isSwitch || target.kind == MidiTargetKind::Setter;
+  const bool flips = isSwitch || target.kind == MidiTargetKind::Setter ||
+                     target.kind == MidiTargetKind::ScopeShow || target.kind == MidiTargetKind::ScopeSet;
   MidiBinding b;
   b.source = sourceOf(pad);
   b.targetKind = target.kind;

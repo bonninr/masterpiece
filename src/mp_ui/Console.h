@@ -18,8 +18,10 @@
 #include "AccessibleToggle.h"
 #include "Mobile.h"
 
+#include <array>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -29,16 +31,22 @@ namespace mp::ui {
 // The right-click menu on a continuous control -- a drawn shoe, slider or
 // knob, or a slider in the swell strip: what drives it now, and learning a
 // pedal or knob for it. `area` is in screen coordinates. `after` runs once a
-// choice is made, for the caller to repaint.
+// choice is made, for the caller to repaint. `rename`, when given, puts
+// Rename... on the menu.
 void showControlMidiMenu(MasterpieceProcessor& proc, Id controlId,
-                         juce::Rectangle<int> area, std::function<void()> after);
+                         juce::Rectangle<int> area, std::function<void()> after,
+                         std::function<void()> rename = {});
 
 // The right-click menu on a stop, a coupler or a piston, wherever it is shown:
 // the console, a panel page, the stop list. What drives it now, the ways to
 // learn it, the MIDI window, and clearing the mapping. `area` is in screen
 // coordinates; `after` runs once a choice is made, for the caller to repaint.
+// `rename`, when given, puts Rename... on the menu: a panel names its stops.
 void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
-                        juce::Rectangle<int> area, std::function<void()> after);
+                        juce::Rectangle<int> area, std::function<void()> after,
+                        std::function<void()> rename = {});
+// What that menu holds now, on its own.
+juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId, bool renames = false);
 
 // One drawn control, with an invisible component over it. The console paints
 // its controls and takes their clicks as it always did; this is there for the
@@ -137,6 +145,12 @@ public:
   // Repaints what changed in the engine since the last look, each thing in
   // its own rectangle; true when anything did. The timer looks while the
   // console is on the screen; a console drawn for a browser looks when asked.
+  // The glow over each stop whose pipes are in, while the others load: its
+  // share by switch, and how strong it is, which fades once all are in.
+  void lookAtLoading();
+  std::unordered_map<Id, float> loadedShare_;
+  float loadedGlow_ = 0.0f;
+  int loadedTick_ = 0;
   bool lookForChanges();
   // Keeps the drawn controls in step with the engine: a piston, a
   // combination or MIDI moves a switch, and the screen reader is told.
@@ -198,6 +212,12 @@ public:
         .scaled(scale);
   }
 
+  // An outline `reach` wide round a shape, bright beside it and dark at its
+  // edge so that it shows on any wood, with a light wash over the shape. The
+  // shape is the picture's own; a picture with no transparent part, or none,
+  // glows round `area`.
+  static juce::Image glowFor(const juce::Image& picture, juce::Rectangle<int> size, juce::Rectangle<int> area, int reach);
+
 private:
   // One drawn thing: an instance, the switch that owns it (if any), and where.
   struct Item {
@@ -234,6 +254,10 @@ private:
     // The frame last seen by the timer, which repaints this item alone when
     // it differs; -1 before the first look.
     int shownIndex = -1;
+    // Whether it can glow while on: a stop, coupler or tremulant, not a
+    // button that springs back nor a picture of half the page.
+    bool glows = false;
+    bool shownOn = false;
     // Written on the plain button drawn when the control's picture is not
     // here: its stop's name, or its own. Empty when the set writes a text of
     // its own over the control.
@@ -313,6 +337,18 @@ private:
   // Image sets drawn with generated wood because their pictures are missing.
   std::set<Id> generatedWood_;
   int frameIndexFor(const Item& item) const;
+  // The glow round a control that is on (General > Glow on drawn stops): how
+  // far it reaches, and its picture, which starts that far up and left of the
+  // control's.
+  static int glowReach(const Item& item) {
+    return juce::jlimit(4, 12, juce::jmin(item.bounds.getWidth(), item.bounds.getHeight()) / 8);
+  }
+  bool switchedOn(const Item& item) const;
+  void paintGlows(juce::Graphics& g);
+  // By picture, frame, size and click area: the same knob is drawn at many
+  // places, and one without a picture of its own has only its area.
+  std::map<std::array<int64_t, 7>, juce::Image> glows_;
+  bool shownGlow_ = false;
   // Lay out every drawn manual on the current page.
   void buildKeyboards(const OrganModel& model, Id pageId);
   // Which key is under this point, or -1. Sharps win, being on top.

@@ -48,7 +48,7 @@ The first time the split is on for an organ, each role that has no mapping recei
 | Solo | The third manual; the last manual when the organ has fewer than three |
 | Pedal | The organ's pedal keyboard, found by its assignment code or a name that contains "pedal"; no mapping when the organ has none |
 
-Manuals are taken in the organ's own order, from the keyboards its key flow plays: the same manuals the **Keyboards** rows of **Organ > MIDI...** list. An organ whose definition gives no key count for its manuals (the Nancy demo, for one) lists them too. The proposal is saved with the organ and can be changed in the **Manuals on this organ** rows.
+Manuals are taken in the organ's own order, from the keyboards its key flow plays: the same manuals the **Keyboards** rows of **Organ > MIDI > Keyboards...** list. An organ whose definition gives no key count for its manuals (the Nancy demo, for one) lists them too. The proposal is saved with the organ and can be changed in the **Manuals on this organ** rows.
 
 ## Window fields
 
@@ -133,7 +133,7 @@ The lowest key held in the bass range plays the pedal as well, one pedal note at
 | **On release** | What the pedal note does when no key in the range is held. | **Ends** | **Ends**; **Until next bass**; **Timed** |
 | Time box (ms) | The hold time for **Timed**. Enabled with that choice only. | 1500 ms | 50 to 10000 ms in steps of 50 |
 
-When the lowest key changes, the previous pedal note ends and the new one starts. When the lowest key is released while another key in the range is held, the pedal passes to the lowest key still held and is struck again. A bass held after the hand lifts ends with the next bass note.
+When the lowest key changes, the previous pedal note ends and the new one starts. When the lowest key is released while another key in the range is held, the pedal passes to the lowest key still held and is struck again. A bass held after the hand lifts ends with the next bass note. A pedal note that **Transpose all** moves outside 0 to 127 is silent, and the previous pedal note ends.
 
 The four bass fields are dimmed while the bass is off.
 

@@ -1,2 +1,1 @@
 "Bass reduction" = "Reducción de bajos"
-"The program's presets, then your own. Choosing one sets the EQ at once and turns it on; Save for this organ or Save for all organs keeps it." = "Los presets del programa y después los suyos. Elegir uno ajusta el ecualizador al instante y lo activa; Guardar para este órgano o Guardar para todos los órganos lo conserva."

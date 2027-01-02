@@ -76,7 +76,7 @@ public:
       for (const auto& [id, kb] : proc.organModel().keyboards)
         if (kb.name == "Pedal") pedal = id;
       proc.setKeyboardForChannel(proc.channelForKeyboard(great), pedal);
-      MP_CHECK(proc.keyboardSourceText(great) == "Great: no channel set, set it in Settings > MIDI",
+      MP_CHECK(proc.keyboardSourceText(great) == "Great: no channel set, set it in Settings > MIDI > Keyboards",
                "a manual with no channel among set ones says so: " + proc.keyboardSourceText(great).toStdString());
       MP_CHECK(proc.keyboardSourceText(pedal).startsWith("Pedal: ") &&
                    proc.keyboardSourceText(pedal).contains("channel "),

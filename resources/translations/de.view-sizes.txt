@@ -2,5 +2,5 @@
 "Large" = "Groß"
 "Larger" = "Größer"
 "Stop list size" = "Größe der Registerliste"
-"Piston size" = "Größe der Setzertasten"
+"Piston size" = "Größe der Pistons"
 "Large frame number" = "Große Schrittnummer"

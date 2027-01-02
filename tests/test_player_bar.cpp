@@ -120,6 +120,18 @@ public:
         proc.gotoCrescendoStep(0);
         bar.refresh();
       }
+      // On a phone its box is narrow: the text shrinks to stay whole.
+      {
+        mp::ui::StepReadout step;
+        step.setSize(100, 44);
+        const float full = step.textHeight();
+        for (const int width : {60, 48, 36}) {
+          step.setSize(width, 44);
+          const juce::Font font(juce::FontOptions(step.textHeight(), juce::Font::bold));
+          MP_CHECK(step.textHeight() <= full && juce::GlyphArrangement::getStringWidth(font, "Cr 00") <= static_cast<float>(width),
+                   "Cr 00 is whole in " + std::to_string(width) + " pixels");
+        }
+      }
 
       // The frame readout follows the top bar's.
       editor.tickForTest();
@@ -165,6 +177,16 @@ public:
           MP_CHECK(c->getRight() <= bar.getWidth() && c->getX() >= 0 && c->getWidth() > 0,
                    "each control fits a narrow window");
 
+      // A large window: larger pistons with room between them (D#1721).
+      editor.setSize(1600, 1000);
+      MP_CHECK(bar.getHeight() == mp::ui::PlayerBar::kTallHeight, "a high window makes the bar higher");
+      const auto three = bar.digit(3).getBounds(), four = bar.digit(4).getBounds();
+      MP_CHECK(three.getWidth() >= 46 && three.getHeight() >= 46, "its pistons are larger: " + three.toString().toStdString());
+      MP_CHECK(four.getX() - three.getRight() >= 8, "with room between them: " + four.toString().toStdString());
+      MP_CHECK(bar.frame().getRight() < bar.recordButton().getX() &&
+                   bar.recordButton().getRight() <= bar.closeButton().getX(),
+               "and Record keeps the right end");
+
       if (const char* dir = std::getenv("MP_SHOTS")) {
         const juce::File out(juce::String::fromUTF8(dir));
         out.createDirectory();
@@ -174,6 +196,12 @@ public:
         s.setPosition(0);
         s.truncate();
         juce::PNGImageFormat().writeImageToStream(editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f), s);
+        editor.setSize(1920, 1010);
+        juce::FileOutputStream large(out.getChildFile("player-bar-large.png"));
+        large.setPosition(0);
+        large.truncate();
+        juce::PNGImageFormat().writeImageToStream(editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f), large);
+        editor.setSize(1280, 760);
         // The bar in every built-in style.
         bar.digit(3).onClick();
         std::vector<std::pair<juce::String, mp::ui::StyleParts>> looks;

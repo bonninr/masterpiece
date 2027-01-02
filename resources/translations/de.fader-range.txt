@@ -1,0 +1,3 @@
+"Range..." = "Bereich..."
+"Range" = "Bereich"
+"The values the pedal sends at its two ends, 0 to 127." = "Die Werte, die das Pedal an seinen beiden Enden sendet, 0 bis 127."

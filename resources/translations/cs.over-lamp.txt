@@ -1,0 +1,1 @@
+"Output level. The last lamp lights when the sound goes over full scale and is cut, which is heard as a rattle: lower the volume, or turn on the output limiter." = "Výstupní úroveň. Poslední kontrolka svítí, když zvuk překročí plný rozsah a ořízne se, což je slyšet jako drnčení: snižte hlasitost nebo zapněte omezovač výstupu."

@@ -1,0 +1,2 @@
+"Wind darkening" = "Przyciemnianie wiatrem"
+"How much darker the pipes sound while their wind sags, as a share of the organ's own figures. A larger share softens the high stops at full organ. Works with Sound realism at Most realistic. Saved for this organ." = "O ile ciemniej brzmią piszczałki, gdy spada ich wiatr, jako część własnych wartości organów. Większa część łagodzi wysokie głosy w pełnym organo. Działa, gdy Realizm brzmienia jest na Najbardziej realistyczny. Zapisywane dla tych organów."

@@ -1,4 +1,5 @@
 #include "Panels.h"
+#include "LockUi.h"
 
 #include "../mp_audio/DataFolder.h"
 #include "Console.h"
@@ -537,9 +538,12 @@ std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
       crescendo = id;
     }
   if (steps >= 3) addControl(crescendo, TRANS("Crescendo").toStdString());
-  // The player's own, on an organ with none (#1221).
-  else if (p.playerCrescendoControl() != 0)
+  // The player's own, on an organ with none (#1221), or beside the organ's
+  // when the player wants it on every one (D#1812).
+  if (p.playerCrescendoControl() != 0) {
     addControl(p.playerCrescendoControl(), TRANS("Crescendo").toStdString());
+    if (p.organCrescendoControl() != 0) controls.elements.back().name = TRANS("Player's crescendo").toStdString();
+  }
 
   for (auto& sec : divisions) dropSharedPrefix(sec);
 
@@ -557,6 +561,7 @@ std::string PanelLayout::toText() const {
   for (const auto& s : sectionsOff) o << "off " << s << "\n";
   for (const auto& h : hidden) o << "hide " << h << "\n";
   o << "detached " << (detached ? 1 : 0) << "\n";
+  if (tabHidden) o << "tabhidden 1\n";
   o << "window " << x << " " << y << " " << w << " " << h << "\n";
   o << "scheme " << scheme << "\n";
   o << "scale " << scale << "\n";
@@ -568,6 +573,11 @@ std::string PanelLayout::toText() const {
       if (ch == '\n' || ch == '\r') ch = ' ';
     return v;
   };
+  for (const auto& [section, keys] : order) {
+    o << "order " << section;
+    for (const auto& k : keys) o << " " << k;
+    o << "\n";
+  }
   for (const auto& [key, name] : names) o << "name " << key << " " << oneLine(name) << "\n";
   if (!title.empty()) o << "title " << oneLine(title) << "\n";
   return o.str();
@@ -584,7 +594,13 @@ bool PanelLayout::fromText(const std::string& text) {
     if (key == "off") { std::string v; if (l >> v) sectionsOff.insert(v); }
     else if (key == "hide") { std::string v; if (l >> v) hidden.insert(v); }
     else if (key == "detached") { int v = 0; l >> v; detached = v != 0; }
+    else if (key == "tabhidden") { int v = 0; l >> v; tabHidden = v != 0; }
     else if (key == "window") { l >> x >> y >> w >> h; }
+    else if (key == "order") {
+      std::string section, k;
+      if (l >> section)
+        for (auto& keys = order[section]; l >> k;) keys.push_back(k);
+    }
     else if (key == "scheme") { l >> scheme; scheme = std::clamp(scheme, 0, 3); }
     else if (key == "scale") { l >> scale; scale = std::clamp(scale, 50, 250); }
     else if (key == "fit") { int v = 0; l >> v; fitToWindow = v != 0; }
@@ -600,10 +616,36 @@ bool PanelLayout::fromText(const std::string& text) {
   return true;
 }
 
+void orderSections(std::vector<PanelSection>& sections, const PanelLayout& layout) {
+  for (auto& s : sections) {
+    const auto it = layout.order.find(s.key);
+    if (it == layout.order.end()) continue;
+    const auto& keys = it->second;
+    const auto place = [&keys](const PanelElement& e) { return std::find(keys.begin(), keys.end(), e.key()) - keys.begin(); };
+    std::stable_sort(s.elements.begin(), s.elements.end(),
+                     [&place](const PanelElement& a, const PanelElement& b) { return place(a) < place(b); });
+  }
+}
+
+bool moveElement(PanelSection& section, PanelLayout& layout, const std::string& from, const std::string& to) {
+  auto& es = section.elements;
+  const auto find = [&es](const std::string& key) {
+    return std::find_if(es.begin(), es.end(), [&key](const PanelElement& e) { return e.key() == key; });
+  };
+  const auto a = find(from), b = find(to);
+  if (a == es.end() || b == es.end() || a == b) return false;
+  if (a < b) std::rotate(a, a + 1, b + 1);
+  else std::rotate(b, a, a + 1);
+  auto& keys = layout.order[section.key];
+  keys.clear();
+  for (const auto& e : es) keys.push_back(e.key());
+  return true;
+}
+
 bool PanelLayout::operator==(const PanelLayout& o) const {
-  return sectionsOff == o.sectionsOff && hidden == o.hidden && detached == o.detached &&
+  return sectionsOff == o.sectionsOff && hidden == o.hidden && detached == o.detached && tabHidden == o.tabHidden &&
          x == o.x && y == o.y && w == o.w && h == o.h && scheme == o.scheme &&
-         scale == o.scale && fitToWindow == o.fitToWindow && touch == o.touch && names == o.names &&
+         scale == o.scale && fitToWindow == o.fitToWindow && touch == o.touch && names == o.names && order == o.order &&
          title == o.title;
 }
 
@@ -697,7 +739,7 @@ public:
   bool engaged() const {
     auto& p = owner_.proc_;
     switch (e_.kind) {
-      case PanelElement::Kind::Stop: return p.shownStopEngaged(e_.id);
+      case PanelElement::Kind::Stop: return p.shownStopOut(e_.id);
       case PanelElement::Kind::Switch: return p.shownSwitchEngaged(e_.id);
       case PanelElement::Kind::Piston: return pressed_;
       case PanelElement::Kind::Control: return false;
@@ -730,8 +772,9 @@ public:
     // The size drops only when the wrapped text still does not fit.
     const PanelElement e = owner_.shown(e_);
     auto text = r.reduced(6.0f, 4.0f);
-    const float h = std::min(20.0f * owner_.scale() / 100.0f,
-                           text.getHeight() * (e.footage.empty() ? 0.42f : 0.34f));
+    // One size on every button, whether it has a footage or not: a tremulant's
+    // or a coupler's name stood larger than the stops beside it.
+    const float h = std::min(20.0f * owner_.scale() / 100.0f, text.getHeight() * 0.34f);
     juce::Font font(juce::FontOptions(h, juce::Font::bold));
     if (!e.footage.empty()) {
       auto foot = text.removeFromBottom(text.getHeight() * 0.36f);
@@ -769,6 +812,10 @@ public:
       area = area.withY(text.getY() + (text.getHeight() - area.getHeight()) * 0.5f);
       layout.draw(g, area);
     }
+    if (owner_.dropOn_ == this) {
+      g.setColour(juce::Colour(0xffe0a050));
+      g.drawRoundedRectangle(r.reduced(1.0f), 5.0f, 4.0f);
+    }
     if (owner_.editing_) {
       // The tick: shown, or hidden from the panel.
       auto box = tickArea().withSizeKeepingCentre(16.0f, 16.0f);
@@ -800,15 +847,17 @@ public:
   void mouseDown(const juce::MouseEvent& ev) override {
     auto& p = owner_.proc_;
     if (owner_.editing_) {
-      // The tick shows or hides it; anywhere else on it, or a right-click,
-      // names it.
+      // The tick shows or hides it; a drag moves it, and a click anywhere
+      // else on it, or a right-click, names it.
       if (!ev.mods.isPopupMenu() && tickArea().contains(ev.position)) {
         auto& hidden = owner_.layout_.hidden;
         if (!hidden.erase(e_.key())) hidden.insert(e_.key());
         repaint();
         owner_.changed();
-      } else {
+      } else if (ev.mods.isPopupMenu()) {
         owner_.askForName(e_);
+      } else {
+        grabbed_ = true;
       }
       return;
     }
@@ -834,6 +883,13 @@ public:
     }
   }
   void mouseDrag(const juce::MouseEvent& ev) override {
+    if (grabbed_) {
+      if (!ev.mouseWasDraggedSinceMouseDown()) return;
+      setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+      auto* over = dynamic_cast<Cell*>(owner_.getComponentAt(ev.getEventRelativeTo(&owner_).getPosition()));
+      owner_.setDropOn(over != this && over != nullptr && over->section_ == section_ ? over : nullptr);
+      return;
+    }
     longPress_.moved(ev.getPosition());
     // One drag across a row of stops draws or retires them all (#637).
     if (owner_.dragState_ < 0) return;
@@ -843,6 +899,21 @@ public:
     if (under->engaged() != (owner_.dragState_ == 1)) under->toggle();
   }
   void mouseUp(const juce::MouseEvent& ev) override {
+    if (std::exchange(grabbed_, false)) {
+      setMouseCursor(juce::MouseCursor::NormalCursor);
+      auto* onto = dynamic_cast<Cell*>(owner_.dropOn_.getComponent());
+      owner_.setDropOn(nullptr);
+      if (!ev.mouseWasDraggedSinceMouseDown()) {
+        owner_.askForName(e_);
+      } else if (onto != nullptr && moveElement(owner_.sections_[section_], owner_.layout_, e_.key(), onto->e_.key())) {
+        owner_.changed();
+        // Laid out anew once this one, which goes with it, is done.
+        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<PanelView>(&owner_)] {
+          if (safe != nullptr) safe->layoutSections();
+        });
+      }
+      return;
+    }
     owner_.dragState_ = -1;
     owner_.dragOn_ = nullptr;
     longPress_.end();
@@ -856,7 +927,7 @@ public:
 private:
   void toggle() {
     auto& p = owner_.proc_;
-    if (e_.kind == PanelElement::Kind::Stop) p.setStopEngaged(e_.id, !p.shownStopEngaged(e_.id));
+    if (e_.kind == PanelElement::Kind::Stop) p.setStopEngaged(e_.id, !p.shownStopOut(e_.id));
     if (e_.kind == PanelElement::Kind::Switch) p.setSwitchEngaged(e_.id, !p.shownSwitchEngaged(e_.id));
     repaint();
   }
@@ -878,6 +949,9 @@ private:
       showSwitchMidiMenu(p, target, getScreenBounds(),
                          [safe = juce::Component::SafePointer<juce::Component>(this)] {
                            if (safe != nullptr) safe->repaint();
+                         },
+                         [owner = juce::Component::SafePointer<PanelView>(&owner_), e = e_] {
+                           if (owner != nullptr) owner->askForName(e, true);
                          });
   }
 
@@ -886,6 +960,7 @@ private:
   size_t section_ = 0;
   bool shown_ = false;
   bool pressed_ = false;
+  bool grabbed_ = false;  // edit mode: pressed, to be named or moved
   LongPress longPress_;
 };
 
@@ -955,6 +1030,9 @@ public:
     showControlMidiMenu(owner_.proc_, e_.id, getScreenBounds(),
                         [safe = juce::Component::SafePointer<juce::Component>(this)] {
                           if (safe != nullptr) safe->repaint();
+                        },
+                        [owner = juce::Component::SafePointer<PanelView>(&owner_), e = e_] {
+                          if (owner != nullptr) owner->askForName(e, true);
                         });
   }
   void mouseUp(const juce::MouseEvent&) override { longPress_.end(); }
@@ -981,7 +1059,7 @@ PanelView::PanelView(MasterpieceProcessor& p, int index, PanelLayout layout)
     : proc_(p), index_(index), layout_(std::move(layout)), saved_(layout_) {
   addAndMakeVisible(edit_);
   edit_.setClickingTogglesState(true);
-  edit_.setTooltip(TRANS("Tick the elements this panel shows; touch a name to change it"));
+  edit_.setTooltip(TRANS("Tick the elements this panel shows; touch a name to change it, drag it to move it"));
   addAndMakeVisible(rename_);
   rename_.setTooltip(TRANS("Give this panel a name of its own"));
   rename_.onClick = [this] { askForTitle(); };
@@ -1064,6 +1142,7 @@ void PanelView::setDetached(bool detached) {
 
 void PanelView::rebuild() {
   sections_ = panelSections(proc_);
+  orderSections(sections_, layout_);
   sectionButtons_.clear();
   for (const auto& s : sections_) {
     auto* b = sectionButtons_.add(new juce::ToggleButton(juce::String::fromUTF8(s.title.c_str())));
@@ -1115,22 +1194,25 @@ void askText(const juce::String& title, const juce::String& prompt, const juce::
 }
 }  // namespace
 
-void PanelView::askForName(const PanelElement& e) {
+void PanelView::askForName(const PanelElement& e, bool keep) {
   const auto now = shown(e);
   const juce::String current = juce::String::fromUTF8(now.name.c_str()) +
                                (now.footage.empty() ? "" : " " + juce::String::fromUTF8(now.footage.c_str()));
   const juce::String original = juce::String::fromUTF8(e.name.c_str()) +
                                 (e.footage.empty() ? "" : " " + juce::String::fromUTF8(e.footage.c_str()));
   juce::Component::SafePointer<PanelView> self(this);
-  const std::string key = e.key();
   askText(TRANS("Name"), TRANS("The name this panel shows for %1.").replace("%1", original), current, original,
-          [self, key, original](juce::String name) {
-            if (self == nullptr) return;
-            if (name.isEmpty() || name == original) self->layout_.names.erase(key);
-            else self->layout_.names[key] = name.toStdString();
-            self->changed();
-            self->layoutSections();
+          [self, e, original, keep](juce::String name) {
+            if (self != nullptr) self->nameElement(e, name == original ? juce::String() : name, keep);
           });
+}
+
+void PanelView::nameElement(const PanelElement& e, const juce::String& name, bool keep) {
+  if (name.isEmpty()) layout_.names.erase(e.key());
+  else layout_.names[e.key()] = name.toStdString();
+  changed();
+  if (keep && onSave) onSave();
+  layoutSections();
 }
 
 juce::String PanelView::title() const {
@@ -1154,6 +1236,10 @@ void PanelView::rename(const juce::String& name) {
 }
 
 void PanelView::setEditing(bool editing) {
+  if (editing && settingsHeld(proc_)) {
+    edit_.setToggleState(false, juce::dontSendNotification);
+    return;
+  }
   // Fitted to the window, the panel keeps the size it had: edit mode adds
   // the hidden elements, in reach by scrolling, and a fit that counted them
   // shrank every button on pressing Edit.
@@ -1161,6 +1247,13 @@ void PanelView::setEditing(bool editing) {
   editing_ = editing;
   layoutSections();
   refreshSizeControls();
+}
+
+void PanelView::setDropOn(juce::Component* c) {
+  if (dropOn_ == c) return;
+  if (dropOn_ != nullptr) dropOn_->repaint();
+  dropOn_ = c;
+  if (c != nullptr) c->repaint();
 }
 
 void PanelView::setTouch(bool on) {
@@ -1330,6 +1423,8 @@ void PanelView::layoutSections() {
       juce::Component* c = faders ? static_cast<juce::Component*>(new Fader(*this, e, si))
                                   : static_cast<juce::Component*>(new Cell(*this, e, si));
       c->setBounds(x + 4 + col * cellW, g.top + row * h, cellW, h);
+      // In edit mode a finger's drag moves the element, not the view.
+      if (editing_ && !faders) c->setViewportIgnoreDragFlag(true);
       body_.addAndMakeVisible(c);
       cells_.add(c);
       tallest = std::max(tallest, g.top + (row + 1) * h + 6);
