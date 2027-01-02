@@ -4966,6 +4966,11 @@ private:
   // Generals, divisionals, reversibles and scoped pistons; the last is -1
   // until a count of them is kept.
   int sharedCounts_[4] = {0, 0, 0, -1};
+  // The divisionals learned or cleared in Settings with no organ loaded, each
+  // as its manual times 100 and its piston, 0 for the cancel. They are the
+  // console's from then on, as the generals are: every organ follows it,
+  // whatever button it was saved with (#1910).
+  mutable std::set<int> consoleDivisionals_;
   void applySharedPistonCounts();
   void keepSharedPistonCounts();
   // The capture the MIDI handling acts on: none while a taken learn waits to
