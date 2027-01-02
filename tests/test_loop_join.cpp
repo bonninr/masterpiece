@@ -157,21 +157,26 @@ public:
     struct Way {
       const char* name;
       mp::SampleStorage storage;
-      bool cached, tuned;
+      bool cached, tuned, bypassed = false;
     };
     for (const Way& way : {Way{" as recorded", mp::SampleStorage::Int24, true, false},
                            Way{" from the cache", mp::SampleStorage::Int24, true, false},
                            Way{" as floats", mp::SampleStorage::Float32, false, false},
+                           Way{" with all effects bypassed", mp::SampleStorage::Int24, false, false, true},
                            Way{" tuned at load", mp::SampleStorage::Int24, false, true}}) {
       const std::string how = way.name;
       mp::MasterpieceProcessor proc;
       proc.licenceAsker = [](const std::string&, const std::string&) { return true; };
       proc.prepareToPlay(kRate, kBlock);
-      proc.setTuneAtLoad(way.tuned);
+      proc.setTuneAtLoad(way.tuned || way.bypassed);
+      auto engine = proc.engineSwitch();
+      engine.simpleWavOnly = way.bypassed;
+      proc.setEngineSwitch(engine);
       proc.setSampleStorage(way.storage);
       proc.setCacheDirectory(data.getChildFile("cache"));
       proc.overrideCacheMode(way.cached ? mp::SampleLibrary::CacheMode::PerOrgan : mp::SampleLibrary::CacheMode::Off);
       MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+      MP_CHECK(proc.engineSwitch().simpleWavOnly == way.bypassed, "with the effects as set");
       while (proc.cacheWriting()) juce::Thread::sleep(5);
       if (!way.tuned) {
         const auto provide = proc.sampleLibrary().provider();

@@ -7946,15 +7946,11 @@ void MasterpieceProcessor::resolveTuning() {
 void MasterpieceProcessor::armBake() {
   bakeOwners_.clear();
   bakeShelves_.clear();
-  if (graph_.engineSwitch.simpleWavOnly) {
-    samples_.setLoopFade({});
-    samples_.setBakeShelves({}, {});
-    samples_.setBake(0.0, {}, {});
-    return;
-  }
-  // Retuning at load is the player's choice; the pipes' shelves go into the
-  // samples it retunes, the ones that play at their pipe's own pitch (#1749).
-  const bool retune = tuneAtLoad_.load();
+  // Retuning at load is the player's choice, and off with all effects
+  // bypassed; the pipes' shelves go into the samples it retunes, the ones that
+  // play at their pipe's own pitch (#1749). The loops are lined up in any
+  // case: a voice fades at their join either way.
+  const bool retune = tuneAtLoad_.load() && !graph_.engineSwitch.simpleWavOnly;
   // A file at half the device's rate keeps its rate, for the voices to
   // render at it (#1591).
   samples_.setBakeKeepsHalfRate(featureOn("native-rate", nativeRate_));
