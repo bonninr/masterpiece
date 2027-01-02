@@ -15827,6 +15827,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
                     " that has not been confirmed; they are left out");
     }
 
+    // The cache of the organ before, if it is still being written, is written
+    // with the settings that change from here on. The load stops it anyway.
+    samples_.finishCacheWrite(true);
     samples_.setCacheWhilePlaying(cacheWhilePlaying_.load());
     skipCacheSave_.store(false);
     // Sparse loading: the pipes that are not kept play a neighbour's samples,
