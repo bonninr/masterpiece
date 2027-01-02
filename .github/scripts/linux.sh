@@ -6,7 +6,7 @@ export DISPLAY=:77; Xvfb :77 -screen 0 1600x900x24 > /dev/null 2>&1 & sleep 1.5
 case $WM in
   xfwm4) xfwm4 --compositor=off ;;
   mutter) mutter --x11 --sm-disable ;;
-  muffin) muffin --sm-disable ;;
+  muffin) XDG_SESSION_TYPE=x11 muffin --x11 --sm-disable ;;
   marco) marco --no-composite --sm-disable ;;
   metacity) metacity --no-composite --sm-disable ;;
   kwin) KWIN_COMPOSE=N kwin_x11 ;;
