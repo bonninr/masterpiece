@@ -139,6 +139,23 @@ struct MixerConfig {
     return nullptr;
   }
 
+  // A rank's own route while the output or the speaker group it names is
+  // there, else null: a rank sent to one that was removed follows the default.
+  const RankRouting* routeOf(Id rankId) const {
+    const auto it = rankRoutings.find(rankId);
+    if (it == rankRoutings.end()) return nullptr;
+    const auto& dest = it->second.perspectives[0].dest;
+    const int* const g = std::get_if<int>(&dest);
+    const bool there = g != nullptr ? group(*g) != nullptr
+                                    : std::get<BusId>(dest).value == 1 || bus(std::get<BusId>(dest)) != nullptr;
+    return there ? &it->second : nullptr;
+  }
+  // Where a rank is heard: its route, or the default.
+  std::variant<BusId, int> destinationOf(Id rankId) const {
+    const RankRouting* const r = routeOf(rankId);
+    return r != nullptr ? r->perspectives[0].dest : defaultDest;
+  }
+
   // What a rank plays through. Falls back to the simple 1:1 perspective
   // mapping rather than to silence: an unrouted rank that cannot be heard is
   // indistinguishable from a broken engine.

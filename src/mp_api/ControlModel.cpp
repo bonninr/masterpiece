@@ -369,8 +369,7 @@ int ControlModel::valueOf(Type type, int index) {
     case Type::Route: {
       // The outputs as the mixer lists them, from 1, then the speaker groups.
       // A rank with no route of its own plays where the default sends it.
-      const RankRouting r = proc_.mixer().routingFor(static_cast<Id>(ranks_[static_cast<size_t>(index)].id));
-      const auto& dest = r.perspectives[0].dest;
+      const auto dest = proc_.mixer().destinationOf(static_cast<Id>(ranks_[static_cast<size_t>(index)].id));
       if (std::holds_alternative<BusId>(dest)) {
         for (int i = 0; i < proc_.mixBusCount(); ++i)
           if (proc_.mixBusAt(i) == std::get<BusId>(dest)) return i + 1;
@@ -532,8 +531,7 @@ juce::var ControlModel::object(Type type, int index) {
       o->setProperty("odfId", static_cast<juce::int64>(r.id));
       o->setProperty("tuning", juce::roundToInt(proc_.voicing().live().rank(static_cast<Id>(r.id)).tuningCents * 10.0f));
       // Where its main perspective plays; the routing itself is the Mixer tab's.
-      const auto routing = proc_.mixer().routingFor(static_cast<Id>(r.id));
-      const auto& dest = routing.perspectives[0].dest;
+      const auto dest = proc_.mixer().destinationOf(static_cast<Id>(r.id));
       o->setProperty("bus", std::holds_alternative<BusId>(dest) ? static_cast<int>(std::get<BusId>(dest).value) : -1);
       break;
     }

@@ -105,7 +105,7 @@ The processor holds the output ports, so lamps, motorised faders, key echo and c
 
 ### Default channels
 
-**Default channels** sets the channel each keyboard comes in on for an organ that has no channels saved for it, and while no organ is loaded. It has six rows: **Pedal** and **Manual 1** to **Manual 5**, each with a channel box, **-** (none) or 1 to 16, and a device box, **Any device** or one device. An organ's own saved choice keeps it. The boxes and **Copy from this organ** beside them (see [Default console](#default-console)) edit the same default, kept in `settings.mpglobal` as `consolechannel <role> <channel> [<device>]` lines, role 0 for the pedal and 1 to 5 for the manuals.
+**Default channels** sets the channel each keyboard comes in on for every organ with no channels of its own, and while no organ is loaded. A change reaches the organ loaded at once and the others at their next load. It has six rows: **Pedal** and **Manual 1** to **Manual 5**, each with a channel box, **-** (none) or 1 to 16, and a device box, **Any device** or one device. An organ with channels of its own keeps them: while it is loaded, a line beside the heading says so, and **Use default** on the Keyboards page of Organ settings puts it back on the default channels. The boxes and **Copy from this organ** beside them (see [Default console](#default-console)) edit the same default, kept in `settings.mpglobal` as `consolechannel <role> <channel> [<device>]` lines, role 0 for the pedal and 1 to 5 for the manuals.
 
 ## One MIDI channel per manual
 
@@ -118,8 +118,10 @@ The **Keyboards** page of Organ settings lists every playable manual of the load
 | Manual name | The manual of the row. |
 | Summary | What plays the manual, one line per entry: the device, the channel and the keys, as in its MIDI window, or **No MIDI device plays it**. |
 | **MIDI window...** | Opens the [MIDI window of the manual](#the-dialog-for-one-manual), where the channel, the device, the range and the transposition are set. |
+| Line under the rows | Where the channels come from: **The default channels: Settings > MIDI > Keyboards**, or **Channels of its own, saved with this organ**. |
+| **Use default** | Puts the keyboards back on the [default channels](#default-channels), which they follow from then on. Greyed while they do, and while no default channel is set. |
 
-A change takes effect at once and is saved with the organ.
+A change in a manual's window takes effect at once. The organ has channels of its own from then on, saved with it.
 
 - A manual moved to a channel of its own leaves its default channel, so that channel no longer plays it.
 - Manuals may share a channel. A line under the rows lists them (`Shared -- Channel 2: Great, Swell`). One keyboard that plays two divisions is a coupler a player can build in this way.
@@ -131,7 +133,7 @@ Channels decide which division sounds, and the couplers work from that. A wrong 
 
 | Name | What it does | Default | Takes effect |
 |---|---|---|---|
-| **Copy from this organ** | Stores the loaded organ's channels and devices by role (pedal, first manual, second manual and so on) as the player's console. An organ with no channels saved starts from them. | No default: each organ starts from its own channels | At once; saved in `settings.mpglobal` (`consolechannel` lines) |
+| **Copy from this organ** | Stores the loaded organ's channels and devices by role (pedal, first manual, second manual and so on) as the player's console. An organ with no channels of its own plays on them. | No default: each organ starts from its own channels | At once; saved in `settings.mpglobal` (`consolechannel` lines) |
 | **Clear default** | Removes the stored console. | | At once |
 
 A line beside the buttons reads `Default for organs with no channels saved: Pedal 1; Manual 1 2; ...` or `No default: each organ starts from its own channels`.
@@ -531,9 +533,9 @@ Two files in the `midi` folder of the data folder hold it:
 
 `<organ>` is the organ's name followed by its unique organ id, for example `Nancy-12345`. An organ that declares no id uses its name and a hash of its path. Renaming or moving the sample set keeps the file.
 
-Every change in a MIDI dialog is saved at once, and a learn is saved within a moment of the message arriving. **Save** writes both files. **Clear all mappings** removes every binding, send and shortcut from memory and keeps the manual entries; the files change at the next save. Both buttons are shown in the **Advanced** display mode.
+Every change in a MIDI dialog is saved at once, and a learn is saved within a moment of the message arriving. **Save** writes both files. **Clear all mappings** on the console's page removes every binding, send and shortcut from memory and keeps the manual entries; the files change at the next save. On the organ's page it removes the organ's own mapping and puts its keyboards back on the default channels. The buttons are shown in the **Advanced** display mode.
 
-When an organ loads, its `.mpmidi` file is read, then `console.mpmidi`. An organ with no file starts from the default console and the organ's own channels. A mapping carries over to another organ or computer by copying the file to the `midi` folder under the other organ's file name; devices travel by name, a divisional's binding included.
+When an organ loads, its `.mpmidi` file is read, then `console.mpmidi`. An organ with no file, or with no keyboards in it, plays on the default channels. A mapping carries over to another organ or computer by copying the file to the `midi` folder under the other organ's file name; devices travel by name, a divisional's binding included.
 
 When an organ loads, Masterpiece leaves the mapping file as it is. An assignment to a manual the organ does not have does nothing; a window says how many there are, once per organ while the program runs. A manual entry listed twice word for word plays once.
 

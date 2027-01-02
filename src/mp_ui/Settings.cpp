@@ -2502,6 +2502,16 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   styleLabel(defaultChannelsLabel_, TRANS("Default channels"));
   defaultChannelsLabel_.setTooltip(TRANS("The channel each keyboard of an organ comes in on, for organs with "
                                          "no channels saved for them. An organ's own choice keeps it."));
+  addAndMakeVisible(ownChannels_);
+  ownChannels_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+  addAndMakeVisible(channelsFrom_);
+  channelsFrom_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+  addAndMakeVisible(useDefault_);
+  useDefault_.setTooltip(TRANS("This organ's keyboards go back to the default channels, and follow them from then on"));
+  useDefault_.onClick = [this] {
+    proc_.followDefaultChannels();
+    refresh();
+  };
   for (int role = 0; role < kDefaultRoles; ++role) {
     auto& label = defaultRoleLabels_[static_cast<size_t>(role)];
     auto& box = defaultRoleChannels_[static_cast<size_t>(role)];
@@ -2876,6 +2886,7 @@ void MidiPanel::applyPart() {
   if (outputs_.empty()) console.push_back(&noOutputs_);
   else noOutputs_.setVisible(false);
   console.push_back(&defaultChannelsLabel_);
+  console.push_back(&ownChannels_);
   console.push_back(&newIgnoreVelocity_);
   console.push_back(&useAsDefault_);
   console.push_back(&clearDefault_);
@@ -2890,7 +2901,8 @@ void MidiPanel::applyPart() {
              &pedalLearn_[static_cast<size_t>(i)], &pedalClosed_[static_cast<size_t>(i)],
              &pedalOpen_[static_cast<size_t>(i)], &pedalClear_[static_cast<size_t>(i)]})
       pedals.push_back(c);
-  std::vector<juce::Component*> organ{&keyboardsLabel_, &sharedNote_, &keyboardsHeading_, &learnManuals_, &noPistons_};
+  std::vector<juce::Component*> organ{&keyboardsLabel_,   &sharedNote_,   &channelsFrom_, &useDefault_,
+                                      &keyboardsHeading_, &learnManuals_, &noPistons_};
   for (auto& v : keyboardLabels_) organ.push_back(v.get());
   for (auto& v : keyboardSummaries_) organ.push_back(v.get());
   for (auto& v : keyboardMore_) organ.push_back(v.get());
@@ -3195,6 +3207,19 @@ void MidiPanel::showDefaultConsole() {
   defaultNote_.setText(text.dropLastCharacters(1), juce::dontSendNotification);
 }
 
+void MidiPanel::showChannelsFrom() {
+  const bool open = proc_.loadedOrganFile() != juce::File(), byDefault = !proc_.defaultConsole().empty();
+  const bool own = open && !proc_.keyboardsFollowDefault();
+  ownChannels_.setText(own && byDefault ? TRANS("The organ loaded has channels of its own: Organ > MIDI > Keyboards")
+                                        : juce::String(),
+                       juce::dontSendNotification);
+  channelsFrom_.setText(own                 ? TRANS("Channels of its own, saved with this organ")
+                        : open && byDefault ? TRANS("The default channels: Settings > MIDI > Keyboards")
+                                            : juce::String(),
+                        juce::dontSendNotification);
+  useDefault_.setEnabled(own && byDefault);
+}
+
 void MidiPanel::showDefaultChannels() {
   const auto& def = proc_.defaultConsole();
   const auto& devices = proc_.defaultConsoleDevices();
@@ -3361,6 +3386,7 @@ void MidiPanel::refresh() {
   pistonLines_.clear();
   showManuals();
   showSharedChannels();
+  showChannelsFrom();
 
   showOutputs();
   applyPart();
@@ -3444,6 +3470,7 @@ void MidiPanel::timerCallback() {
   } else if (part_ == Part::Organ) {
     showSharedChannels();
   }
+  if (part_ == Part::Organ || part_ == Part::Console) showChannelsFrom();
   // The permission is set in another tab: the line follows it.
   if (proc_.simpleMode() != shownSimple_ ||
       (part_ == Part::Events && powerOffNeeds_.isVisible() == powerOffAllowed())) {
@@ -3501,7 +3528,8 @@ void MidiPanel::resized() {
     // The default channels, each with its device, as many to a row as fit.
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    defaultChannelsLabel_.setBounds(row);
+    defaultChannelsLabel_.setBounds(row.removeFromLeft(roomFor(defaultChannelsLabel_, 120)));
+    ownChannels_.setBounds(row.withTrimmedLeft(12));
     newIgnoreVelocity_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     const int lineWidth = r.getWidth() - 24;
     const int perRow = juce::jlimit(1, 3, lineWidth / 420);
@@ -3562,6 +3590,10 @@ void MidiPanel::resized() {
       r.removeFromTop(2);
     }
 
+    row = r.removeFromTop(kRow).reduced(12, 0);
+    useDefault_.setBounds(row.removeFromRight(roomFor(useDefault_, 140, kRow)).reduced(0, 1));
+    row.removeFromRight(6);
+    channelsFrom_.setBounds(row);
     sharedNote_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     // The pistons that move a keyboard to another manual (#90).
     if (!shownSimple_) {
@@ -5880,8 +5912,7 @@ public:
     add_.onClick = [this] {
       auto groups = proc_.mixer().groups;
       BusGroup g;
-      for (const auto& other : groups) g.groupId = juce::jmax(g.groupId, other.groupId);
-      ++g.groupId;
+      g.groupId = proc_.nextSpeakerGroupId();
       groups.push_back(g);
       proc_.setSpeakerGroups(groups);
       rebuild();
@@ -6706,16 +6737,16 @@ private:
     const auto& mixer = proc_.mixer();
     const auto mixes = proc_.rankMixes();
     for (auto& row : rows_) {
-      const auto routed = mixer.rankRoutings.find(row.rankId);
-      juce::String text = routed != mixer.rankRoutings.end()
-                              ? destinationName(mixer, routed->second.perspectives[0].dest)
+      const auto* const routed = mixer.routeOf(row.rankId);
+      juce::String text = routed != nullptr
+                              ? destinationName(mixer, routed->perspectives[0].dest)
                               : TRANS("The default: %1").replace("%1", destinationName(mixer, mixer.defaultDest));
       for (const auto& m : mixes)
         if (std::find(m.ranks.begin(), m.ranks.end(), row.rankId) != m.ranks.end())
           text += ", " + mixName(m);
       row.dest->setText(text, juce::dontSendNotification);
       row.dest->setColour(juce::Label::textColourId,
-                          routed != mixer.rankRoutings.end() ? juce::Colours::white : juce::Colours::grey);
+                          routed != nullptr ? juce::Colours::white : juce::Colours::grey);
     }
     fillDestinationBox(sendTo_, mixer, true);
     sendTo_.setSelectedId(0, juce::dontSendNotification);
@@ -7025,10 +7056,7 @@ MixerPanel::MixerPanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(par
   // note, and the rank routing list sends ranks where they belong (#1245).
   addAndMakeVisible(reset_);
   reset_.setTooltip(TRANS("Every rank loses its own route and plays through the default"));
-  reset_.onClick = [this] {
-    std::fill(rankDest_.begin(), rankDest_.end(), kDefaultItem);
-    pushRouting();
-  };
+  reset_.onClick = [this] { sendRanks([](size_t) { return true; }, kDefaultItem); };
   addAndMakeVisible(narrow_);
   narrow_.setToggleState(proc_.narrowStrips(), juce::dontSendNotification);
   narrow_.setTooltip(TRANS("More strips in view: the scales keep their ticks, without numbers"));
@@ -7378,7 +7406,7 @@ void MixerPanel::routesChanged() {
   rankDest_.resize(rankIds_.size());
   for (size_t i = 0; i < rankIds_.size(); ++i) rankDest_[i] = destinationItem(rankIds_[i]);
   fillGroupPairs();
-  pushRouting();
+  showRouting();
 }
 
 void MixerPanel::fillDestinations(juce::ComboBox& box) const {
@@ -7389,21 +7417,29 @@ void MixerPanel::fillDestinations(juce::ComboBox& box) const {
 }
 
 int MixerPanel::destinationItem(Id rankId) const {
-  const auto& mixer = proc_.mixer();
-  const auto routed = mixer.rankRoutings.find(rankId);
-  if (routed == mixer.rankRoutings.end()) return kDefaultItem;
-  const auto& dest = routed->second.perspectives[0].dest;
-  if (const int* g = std::get_if<int>(&dest))
-    return mixer.group(*g) != nullptr ? kGroupItem + *g : 1;
-  const int pair = std::get<BusId>(dest).value;
-  return pair >= 1 && pair <= juce::jmax(1, proc_.mixBusCount()) ? pair : 1;
+  const auto* const routed = proc_.mixer().routeOf(rankId);
+  if (routed == nullptr) return kDefaultItem;
+  const auto& dest = routed->perspectives[0].dest;
+  if (const int* g = std::get_if<int>(&dest)) return kGroupItem + *g;
+  return std::get<BusId>(dest).value;
 }
 
 void MixerPanel::sendRanks(const std::function<bool(size_t)>& which, int item) {
   if (item <= 0) return;
-  for (size_t i = 0; i < rankIds_.size() && i < rankDest_.size(); ++i)
-    if (which(i)) rankDest_[i] = item;
-  pushRouting();
+  // These ranks alone: the others keep what the organ has for them, also a
+  // route to an output that is not there today (D#1909).
+  std::vector<std::pair<Id, std::variant<BusId, int>>> routes;
+  std::vector<Id> toDefault;
+  for (size_t i = 0; i < rankIds_.size() && i < rankDest_.size(); ++i) {
+    if (!which(i)) continue;
+    rankDest_[i] = item;
+    if (item == kDefaultItem) toDefault.push_back(rankIds_[i]);
+    else if (item > kGroupItem) routes.emplace_back(rankIds_[i], item - kGroupItem);
+    else routes.emplace_back(rankIds_[i], BusId{item});
+  }
+  proc_.setRankRoutes(routes);
+  proc_.followDefault(toDefault);
+  showRouting();
 }
 
 void MixerPanel::fillGroupPairs() {
@@ -7504,23 +7540,13 @@ void MixerPanel::showGroupPairs() {
     show(*mixDests_[m], [this, m](size_t i) { return rankInMix(i, mixIdOf_[m]); });
 }
 
-void MixerPanel::pushRouting() {
-  std::vector<std::pair<Id, std::variant<BusId, int>>> routes;
-  std::vector<Id> toDefault;
-  routes.reserve(rankIds_.size());
-  for (size_t i = 0; i < rankIds_.size() && i < rankDest_.size(); ++i) {
-    const int item = rankDest_[i];
-    if (item == kDefaultItem || item <= 0) toDefault.push_back(rankIds_[i]);
-    else if (item > kGroupItem) routes.emplace_back(rankIds_[i], item - kGroupItem);
-    else routes.emplace_back(rankIds_[i], BusId{item});
-  }
-  proc_.setRankRoutes(routes);
-  proc_.followDefault(toDefault);
+void MixerPanel::showRouting() {
+  const auto routed = std::count_if(rankDest_.begin(), rankDest_.end(), [](int item) { return item != kDefaultItem; });
   const auto& mixer = proc_.mixer();
   const auto d = validateMixer(proc_.organModel(), mixer);
   juce::String text = TRANS("%1 ranks, %2 routed by hand")
                           .replace("%1", juce::String(static_cast<int>(rankIds_.size())))
-                          .replace("%2", juce::String(static_cast<int>(routes.size())));
+                          .replace("%2", juce::String(static_cast<int>(routed)));
   if (!d.ranksRoutedToMissingBus.empty())
     text += "  -  " + TRANS("%1 stale").replace("%1", juce::String((int)d.ranksRoutedToMissingBus.size()));
   status_.setText(text, juce::dontSendNotification);
@@ -7687,7 +7713,7 @@ void MixerPanel::refresh() {
   busCount_.setSelectedId(buses, juce::dontSendNotification);
 
   mixesChanged();
-  pushRouting();
+  showRouting();
   fillSourceTabs();
   resized();
   // Last: it names the ranks too, listed only now. Taken before them it never

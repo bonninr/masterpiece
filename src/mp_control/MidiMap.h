@@ -933,6 +933,8 @@ public:
     bool shortOctave = false;
     int debounceMs = 0;
     Id keyboardId = 0;
+
+    bool operator==(const KeyboardBinding&) const = default;
   };
 
   // One key press, after a binding has had its say.

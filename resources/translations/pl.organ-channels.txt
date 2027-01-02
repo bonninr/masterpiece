@@ -1,0 +1,5 @@
+"Use default" = "Użyj domyślnych"
+"This organ's keyboards go back to the default channels, and follow them from then on" = "Klawiatury tych organów wracają do kanałów domyślnych i odtąd za nimi podążają"
+"The organ loaded has channels of its own: Organ > MIDI > Keyboards" = "Wczytane organy mają własne kanały: Organy > MIDI > Klawiatury"
+"Channels of its own, saved with this organ" = "Własne kanały, zapisane z tymi organami"
+"The default channels: Settings > MIDI > Keyboards" = "Kanały domyślne: Ustawienia > MIDI > Klawiatury"

@@ -471,6 +471,11 @@ private:
   juce::TextButton clearDefault_{TRANS("Clear default")};
   juce::Label defaultNote_;
   void showDefaultConsole();
+  // Said on both pages: whether the organ loaded plays on the default channels
+  // or on its own, which the default never reaches (D#1909).
+  juce::Label ownChannels_, channelsFrom_;
+  juce::TextButton useDefault_{TRANS("Use default")};
+  void showChannelsFrom();
   // The same default, set here for every organ with none loaded (#634): the
   // pedal and the first manuals, each a channel or none.
   static constexpr int kDefaultRoles = 6;
@@ -712,7 +717,7 @@ public:
   bool settled() const { return made_ == signature(); }
 
 private:
-  void pushRouting();
+  void showRouting();
   void setBusCount(int buses);
   // The live levels (LiveLevels.h): a channel strip for each output, division,
   // group and mix, with its fader, meter, mute and solo, and a MIDI button

@@ -1362,9 +1362,6 @@ void MasterpieceProcessor::setPairCount(int pairs) {
     g.members.erase(std::remove_if(g.members.begin(), g.members.end(),
                                    [pairs](BusId m) { return m.value < 1 || m.value > pairs; }),
                     g.members.end());
-  for (auto& [rankId, r] : mixer_.rankRoutings)
-    if (const auto* bus = std::get_if<BusId>(&r.perspectives[0].dest); bus != nullptr && bus->value > pairs)
-      r.perspectives[0].dest = BusId{1};
   keepDefaultDestination();
   refreshMixerBuses();
   markMixerDirty();
@@ -1400,9 +1397,10 @@ void MasterpieceProcessor::setSpeakerGroups(std::vector<BusGroup> groups) {
       for (const auto& old : mixer_.groups)
         if (old.groupId == g.groupId) g.name = old.name;
   mixer_.groups = std::move(groups);
-  for (auto& [rankId, r] : mixer_.rankRoutings)
-    if (const int* g = std::get_if<int>(&r.perspectives[0].dest); g != nullptr && mixer_.group(*g) == nullptr)
-      r.perspectives[0].dest = BusId{1};
+  for (auto it = mixer_.rankRoutings.begin(); it != mixer_.rankRoutings.end();) {
+    const int* const g = std::get_if<int>(&it->second.perspectives[0].dest);
+    it = g != nullptr && mixer_.group(*g) == nullptr ? mixer_.rankRoutings.erase(it) : std::next(it);
+  }
   keepDefaultDestination();
   refreshMixerBuses();
   markMixerDirty();
@@ -1437,8 +1435,7 @@ void MasterpieceProcessor::placeRanksInGroups() {
   std::map<int, std::map<int, std::vector<Id>>> byGroup;
   for (const auto& [rankId, rank] : model_.ranks) {
     (void)rank;
-    const auto routed = mixer_.rankRoutings.find(rankId);
-    const auto& dest = routed != mixer_.rankRoutings.end() ? routed->second.perspectives[0].dest : mixer_.defaultDest;
+    const auto dest = mixer_.destinationOf(rankId);
     if (const int* g = std::get_if<int>(&dest))
       if (const BusGroup* group = mixer_.group(*g); group != nullptr && group->algorithm == AllocationAlgorithm::StaticByRank) {
         const auto f = rankFamily_.find(rankId);
@@ -1765,9 +1762,9 @@ int MasterpieceProcessor::mixBusForPipe(Id rankId, int midiNote) {
                    [](const BusGroup& g) { return g.members.empty(); }))
     return 0;
 
-  const auto routed = mixer_.rankRoutings.find(rankId);
+  const RankRouting* const routed = mixer_.routeOf(rankId);
   const PerspectiveRoute primary =
-      routed != mixer_.rankRoutings.end() ? routed->second.perspectives[0] : PerspectiveRoute{mixer_.defaultDest};
+      routed != nullptr ? routed->perspectives[0] : PerspectiveRoute{mixer_.defaultDest};
   // The stop family: one key of one stop sounds from one member.
   const auto family = rankFamily_.find(rankId);
   const int salt = family == rankFamily_.end() ? 0 : family->second;
@@ -5581,6 +5578,15 @@ juce::Array<juce::File> organSettingsFiles() {
 }
 }  // namespace
 
+int MasterpieceProcessor::nextSpeakerGroupId() const {
+  int last = 0;
+  for (const auto& g : mixer_.groups) last = juce::jmax(last, g.groupId);
+  for (const auto& f : organSettingsFiles())
+    for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString()))
+      if (line.startsWith("route ") && line.contains(" group ")) last = juce::jmax(last, line.getTrailingIntValue());
+  return last + 1;
+}
+
 int MasterpieceProcessor::organsWithOwnLoading() const {
   const auto defaults = sharedLoading();
   int count = 0;
@@ -6671,8 +6677,7 @@ void MasterpieceProcessor::markUpdateChecked() {
 
 void MasterpieceProcessor::setNewKeyboardsIgnoreVelocity(bool on) {
   if (mp::newKeyboardsIgnoreVelocity() == on) return;
-  mp::setNewKeyboardsIgnoreVelocity(on);
-  writeGlobalFile();
+  changeDefaultConsole([on] { mp::setNewKeyboardsIgnoreVelocity(on); });
 }
 
 void MasterpieceProcessor::setStartFullScreen(bool on) {
@@ -7220,6 +7225,8 @@ bool MasterpieceProcessor::saveMidiMap() const {
       for (const auto& b : routingBeforePistons_) organ.addKeyboardBinding(b);
     }
   }
+  // The default channels stay in Settings (D#1909).
+  if (onDefaultChannels(organ.keyboardBindings(), organ.devices())) organ.clearKeyboardBindings();
   const auto fromConsole = [ownButtons](MidiTargetKind k) {
     return MidiMap::isConsoleTarget(k) && !(ownButtons && MidiMap::isCombinationTarget(k));
   };
@@ -7368,18 +7375,71 @@ int MasterpieceProcessor::consoleRoleOf(Id keyboardId) const {
   return code >= 1 && code <= 16 ? code - 1 : -1;
 }
 
-void MasterpieceProcessor::applyDefaultConsole() {
+std::vector<MidiMap::KeyboardBinding> MasterpieceProcessor::defaultConsoleRows(MidiDeviceMap& devices) const {
   // Shared, not exclusive: a default that puts two roles on one channel was
   // the player's choice, and the MIDI page says so.
+  std::vector<MidiMap::KeyboardBinding> rows;
   for (Id kb : couplers_.inputKeyboards()) {
-    const int role = consoleRoleOf(kb);
-    const auto it = defaultConsole_.find(role);
+    const auto it = defaultConsole_.find(consoleRoleOf(kb));
     if (it == defaultConsole_.end()) continue;
-    const auto dev = defaultConsoleDevice_.find(role);
-    const int deviceId = dev == defaultConsoleDevice_.end() ? MidiDeviceMap::kAnyDevice
-                                                            : midiMap_.devices().idFor(dev->second);
-    setKeyboardForChannel(it->second, kb, deviceId, false);
+    MidiMap::KeyboardBinding b;
+    b.channel = it->second;
+    b.keyboardId = kb;
+    if (const auto dev = defaultConsoleDevice_.find(it->first); dev != defaultConsoleDevice_.end())
+      b.deviceId = devices.idFor(dev->second);
+    rows.push_back(b);
   }
+  return rows;
+}
+
+bool MasterpieceProcessor::onDefaultChannels(const std::vector<MidiMap::KeyboardBinding>& rows,
+                                             MidiDeviceMap devices) const {
+  const auto byDefault = defaultConsoleRows(devices);
+  return std::is_permutation(rows.begin(), rows.end(), byDefault.begin(), byDefault.end());
+}
+
+bool MasterpieceProcessor::keyboardsFollowDefault() const {
+  const AudioLock audio(const_cast<MasterpieceProcessor&>(*this));
+  return onDefaultChannels(pistonRouted_.load() ? routingBeforePistons_ : midiMap_.keyboardBindings(),
+                           midiMap_.devices());
+}
+
+void MasterpieceProcessor::followDefaultChannels() {
+  {
+    const AudioLock audio(*this);
+    pistonRouted_.store(false);
+    placeKeyboards(defaultConsoleRows(midiMap_.devices()));
+  }
+  saveMidiMap();
+}
+
+void MasterpieceProcessor::changeDefaultConsole(const std::function<void()>& change) {
+  {
+    const AudioLock audio(*this);
+    const bool follows = keyboardsFollowDefault();
+    change();
+    if (follows) {
+      pistonRouted_.store(false);
+      placeKeyboards(defaultConsoleRows(midiMap_.devices()));
+    }
+  }
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setDefaultConsoleChannel(int role, int channel) {
+  if (role < 0 || role >= 16) return;
+  changeDefaultConsole([this, role, channel] {
+    if (channel >= 1 && channel <= 16) defaultConsole_[role] = channel;
+    else defaultConsole_.erase(role);
+  });
+}
+
+void MasterpieceProcessor::setDefaultConsoleDevice(int role, const std::string& name) {
+  if (role < 0 || role >= 16) return;
+  changeDefaultConsole([this, role, &name] {
+    if (!name.empty()) defaultConsoleDevice_[role] = name;
+    else defaultConsoleDevice_.erase(role);
+  });
 }
 
 void MasterpieceProcessor::useChannelsAsDefaultConsole() {
@@ -7468,6 +7528,8 @@ void MasterpieceProcessor::clearOrganMidi() {
     pedalsFromConsole_.clear();
     pedalChoices_.clear();
     pistonLamps_.clear();
+    pistonRouted_.store(false);
+    placeKeyboards(defaultConsoleRows(midiMap_.devices()));
   }
   settleConsolePedals();
   saveSettings();
@@ -7543,18 +7605,11 @@ int MasterpieceProcessor::setConsolePedalEnd(int n, bool open) {
   return now;
 }
 
-void MasterpieceProcessor::applyDefaultConsoleNow() {
-  const AudioLock audio(*this);
-  if (!midiMap_.keyboardBindings().empty()) return;
-  const bool dirty = midiMapDirty_.load(std::memory_order_acquire);
-  applyDefaultConsole();
-  midiMapDirty_.store(dirty, std::memory_order_release);
-}
-
 void MasterpieceProcessor::clearDefaultConsole() {
-  defaultConsole_.clear();
-  defaultConsoleDevice_.clear();
-  writeGlobalFile();
+  changeDefaultConsole([this] {
+    defaultConsole_.clear();
+    defaultConsoleDevice_.clear();
+  });
 }
 
 void MasterpieceProcessor::readConsoleMidi() {
@@ -7583,7 +7638,7 @@ bool MasterpieceProcessor::loadMidiMap() {
   const auto f = midiMapFileFor(loadedOdf_);
   // Nothing saved for this organ: the player's own console, when there is one.
   if (f.getFullPathName().isEmpty() || !f.existsAsFile()) {
-    applyDefaultConsole();
+    for (const auto& b : defaultConsoleRows(midiMap_.devices())) midiMap_.addKeyboardBinding(b);
     applyConsoleMidi();
     return false;
   }
@@ -7610,7 +7665,8 @@ bool MasterpieceProcessor::loadMidiMap() {
     juce::Logger::writeToLog("midi: " + juce::String(toManuals) +
                              " event(s) of a manual's picture moved to the manual that plays");
   // A mapping saved for other things -- pistons, stops -- but no manuals.
-  if (midiMap_.keyboardBindings().empty()) applyDefaultConsole();
+  if (midiMap_.keyboardBindings().empty())
+    for (const auto& b : defaultConsoleRows(midiMap_.devices())) midiMap_.addKeyboardBinding(b);
 
   // The player's file is left as it is (#1640). A line repeated word for word
   // would play each note twice, so the copy is skipped in memory; a manual
@@ -7622,6 +7678,9 @@ bool MasterpieceProcessor::loadMidiMap() {
   organKeyboards.reserve(model_.keyboards.size());
   for (const auto& [id, kb] : model_.keyboards) organKeyboards.push_back(id);
   midiMapUnknownManuals_ = midiMap_.unknownKeyboardBindings(organKeyboards);
+  if (!defaultConsole_.empty() && !onDefaultChannels(midiMap_.keyboardBindings(), midiMap_.devices()))
+    juce::Logger::writeToLog("midi: this organ has channels of its own, saved with it; the default channels in "
+                             "Settings do not reach its keyboards");
   if (midiMapUnknownManuals_ > 0)
     juce::Logger::writeToLog("midi: " + juce::String(midiMapUnknownManuals_) +
                              " manual assignment(s) in the saved mapping name a manual this organ does "
@@ -10996,11 +11055,14 @@ void MasterpieceProcessor::routeFromControl(const MidiAction& action) {
 }
 
 void MasterpieceProcessor::restoreRouting() {
-  if (!pistonRouted_.exchange(false)) return;
+  if (pistonRouted_.exchange(false)) placeKeyboards(routingBeforePistons_);
+}
+
+void MasterpieceProcessor::placeKeyboards(const std::vector<MidiMap::KeyboardBinding>& rows) {
   Id before[17] = {};
   for (int ch = 1; ch <= 16; ++ch) before[ch] = keyboardForChannel(ch, MidiDeviceMap::kAnyDevice);
   midiMap_.clearKeyboardBindings();
-  for (const auto& b : routingBeforePistons_) midiMap_.addKeyboardBinding(b);
+  for (const auto& b : rows) midiMap_.addKeyboardBinding(b);
   for (int ch = 1; ch <= 16; ++ch)
     if (keyboardForChannel(ch, MidiDeviceMap::kAnyDevice) != before[ch])
       releaseChannel(ch, MidiDeviceMap::kAnyDevice);
