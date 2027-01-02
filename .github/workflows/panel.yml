@@ -45,7 +45,7 @@ jobs:
         run: |
           mkdir -p /d/burea; f=/d/burea/BureaChurch.orgue
           [ -s $f ] || curl -sSfL --retry 3 -o $f http://familjenpalo.se/sites/default/files/sampleset/packages/BureaChurch.orgue
-          ls -la $f
+          ls -la $f; 7z x -y -oD:/burea-set $f > /dev/null; ls /d/burea-set/*.organ
       - name: Sound card
         shell: powershell
         run: .\.github\scripts\card.ps1
@@ -63,7 +63,7 @@ jobs:
             }
           }
           Each 'panel.run' { param($exe, $name) & .\.github\scripts\panel.ps1 -Exe $exe -Name $name }
-          Each 'picture.run' { param($exe, $name) & .\.github\scripts\picture.ps1 -Exe $exe -Name $name -Organ D:\burea\BureaChurch.orgue }
+          Each 'picture.run' { param($exe, $name) & .\.github\scripts\picture.ps1 -Exe $exe -Name $name -Organ D:\burea-set\BureaChurch.organ }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -21,6 +21,6 @@ function Panels($scene) {
   $s = Win 'Settings'; if ($s) { [Hand]::Close($s.Handle) }
 }
 Panels 'Settings alone'
-if (Menu 'Window', 'Combinations') { Write-Host ('windows: ' + ((Wins | ForEach-Object { $_.ToString() }) -join ' | ')); Panels 'Settings and Combinations' }
+if (Menu 'Organ', 'Combinations') { Write-Host ('windows: ' + ((Wins | ForEach-Object { $_.ToString() }) -join ' | ')); Panels 'Settings and Combinations' }
 Write-Host ($table | Format-Table -AutoSize | Out-String -Width 220)
 End
