@@ -105,6 +105,15 @@ struct AudioGraphConfig {
 //   ListenPair     the MIDI window takes a message on, then its off (#927)
 enum class MidiCapture { None, MapLearn, KeyboardLearn, KeyPick, Listen, ListenPair };
 
+// How much of the program shows (Settings > General > Display mode). Each
+// shows what the one before it does, and more.
+enum class DisplayMode : int { Simple, Standard, Advanced };
+
+// What the window shows once an organ is loaded: the organ's own console, its
+// stops in columns on a panel, or half of them there and half in a window on
+// the next screen.
+enum class OrgansOpenOn : int { Console, Panel, TwoPanels };
+
 class MasterpieceProcessor : public juce::AudioProcessor {
 public:
   // The playing state -- switches, controls, voices, pistons -- belongs to
@@ -1590,6 +1599,9 @@ public:
   // a console that boots straight into the organ. Off by default.
   bool startFullScreen() const { return startFullScreen_; }
   void setStartFullScreen(bool on);
+  // The console by default. Every organ alike, from the next one loaded.
+  OrgansOpenOn organsOpenOn() const { return organsOpenOn_; }
+  void setOrgansOpenOn(OrgansOpenOn view);
   // Whether General Cancel also puts every keyboard back on the manual it
   // started on, after pistons moved it (#90). Off by default, as in Hauptwerk
   // and GrandOrgue, whose General Cancel leaves the master couplers alone.
@@ -1718,14 +1730,19 @@ public:
   // been: a console drawn small sat at its own size beside the first page.
   bool smallPagesFill() const { return smallPagesFill_.load(std::memory_order_relaxed); }
   // Settings > General > Display mode. Simple shows presets in place of the technical
-  // settings; Advanced shows every setting. A first start opens Simple;
-  // a player who had settings before keeps every one in view.
-  bool simpleMode() const { return simpleMode_.load(std::memory_order_relaxed); }
+  // settings; Standard shows the ones most players change as well, Advanced
+  // every setting. A first start opens Simple; a player who had settings
+  // before keeps every one in view.
+  DisplayMode displayMode() const { return displayMode_.load(std::memory_order_relaxed); }
   // save false changes the view alone, for a test that must leave the
   // player's settings file as it was.
-  void setSimpleMode(bool on, bool save = true) {
-    simpleMode_.store(on, std::memory_order_relaxed);
+  void setDisplayMode(DisplayMode mode, bool save = true) {
+    displayMode_.store(mode, std::memory_order_relaxed);
     if (save) writeGlobalFile();
+  }
+  bool simpleMode() const { return displayMode() == DisplayMode::Simple; }
+  void setSimpleMode(bool on, bool save = true) {
+    setDisplayMode(on ? DisplayMode::Simple : DisplayMode::Advanced, save);
   }
   void setSmallPagesFill(bool on) {
     smallPagesFill_.store(on, std::memory_order_relaxed);
@@ -4715,6 +4732,7 @@ private:
   // loop of them.
   bool reopenLastOrgan_ = false;
   bool startFullScreen_ = false;
+  OrgansOpenOn organsOpenOn_ = OrgansOpenOn::Console;
   bool updateCheck_ = true;
   RemoteSettings remote_;
   juce::int64 updateCheckedAt_ = 0;  // seconds since 1970, of the last check
@@ -5133,7 +5151,7 @@ private:
   std::atomic<bool> smallPagesFill_{false};
   std::atomic<bool> touchScreen_{false};
   std::atomic<bool> rememberWindowPlaces_{true};
-  std::atomic<bool> simpleMode_{true};
+  std::atomic<DisplayMode> displayMode_{DisplayMode::Simple};
   // See storeTarget(). Written where a piston or step is chosen, under the
   // audio lock or on the audio thread; read under the lock.
   StoreTarget storeTarget_;

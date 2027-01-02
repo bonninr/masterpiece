@@ -50,9 +50,9 @@ the bench. Off by default. See [MIDI and consoles](midi.md#echo-playing-and-lear
 
 A tremulant shakes the pipes only when the engine runs its detailed path. The
 **Tremulants** box in **Settings > Sample loading...** is on by
-default, and the **Bypass all effects** box on the same tab bypasses tremulants together with
-the wind model, enclosure shading and voicing. Both boxes are shown in the
-**Advanced** display mode.
+default. **Standard** and **Advanced** show it. The **Bypass all effects** box
+on the same tab bypasses tremulants together with the wind model, enclosure
+shading and voicing. **Advanced** shows it.
 
 A stop that was left out of the load, and a locked stop of a demo set, are
 described under [Stops that make no sound](window.md#stops-that-make-no-sound).
@@ -522,7 +522,7 @@ the console's crescendo pedal moves the player's.
 - **Kept** with the combination set in use. A GrandOrgue settings file brings
   its crescendo's bank A; banks B to D are left out.
 - **The console display** shows the step, as for an organ's own crescendo.
-- The row is shown in the **Advanced** display mode.
+- The **Standard** and **Advanced** display modes show the row.
 
 ## Transposer, temperament and pitch
 

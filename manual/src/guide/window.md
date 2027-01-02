@@ -48,6 +48,10 @@ looks at or presses while playing; choices made once are in the menus.
 
 ![The File menu](../images/menu-file.png)
 
+In the **Simple** and **Standard** [display modes](general-settings.md#display-mode)
+a menu starts with what you use every day. Its last entry **More** holds the
+others. **Advanced** shows every entry in the menu itself.
+
 ### File
 
 The organs and the settings files: what is opened and saved.
@@ -223,10 +227,10 @@ The Settings window itself has an eighth tab, **Diagnostics**, opened from
 audio device and the MIDI ports, and Organ settings opens without its **MIDI**
 tab. See [Settings](general-settings.md).
 
-The display mode on the **General** tab, **Simple** or **Advanced**, decides
-how much the settings windows show. **Simple**, the default, shows the main
-settings with their presets; **Advanced** shows every setting. The first-run
-wizard asks for it first.
+The display mode on the **General** tab decides how much the settings windows
+show. **Simple**, the default, shows the main settings with their presets.
+**Standard** adds the ones players change most. **Advanced** shows every
+setting. The first-run wizard asks for it first.
 
 ### Window
 
@@ -710,6 +714,11 @@ MIDI mapping is the stop's, piston's or control's own.
 **View > Panel of the whole organ** makes the first panel; **View > New
 panel** makes each one after it. The panels are named **Panel 1**, **Panel 2**
 and on until renamed.
+
+**Settings > General > Open organs on** opens every organ on a panel. **Panel**
+shows the whole organ, sized to the window. **Two panels** shows half of the
+columns in the window and half in a second window that fills the next screen.
+An organ with no panel gets one for that, and **Save** in its bar keeps it.
 
 ### Sections
 

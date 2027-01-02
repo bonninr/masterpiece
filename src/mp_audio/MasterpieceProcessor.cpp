@@ -5268,6 +5268,8 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // chose it, so it cannot tell a choice from a default. Only this one counts.
   text << "reopenlastorgan " << (reopenLastOrgan_ ? 1 : 0) << "\n";
   if (startFullScreen_) text << "startfullscreen 1\n";
+  if (organsOpenOn_ != OrgansOpenOn::Console)
+    text << "organsopenon " << (organsOpenOn_ == OrgansOpenOn::TwoPanels ? "twopanels" : "panel") << "\n";
   if (playersCrescendoAlways_) text << "playerscrescendo 1\n";
   if (stopGlow_) text << "stopglow 1\n";
   if (volumeStep() != 1.0f || volumeLow() != -40.0f || volumeHigh() != 24.0f)
@@ -5366,7 +5368,12 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (touchScreen_.load()) text << "touchscreen 1\n";
   if (narrowStrips_.load()) text << "narrowstrips 1\n";
   if (!rememberWindowPlaces_.load()) text << "rememberwindows 0\n";
-  text << "displaymode " << (simpleMode_.load() ? "simple" : "professional") << "\n";
+  // A program from before Standard reads it as Advanced.
+  text << "displaymode "
+       << (displayMode() == DisplayMode::Simple     ? "simple"
+           : displayMode() == DisplayMode::Standard ? "standard"
+                                                    : "professional")
+       << "\n";
   // Written either way: on is the default since 0.7.11, and a player who
   // turned it off has to find it off.
   text << "fasterengine " << (fasterEngine_.load() ? 1 : 0) << "\n";
@@ -5676,7 +5683,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   juce::String body;
   auto sw = graph_.engineSwitch;
   // Settings written before the display mode existed: every one stays shown.
-  simpleMode_.store(false);
+  displayMode_.store(DisplayMode::Advanced);
   // Off unless the file keeps them (#1509).
   sharedCounts_[0] = sharedCounts_[1] = sharedCounts_[2] = 0;
   sharedCounts_[3] = -1;
@@ -5717,6 +5724,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       playersCrescendoAlways_ = val.getIntValue() != 0;
     } else if (key == "startfullscreen") {
       startFullScreen_ = val.getIntValue() != 0;
+    } else if (key == "organsopenon") {
+      organsOpenOn_ = val == "panel"       ? OrgansOpenOn::Panel
+                      : val == "twopanels" ? OrgansOpenOn::TwoPanels
+                                           : OrgansOpenOn::Console;
     } else if (key == "windrealism" || key == "organcache") {
       // Defaults for an organ's own settings (#1774): read here, kept with
       // the rest of the defaults, and given to each organ as it loads.
@@ -5868,7 +5879,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
     } else if (key == "narrowstrips") {
       narrowStrips_.store(val.getIntValue() != 0);
     } else if (key == "displaymode") {
-      simpleMode_.store(val.trim() == "simple");
+      const auto mode = val.trim();
+      displayMode_.store(mode == "simple"     ? DisplayMode::Simple
+                         : mode == "standard" ? DisplayMode::Standard
+                                              : DisplayMode::Advanced);
     } else if (key == "smallpagesfill") {
       smallPagesFill_.store(val.getIntValue() != 0);
     } else if (key == "touchscreen") {
@@ -6678,6 +6692,12 @@ void MasterpieceProcessor::setNewKeyboardsIgnoreVelocity(bool on) {
 void MasterpieceProcessor::setStartFullScreen(bool on) {
   if (startFullScreen_ == on) return;
   startFullScreen_ = on;
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setOrgansOpenOn(OrgansOpenOn view) {
+  if (organsOpenOn_ == view) return;
+  organsOpenOn_ = view;
   writeGlobalFile();
 }
 

@@ -97,8 +97,9 @@ private:
   // leaves no spare room around its texts.
   int layStep(int width, bool close);
   juce::Label body_;
-  // Step 0: Simple or Advanced.
+  // Step 0: Simple, Standard or Advanced.
   juce::ToggleButton simple_{TRANS("Simple")};
+  juce::ToggleButton standard_{TRANS("Standard")};
   juce::ToggleButton advanced_{TRANS("Advanced")};
   // Step 1: the styles (#1751) and the buttons' shapes, with pistons to
   // show the round ones. The other parts are in Settings > General.

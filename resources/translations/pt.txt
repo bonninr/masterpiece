@@ -1030,10 +1030,8 @@ countries: br pt ao mz cv gw st tl
 
 # src/mp_ui (settings labels)
 "Extra couplers" = "Acoplamentos extras"
-"Simple: the main settings, with presets. Advanced: every setting." = "Simples: as configurações principais, com predefinições. Avançado: todas as configurações."
 "Folder holding this organ's OrganInstallationPackages" = "Pasta que contém os OrganInstallationPackages deste órgão"
 "Note delay: %1 ms (buffer %2 ms, output %3 ms)" = "Atraso da nota: %1 ms (buffer %2 ms, saída %3 ms)"
-"Simple: the main settings, with presets.\nAdvanced: every setting.\n\nAlso in Settings > General." = "Simples: as configurações principais, com predefinições.\nAvançado: todas as configurações.\n\nTambém em Configurações > Geral."
 "Audio device" = "Dispositivo de áudio"
 "MIDI configuration" = "Configuração MIDI"
 "Definition file or package. The first load of a large set takes longer." = "Arquivo de definição ou pacote. O primeiro carregamento de um conjunto grande leva mais tempo."
