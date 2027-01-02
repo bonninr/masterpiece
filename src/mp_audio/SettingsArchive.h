@@ -67,6 +67,11 @@ enum Part { MidiMap = 1, Combinations = 2, MixerAndVoicing = 4 };
 // `to`'s file is kept.
 bool copy(const juce::File& root, const juce::String& from, const juce::String& to, int parts,
           const juce::String& program, juce::File& backup, juce::String& error);
+// Forgets everything kept for one organ, which opens as new from then on
+// (D#1909): its settings, saved to backups/ first, its record of pipes played
+// and the mark of the console profile mapped to it.
+bool clear(const juce::File& root, const juce::String& key, const juce::String& program, juce::File& backup,
+           juce::String& error);
 // The rank and pipe ids the mixer and voicing lines of an organ's settings
 // name, for checking they mean something in another organ.
 struct VoicingIds {

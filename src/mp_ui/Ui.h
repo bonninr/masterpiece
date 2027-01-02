@@ -605,6 +605,7 @@ public:
   void exportSettings(bool all);
   void importSettings();
   void copySettingsFrom();
+  void clearOrganSettings();
   // After settings were written behind the program's back: read them in.
   void adoptRestoredSettings(bool loadedOrganTouched, bool globalTouched);
   std::unique_ptr<juce::FileChooser> backupChooser_;

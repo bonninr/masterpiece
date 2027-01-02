@@ -4155,6 +4155,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
   menu.addItem(5, TRANS("Reload organ"), loaded);
   menu.addItem(12, TRANS("Save starting stops"), loaded);
   menu.addItem(6, TRANS("Copy settings from another organ..."), loaded && !kMobile);
+  menu.addItem(13, TRANS("Clear organ settings..."), loaded);
   // The console's tabs mapped one after another (#866).
   menu.addItem(9, TRANS("Learn MIDI in turn..."), loaded);
   menu.addItem(11, TRANS("Console profile..."));
@@ -4170,7 +4171,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this), organTabs](int c) {
                        if (safe == nullptr || c == 0) return;
                        // The entries that change the organ's setup.
-                       if ((c == 6 || (c >= 9 && c <= 12)) && settingsHeld(safe->proc_)) return;
+                       if ((c == 6 || (c >= 9 && c <= 13)) && settingsHeld(safe->proc_)) return;
                        if (c == 1 && safe->onOrganSettings) safe->onOrganSettings();
                        if (c >= 40 && c - 40 < organTabs.size() && safe->onOrganSettingsTab)
                          safe->onOrganSettingsTab(organTabs[c - 40]);
@@ -4181,6 +4182,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
                        if (c == 3) safe->toggleCombinations();
                        if (c == 5) safe->reloadOrgan();
                        if (c == 6) safe->copySettingsFrom();
+                       if (c == 13) safe->clearOrganSettings();
                        if (c == 9) safe->showLearnInTurn();
                        if (c == 10) safe->showProfileMatches();
                        if (c == 11) safe->showConsoleProfile();
