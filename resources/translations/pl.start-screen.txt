@@ -1,8 +1,0 @@
-"Load cancelled" = "Wczytywanie anulowane"
-"Not enough memory" = "Za mało pamięci"
-"This organ has no sound yet." = "Te organy nie mają jeszcze dźwięku."
-"Load again" = "Wczytaj ponownie"
-"Open another organ" = "Otwórz inne organy"
-"Show console" = "Pokaż kontuar"
-"The console of this organ, without sound" = "Kontuar tych organów, bez dźwięku"
-"Recent organs" = "Ostatnie organy"

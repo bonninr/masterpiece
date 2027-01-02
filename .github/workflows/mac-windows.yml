@@ -1,0 +1,45 @@
+name: mac-windows
+# Opens the settings windows of the program beside its console on a Mac and
+# presses stops. Starts on a push to this branch alone and publishes nothing.
+on:
+  push:
+    branches: [ci/mac-windows]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mac-windows
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Programs and organ
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m pip install -q --break-system-packages pillow 2>&1 | tail -1
+          python3 .github/scripts/mkorgan.py two
+          swiftc -O .github/scripts/mouse.swift -o mouse
+          while read -r name from; do
+            [ -z "$name" ] && continue
+            gh run download "$from" -R "$GITHUB_REPOSITORY" -n masterpiece-macos-arm64 -D $name; ls -la $name
+            for t in $(find $name -name '*.tar.gz'); do tar xzf $t -C $name; done; for t in $(find $name -name '*.zip'); do ditto -x -k $t $name; done
+            for t in $(find $name -name '*.dmg'); do hdiutil attach -nobrowse -mountpoint $PWD/$name-dmg $t > /dev/null; cp -R $name-dmg/*.app $name/; hdiutil detach $name-dmg > /dev/null; done
+            find $name -path '*MacOS/Masterpiece' -type f -exec chmod +x {} +; find $name -path '*MacOS/Masterpiece' -type f
+          done < .github/scripts/mac.run
+      - name: Windows
+        run: |
+          list=()
+          while read -r name from; do [ -n "$name" ] && list+=("$name=$PWD/$(find $name -path '*MacOS/Masterpiece' -type f | head -1)"); done < .github/scripts/mac.run
+          python3 -u .github/scripts/mac.py "${list[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac
+          path: out
+          retention-days: 5

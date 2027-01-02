@@ -1,1 +1,0 @@
-"Masterpiece cannot write to its organ folder." = "Masterpiece no puede escribir en su carpeta de órganos."

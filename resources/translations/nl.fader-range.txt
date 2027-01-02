@@ -1,3 +1,0 @@
-"Range..." = "Bereik..."
-"Range" = "Bereik"
-"The values the pedal sends at its two ends, 0 to 127." = "De waarden die het pedaal aan zijn twee uiteinden zendt, 0 tot 127."

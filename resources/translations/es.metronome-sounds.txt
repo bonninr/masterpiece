@@ -1,4 +1,0 @@
-"Sound" = "Sonido"
-"Electronic beep" = "Pitido electrónico"
-"Wood block" = "Bloque de madera"
-"Pendulum" = "Péndulo"

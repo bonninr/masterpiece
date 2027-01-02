@@ -1,3 +1,0 @@
-"Range..." = "Intervallo..."
-"Range" = "Intervallo"
-"The values the pedal sends at its two ends, 0 to 127." = "I valori che il pedale invia ai due estremi, da 0 a 127."

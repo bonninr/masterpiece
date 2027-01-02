@@ -1,1 +1,0 @@
-"polyphony %1" = "polifonía %1"

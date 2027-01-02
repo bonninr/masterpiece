@@ -1,4 +1,0 @@
-"Voices sounding now, red at the voice limit. A click opens the statistics" = "Voces que suenan ahora, en rojo al llegar al límite. Un clic abre las estadísticas"
-"The part of its time the slowest audio blocks take, red when one is late. A click opens the statistics" = "La parte de su tiempo que ocupan los bloques de audio más lentos, en rojo si alguno llega tarde. Un clic abre las estadísticas"
-"Memory the samples of this organ take. A click opens the statistics" = "Memoria que ocupan las muestras de este órgano. Un clic abre las estadísticas"
-"The left light shows each MIDI message that arrives, the right one each message sent" = "La luz izquierda muestra cada mensaje MIDI que llega, la derecha cada mensaje enviado"

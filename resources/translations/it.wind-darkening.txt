@@ -1,2 +1,0 @@
-"Wind darkening" = "Scurire col vento"
-"How much darker the pipes sound while their wind sags, as a share of the organ's own figures. A larger share softens the high stops at full organ. Works with Sound realism at Most realistic. Saved for this organ." = "Quanto si scuriscono le canne mentre cala il loro vento, come quota dei valori propri dell'organo. Una quota maggiore addolcisce i registri acuti nel ripieno. Funziona con Realismo del suono su Più realistico. Salvato per quest'organo."

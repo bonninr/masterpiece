@@ -1,3 +1,0 @@
-"%1 (not connected)" = "%1 (no conectado)"
-"The MIDI device this keyboard comes from. Any device: every device sending on the channel plays it." = "El dispositivo MIDI del que llega este teclado. Cualquier dispositivo: lo toca todo dispositivo que envíe en el canal."
-"No MIDI device plays it" = "Ningún dispositivo MIDI lo toca"

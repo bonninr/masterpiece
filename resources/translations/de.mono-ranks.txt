@@ -1,6 +1,0 @@
-# Single ranks in mono, in Organ settings
-"Shown ranks mono" = "Angezeigte Reihen mono"
-"Shown ranks stereo" = "Angezeigte Reihen stereo"
-"Hold every rank in the list as it is filtered now in mono" = "Jede Reihe der gerade gefilterten Liste in Mono halten"
-"Hold every rank in the list as it is filtered now in stereo, as recorded" = "Jede Reihe der gerade gefilterten Liste in Stereo halten, wie aufgenommen"
-"Holds this rank in mono: about half the memory, and the sound in the middle. A sample file that a stereo rank also plays stays stereo." = "Hält diese Reihe in Mono: etwa halber Speicher, der Klang in der Mitte. Eine Sampledatei, die auch eine Stereoreihe spielt, bleibt stereo."

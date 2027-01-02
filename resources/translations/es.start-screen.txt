@@ -1,8 +1,0 @@
-"Load cancelled" = "Carga cancelada"
-"Not enough memory" = "Memoria insuficiente"
-"This organ has no sound yet." = "Este órgano todavía no tiene sonido."
-"Load again" = "Cargar de nuevo"
-"Open another organ" = "Abrir otro órgano"
-"Show console" = "Mostrar consola"
-"The console of this organ, without sound" = "La consola de este órgano, sin sonido"
-"Recent organs" = "Órganos recientes"

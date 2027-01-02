@@ -1,4 +1,0 @@
-"Sound" = "Klang"
-"Electronic beep" = "Elektronischer Piepton"
-"Wood block" = "Holzblock"
-"Pendulum" = "Pendel"

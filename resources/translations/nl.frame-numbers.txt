@@ -1,2 +1,0 @@
-"Learn frame numbers" = "Stapnummers leren"
-"Programs choose the frame" = "Programma's kiezen de stap"

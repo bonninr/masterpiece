@@ -1,1 +1,0 @@
-"Compression in memory" = "Komprese v paměti"
