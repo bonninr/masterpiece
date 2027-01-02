@@ -102,6 +102,10 @@ public:
   int drawnZoom() const { return drawnZoom_; }
   void setInverted(bool inverted);
   bool inverted() const { return inverted_; }
+  // The fermatas held, or the score played straight through; kept with the
+  // score.
+  void setHoldFermatas(bool hold);
+  bool holdFermatas() const { return holdFermatas_; }
   // The whole score on one line that scrolls with the playing, instead of
   // pages (#1012).
   void setLineView(bool line);
@@ -175,6 +179,9 @@ public:
   // The ornaments and repeats as played, for tests: the events handed to the
   // player.
   std::vector<ScorePlayer::Event> playedEvents() const { return eventsForPlaying(); }
+  // Where the playing takes longer than written: the score's fermatas and
+  // caesuras, unless the player has them played straight through.
+  std::vector<ScorePlayer::Hold> playedHolds() const { return holdFermatas_ ? holds_ : std::vector<ScorePlayer::Hold>(); }
   // Takes the console's score buttons now (as the panel's timer does).
   void takeConsoleCommands();
 
@@ -318,6 +325,22 @@ private:
   std::map<std::string, std::vector<double>> noteTimes_;
   std::vector<double> measureMs_;
   std::map<size_t, ScoreOrnament> ornamented_;  // by index in notes_
+  // The fermatas and caesuras as the player takes them, in order, and the
+  // moments of the caesuras, where every key comes up. Seconds.
+  std::vector<ScorePlayer::Hold> holds_;
+  std::vector<double> caesuras_;
+  bool holdFermatas_ = true;
+  // When each note or rest under such a sign starts and ends, in
+  // milliseconds, each time it is played.
+  struct Span {
+    double on = 0, off = -1;
+  };
+  void readHolds(const std::map<std::string, std::vector<Span>>& signs);
+  // The moment of the score `played` seconds of the playing after `from`, and
+  // the playing's seconds from one moment to another: the same as the score's
+  // but in a hold.
+  double scoreAfter(double from, double played) const;
+  double playedBetween(double from, double to) const;
   std::set<int> muted_;
   mp::ScorePlayback playback_;
   // A staff's manual saved by its place on the console (the keyboard's

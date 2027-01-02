@@ -1,0 +1,1 @@
+"Hold fermatas" = "Sustentar as fermatas"

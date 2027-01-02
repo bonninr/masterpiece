@@ -195,6 +195,16 @@ int accidentalAlter(const std::string& name, int otherwise) {
   return otherwise;
 }
 
+// How long a fermata is held, in written lengths, by its shape: the angled
+// ones are short, the square ones long.
+double timesHeld(const std::string& shape) {
+  if (shape == "double-angled") return 1.25;
+  if (shape == "angled" || shape == "half-curve") return 1.5;
+  if (shape == "square" || shape == "double-dot") return 3.0;
+  if (shape == "double-square") return 4.0;
+  return 2.0;
+}
+
 }  // namespace
 
 struct ScorePlayback::Impl {
@@ -217,6 +227,8 @@ bool ScorePlayback::load(const std::string& musicXml) {
   numbers_.clear();
   repeats_ = false;
   ornaments_.clear();
+  fermatas_.clear();
+  caesuras_.clear();
   impl_->doc.reset();
   if (!impl_->doc.load_buffer(musicXml.data(), musicXml.size())) return false;
   const auto root = impl_->doc.document_element();
@@ -232,6 +244,32 @@ bool ScorePlayback::load(const std::string& musicXml) {
   order_ = playOrder(measures);
   repeats_ = order_.size() != measures.size();
   for (size_t k = 0; k < order_.size() && !repeats_; ++k) repeats_ = order_[k] != static_cast<int>(k);
+
+  // The fermatas and the caesuras. In a piece that goes back and ends at its
+  // Fine, the fermata there marks that end: it is held the last time alone.
+  for (const auto part : root.children("part")) {
+    std::string last;  // the note or rest before a barline
+    int index = -1;
+    for (const auto measure : part.children("measure")) {
+      ++index;
+      const bool ends = index < static_cast<int>(measures.size()) && measures[static_cast<size_t>(index)].fine &&
+                        !order_.empty() && order_.back() == index &&
+                        std::count(order_.begin(), order_.end(), index) > 1;
+      const auto hold = [&](const std::string& id, const pugi::xml_node& sign) {
+        if (!id.empty() && sign) fermatas_[id] = {timesHeld(sign.child_value()), ends};
+      };
+      for (const auto child : measure.children()) {
+        const std::string name = child.name();
+        if (name == "barline") hold(last, child.child("fermata"));
+        if (name != "note" || child.child("grace")) continue;
+        last = child.attribute("id").value();
+        for (const auto notations : child.children("notations")) {
+          hold(last, notations.child("fermata"));
+          if (notations.child("articulations").child("caesura") && !last.empty()) caesuras_.insert(last);
+        }
+      }
+    }
+  }
 
   // The ornaments, each note's neighbours taken from the key in force.
   for (const auto part : root.children("part")) {

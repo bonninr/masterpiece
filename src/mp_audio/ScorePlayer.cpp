@@ -16,17 +16,19 @@ void ScorePlayer::orderEvents(std::vector<Event>& events) {
   });
 }
 
-void ScorePlayer::play(std::vector<Event> events, double fromSeconds, std::array<int, kDirectSlots> direct) {
+void ScorePlayer::play(std::vector<Event> events, double fromSeconds, std::array<int, kDirectSlots> direct,
+                       std::vector<Hold> holds) {
   const double length = events.empty() ? 0.0 : events.back().seconds;
   {
     const juce::SpinLock::ScopedLockType l(lock_);
     events_.swap(events);
+    holds_.swap(holds);
     slots_ = direct;
     startAt_ = std::max(0.0, fromSeconds);
     restart_ = true;
     stopRequested_ = false;
   }
-  // The list replaced is freed here, outside the lock.
+  // The lists replaced are freed here, outside the lock.
   length_.store(length, std::memory_order_release);
   position_.store(std::max(0.0, fromSeconds), std::memory_order_release);
   playing_.store(true, std::memory_order_release);
@@ -87,34 +89,55 @@ void ScorePlayer::process(juce::MidiBuffer& midi, int numSamples) {
         std::lower_bound(events_.begin(), events_.end(), startAt_,
                          [](const Event& e, double t) { return e.seconds < t; }) -
         events_.begin());
+    hold_ = 0;
   }
 
+  // Rounded: 0.02 s at 48 kHz is 959.99... in floating point, and sample 960.
+  const auto sampleAt = [this](double seconds) { return static_cast<double>(std::llround(seconds * sampleRate_)); };
   // The block covers its length times the speed of the score as written;
   // an event lands in it where that time falls, the speed taken out again.
+  // Where a hold begins or ends the speed changes, and the block goes on in
+  // a second part.
   const double speed = speed_.load(std::memory_order_relaxed);
-  const double blockEnd = pos_ + numSamples * speed;
-  while (index_ < events_.size()) {
-    const Event& e = events_[index_];
-    // Rounded: 0.02 s at 48 kHz is 959.99... in floating point, and sample 960.
-    const double at = static_cast<double>(std::llround(e.seconds * sampleRate_));
-    if (at >= blockEnd) break;
-    const int offset =
-        static_cast<int>(std::clamp<int64_t>(std::llround((at - pos_) / speed), 0, numSamples - 1));
-    const int ch = std::clamp<int>(e.channel, 1, kFirstDirect + kDirectSlots - 1);
-    auto& count = held_[static_cast<size_t>((ch - 1) * 128 + (e.note & 127))];
-    if (e.on) {
-      if (count == 0) {
-        if (!send(midi, ch, e.note & 127, true, offset)) break;
-        ++heldCount_;
+  for (int done = 0; done < numSamples;) {
+    while (hold_ < holds_.size() && pos_ >= sampleAt(holds_[hold_].to)) ++hold_;
+    double pace = speed;
+    int samples = numSamples - done;
+    double end = pos_ + samples * pace;
+    if (hold_ < holds_.size()) {
+      const Hold& h = holds_[hold_];
+      const double from = sampleAt(h.from);
+      const bool within = pos_ >= from;
+      if (within) pace = speed / std::max(1.0, h.times);
+      end = pos_ + samples * pace;
+      if (const double edge = within ? sampleAt(h.to) : from; edge <= end) {
+        samples = std::clamp(static_cast<int>(std::ceil((edge - pos_) / pace - 1e-6)), 1, samples);
+        end = edge;
       }
-      if (count < 255) ++count;
-    } else if (count > 0) {
-      if (count == 1 && !send(midi, ch, e.note & 127, false, offset)) break;
-      if (--count == 0) --heldCount_;
     }
-    ++index_;
+    while (index_ < events_.size()) {
+      const Event& e = events_[index_];
+      const double at = sampleAt(e.seconds);
+      if (at >= end) break;
+      const int offset =
+          done + static_cast<int>(std::clamp<int64_t>(std::llround((at - pos_) / pace), 0, samples - 1));
+      const int ch = std::clamp<int>(e.channel, 1, kFirstDirect + kDirectSlots - 1);
+      auto& count = held_[static_cast<size_t>((ch - 1) * 128 + (e.note & 127))];
+      if (e.on) {
+        if (count == 0) {
+          if (!send(midi, ch, e.note & 127, true, offset)) break;
+          ++heldCount_;
+        }
+        if (count < 255) ++count;
+      } else if (count > 0) {
+        if (count == 1 && !send(midi, ch, e.note & 127, false, offset)) break;
+        if (--count == 0) --heldCount_;
+      }
+      ++index_;
+    }
+    pos_ = end;
+    done += samples;
   }
-  pos_ = blockEnd;
   position_.store(pos_ / sampleRate_, std::memory_order_release);
 
   if (index_ >= events_.size()) {
