@@ -343,6 +343,7 @@ The Controllers window draws a matrix controller, such as a Launchpad or an APC 
 | **Set up device** | Puts the device in the mode where Masterpiece lights its pads, now and at every organ load: the device file's messages join **On organ load** (see [Messages on organ load and unload](midi.md#messages-on-organ-load-and-unload)). Greyed when the device needs none. |
 | **Faders** | Switches a Launchpad MK2, Pro, X, Mini MK3 or Pro MK3 between the stop pads and its own fader layout. Greyed on a device whose faders sit beside the pads, such as an APC mini: those show all the time. |
 | **Add a device file...** | Reads a device file and keeps a copy in the `controllers` folder of the settings folder. |
+| **Undo** | Puts every pad and fader back as it was when the window opened. Greyed until one of them changes. |
 
 The device fills the left of the window at the largest size that fits, with the labels printed on its buttons. A pad shows the stop it works on two lines, name and footage, in its colour while the stop is on. The division of a row of stops stands at the start of the row. A fader or knob shows the name and position of its control.
 
