@@ -14,6 +14,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -115,6 +116,39 @@ public:
   }
 };
 static GrandOrgueLinesTest g_grandOrgueLines;
+
+// What moves a pipe's pitch at the organ's own tuning: PitchTuning, which adds
+// up over the organ, the windchest, the rank and the pipe. PitchCorrection
+// serves GrandOrgue's other temperaments alone. It names what the recording
+// holds already, a celeste's beat or a whole organ's high pitch (#1893).
+class GrandOrguePitchTest final : public mp::test::Test {
+public:
+  GrandOrguePitchTest() : Test("functional.grandorgue.pitch-correction", Category::Functional) {}
+  void run() override {
+    const auto centsOf = [](const std::string& text) {
+      std::vector<double> cents;
+      pugi::xml_document document;
+      if (!mp::convertGrandOrgueText(text, "", false, &document).ok) return cents;
+      for (const auto& list : document.child("Hauptwerk").children())
+        for (const auto& pipe : list.children("Pipe_SoundEngine01"))
+          cents.push_back(pipe.child("Pitch_Tempered_BaseTuningDeviation").text().as_double());
+      return cents;
+    };
+    // The same four places take one name or the other.
+    const auto at = [](const std::string& name, const char* organ, const char* chest, const char* rank, const char* pipe) {
+      std::string text = replaced(kOrgan, "ChurchName=Dorfkirche\n", "ChurchName=Dorfkirche\n" + name + "=" + organ + "\n");
+      text = replaced(text, "Name=Main\n", "Name=Main\n" + name + "=" + chest + "\n");
+      text = replaced(text, "FirstMidiNoteNumber=36\n", "FirstMidiNoteNumber=36\n" + name + "=" + rank + "\n");
+      return replaced(text, "Pipe002=", "Pipe002" + name + "=" + pipe + "\nPipe002=");
+    };
+    const std::vector<double> plain{-3.25, 0.0, 0.0};
+    MP_CHECK(centsOf(kOrgan) == plain, "a pipe's own tuning is its pitch");
+    MP_CHECK(centsOf(at("PitchCorrection", "102", "-7", "14", "15.5")) == plain, "a correction moves no pipe at the organ's own tuning");
+    const std::vector<double> tuned{1.0 + 2.0 + 4.0 - 3.25, 1.0 + 2.0 + 4.0 + 8.5, 1.0 + 2.0 + 4.0};
+    MP_CHECK(centsOf(at("PitchTuning", "1", "2", "4", "8.5")) == tuned, "a tuning counts at all four levels");
+  }
+};
+static GrandOrguePitchTest g_grandOrguePitch;
 
 class GrandOrgueDocumentTest final : public mp::test::Test {
 public:

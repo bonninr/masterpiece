@@ -257,10 +257,13 @@ bool parseColour(const std::string& text, int& r, int& g, int& b) {
   return true;
 }
 
-// Pitch in cents at one level: the tuning and the correction add.
+// Pitch in cents at one level. PitchCorrection is no part of it: GrandOrgue
+// takes it once another temperament is chosen, to place a pipe from the pitch
+// its file names. The engine here moves the recording as it sounds, and the
+// recording holds that difference already: added once more, a celeste beat
+// twice as fast and Norrfjarden played a semitone high (#1893).
 double centsAt(const Ini& ini, const std::string& section, const std::string& prefix = "") {
-  return ini.real(section, prefix + "PitchTuning", 0.0) +
-         ini.real(section, prefix + "PitchCorrection", 0.0);
+  return ini.real(section, prefix + "PitchTuning", 0.0);
 }
 
 // How many [SwitchNNN] drive an object, read as GrandOrgue reads them: none

@@ -422,7 +422,7 @@ Shown in **Advanced**.
 | **Tremulants** | Applies the organ's tremulants. | On | On, off | At once |
 | **Enclosures (swell shades)** | Applies the organ's enclosures. | On | On, off | At once |
 | **Voicing** | Applies the level and tuning of the [Voicing](organ-settings.md#voicing) page. With the box off the organ plays as recorded; the adjustments stay in the voicing sets and apply again when the box is ticked. | On | On, off | At once, for the notes that start afterwards |
-| **Play at the original organ's pitch** | Plays each pipe at the pitch it had on the original instrument; with the box off, each pipe takes a tempered pitch derived from the keyboard. Pipes without that data always use the tempered pitch. | Off | On, off | At once, for the notes that start afterwards |
+| **Play at the original organ's pitch** | Plays each pipe at the pitch it had on the original instrument; with the box off, each pipe takes a tempered pitch derived from the keyboard. Pipes without that data always use the tempered pitch. A GrandOrgue organ has no such data: in its original temperament it sounds as recorded, with the box on or off. | Off | On, off | At once, for the notes that start afterwards |
 
 ### Memory and sound
 
