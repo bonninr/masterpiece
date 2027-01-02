@@ -256,6 +256,10 @@ inline Id playerDivisionalTarget(Id divisionId, int piston) {
 }
 inline Id playerDivisionalDivision(Id target) { return target / 100; }
 inline int playerDivisionalPiston(Id target) { return static_cast<int>(target % 100); }
+// The same two by the console's manual (#1259), 0 the Pedal and 1 the first:
+// below zero, where no division is.
+inline Id divisionalOnManual(int manual, int piston) { return -(1 + manual * 100 + piston); }
+inline Id divisionalCancelOnManual(int manual) { return -(1 + manual); }
 
 // The kind of message, reduced to what a mapping needs to match on.
 // Rpn and Nrpn are received only (#921): a parameter chosen with controllers

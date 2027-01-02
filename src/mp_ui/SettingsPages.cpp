@@ -2,6 +2,7 @@
 #include "SettingsPages.h"
 
 #include "CalloutGrip.h"
+#include "CombinationsWindow.h"
 #include "MidiEventDialog.h"
 #include "OrganSettings.h"
 #include "Panels.h"
@@ -161,6 +162,27 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
       if (v.divisionId == d) return juce::String::fromUTF8(v.name.c_str());
     return TRANS("Division %1").replace("%1", juce::String(static_cast<int>(d)));
   };
+  // The same with no organ loaded, by the console's manual (divisionalOnManual).
+  const auto manual = [](int m) {
+    return m % 1000 == 0 ? TRANS("Pedal") : TRANS("Manual %1").replace("%1", juce::String(m % 1000));
+  };
+  // A strip of the mixer, as stripTarget numbers it.
+  const auto strip = [&](int of, Id which, const juce::String& what) {
+    juce::String name;
+    if (of == 0) {
+      if (const auto it = p.organModel().ranks.find(which); it != p.organModel().ranks.end())
+        name = juce::String::fromUTF8(it->second.name.c_str());
+    } else if (of == 1) {
+      name = division(which);
+    } else if (of == 3) {
+      name = TRANS("Output %1").replace("%1", juce::String(static_cast<int>(which)));
+    } else if (of == kStripMix) {
+      for (const auto& m : p.rankMixes())
+        if (m.id == which) name = juce::String::fromUTF8(m.name.c_str());
+      if (name.isEmpty()) name = TRANS("Mix %1").replace("%1", juce::String(static_cast<int>(which)));
+    }
+    return name.isEmpty() ? what : name + ": " + what;
+  };
   switch (kind) {
     case K::ConsoleNextPage: return TRANS("Page +");
     case K::ConsolePrevPage: return TRANS("Page -");
@@ -180,10 +202,13 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
     case K::PitchStep: return step(TRANS("Pitch"));
     case K::PlayerGeneral: return TRANS("General %1").replace("%1", n);
     case K::PlayerGeneralCancel: return TRANS("General cancel");
-    case K::PlayerDivisional:
-      return division(playerDivisionalDivision(id)) + ": " +
-             TRANS("Divisional %1").replace("%1", juce::String(playerDivisionalPiston(id)));
-    case K::PlayerDivisionalCancel: return division(id) + ": " + TRANS("Divisional cancel");
+    case K::PlayerDivisional: {
+      const int piston = id < 0 ? static_cast<int>((-id - 1) % 100) : playerDivisionalPiston(id);
+      return (id < 0 ? manual(static_cast<int>((-id - 1) / 100)) : division(playerDivisionalDivision(id))) + ": " +
+             TRANS("Divisional %1").replace("%1", juce::String(piston));
+    }
+    case K::PlayerDivisionalCancel:
+      return (id < 0 ? manual(static_cast<int>(-id - 1)) : division(id)) + ": " + TRANS("Divisional cancel");
     case K::PlayerReversible: return TRANS("Reversible %1").replace("%1", n);
     case K::PlayerScoped: return TRANS("Scoped piston %1").replace("%1", n);
     case K::ScopeShow: return TRANS("Show scope");
@@ -203,6 +228,8 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
     case K::StepperCurrent: return TRANS("Current frame");
     case K::StepperDigit: return TRANS("Digit %1").replace("%1", n);
     case K::StepperFrame: return TRANS("Frame %1").replace("%1", n);
+    case K::CrescendoDown: return TRANS("Crescendo") + " -";
+    case K::CrescendoUp: return TRANS("Crescendo") + " +";
     case K::DivisionalLevelUp: return TRANS("Divisional level +");
     case K::DivisionalLevelDown: return TRANS("Divisional level -");
     case K::VoicingEqPresetNext: return TRANS("EQ preset +");
@@ -228,7 +255,13 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
       return TRANS("Score");
     case K::RecorderRecord: return TRANS("Record");
     case K::RecorderPlay: return TRANS("Play");
-    case K::PairLevel: return TRANS("Output %1").replace("%1", n) + ": " + TRANS("Level");
+    case K::RankLevel: return strip(0, id, TRANS("Level"));
+    case K::DivisionLevel: return strip(1, id, TRANS("Level"));
+    case K::GroupLevel: return TRANS("Level");
+    case K::PairLevel: return strip(3, id, TRANS("Level"));
+    case K::MixLevel: return strip(kStripMix, id, TRANS("Level"));
+    case K::StripMute: return strip(stripTargetStrip(id), stripTargetLevelId(id), TRANS("Mute"));
+    case K::StripSolo: return strip(stripTargetStrip(id), stripTargetLevelId(id), TRANS("Solo"));
     case K::MasterVolume: return TRANS("Master volume");
     case K::VolumeDown: return TRANS("Master volume -");
     case K::VolumeUp: return TRANS("Master volume +");
@@ -241,7 +274,11 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
     case K::MetronomeTempo: return step(TRANS("Metronome tempo"));
     case K::MetronomeBeats: return step(TRANS("Metronome beats"));
     case K::Panic: return TRANS("All notes off");
-    default: return MidiEventDialog::targetName(p, kind, id);
+    case K::Switch:
+    case K::ContinuousControl:
+    case K::Keyboard:
+    case K::RouteKeyboard: return MidiEventDialog::targetName(p, kind, id);
+    default: return {};
   }
 }
 
@@ -266,6 +303,31 @@ MidiListPanel::MidiListPanel(MasterpieceProcessor& p, Of of) : proc_(p), of_(of)
                                "scoped pistons in Combinations stay as they are now, so a console's pistons are set up once. "
                                "A change on one organ is every organ's."));
   sameCounts_.onClick = [this] { proc_.setSharedPistonCounts(sameCounts_.getToggleState()); };
+  if (of_ == Of::CombinationButtons) {
+    const auto count = [this](Pistons kind, const juce::String& name, const juce::String& fewer, const juce::String& more) {
+      counts_.push_back(std::make_unique<Count>());
+      auto& c = *counts_.back();
+      c.kind = kind;
+      c.name = name;
+      addAndMakeVisible(c.label);
+      c.label.setColour(juce::Label::textColourId, kText);
+      c.label.setMinimumHorizontalScale(0.7f);
+      addAndMakeVisible(c.fewer);
+      addAndMakeVisible(c.more);
+      c.fewer.setTooltip(fewer);
+      c.more.setTooltip(more);
+      c.fewer.onClick = [this, kind] { step(kind, -1); };
+      c.more.onClick = [this, kind] { step(kind, 1); };
+    };
+    count(Pistons::Generals, TRANS("Generals"), TRANS("Show fewer generals"), TRANS("Show more generals"));
+    count(Pistons::Frames, TRANS("Frames"), TRANS("Show ten frames fewer"), TRANS("Show ten frames more"));
+    count(Pistons::Divisionals, TRANS("Divisionals"), TRANS("Show fewer divisionals on each division"),
+          TRANS("Show more divisionals on each division"));
+    count(Pistons::Reversibles, TRANS("Reversibles"), TRANS("Show ten reversibles fewer"),
+          TRANS("Show ten reversibles more"));
+    count(Pistons::Scoped, TRANS("Scoped pistons"), TRANS("Show ten scoped pistons fewer"),
+          TRANS("Show ten scoped pistons more"));
+  }
   if (of_ == Of::ProgramButtons) {
     addAndMakeVisible(volumeLabel_);
     volumeLabel_.setText(TRANS("Volume buttons"), juce::dontSendNotification);
@@ -352,8 +414,32 @@ juce::String MidiListPanel::signature() const {
   return s;
 }
 
+void MidiListPanel::showCounts() {
+  sameCounts_.setToggleState(proc_.sharedPistonCounts(), juce::dontSendNotification);
+  for (auto& c : counts_) {
+    const int now = pistonCount(proc_, c->kind);
+    c->label.setText(c->name + ": " + juce::String(now), juce::dontSendNotification);
+    c->fewer.setEnabled(now > (c->kind == Pistons::Generals || c->kind == Pistons::Divisionals ? 1 : 0));
+    c->more.setEnabled(now < mostPistons(c->kind));
+  }
+}
+
+void MidiListPanel::step(Pistons kind, int direction) {
+  std::set<std::pair<int, Id>> before;
+  for (const auto& r : all_) before.insert({static_cast<int>(r.kind), r.id});
+  stopLearning();
+  stepPistonCount(proc_, kind, direction);
+  fill();
+  // What is new comes into sight, its first row last.
+  for (int i = getNumRows(); --i >= 0;) {
+    const auto& r = shown_[static_cast<size_t>(i)];
+    if (before.count({static_cast<int>(r.kind), r.id}) == 0) list_.scrollToEnsureRowIsOnscreen(i);
+  }
+}
+
 void MidiListPanel::fill() {
   filled_ = signature();
+  showCounts();
   all_.clear();
   using K = MidiTargetKind;
   std::set<std::pair<int, Id>> listed;
@@ -411,10 +497,18 @@ void MidiListPanel::fill() {
     for (Id d = 0; d <= 9; ++d) add(K::StepperDigit, d);
     for (int n = 0; n < proc_.frameButtons(); ++n) add(K::StepperHundred, n);
     section = TRANS("Divisionals");
-    for (const auto& d : pc.divisions()) {
-      for (int n = 1; n <= pc.divisionalCount(); ++n) add(K::PlayerDivisional, playerDivisionalTarget(d.divisionId, n));
-      add(K::PlayerDivisionalCancel, d.divisionId);
-    }
+    // By the console's manuals before an organ is loaded, as its file keeps
+    // them for every organ (#1259).
+    if (proc_.loadedOrganFile() == juce::File())
+      for (int m = 0; m <= kManualsWithNoOrgan; ++m) {
+        for (int n = 1; n <= pc.divisionalCount(); ++n) add(K::PlayerDivisional, divisionalOnManual(m, n));
+        add(K::PlayerDivisionalCancel, divisionalCancelOnManual(m));
+      }
+    else
+      for (const auto& d : pc.divisions()) {
+        for (int n = 1; n <= pc.divisionalCount(); ++n) add(K::PlayerDivisional, playerDivisionalTarget(d.divisionId, n));
+        add(K::PlayerDivisionalCancel, d.divisionId);
+      }
     add(K::DivisionalLevelDown);
     add(K::DivisionalLevelUp);
     add(K::PedalCombinationsCoupled, kPedalCouplerTarget, true);
@@ -424,6 +518,9 @@ void MidiListPanel::fill() {
     for (int n = 1; n <= pc.scopedCount(); ++n) add(K::PlayerScoped, n);
     add(K::ScopeShow, 0, true);
     add(K::ScopeSet, 0, true);
+    section = TRANS("Crescendo");
+    add(K::CrescendoDown);
+    add(K::CrescendoUp);
   } else if (of_ == Of::OrganPedals) {
     section = TRANS("Expression pedals");
     for (Id id : expressionShoes(proc_.organModel()))
@@ -476,7 +573,7 @@ void MidiListPanel::fill() {
   if (of_ == Of::ProgramButtons || of_ == Of::CombinationButtons) {
     section = TRANS("Other");
     for (const auto& b : std::as_const(proc_).midiMap().bindings())
-      if (MidiMap::isConsoleTarget(b.targetKind) &&
+      if ((MidiMap::isConsoleTarget(b.targetKind) || MidiMap::isDivisionalPiston(b.targetKind)) &&
           MidiMap::isCombinationTarget(b.targetKind) == (of_ == Of::CombinationButtons))
         add(b.targetKind, b.targetId);
   }
@@ -646,7 +743,11 @@ void MidiListPanel::showState() {
   turn_.setEnabled(learning ? inTurn_ : getNumRows() > 0);
   skip_.setEnabled(learning && inTurn_ && armed_ + 1 < getNumRows());
   clear_.setEnabled(one && !learning && mapping(shown_[static_cast<size_t>(row)]).isNotEmpty());
-  window_.setEnabled(one && !learning);
+  // A divisional by its manual has no lamp and no key to set: those are the
+  // organ's.
+  window_.setEnabled(one && !learning &&
+                     !(MidiMap::isDivisionalPiston(shown_[static_cast<size_t>(row)].kind) &&
+                       shown_[static_cast<size_t>(row)].id < 0));
   pedal_.setEnabled(one && !learning);
   clearAll_.setEnabled(!learning && !all_.empty());
   juce::String text;
@@ -687,9 +788,29 @@ void MidiListPanel::resized() {
   auto top = r.removeFromTop(kRow);
   filter_.setBounds(top.removeFromLeft(juce::jmin(240, top.getWidth() / 2)).reduced(0, 1));
   top.removeFromLeft(8);
-  mappedOnly_.setBounds(top.removeFromLeft(140));
-  if (sameCounts_.isVisible()) sameCounts_.setBounds(top);
+  mappedOnly_.setBounds(top.removeFromLeft(roomFor(mappedOnly_, 140, kRow)));
+  if (sameCounts_.isVisible()) {
+    // On a line of its own where the window is narrow.
+    if (top.getWidth() < roomFor(sameCounts_, 0, kRow)) top = r.removeFromTop(kRow);
+    sameCounts_.setBounds(top);
+  }
   r.removeFromTop(6);
+  // The numbers of the buttons, as many to a row as fit.
+  if (!counts_.empty()) {
+    constexpr int kStep = 30, kBetween = 18;
+    auto line = r.removeFromTop(kRow);
+    for (auto& c : counts_) {
+      const int wanted = narrowWidth(c->label.getFont(), c->name + ": 100") + c->label.getBorderSize().getLeftAndRight() + 1;
+      const int name = juce::jmin(juce::jmax(90, wanted), r.getWidth() - 2 * kStep - 4);
+      if (line.getWidth() < name + 2 * kStep + 4) line = r.removeFromTop(kRow + 4).withTrimmedTop(4);
+      c->label.setBounds(line.removeFromLeft(name));
+      c->fewer.setBounds(line.removeFromLeft(kStep).reduced(0, 1));
+      line.removeFromLeft(4);
+      c->more.setBounds(line.removeFromLeft(kStep).reduced(0, 1));
+      line.removeFromLeft(kBetween);
+    }
+    r.removeFromTop(6);
+  }
   // The buttons on one row, or two in a narrow window.
   std::vector<std::pair<juce::TextButton*, int>> buttons = {{&learn_, 90}, {&turn_, 130}, {&skip_, 80},
                                                             {&clear_, 90}, {&window_, 140}, {&clearAll_, 100}};

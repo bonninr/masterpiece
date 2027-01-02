@@ -18,6 +18,13 @@
 
 namespace mp::ui {
 
+// How many of the player's buttons there are, and a step fewer or more of
+// them: here, and in Settings > MIDI > Combination buttons (#1910).
+enum class Pistons : int { Generals, Divisionals, Reversibles, Scoped, Frames };
+int pistonCount(const MasterpieceProcessor& p, Pistons kind);
+int mostPistons(Pistons kind);
+void stepPistonCount(MasterpieceProcessor& p, Pistons kind, int direction);
+
 // A button that also answers a right-click, which is where its MIDI mapping
 // lives.
 class PistonButton : public juce::TextButton {

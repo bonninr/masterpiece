@@ -338,12 +338,15 @@ What the console's buttons do in the program, the same on every organ: panic, th
 
 ![The Combination buttons page](../images/general-combination-buttons.png)
 
-The buttons of the combinations: Set, the generals, the divisionals, the reversibles, the scoped pistons and the sequencer, in a list of the same kind. **Learn in turn** teaches a row of pistons in one go: press them one after another.
+The buttons of the combinations: Set, the generals, the sequencer, the divisionals, the reversibles, the scoped pistons and the two of the crescendo, in a list of the same kind. **Learn in turn** teaches a row of pistons in one go: press them one after another.
+
+You can set the console up here before you load the first organ. The list then names the divisionals by manual, **Pedal** and **Manual 1** to **Manual 5**. The button you learn for **Manual 1: Divisional 2** presses the second divisional of the first manual on every organ. It replaces the button an organ used before. An organ with a copy of its own keeps that copy.
 
 The buttons are the same on every organ. An organ on which a button does something else can keep a copy of its own: learn it with that organ loaded, then **Save for this organ**. The buttons as they were stay for the other organs. **Delete this organ's copy** goes back to them.
 
 | Control | What it does | Default | Range or options | Takes effect and storage |
 |---|---|---|---|---|
+| **Generals**, **Frames**, **Divisionals**, **Reversibles** and **Scoped pistons**, each with its number, **-** and **+** | How many of each this list and the [Combinations window](playing.md#the-combinations-window) show. **-** and **+** take the same steps in both. A button no longer shown keeps its mapping and its registration. | 10, 0, 5, 0, 0 | 1 to 100, 0 to 100, 1 to 20, 0 to 100, 0 to 100 | At once. Each organ keeps its numbers with its combinations. Every organ has the same while **Same combination buttons on every organ** is on, and a change with no organ loaded turns that tick on. **Frames** is the same on every organ (global file key `framebuttons`). |
 | **Same combination buttons on every organ** | The numbers of generals, divisionals, reversibles and scoped pistons in the Combinations window stay as they are now on every organ, so a console's pistons are set up once. A change on one organ is every organ's. | Off | On, off | At once. Global file key `sharedpistoncounts <generals> <divisionals> <reversibles> <scoped>`, written only while on. |
 
 ### Console MIDI {#messages-to-the-console}
@@ -638,7 +641,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `midioutput` | The name of a ticked MIDI output port, a line each. A port that is not plugged in keeps its name. | **MIDI outputs** |
 | `scorepage` | `<kind> <channel> <next> <before>`. | **Score app** on the Console MIDI page |
 | `midifeedback`, `midifeedbackvalues`, `midisendsholdecho` | The echo switch, its lit and unlit values, and the leave-out switch. | The **Keyboards** and **Combination buttons** pages |
-| `newkeyboardsignorevelocity`, `sharedpistoncounts` | Velocity for manuals mapped from now on (written only while off); the shared numbers of generals, divisionals and reversibles (written only while on). | The **Keyboards** and **Combination buttons** pages |
+| `newkeyboardsignorevelocity`, `sharedpistoncounts`, `consoledivisionals` | Velocity for manuals mapped from now on (written only while off); the shared numbers of generals, divisionals and reversibles (written only while on); the divisionals learned with no organ loaded, each as its manual times 100 plus its piston. | The **Keyboards** and **Combination buttons** pages |
 | `combinationsfolded` | The folded sections of the Combinations window: 1 the generals, 2 the divisionals, 4 the reversibles, 8 the scoped pistons, added together. Written when not 0. | The headings of the Combinations window |
 | `framebuttons` | The numbered frame buttons the Combinations window shows, 10 to 100 in tens. Written when not 0. | **Frames**, **-** and **+** in the Combinations window |
 | `learnalsosends` | `1`. Written only while on. | The learn option of an object's MIDI window |
