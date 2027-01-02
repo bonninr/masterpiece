@@ -6,7 +6,7 @@ ODF="$PWD/two/OrganDefinitions/TwoScreens.Organ_Hauptwerk_xml"; CONSOLE='"Master
 # "wayland": GNOME's Wayland session with two monitors, the program in it through Xwayland. The script starts itself again inside it.
 if [ $WM = wayland ] && [ -z "$INSIDE" ]; then
   export INSIDE=1 XDG_RUNTIME_DIR=$(mktemp -d); chmod 700 $XDG_RUNTIME_DIR
-  exec timeout 800 mutter --wayland --headless --virtual-monitor 1600x900 --virtual-monitor 1600x900 -- bash "$0" $WM "$@" 2> "$O/mutter.err"
+  exec timeout 1200 mutter --wayland --headless --virtual-monitor 1600x900 --virtual-monitor 1600x900 -- bash "$0" $WM "$@" 2> "$O/mutter.err"
 fi
 prop() { timeout 5 xprop "$@" 2>/dev/null < /dev/null; }
 desktop() { # a window manager for the display that is there
@@ -86,17 +86,26 @@ scenes() {
 }
 max() { wmctrl -i -r $main -b $1,maximized_vert,maximized_horz; sleep 1; }
 # What the window goes through as it starts: each change of its size and state, for about four seconds.
-trace() { local w n l; for i in $(seq 50); do w=$(win '"Masterpiece'); [ -n "$w" ] && { n="$(box $w) $(state $w)"; [ "$n" != "$l" ] && echo "$WM | $N | at the start | $n"; l=$n; }; sleep 0.05; done; }
+trace() { local w n l; for i in $(seq 50); do w=$(win '"Masterpiece'); [ -n "$w" ] && { n="$(box $w) $(state $w)"; [ "$n" != "$l" ] && echo "$WM | $N | at the start | $1 | $n"; l=$n; }; sleep 0.05; done; }
 # Maximised, once through full screen, closed and started again; then closed in full screen and started again. The window comes back
 # maximised each time, and has its own size once it is no longer maximised.
 again() {
   local a i j k t s="$HOME/.config/Masterpiece/window.txt"; rm -f "$s"
   start "$ODF"; a=$(box $main); max add; i="$(box $main) $(state $main)"; key F11; key F11; j="$(box $main) $(state $main)"; stop; k=$(cat "$s")
-  case $WM in mutter|wayland) trace & t=$! ;; esac
+  case $WM in mutter|wayland) trace "after full screen" & t=$! ;; esac
   start "$ODF"; [ -n "$t" ] && wait $t
   say "maximised, through full screen, started again | own size $a | maximised $i | back from full screen $j | saved $k | the new start $(box $main) $(state $main) | no longer maximised $(max remove; box $main)"
   max add; key F11; stop; k=$(cat "$s"); start "$ODF"
   say "closed in full screen, started again | saved $k | the new start $(box $main) $(state $main) | no longer maximised $(max remove; box $main)"; stop
+}
+# Closed and started again, twice maximised and twice in a window: the state, the place and the own size stay. WAYS: the ways to start.
+restart() {
+  local r t s="$HOME/.config/Masterpiece/window.txt" way="way ${MP_START:-0}"; rm -f "$s"
+  start "$ODF"; r="own $(box $main)"; max add; r="$r | maximised $(box $main)"; stop
+  start "$ODF"; r="$r | again $(box $main) $(state $main)"; stop
+  trace "$way" & t=$!; start "$ODF"; wait $t; r="$r | again $(box $main) $(state $main)"; max remove; say "$way | maximised | $r | no longer maximised $(box $main)"
+  wmctrl -i -r $main -e 0,200,150,1000,600; sleep 1; r="placed $(box $main)"; stop
+  start "$ODF"; r="$r | again $(box $main)"; stop; start "$ODF"; say "$way | in a window | $r | again $(box $main) $(state $main)"; stop
 }
 # The console closed with Settings open beside it: the question is answered, and the program ends by itself.
 closing() {
@@ -117,7 +126,7 @@ done
 if [ $WM = wayland ]; then echo "display $DISPLAY"; for i in $(seq 40); do prop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep 0.25; done
 else export DISPLAY=:77; Xvfb $DISPLAY -screen 0 1600x900x24 > /dev/null 2>&1 & xpid=$!; sleep 1.5; export DISPLAY=:77; desktop; fi
 # The program from before runs the last two scenes alone.
-for a in "$@"; do N=${a%%=*}; P=${a#*=}; export HOME=$RT/home-$N; [ $N = before ] || scenes; again; closing; done
+for a in "$@"; do N=${a%%=*}; P=${a#*=}; export HOME=$RT/home-$N; [ $N = before ] || scenes; again; closing; for w in ${WAYS:-0}; do export MP_START=${w#0}; restart; done; unset MP_START; done
 [ $WM = wayland ] || { kill $wpid $xpid; sleep 1; }
 # Two screens side by side: the console goes to the second one, the page "Right jamb" has a window of its own on the first.
 X=2400

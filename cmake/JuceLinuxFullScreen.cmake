@@ -35,6 +35,10 @@ if(NOT contents MATCHES "askForFullScreen")
 
         if (windowH == 0
 ]=])
+  # Whether the window is maximised: asked with each step it takes.
+  set(state [=[
+        fullScreen = XWindowSystem::getInstance()->isFullScreen (windowH);
+]=])
   # A window about to be shown.
   set(show [=[
     void setVisible (bool shouldBeVisible) override
@@ -45,7 +49,7 @@ if(NOT contents MATCHES "askForFullScreen")
     if (enableOrDisable)
         comp->setBounds (getDisplays().getDisplayForRect (comp->getScreenBounds())->logicalBounds.getSmallestIntegerContainer());
 ]=])
-  foreach(part tie move show kiosk)
+  foreach(part tie move state show kiosk)
     string(FIND "${contents}" "${${part}}" at)
     string(FIND "${contents}" "${${part}}" last REVERSE)
     if(at EQUAL -1 OR NOT at EQUAL last)
@@ -106,6 +110,20 @@ if(NOT contents MATCHES "askForFullScreen")
         return isStep;
     }
 
+    // Openbox takes a maximised window back in steps: it has the size of the screen at first, and is
+    // marked as maximised last. Until then it counts as maximised: its own size is another one.
+    Rectangle<int> sizeOfFirstStep;
+
+    bool isMaximisedNow()
+    {
+        const auto isMarked = XWindowSystem::getInstance()->isFullScreen (windowH);
+
+        if (isMarked || physicalBounds.withZeroOrigin() != sizeOfFirstStep)
+            sizeOfFirstStep = {};
+
+        return isMarked || ! sizeOfFirstStep.isEmpty();
+    }
+
     // Whether a window's list of states, or the desktop's list of what it can do, names full screen.
     static bool namesFullScreen (::Window window, const char* list)
     {
@@ -139,6 +157,7 @@ if(NOT contents MATCHES "askForFullScreen")
     {
         // The desktop has ended it already: the window stays where it is now.
         const auto isOver = ! on && lastStep.has_value() && ! namesFullScreen (windowH, "_NET_WM_STATE");
+        sizeOfFirstStep = {};
 
         if (on)
         {
@@ -151,6 +170,9 @@ if(NOT contents MATCHES "askForFullScreen")
             // the one it has otherwise.
             if (! isOver)
             {
+                if (wasMaximised)
+                    sizeOfFirstStep = physicalBounds.withZeroOrigin();
+
                 const ScopedValueSetter<bool> scope { inConfigureNotifyHandler, true };
                 forceSetBoundsPhysical (boundsBeforeFullScreen, wasMaximised);
             }
@@ -192,6 +214,9 @@ if(NOT contents MATCHES "askForFullScreen")
   string(REPLACE "${move}" "${move}            || isFullScreenStep()
 " contents "${contents}")
 
+  string(REPLACE "${state}" "        fullScreen = isMaximisedNow();
+" contents "${contents}")
+
   string(REPLACE "${show}" "${show}        // Full screen may have begun or ended since this window was made.
         if (shouldBeVisible)
             updateTransientFor();
@@ -214,5 +239,44 @@ if(NOT contents MATCHES "askForFullScreen")
         peer->updateOtherWindows();
 ]=] contents "${contents}")
 
+  # The experiment: 2 sends no size along with the request, 5 marks the window before it is shown.
+  set(first [=[
+        setMinimised (false);
+
+        if (fullScreen != shouldBeFullScreen)
+        {
+            const auto usingNativeTitleBar = ((getStyleFlags() & windowHasTitleBar) != 0);
+]=])
+  string(FIND "${contents}" "${first}" at)
+  if(at EQUAL -1)
+    message(FATAL_ERROR "first does not fit")
+  endif()
+  string(REPLACE "${first}" [=[
+        const auto ways = SystemStats::getEnvironmentVariable ("MP_START", {});
+
+        if (ways.containsChar ('5') && shouldBeFullScreen)
+        {
+            auto* symbols = X11Symbols::getInstance();
+            auto* display = XWindowSystem::getInstance()->getDisplay();
+            XWindowSystemUtilities::ScopedXLock xLock;
+            XWindowAttributes attributes;
+
+            if (symbols->xGetWindowAttributes (display, windowH, &attributes) && attributes.map_state == IsUnmapped)
+            {
+                const ::Atom marks[] { XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_MAXIMIZED_HORZ"),
+                                       XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE_MAXIMIZED_VERT") };
+                symbols->xChangeProperty (display, windowH, XWindowSystemUtilities::Atoms::getCreating (display, "_NET_WM_STATE"),
+                                          XA_ATOM, 32, PropModeReplace, reinterpret_cast<const unsigned char*> (marks), 2);
+                Logger::writeToLog ("start: marked before it is shown");
+            }
+        }
+
+        setMinimised (false);
+
+        if (fullScreen != shouldBeFullScreen)
+        {
+            const auto usingNativeTitleBar = ((getStyleFlags() & windowHasTitleBar) != 0);
+            const ScopedValueSetter<bool> scope { inConfigureNotifyHandler, inConfigureNotifyHandler || (ways.containsChar ('2') && usingNativeTitleBar && shouldBeFullScreen) };
+]=] contents "${contents}")
   file(WRITE "${source}" "${contents}")
 endif()

@@ -1212,10 +1212,15 @@ private:
     devices_->addMidiInputDeviceCallback(in.identifier, route.get());
     routes_.push_back({in.identifier, std::move(route)});
   }
+  static bool startWay(char c) {
+    static const auto ways = juce::SystemStats::getEnvironmentVariable("MP_START", {});
+    return ways.containsChar(c);
+  }
   struct DocWindow : juce::DocumentWindow {
+    juce::String savedState;
     DocWindow(mp::MasterpieceProcessor& p, juce::AudioDeviceManager& dm)
         : DocumentWindow("Masterpiece " MP_BUILD_LABEL, juce::Colour(0xff15171c),
-                         allButtons),
+                         allButtons, !startWay('1')),
           devices_(dm) {
       auto* ed = new mp::ui::MasterpieceEditor(p);
       // The editor must not reach for hardware itself; the application owns
@@ -1315,7 +1320,9 @@ private:
       centreWithSize(getWidth(), getHeight());
       // Where it was last time (#53), unless no screen shows it any more: a
       // second monitor unplugged must not leave the window off every screen.
+      if (startWay('1')) addToDesktop();
       const auto saved = windowStateFile().loadFileAsString();
+      savedState = saved;
       if (saved.isNotEmpty() && restoreWindowStateFromString(saved) &&
           juce::Desktop::getInstance().getDisplays().getDisplayForPoint(getBounds().getCentre()) == nullptr)
         centreWithSize(getWidth(), getHeight());
@@ -1512,6 +1519,14 @@ private:
       void timerCallback() override {
         auto* ed = window.editor_;
         if (ed == nullptr || window.isMinimised()) return;
+        if (startWay('3') && window.savedState.isNotEmpty() && window.getPeer() != nullptr) {
+          const auto f = window.getPeer()->getFrameSizeIfPresent();
+          if (f && (*f).getTop() > 0) {
+            juce::Logger::writeToLog("start: again " + window.savedState + " | now " + window.getBounds().toString());
+            window.restoreWindowStateFromString(window.savedState);
+            window.savedState.clear();
+          }
+        }
         bool covers = true;
         if (ed->fullScreen()) {
           const auto bounds = window.getScreenBounds();

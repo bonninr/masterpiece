@@ -73,11 +73,7 @@ struct Desk {
   // Where the X server has the window now.
   juce::Rectangle<int> placeOf(const juce::Component& window) const {
     sync();
-    ::Window rootOf = 0;
-    int px = 0, py = 0;
-    unsigned w = 0, h = 0, border = 0, depth = 0;
-    x->xGetGeometry(display, handle(window), &rootOf, &px, &py, &w, &h, &border, &depth);
-    return {px, py, (int)w, (int)h};
+    return askPlace(display, handle(window));
   }
 
   // The window this one is tied to, or 0.
@@ -97,8 +93,7 @@ struct Desk {
     const auto end = juce::Time::getMillisecondCounter() + (juce::uint32)ms;
     while (!there()) {
       if (juce::Time::getMillisecondCounter() > end) return false;
-      if (juce::detail::dispatchNextMessageOnSystemQueue(true)) continue;
-      juce::Thread::sleep(2);
+      if (!juce::detail::dispatchNextMessageOnSystemQueue(true)) juce::Thread::sleep(2);
       sync();
     }
     return true;
@@ -127,9 +122,18 @@ struct Desk {
 private:
   Atom atom(const char* name) const { return x->xInternAtom(display, name, False); }
   ::Window root() const { return x->xRootWindow(display, x->xDefaultScreen(display)); }
+  juce::Rectangle<int> askPlace(::Display* on, ::Window window) const {
+    ::Window rootOf = 0;
+    int px = 0, py = 0;
+    unsigned w = 0, h = 0, border = 0, depth = 0;
+    x->xGetGeometry(on, window, &rootOf, &px, &py, &w, &h, &border, &depth);
+    return {px, py, (int)w, (int)h};
+  }
   // Everything the program has sent is at the X server, and its answers here.
+  // The program's side asks a question: JUCE serves the events that come with
+  // an answer, and those that come with XSync only after its next question.
   void sync() const {
-    x->xSync(juce::XWindowSystem::getInstance()->getDisplay(), False);
+    (void)askPlace(juce::XWindowSystem::getInstance()->getDisplay(), root());
     x->xSync(display, False);
   }
   void set(::Window window, const char* list, const std::vector<Atom>& names) const {
@@ -250,10 +254,16 @@ public:
       desktop.setKioskModeComponent(nullptr, false);
       MP_CHECK(console.getBounds() == large, "the maximised window is back");
       MP_CHECK(saved().startsWith("fs " + own.toString()), "and saved as before");
+      // Openbox gives it the size of the screen first, and marks it as maximised last.
+      const auto step = screen.translated(0, 19);
+      desk.mark(console, Desk::State::Plain);
+      desk.place(console, step);
+      MP_CHECK(desk.comes([&] { return console.getBounds() == step; }), "a step on the way back");
+      MP_CHECK(saved().startsWith("fs " + own.toString()), "is no place of its own");
       desk.mark(console, Desk::State::Maximised);
       desk.place(console, large);
-      (void)desk.comes([] { return false; }, 200);
-      MP_CHECK(saved().startsWith("fs " + own.toString()), "also once the desktop has put it back");
+      MP_CHECK(desk.comes([&] { return console.getBounds() == large; }), "the desktop has put it back");
+      MP_CHECK(saved().startsWith("fs " + own.toString()), "and it is saved as before full screen");
       desk.mark(console, Desk::State::Plain);
       desk.place(console, own);
       MP_CHECK(desk.comes([&] { return console.getBounds() == own; }), "no longer maximised");
