@@ -296,8 +296,6 @@ void WizardPanel::keepChannels() {
   for (int role = 0; role < kRoles; ++role)
     if (const int channel = roleChannels_[static_cast<size_t>(role)].getSelectedId() - 1; channel >= 1)
       proc_.setDefaultConsoleChannel(role, channel);
-  // The organ loaded now plays by them too, unless it has its own.
-  proc_.applyDefaultConsoleNow();
 }
 
 void WizardPanel::choosePreset(size_t index) {
@@ -447,13 +445,7 @@ void WizardPanel::finish(bool testSound) {
   // An installation set up here has been asked for its channels.
   // Keyboards only: the defaults stay as the player left them.
   proc_.setConsoleAsked();
-  // The organ loaded already, from the command line, plays by the channels
-  // set here at once, unless it has its own: they reached it only at the
-  // next start.
-  if (!keyboardsOnly_) {
-    proc_.applyDefaultConsoleNow();
-    proc_.saveGlobalDefaults();
-  }
+  if (!keyboardsOnly_) proc_.saveGlobalDefaults();
   if (onFinished) onFinished();
   // Skipped or finished, the first organ is measured, on every platform.
   if (!keyboardsOnly_ && automaticSetupOffered() && onCheckPerformance) onCheckPerformance();

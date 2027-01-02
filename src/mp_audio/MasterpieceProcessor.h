@@ -204,11 +204,16 @@ public:
   }
   // The output pairs, each change under the audio lock. The count keeps each
   // remaining pair's channels; a new pair takes the two after the highest in
-  // use. A rank sent to a pair or a speaker group that is gone goes to pair 1.
+  // use. A rank sent to a pair or a speaker group that is gone follows the
+  // default destination; a pair that is back has its ranks again.
   void setPairCount(int pairs);
   // One pair's device channels, counted from 0, and whether it is mono.
   void setPairLayout(int busId, bool mono, std::vector<int> channels);
   void setSpeakerGroups(std::vector<BusGroup> groups);
+  // The number for a new one: no group has it, and no organ's file sends a
+  // rank to it. With the number of one removed it would take over the ranks
+  // other organs had there (D#1909).
+  int nextSpeakerGroupId() const;
   // A speaker group's name, shown in place of its number (#1363).
   void setSpeakerGroupName(int groupId, std::string name);
   // Each rank's destination: a pair, or a speaker group by its id.
@@ -1272,10 +1277,16 @@ public:
   // divisions at once.
   // The player's own console, for every organ: which channel the pedal and
   // each manual come in on, by role -- 0 the pedal, 1 the first manual and
-  // so on, as each organ numbers its keyboards. An organ with no channels
-  // saved for it starts from this; one with its own keeps them. Empty means
-  // each organ uses its own default channels.
+  // so on, as each organ numbers its keyboards. An organ with no channels of
+  // its own plays on these, the one loaded at once when they change; one with
+  // its own keeps them. Empty means each organ uses its own default channels.
   const std::map<int, int>& defaultConsole() const { return defaultConsole_; }
+  // Whether the organ loaded has no channels of its own. Its file holds none
+  // then: a copy of the day it was first opened kept its manuals on channels
+  // that Settings no longer named (D#1909).
+  bool keyboardsFollowDefault() const;
+  // Its own channels dropped: it plays on the default ones again. Message thread.
+  void followDefaultChannels();
   // Whether the player has been asked for the default console's channels
   // since a MIDI device plays only what is set for it (#942): an
   // installation from before that never was, and its console went silent.
@@ -1284,32 +1295,18 @@ public:
     consoleAsked_ = true;
     writeGlobalFile();
   }
-  // The default console played by the organ loaded now, when it has no
-  // channels of its own: as a load does, so channels set while it plays
-  // need no reload. Nothing is saved for the organ.
-  void applyDefaultConsoleNow();
   // Takes the loaded organ's current assignment as the default, and saves it.
   void useChannelsAsDefaultConsole();
   void clearDefaultConsole();
   // One role's default channel, set with no organ loaded (#634); 0 takes the
   // role out of the default.
-  void setDefaultConsoleChannel(int role, int channel) {
-    if (role < 0 || role >= 16) return;
-    if (channel >= 1 && channel <= 16) defaultConsole_[role] = channel;
-    else defaultConsole_.erase(role);
-    writeGlobalFile();
-  }
+  void setDefaultConsoleChannel(int role, int channel);
   // The device each role's channel comes from, by the name the MIDI map gives
   // it ("Launchpad Mini MK3-1" for the second of two); none means any device.
   // A console with controllers beside its keyboards names the keyboards'
   // interface here, so the controllers' notes play no manual (#942).
   const std::map<int, std::string>& defaultConsoleDevices() const { return defaultConsoleDevice_; }
-  void setDefaultConsoleDevice(int role, const std::string& name) {
-    if (role < 0 || role >= 16) return;
-    if (!name.empty()) defaultConsoleDevice_[role] = name;
-    else defaultConsoleDevice_.erase(role);
-    writeGlobalFile();
-  }
+  void setDefaultConsoleDevice(int role, const std::string& name);
   // The console's expression pedals, for every organ (#1389, ConsolePedals.h):
   // pedal n, 1-based, works each organ's n-th swell shoe unless the organ maps
   // that shoe itself. Kept in the console file. Message thread.
@@ -4279,7 +4276,13 @@ private:
   void writeConsolePedals(const MidiMap& console, const MidiMap& previous);
   bool consoleAsked_ = false;          // see consoleAsked
   std::map<int, std::string> defaultConsoleDevice_;  // role -> device name
-  void applyDefaultConsole();
+  // The rows the default gives this organ's keyboards, their devices numbered
+  // by `devices`, and whether `rows` are those.
+  std::vector<MidiMap::KeyboardBinding> defaultConsoleRows(MidiDeviceMap& devices) const;
+  bool onDefaultChannels(const std::vector<MidiMap::KeyboardBinding>& rows, MidiDeviceMap devices) const;
+  void changeDefaultConsole(const std::function<void()>& change);
+  // These rows and no others. Under the audio lock.
+  void placeKeyboards(const std::vector<MidiMap::KeyboardBinding>& rows);
   // Switches that swap a stop's rank for its alternate and re-sound held
   // notes when they do, with the stops concerned; and the switch state just
   // before the latest change, which says what was sounding.

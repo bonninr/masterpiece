@@ -283,8 +283,9 @@ The keyboards of the loaded organ.
 |---|---|---|---|
 | **Keyboards** heading, then one row for each playable keyboard of the loaded organ | The keyboard's name, what plays it, one line per entry (`Any device  ch 2  keys C2 (36) to C7 (96)`), or **No MIDI device plays it**, and **MIDI window...**, which opens the [dialog for the manual](midi.md#the-dialog-for-one-manual). In a plugin a keyboard with no entry reads **Default (channel N)**. | | Both |
 | Shared line | When two keyboards answer one channel, a line **Shared -- Channel N: name, name** names them. One keyboard can play two divisions this way. When a keyboard's channel already plays another, a line says which channel to choose to play both. | | Both |
+| Line under the rows, with **Use default** | Where the channels come from: **The default channels: Settings > MIDI > Keyboards**, or **Channels of its own, saved with this organ**. **Use default** puts the keyboards back on the [default channels](midi.md#default-channels), which they follow from then on. | At once | Both |
 | **Manual buttons** | The controls that bring a manual to another keyboard, one line each, or **No controls yet.** **Learn manual buttons...** lists the manuals; choosing one opens its dialog at the **Controls** tab. | At once. Saved with the organ's MIDI mapping. | Advanced |
-| **Clear all mappings** | Removes this organ's own mapping: its keyboards, pedals, stops and controls. What the console does on every organ stays. | At once | Advanced |
+| **Clear all mappings** | Removes this organ's own mapping: its keyboards, pedals, stops and controls. The keyboards go back to the default channels. What the console does on every organ stays. | At once | Advanced |
 | **From GrandOrgue...** | Reads GrandOrgue's settings file for this organ and brings over its MIDI, registrations, voicing, swells and temperament. The organ must be loaded from its GrandOrgue `.organ` file. See [Bringing an organ over from GrandOrgue](midi.md#bringing-an-organ-over-from-grandorgue). | At once | Both |
 
 ### Expression pedals {#expression-pedals}

@@ -1,0 +1,5 @@
+"Use default" = "Standaard gebruiken"
+"This organ's keyboards go back to the default channels, and follow them from then on" = "De klavieren van dit orgel gaan terug naar de standaardkanalen en volgen die voortaan"
+"The organ loaded has channels of its own: Organ > MIDI > Keyboards" = "Het geladen orgel heeft eigen kanalen: Orgel > MIDI > Toetsenborden"
+"Channels of its own, saved with this organ" = "Eigen kanalen, opgeslagen met dit orgel"
+"The default channels: Settings > MIDI > Keyboards" = "De standaardkanalen: Instellingen > MIDI > Toetsenborden"
