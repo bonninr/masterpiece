@@ -8,9 +8,9 @@ add_executable(mp_tests
   ${MP_TEST_SOURCES}
 )
 target_compile_features(mp_tests PRIVATE cxx_std_20)
-# This test holds the reader against its formula to the last bit: no multiply
-# and add fused into one here either, as in mp_sampler.
-set_source_files_properties(test_eight_taps.cpp PROPERTIES
+# These tests hold the engine against a plain formula to the last bit: no
+# multiply and add fused into one here either, as in mp_sampler.
+set_source_files_properties(test_eight_taps.cpp test_release_start.cpp PROPERTIES
   COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>")
 # Tests keep processors on the stack, several at once, where the program keeps
 # its one on the heap. Windows gives the main thread 1 MB, and a profile-guided

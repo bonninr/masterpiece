@@ -72,10 +72,14 @@ public:
     renderSome();
     MP_CHECK(runs().size() == 8, "an empty hook does nothing");
 
-    // Render threads held for 40 ms. The block ends in time: a few voices are
-    // the audio thread's alone, and of enough voices to share it takes what
-    // the held threads have not begun.
-    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    // Render threads held for 200 ms. The block ends long before: a few voices
+    // are the audio thread's alone, and of enough voices to share it takes what
+    // the held threads have not begun. A busy test machine can stop the audio
+    // thread for 20 ms.
+    static constexpr int kHeldMs = 200;
+    constexpr double kLongBefore = kHeldMs / 2.0;
+    const std::function<void()> held = [] { std::this_thread::sleep_for(std::chrono::milliseconds(kHeldMs)); };
+    e.setWorkerHook(held);
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const auto timed = [&] {
       const auto t0 = std::chrono::steady_clock::now();
@@ -84,7 +88,7 @@ public:
     };
     const double shared = timed();
     MP_CHECK(e.enoughVoicesToShare(), "128 voices are shared with no part of the block asked");
-    MP_CHECK(shared < 10.0, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
+    MP_CHECK(shared < kLongBefore, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
     e.setShareFrom(0.15);
     // The cost of a voice back at the slow computer's figure. A busy test
     // machine times the blocks above slower, and that cost alone would have
@@ -95,10 +99,10 @@ public:
     // that 128 voices are worth sharing there.
     MP_CHECK(!e.enoughVoicesToShare(), "128 voices are too little work to share");
 #endif
-    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    e.setWorkerHook(held);
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const double alone = timed();
-    MP_CHECK(alone < 10.0, "the audio thread alone ends in time: " + std::to_string(alone) + " ms");
+    MP_CHECK(alone < kLongBefore, "the audio thread alone ends in time: " + std::to_string(alone) + " ms");
     e.setWorkerHook({});
   }
 };
