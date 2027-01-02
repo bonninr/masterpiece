@@ -805,14 +805,14 @@ public:
   // every stop leaves hundreds of them sounding at once, each costing what a
   // note costs. Read at each block from sixteen of the frames the voice is
   // about to play.
-  void setReleaseCutoff(float level) { releaseCutoff_ = level > 0.0f ? level : 0.0f; }
+  void setReleaseCutoff(float level) { releaseCutoff_.store(level > 0.0f ? level : 0.0f, std::memory_order_relaxed); }
   // The crossfade from the held sound into its release (#1411): at least
   // `minMs` whatever the organ gives, and its curve. 0 and Linear: as the
   // organ has it.
   enum class ReleaseCurve : uint8_t { Linear, EqualPower, Exponential };
   void setReleaseCrossfade(float minMs, ReleaseCurve curve) {
-    releaseXfadeMinMs_ = minMs > 0.0f ? minMs : 0.0f;
-    releaseCurve_ = curve;
+    releaseXfadeMinMs_.store(minMs > 0.0f ? minMs : 0.0f, std::memory_order_relaxed);
+    releaseCurve_.store(curve, std::memory_order_relaxed);
   }
   // The release's gain coming in and the held sound's going out, `t` from 0
   // to 1 across the crossfade.
@@ -1502,11 +1502,12 @@ public:
   // nothing: on, every pipe on a moving chest renders through its own filter.
   static constexpr float kWindBrightnessOn = 3.0f;
   void setWindBrightness(float perDeviation) {
+    // The value first: a pipe that sees the count move reads the new one.
     const float now = std::max(0.0f, perDeviation);
-    if (now != windBrightness_) ++tiltSetting_;
-    windBrightness_ = now;
+    if (now != windBrightness_.exchange(now, std::memory_order_relaxed))
+      tiltSetting_.fetch_add(1, std::memory_order_release);
   }
-  float windBrightness_ = 0.0f;
+  std::atomic<float> windBrightness_{0.0f};
   // One tilt filter for every pipe sounding into a bus (#1569), in place of one
   // for each pipe. The tilt is a fixed one-pole low-pass and a gain
   // t(n) = a + b * n that each pipe ramps across the block, so the pipes'
@@ -1947,7 +1948,7 @@ private:
   std::vector<RunSums> runSums_;  // by thread
   std::atomic<uint64_t> runFrames_{0};
   // Counts the changes to what a run's tilt was worked out from.
-  uint16_t tiltSetting_ = 0;
+  std::atomic<uint16_t> tiltSetting_{0};
   // Whether a voice's tail can be a run from its next frame on, or from the
   // next group's: `lead` frames of it come first then.
   bool runFits(const Voice& v, int& lead) const;
@@ -2010,9 +2011,10 @@ private:
     if (m.rank != r || m.pair != p) m = {0.0f, r, p};
     m.peak = std::max(m.peak, peak);
   }
-  float releaseCutoff_ = 0.0f;
-  float releaseXfadeMinMs_ = 0.0f;
-  ReleaseCurve releaseCurve_ = ReleaseCurve::Linear;
+  // Set by the player while the sound threads read them.
+  std::atomic<float> releaseCutoff_{0.0f};
+  std::atomic<float> releaseXfadeMinMs_{0.0f};
+  std::atomic<ReleaseCurve> releaseCurve_{ReleaseCurve::Linear};
   int polyphony_ = 0;
   // The voices to take when there is no free slot. Those dying away wait in
   // the order they were released, oldest first: a slot with the tag it was

@@ -33,6 +33,16 @@ public:
     juce::MessageManager::getInstance();
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-setup-leaves");
     root.deleteRecursively();
+    // Other tests load a bench organ too, and leave its cache in theirs.
+    struct OwnFolders {
+      juce::File data = mp::dataFolder(), cache = mp::MasterpieceProcessor::defaultCacheDirectory();
+      ~OwnFolders() {
+        mp::setDataFolder(data);
+        mp::MasterpieceProcessor::setCacheDirectoryForTests(cache);
+      }
+    } back;
+    mp::setDataFolder(root.getChildFile("data"));
+    mp::MasterpieceProcessor::setCacheDirectoryForTests(root.getChildFile("cache"));
     mp::BenchOrganOptions o;
     o.manuals = 1;
     o.stopsPerManual = 1;

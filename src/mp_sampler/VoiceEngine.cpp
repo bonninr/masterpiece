@@ -444,8 +444,8 @@ void VoiceEngine::makeTiltScratch(size_t threads) {
 }
 
 void VoiceEngine::beginTilt(TiltMode mode, int stride, int numFrames, int buses) {
-  const bool on = chestTilt_ && windBrightness_ > 0.0f && windMods_ != nullptr && stride > 0 &&
-                  numFrames <= maxFrames_ && !tiltScratch_.empty() && tiltScratch_[0] != nullptr;
+  const bool on = chestTilt_ && windBrightness_.load(std::memory_order_relaxed) > 0.0f && windMods_ != nullptr &&
+                  stride > 0 && numFrames <= maxFrames_ && !tiltScratch_.empty() && tiltScratch_[0] != nullptr;
   tiltMode_ = on ? mode : TiltMode::Off;
   tiltStride_ = stride;
   tiltFrames_ = numFrames;
@@ -1984,7 +1984,7 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
     const ReleaseSample& r = v.layer->releases[static_cast<size_t>(chosen)];
     relSampleId = r.sample.sampleId;
     // At least the player's minimum (#1411).
-    xfadeMs = std::max(r.releaseCrossfadeMs, static_cast<double>(releaseXfadeMinMs_));
+    xfadeMs = std::max(r.releaseCrossfadeMs, static_cast<double>(releaseXfadeMinMs_.load(std::memory_order_relaxed)));
   }
 
   // The attack being left: it keeps sounding through the crossfade, so its
@@ -2022,7 +2022,7 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
     v.xfadeOldLoopEnd = oldLoopEnd;
     v.xfadeOldLoopFade = v.loopFade;
     v.relXfadeLength = static_cast<int>(std::max(0.0, xfadeMs) * sampleRate_ / 1000.0);
-    v.relXfadeCurve = static_cast<uint8_t>(releaseCurve_);
+    v.relXfadeCurve = static_cast<uint8_t>(releaseCurve_.load(std::memory_order_relaxed));
     v.relXfadeLeft = v.relXfadeLength;
     // The render loop ramps this 0 -> 1 over the crossfade; a zero-length
     // crossfade swaps instantly, as authored.
@@ -2345,12 +2345,13 @@ void VoiceEngine::followHarmonics(Voice& v, size_t index) {
 }
 
 float VoiceEngine::windTiltFor(const Voice& v) const {
-  if (windBrightness_ <= 0.0f || v.windIndex < 0 || windMods_ == nullptr || v.windIndex >= windCount_) return 0.0f;
+  const float brightness = windBrightness_.load(std::memory_order_relaxed);
+  if (brightness <= 0.0f || v.windIndex < 0 || windMods_ == nullptr || v.windIndex >= windCount_) return 0.0f;
   // A tail keeps the wind it last spoke with, as its level does.
   const float amp = v.phase == VoicePhase::Release
                         ? v.heldWindAmp
                         : windForPipe(windModFor(v.windIndex), v.windAmpDepth, v.windPitchDepth).ampMul;
-  const float t = std::clamp((amp - 1.0f) * windBrightness_ * v.windTiltScale, -0.6f, 0.6f);
+  const float t = std::clamp((amp - 1.0f) * brightness * v.windTiltScale, -0.6f, 0.6f);
   return std::fabs(t) < 1.0e-3f ? 0.0f : t;
 }
 
@@ -2878,7 +2879,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // A tail heard at least four times the cutoff is read again 20 ms later,
   // sixteen times the cutoff 40 ms later: a fall that steep takes longer.
   if (v.loudFrames > 0) v.loudFrames -= numFrames;
-  if (releaseCutoff_ > 0.0f && v.phase == VoicePhase::Release && v.releaseIsSample &&
+  const float cutoff = releaseCutoff_.load(std::memory_order_relaxed);
+  if (cutoff > 0.0f && v.phase == VoicePhase::Release && v.releaseIsSample &&
       v.xfadeBuf == nullptr && v.relXfadeLeft <= 0 && v.delayFrames <= 0 && v.loudFrames <= 0) {
     const double span = windRatio * static_cast<double>(numFrames);
     const VoiceStream* st =
@@ -2916,7 +2918,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     }
     if (read) {
       const float level = peak * v.gain * wind.ampMul * (v.ahead ? overBox(boxNow_, v.busIndex) : 1.0f);
-      if (level < releaseCutoff_) {
+      if (level < cutoff) {
         v.quietFrames += numFrames;
         if (static_cast<double>(v.quietFrames) >= 0.05 * sampleRate_) {
           // Faded out, not stopped: the tail plays on under the fade a pipe
@@ -5062,7 +5064,7 @@ void VoiceEngine::renderListed(float* const* const* busOut, int numBuses, int nu
 // longer.
 int VoiceEngine::loudRest(float level) const {
   int steps = 0;
-  for (float at = 4.0f * releaseCutoff_; steps < 5 && level >= at; at *= 4.0f) ++steps;
+  for (float at = 4.0f * releaseCutoff_.load(std::memory_order_relaxed); steps < 5 && level >= at; at *= 4.0f) ++steps;
   return static_cast<int>(0.02 * steps * sampleRate_);
 }
 
@@ -5510,7 +5512,7 @@ void VoiceEngine::openRun(const Voice& v, size_t slot) {
   r.pair = static_cast<int16_t>(v.mixBus);
   r.layer = static_cast<int16_t>(v.levelIndex);
   r.box = static_cast<int16_t>(v.busIndex);
-  r.setting = tiltSetting_;
+  r.setting = tiltSetting_.load(std::memory_order_acquire);
   runs_[slot] = r;
 }
 
@@ -5545,7 +5547,8 @@ int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
     now *= g;
   }
   if (layerLevels_ != nullptr && r.layer >= 0 && r.layer < layerLevelCount_) now *= layerLevels_[r.layer];
-  if (std::fabs(now - r.level) > kLevelRampThreshold * std::max(now, r.level) || r.setting != tiltSetting_) {
+  if (std::fabs(now - r.level) > kLevelRampThreshold * std::max(now, r.level) ||
+      r.setting != tiltSetting_.load(std::memory_order_acquire)) {
     closeRun(slot);
     return at;
   }
@@ -5567,7 +5570,8 @@ int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
     std::fill(into, into + static_cast<ptrdiff_t>(n) * channels, 0.0f);
   }
   float loudest = 0.0f;
-  const bool look = releaseCutoff_ > 0.0f && (r.rest -= n) <= 0, meter = meterSlices_ > 0;
+  const float cutoff = releaseCutoff_.load(std::memory_order_relaxed);
+  const bool look = cutoff > 0.0f && (r.rest -= n) <= 0, meter = meterSlices_ > 0;
   if (groups) {
     constexpr int kBlockGroups = static_cast<int>(kSplitRiceBlockFrames) / kAdaptiveFrames;
     const AdaptiveCode code = splitRiceAdaptiveCode();
@@ -5641,7 +5645,7 @@ int VoiceEngine::playRun(size_t slot, int at, int to, RunSums& sums) {
   const float level = loudest * env * overBox(boxNow_, r.box);
   if (meter) heard(slot, level, r.rank, r.pair);
   if (look && n > 0) {
-    if (level < releaseCutoff_) {
+    if (level < cutoff) {
       closeQuiet(slot, n);
       return at;
     }
@@ -5668,7 +5672,8 @@ bool VoiceEngine::addToClock(size_t slot, int at, int to, float level, RunSums& 
   const auto lies = [&](int64_t frame) { return static_cast<ptrdiff_t>(RunClock::kBefore + frame - first) * channels; };
   float* const into = tilted ? clock.alone : clock.raw[0];
   int64_t lo = first, hi = past;  // of the frames written
-  const bool look = releaseCutoff_ > 0.0f && (r.rest -= n) <= 0, meter = meterSlices_ > 0;
+  const float cutoff = releaseCutoff_.load(std::memory_order_relaxed);
+  const bool look = cutoff > 0.0f && (r.rest -= n) <= 0, meter = meterSlices_ > 0;
   float loudest = 0.0f;
   if (r.form == TailRun::Form::Groups) {
     const AdaptiveCode code = splitRiceAdaptiveCode();
@@ -5749,7 +5754,7 @@ bool VoiceEngine::addToClock(size_t slot, int at, int to, float level, RunSums& 
   const float loud = loudest * level * overBox(boxNow_, r.box);
   if (meter) heard(slot, loud, r.rank, r.pair);
   if (look) {
-    if (loud < releaseCutoff_) {
+    if (loud < cutoff) {
       closeQuiet(slot, n);
       return true;
     }
@@ -5814,7 +5819,8 @@ int VoiceEngine::playShifted(size_t slot, int at, int to, float level, RunSums& 
       if (c < channels) std::fill(plane[c], plane[c] + (to - at), 0.0f);
     }
   }
-  const bool look = releaseCutoff_ > 0.0f && (r.rest -= to - at) <= 0, meter = meterSlices_ > 0;
+  const float cutoff = releaseCutoff_.load(std::memory_order_relaxed);
+  const bool look = cutoff > 0.0f && (r.rest -= to - at) <= 0, meter = meterSlices_ > 0;
   float loudest = 0.0f;
   bool over = false;
   // The frames held: `have` of them from `first` on. Of groups, where each one
@@ -5930,7 +5936,7 @@ int VoiceEngine::playShifted(size_t slot, int at, int to, float level, RunSums& 
   const float loud = loudest * level * overBox(boxNow_, r.box);
   if (meter) heard(slot, loud, r.rank, r.pair);
   if (look && n > 0) {
-    if (loud < releaseCutoff_) {
+    if (loud < cutoff) {
       closeQuiet(slot, n);
       return at;
     }

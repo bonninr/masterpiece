@@ -881,6 +881,8 @@ void BenchCheck::launch() {
                         : benchOrganFor(juce::SystemStats::getNumCpus(), juce::SystemStats::getMemorySizeInMegabytes());
   organ.sampleRate = static_cast<int>(bench_->getSampleRate());
   preparer_ = std::make_unique<BenchPreparer>(*bench_, folder_, organ, cancelled_);
+  // From here that engine is its loader's: none of its timers looks into it.
+  bench_->announceLoad();
   preparer_->startThread(juce::Thread::Priority::low);
   startTimer(50);
 }

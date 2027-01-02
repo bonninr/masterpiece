@@ -854,9 +854,10 @@ private:
   int64_t size_ = 0;
 };
 
+// Two functions of unarr's own sources, which are built here, that its public
+// header leaves out: its checksum, and its stream over a FILE we opened.
+extern "C" uint32_t ar_crc32(uint32_t crc32, const unsigned char* data, size_t data_len);
 #ifndef _WIN32
-// unarr's stream over a FILE we opened. ar_open_stream is part of unarr's own
-// sources, which are built here, but not of its public header.
 extern "C" {
 typedef void (*ar_stream_close_fn)(void* data);
 typedef size_t (*ar_stream_read_fn)(void* data, void* buffer, size_t count);
@@ -878,6 +879,9 @@ off64_t unarrTell(void* f) { return tellOf(static_cast<std::FILE*>(f)); }
 class UnarrPass final : public Pass {
 public:
   explicit UnarrPass(const std::string& path, bool solid = true) : solid_(solid) {
+    // unarr makes the table of its checksums at the first one, with no lock.
+    // It is made here, once: several threads read one package.
+    [[maybe_unused]] static const uint32_t table = ar_crc32(0, nullptr, 0);
 #ifdef _WIN32
     stream_ = ar_open_file_w(fs::u8path(path).wstring().c_str());
 #else
@@ -1830,7 +1834,7 @@ bool OrganArchive::inspect(std::string& error) {
 // in front.
 static std::string cleanPath(std::string name) {
   std::replace(name.begin(), name.end(), '\\', '/');
-  return name.erase(0, std::min(name.find_first_not_of('/'), name.size()));
+  return name.erase(0, (std::min)(name.find_first_not_of('/'), name.size()));
 }
 
 // A package names its files as it likes. One with ".." in its path, or a
@@ -1838,7 +1842,7 @@ static std::string cleanPath(std::string name) {
 // of the player's: it is not listed, and never written.
 static bool staysInside(const std::string& path) {
   for (size_t from = 0; from < path.size();) {
-    const size_t to = std::min(path.find('/', from), path.size());
+    const size_t to = (std::min)(path.find('/', from), path.size());
     const std::string part = path.substr(from, to - from);
     if (part.size() > 1 && (part[1] == ':' || part.find_first_not_of(". ") == std::string::npos)) return false;
     from = to + 1;
