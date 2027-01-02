@@ -76,6 +76,7 @@ New-Item -ItemType Directory -Force "$data\organs" | Out-Null
 [IO.File]::WriteAllText("$data\organs\Two-Screens-4711.mporgan", "# Masterpiece per-organ settings`npagewindow 1 40 560 900 420 -1 0 $Touch`n")
 $log = "$out\$Name.log"
 $p = Start-Process $Exe -ArgumentList '--odf', 'D:\two\OrganDefinitions\TwoScreens.Organ_Hauptwerk_xml', '--log-touches', '--log', $log -PassThru
+$null = $p.Handle  # kept, or its exit code is not there later
 $api = 'http://127.0.0.1:8099/api/v1'; $index = @{}
 foreach ($i in 1..120) {
   Start-Sleep -Milliseconds 500
@@ -156,18 +157,23 @@ foreach ($how in 'mouse', 'finger') {
 }
 # The main window over the whole screen: its menus come with the mouse at the top edge.
 [Hand]::Close($page.Handle); [Hand]::Front($main.Handle); [System.Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep -Milliseconds 1500
-$w = Win 'Masterpiece*'; Write-Host "full screen: $($w.ToString())"
+$main = Win 'Masterpiece*'; Write-Host "full screen: $($main.ToString())"
 foreach ($kind in @(@('Settings', 'Settings', @('Settings', 'General...')), @('Organ settings', 'Organ settings', $(if ($Name -like 'v0.11*') { 'Organ', 'Voicing...' } else { 'Organ', 'Audio', 'Voicing...' })))) {
   [Hand]::Point(250, 300); [Hand]::Point(250, 0); Start-Sleep -Milliseconds 700
   $null = Menu $kind[2]; $null = Opened $kind[0] "full screen, $($kind[0])"
-  $at = [Hand]::Find(210, 30, 30); if ($at.Count -eq 0) { Write-Host 'the knob is not on the full screen'; [Hand]::Shot("$out\$Name-full-lost.png"); continue }
+  # The page that had a window of its own may be back on the console.
+  $at = [Hand]::Find(210, 70, 30); $knobs.main.name = 'Flute 4'; if ($at.Count -eq 0) { $at = [Hand]::Find(210, 30, 30); $knobs.main.name = 'Gedackt 8' }
+  if ($at.Count -eq 0) { Write-Host 'no knob on the full screen'; [Hand]::Shot("$out\$Name-full-lost.png"); continue }
   $knobs.main.x = $at[0]; $knobs.main.y = $at[1]; [Hand]::Shot("$out\$Name-full-$($kind[0] -replace ' ', '-').png")
   foreach ($how in 'mouse', 'finger') { Press "full screen, $($kind[0])" 'main' $how; Write-Host "full screen, $($kind[0]), after the $how at $($at[0]),$($at[1]): in front at the window's place lies '$([Hand]::At(1430, 400))'" }
   $w = Win $kind[0]; if ($w) { [Hand]::Close($w.Handle) }
 }
-[Hand]::Front($main.Handle); [System.Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep -Milliseconds 1200; Write-Host "back: $((Win 'Masterpiece*').ToString())"
+[Hand]::Front($main.Handle); [System.Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep -Milliseconds 1200; $main = Win 'Masterpiece*'; Write-Host "back: $($main.ToString())"
 Write-Host ($table | Format-Table -AutoSize | Out-String -Width 160)
 $table | Export-Csv -NoTypeInformation "$out\$Name.csv"
 Write-Host '--- the log'
 Get-Content $log | Select-String 'modal:|touch:' | Select-Object -Last 60 | ForEach-Object { Write-Host $_.Line.Substring(0, [Math]::Min(230, $_.Line.Length)) }
-[Hand]::Close($main.Handle); if (-not $p.WaitForExit(10000)) { [Hand]::Shot("$out\$Name-closing.png"); Write-Host ("still open: " + ((Wins | ForEach-Object { $_.ToString() }) -join ' | ')); $p.Kill(); Write-Host 'the program did not close by itself' }
+# The console is closed with Settings still open beside it: the program ends.
+$null = Menu 'Settings', 'General...'; $null = Opened 'Settings' 'Settings, before the end'
+[Hand]::Close($main.Handle); $ended = $p.WaitForExit(10000); if ($ended) { Write-Host "the program ended with Settings open: exit code $($p.ExitCode)" }
+if (-not $ended) { [Hand]::Shot("$out\$Name-closing.png"); Write-Host ("still open: " + ((Wins | ForEach-Object { $_.ToString() }) -join ' | ')); $p.Kill(); Write-Host 'the program did not close by itself' }
