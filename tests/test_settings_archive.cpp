@@ -7,6 +7,7 @@
 #include "MpTest.h"
 #include "../src/mp_audio/SettingsArchive.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 
@@ -200,6 +201,28 @@ public:
     const auto ids = sa::voicingIds(root, "Organ-B-7");
     MP_CHECK(ids.ranks.size() == 1 && ids.ranks[0] == 201 && ids.pipes.isEmpty(), "the ids B's voicing names");
     MP_CHECK(!sa::copy(root, "Organ-A-12", "Organ-A-12", sa::MidiMap, "9.9.9", backup, error), "not onto itself");
+
+    // Organ A cleared: nothing of it is left, B and the program's own settings
+    // stay, and the backup brings A back as it was.
+    put(root, "played/Organ-A-12.mpplayed", "played\n");
+    put(root, "consoles/organs/Organ-A-12.mpstamp", "console 1\n");
+    put(root, "played/Organ-B-7.mpplayed", "played\n");
+    const Snapshot uncleared = snapshot(root);
+    MP_CHECK(sa::clear(root, "Organ-A-12", "9.9.9", backup, error), "cleared: " + error.toStdString());
+    now = snapshot(root);
+    MP_CHECK(sa::organFiles(root, "Organ-A-12").isEmpty() && sa::organKeys(root).size() == 1, "A has no settings");
+    MP_CHECK(std::none_of(now.begin(), now.end(), [](const auto& f) { return f.first.contains("Organ-A-12"); }),
+             "nor anything else");
+    for (const auto& [path, data] : uncleared)
+      MP_CHECK(path.contains("Organ-A-12") || now[path] == data, "left alone: " + path.toStdString());
+    juce::File second;
+    MP_CHECK(sa::clear(root, "Organ-A-12", "9.9.9", second, error) && second == juce::File(),
+             "cleared again, with nothing to save: " + error.toStdString());
+    MP_CHECK(sa::restore(backup, root, "9.9.9", second, error), "its backup restored: " + error.toStdString());
+    now = snapshot(root);
+    for (const auto& path : {"organs/Organ-A-12.mporgan", "organs/Organ-A-12.mppanels", "midi/Organ-A-12.mpmidi",
+                             "combinations/Organ-A-12.mpcomb", "split/Organ-A-12.mpsplit"})
+      MP_CHECK(now.count(path) == 1 && now[path] == uncleared.at(path), std::string("back as it was: ") + path);
 
     // The organ's name and definition file, as its settings recorded them.
     // Settings saved before they were recorded have neither; a copy keeps the

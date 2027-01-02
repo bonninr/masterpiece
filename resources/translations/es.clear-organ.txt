@@ -1,0 +1,6 @@
+"Clear organ settings..." = "Borrar ajustes del órgano..."
+"Clear organ settings" = "Borrar ajustes del órgano"
+"%1 opens as new. Its MIDI, combinations, voicing, speakers, loading choices and panels go; a copy is saved in the backups folder first. The program's own settings, the other organs and the sample cache stay." = "%1 se abre como nuevo. Se borran su MIDI, combinaciones, armonización, altavoces, opciones de carga y paneles; antes se guarda una copia en la carpeta de copias de seguridad. Los ajustes del programa, los demás órganos y la caché de muestras se conservan."
+"Settings cleared" = "Ajustes borrados"
+"Settings not cleared" = "Ajustes no borrados"
+"The organ opens as new." = "El órgano se abre como nuevo."

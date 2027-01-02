@@ -326,6 +326,18 @@ bool restore(const juce::File& zip, const juce::File& root, const juce::String& 
   return ok;
 }
 
+bool clear(const juce::File& root, const juce::String& key, const juce::String& program, juce::File& backup,
+           juce::String& error) {
+  auto paths = organFiles(root, key);
+  if (!backUp(root, paths, Scope::Organ, key, program, "before clear " + key, backup, error)) return false;
+  paths.addArray({"played/" + key + ".mpplayed", "consoles/organs/" + key + ".mpstamp"});
+  juce::StringArray left;
+  for (const auto& p : paths)
+    if (!fileAt(root, p).deleteFile()) left.add(p);
+  if (!left.isEmpty()) error = "could not delete " + left.joinIntoString(", ");
+  return left.isEmpty();
+}
+
 bool copy(const juce::File& root, const juce::String& from, const juce::String& to, int parts,
           const juce::String& program, juce::File& backup, juce::String& error) {
   backup = juce::File();

@@ -550,7 +550,7 @@ The report also has a line per keyboard of the loaded organ (its stops, and the 
 
 ## Back up and restore
 
-The **File** menu holds three items for the settings, on computers. **Organ > Copy settings from another organ...** holds the fourth.
+The **File** menu holds three items for the settings, on computers. The **Organ** menu holds the last two.
 
 | Item | What it does |
 |---|---|
@@ -558,8 +558,9 @@ The **File** menu holds three items for the settings, on computers. **Organ > Co
 | **Export settings...** | Writes a zip file holding every setting, the program's own and each organ's. The audio device stays with the computer. |
 | **Import settings...** | Reads a zip file written by one of the export items and puts the settings back. A file that is not one of ours is refused, and nothing changes. |
 | **Copy settings from another organ...** | Takes the MIDI map, the combinations, or the mixer and voicing from another organ, each on its own toggle. |
+| **Clear organ settings...** | Makes the organ loaded open as new: everything set for it goes. For an organ whose settings went wrong, and for the next organist at the same computer. |
 
-Every import and every copy saves what was there first, in the `backups` folder, and says where. The export and import dialogs start in the folder used last.
+Every import, every copy and every clearing saves what was there first, in the `backups` folder, and says where. **Import settings...** brings a file from that folder back. The export and import dialogs start in the folder used last.
 
 The mixer and voicing of one organ mean something only between versions of the same organ, a demo and the full set: the ids of stops, ranks and pipes must be the same. The dialog says how many of the ranks and pipes the other organ names are in this one.
 
