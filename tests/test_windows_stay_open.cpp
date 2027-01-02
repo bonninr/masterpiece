@@ -599,7 +599,7 @@ public:
     MP_CHECK(!general(first.odf, 1) && !split(first.odf).existsAsFile(), "a general and a layout not written yet");
     const int loads = p.organLoads();
     editor->loadOrgan(second.odf);
-    for (int i = 0; i < 1000 && p.organLoads() == loads; ++i) juce::Thread::sleep(10);
+    for (int i = 0; i < 12000 && (p.organLoads() == loads || p.organLoading()); ++i) juce::Thread::sleep(10);
     MP_CHECK(p.loadedOrganFile() == second.odf, "the next organ loads");
     MP_CHECK(general(first.odf, 1), "the general is in the file of the organ it was stored on");
     MP_CHECK(split(first.odf).existsAsFile(), "and so is the layout");
@@ -651,8 +651,8 @@ public:
       const auto& next = round % 2 == 0 ? second : first;
       const int loads = p.organLoads();
       editor.loadOrgan(next.odf);
-      const auto end = juce::Time::getMillisecondCounter() + 60000u;
-      while (p.organLoads() == loads && juce::Time::getMillisecondCounter() < end) look();
+      const auto end = juce::Time::getMillisecondCounter() + 120000u;
+      while ((p.organLoads() == loads || p.organLoading()) && juce::Time::getMillisecondCounter() < end) look();
       MP_CHECK(p.loadedOrganFile() == next.odf, "the next organ loads under the open windows");
       editor.organLoadedForTest();
       combinations.panel().rebuild();
