@@ -1,0 +1,72 @@
+name: panel
+# Presses "Control Panel" of a stand-in sound card in Settings and looks which
+# window lies on top; takes pictures of an organ on two windows. Starts on a
+# push to this branch alone and publishes nothing.
+on:
+  push:
+    branches: [ci/second-screen]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: panel
+  cancel-in-progress: true
+jobs:
+  panel:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Programs and organ
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python .github/scripts/mkorgan.py D:/two
+          cat .github/scripts/panel.run .github/scripts/picture.run 2>/dev/null | tr -d '\r' | sort -u | while read -r name from; do
+            [ -z "$name" ] && continue
+            case "$from" in
+              https*) curl -sSfL -o $name.zip "$from"; 7z x -y -o$name $name.zip > /dev/null ;;
+              *) gh run download "$from" -R "$GITHUB_REPOSITORY" -n masterpiece-windows -D $name ;;
+            esac
+            find $name -iname 'Masterpiece.exe' -exec ls -la {} +
+          done
+      - name: Organ package kept from before
+        if: hashFiles('.github/scripts/picture.run') != ''
+        uses: actions/cache@v4
+        with:
+          path: D:/burea
+          key: burea-20230511
+      - name: Organ package
+        if: hashFiles('.github/scripts/picture.run') != ''
+        shell: bash
+        run: |
+          mkdir -p /d/burea; f=/d/burea/BureaChurch.orgue
+          [ -s $f ] || curl -sSfL --retry 3 -o $f http://familjenpalo.se/sites/default/files/sampleset/packages/BureaChurch.orgue
+          ls -la $f
+      - name: Sound card
+        shell: powershell
+        run: .\.github\scripts\card.ps1
+      - name: Scenes
+        shell: powershell
+        run: |
+          function Each($list, [scriptblock]$do) {
+            if (-not (Test-Path ".github/scripts/$list")) { return }
+            foreach ($line in Get-Content ".github/scripts/$list") {
+              $name = ($line -split ' ')[0]; if (-not $name) { continue }
+              $exe = @(Get-ChildItem $name -Recurse -Filter 'Masterpiece.exe')[0].FullName
+              Write-Output "==================== $list $name"
+              try { & $do $exe $name } catch { Write-Output "stopped: $_"; Write-Output $_.ScriptStackTrace }
+              Get-Process Masterpiece -ErrorAction SilentlyContinue | Stop-Process -Force
+            }
+          }
+          Each 'panel.run' { param($exe, $name) & .\.github\scripts\panel.ps1 -Exe $exe -Name $name }
+          Each 'picture.run' { param($exe, $name) & .\.github\scripts\picture.ps1 -Exe $exe -Name $name -Organ D:\burea\BureaChurch.orgue }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel
+          path: out
+          retention-days: 5
