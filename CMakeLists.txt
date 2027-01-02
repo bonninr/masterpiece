@@ -164,6 +164,8 @@ if(MP_FETCH_JUCE)
         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxTouch.cmake"
         COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxFullScreen.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceNoScreen.cmake"
     )
     FetchContent_MakeAvailable(juce)

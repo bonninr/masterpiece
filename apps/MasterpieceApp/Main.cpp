@@ -13,6 +13,7 @@
 #include <csignal>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "../../src/mp_audio/MasterpieceProcessor.h"
@@ -1262,6 +1263,12 @@ private:
           fullScreenAsked_ = juce::Time::getMillisecondCounter();
           if (isFullScreen() != on) setFullScreen(on);
           return;
+         #elif JUCE_LINUX
+          // The desktop's own (cmake/JuceLinuxFullScreen.cmake), and the window
+          // left as it is: one with a fixed size is refused it where there are
+          // two screens.
+          juce::Desktop::getInstance().setKioskModeComponent(on ? this : nullptr, false);
+          return;
          #endif
           if (on) {
             setTitleBarHeight(0);
@@ -1313,6 +1320,10 @@ private:
       if (saved.isNotEmpty() && restoreWindowStateFromString(saved) &&
           juce::Desktop::getInstance().getDisplays().getDisplayForPoint(getBounds().getCentre()) == nullptr)
         centreWithSize(getWidth(), getHeight());
+     #if JUCE_LINUX
+      else
+        fullScreenSync_.place = saved;
+     #endif
       if (!isFullScreen()) mp::ui::keepOnScreen(*this);
      #if JUCE_MAC || JUCE_LINUX
       fullScreenSync_.startTimer(250);
@@ -1506,6 +1517,14 @@ private:
       void timerCallback() override {
         auto* ed = window.editor_;
         if (ed == nullptr || window.isMinimised()) return;
+        // The desktop puts its frame around a window it shows already, and the
+        // place asked for before that was off by a title bar: GNOME showed a
+        // maximised window unmaximised, and lower in height at each start.
+        if (place.isNotEmpty() && !ed->fullScreen())
+          if (const auto frame = window.getPeer()->getFrameSizeIfPresent(); frame && !(*frame).isEmpty()) {
+            window.restoreWindowStateFromString(std::exchange(place, {}));
+            if (!window.isFullScreen()) mp::ui::keepOnScreen(window);
+          }
         bool covers = true;
         if (ed->fullScreen()) {
           const auto bounds = window.getScreenBounds();
@@ -1516,6 +1535,7 @@ private:
       }
       DocWindow& window;
       mp::ui::FullScreenCover cover;
+      juce::String place;  // of the last time, asked for once more
     } fullScreenSync_{*this};
    #endif
   };

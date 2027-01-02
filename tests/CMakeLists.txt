@@ -88,8 +88,9 @@ if(TARGET mp_audio)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
       target_compile_options(mp_tests PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -fno-pch-timestamp>")
     endif()
-    # Its own options (above) don't fit the shared header.
-    set_source_files_properties(test_eight_taps.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    # The shared header doesn't fit the first one's own options (above), and
+    # has JUCE without the X11 headers the second one reads.
+    set_source_files_properties(test_eight_taps.cpp test_linux_full_screen.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
   endif()
 endif()
 
