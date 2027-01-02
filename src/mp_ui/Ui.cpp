@@ -2233,9 +2233,9 @@ void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
   loading_ = true;
   startScreen_.hide();
   closePageWindowsForLoad();
-  // Organ settings and the Every pipe window, open beside the console, show
-  // the organ being left.
-  closeModelessDialogs();
+  // The settings windows and the Every pipe window, open beside the console,
+  // show the organ being left.
+  closeModelessDialogs(true);
   console_.freeze();
   top_.setStatus(TRANS("Loading %1...").replace("%1", odf.getFileName()));
 
@@ -4781,7 +4781,7 @@ void MasterpieceEditor::timerCallback() {
     if (combinations_->isAlwaysOnTop() != front) combinations_->setAlwaysOnTop(front);
   }
   // Every other floating window, and the score kept on top (#1427).
-  followFront(juce::Process::isForegroundProcess(), combinations_.get());
+  followFront(floatsNow(), combinations_.get());
 
   // The swell strip follows a pedal moved over MIDI.
   if (expression_.isVisible()) expression_.refresh();

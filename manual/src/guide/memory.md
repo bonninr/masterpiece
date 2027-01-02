@@ -429,7 +429,7 @@ The box is off by default. The organ then opens with all its pipes in memory, af
 
 | Option | What it does |
 |---|---|
-| **Load the most used** | The pipes first in the **Load first** order stay in memory, and the others stay on the disk. A key asks for its pipe, which is read and then sounds. Masterpiece keeps some room free for these pipes. When that room is used up, the least used pipes make way during a silence. The status line shows **N % in memory, the rest on disk**. |
+| **Load the most used** | The pipes first in the **Load first** order stay in memory, and the others stay on the disk. A key asks for its pipe, which is read and then sounds. Masterpiece keeps some room free for these pipes. When that room is used up, the least used pipes make way during a silence. An offline render in a DAW waits for each pipe, and the least used ones make way while the music plays. The status line shows **N % in memory, the rest on disk**. |
 | **Stop loading** | The load stops at the limit, and the pipes not loaded stay silent. |
 
 The sample cache always holds the whole organ. **Default:** **Load the most used**. **Takes effect:** at the next load. `settings.mpglobal` holds `whenmemoryfull 0` for **Stop loading**.
@@ -463,7 +463,7 @@ A cache is read only when its stored fingerprint equals the fingerprint of the l
 - The organ's stamp, `loadedStamp`: the definition's path, its size and its modification time. For a GrandOrgue organ the stamp also holds a hash of the converted sample table, so a cache made by an older importer has a different fingerprint. For an organ opened from its kept copy (see below) the stamp is the original's.
 - The resident format, mono, the load rate and **Preload**.
 - **Compression in memory**: a compressed organ's cache holds the samples compressed.
-- The loop selection.
+- The loop selection, and the loops a GrandOrgue definition states.
 - Release streaming, the fixed head, the hold share, **Releases** and **Release length**.
 - **Notes loaded**.
 - Whether the publisher's licence was confirmed for the organ, and how many samples wait for it.

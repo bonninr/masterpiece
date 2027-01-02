@@ -13,6 +13,7 @@
 #include <csignal>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "../../src/mp_audio/MasterpieceProcessor.h"
@@ -1221,7 +1222,7 @@ private:
       // The editor must not reach for hardware itself; the application owns
       // the device manager and hands the panel down.
       ed->onSettings = [this, &p] { showSettings(p); };
-      ed->onSettingsTab = [this, &p](const juce::String& tab) { showSettings(p, {}, tab); };
+      ed->onSettingsTab = [this, &p](const juce::String& tab) { showSettings(p, tab); };
       ed->onOrganSettings = [this, &p] { showOrganSettings(p); };
       ed->onOrganSettingsTab = [this, &p](const juce::String& tab) { showOrganSettings(p, {}, tab); };
       // Each input the player has ticked is closed and opened again, as
@@ -1261,6 +1262,12 @@ private:
           // the green button's (#1429).
           fullScreenAsked_ = juce::Time::getMillisecondCounter();
           if (isFullScreen() != on) setFullScreen(on);
+          return;
+         #elif JUCE_LINUX
+          // The desktop's own (cmake/JuceLinuxFullScreen.cmake), and the window
+          // left as it is: one with a fixed size is refused it where there are
+          // two screens.
+          juce::Desktop::getInstance().setKioskModeComponent(on ? this : nullptr, false);
           return;
          #endif
           if (on) {
@@ -1313,6 +1320,10 @@ private:
       if (saved.isNotEmpty() && restoreWindowStateFromString(saved) &&
           juce::Desktop::getInstance().getDisplays().getDisplayForPoint(getBounds().getCentre()) == nullptr)
         centreWithSize(getWidth(), getHeight());
+     #if JUCE_LINUX
+      else
+        fullScreenSync_.place = saved;
+     #endif
       if (!isFullScreen()) mp::ui::keepOnScreen(*this);
      #if JUCE_MAC || JUCE_LINUX
       fullScreenSync_.startTimer(250);
@@ -1390,16 +1401,27 @@ private:
     // without a human having to click through a file dialog first.
     std::function<void()> onLoaded;
 
-    void showSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {},
-                      const juce::String& tab = {}) {
-      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, onClosed, tab] {
-            if (safe != nullptr) safe->showSettings(proc, onClosed, tab);
+    // Open beside the console already: brought to the front, at the tab asked.
+    template <typename Window>
+    static bool broughtToFront(juce::DialogWindow* open, const juce::String& tab) {
+      if (open == nullptr || !open->isVisible()) return false;
+      if (auto* panel = dynamic_cast<Window*>(open->getContentComponent()); panel != nullptr && tab.isNotEmpty())
+        panel->showTab(tab);
+      open->toFront(true);
+      return true;
+    }
+
+    // Beside the console, as Organ settings: a modal window took every touch
+    // and click from the pages on the other screens (#1842).
+    void showSettings(mp::MasterpieceProcessor& proc, const juce::String& tab = {}) {
+      if (mp::ui::settingsHeld(proc, [safe = juce::Component::SafePointer<DocWindow>(this), &proc, tab] {
+            if (safe != nullptr) safe->showSettings(proc, tab);
           }))
         return;
+      if (broughtToFront<mp::ui::SettingsWindow>(settings_.getComponent(), tab)) return;
       auto panel = std::make_unique<mp::ui::SettingsWindow>(proc, &devices_);
-      panel->onClosed = std::move(onClosed);
       panel->onReload = [this] { editor_->reloadOrgan(); };
-      panel->onReopen = [this, &proc] { showSettings(proc, {}, TRANS("Sample loading")); };
+      panel->onReopen = [this, &proc] { showSettings(proc, TRANS("Sample loading")); };
       if (tab.isNotEmpty()) panel->showTab(tab);
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
@@ -1408,7 +1430,7 @@ private:
       opts.escapeKeyTriggersCloseButton = true;
       opts.useNativeTitleBar = true;
       opts.resizable = true;
-      mp::ui::launchDialog(opts);
+      settings_ = mp::ui::launchDialog(opts, false);
     }
 
     void showOrganSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {},
@@ -1422,14 +1444,7 @@ private:
             if (safe != nullptr) safe->showOrganSettings(proc, {}, tab);
           }))
         return;
-      // Open beside the console already: brought to the front, at the tab asked.
-      if (auto* open = organSettings_.getComponent(); open != nullptr && open->isVisible() && !onClosed) {
-        if (auto* panel = dynamic_cast<mp::ui::OrganSettingsWindow*>(open->getContentComponent());
-            panel != nullptr && tab.isNotEmpty())
-          panel->showTab(tab);
-        open->toFront(true);
-        return;
-      }
+      if (!onClosed && broughtToFront<mp::ui::OrganSettingsWindow>(organSettings_.getComponent(), tab)) return;
       // Before an organ's first load the window decides how it loads, and
       // the load waits for it to close: modal. Otherwise beside the console,
       // so stops can be drawn and keys played while adjusting (#1091).
@@ -1475,7 +1490,7 @@ private:
    private:
     juce::AudioDeviceManager& devices_;
     mp::ui::MasterpieceEditor* editor_ = nullptr;
-    juce::Component::SafePointer<juce::DialogWindow> organSettings_;
+    juce::Component::SafePointer<juce::DialogWindow> settings_, organSettings_;
    #if JUCE_MAC
     // The console follows the system's full screen, entered or left with the
     // green button, Ctrl-Cmd-F or the window menu (#1429): it thought itself
@@ -1502,6 +1517,14 @@ private:
       void timerCallback() override {
         auto* ed = window.editor_;
         if (ed == nullptr || window.isMinimised()) return;
+        // The desktop puts its frame around a window it shows already, and the
+        // place asked for before that was off by a title bar: GNOME showed a
+        // maximised window unmaximised, and lower in height at each start.
+        if (place.isNotEmpty() && !ed->fullScreen())
+          if (const auto frame = window.getPeer()->getFrameSizeIfPresent(); frame && !(*frame).isEmpty()) {
+            window.restoreWindowStateFromString(std::exchange(place, {}));
+            if (!window.isFullScreen()) mp::ui::keepOnScreen(window);
+          }
         bool covers = true;
         if (ed->fullScreen()) {
           const auto bounds = window.getScreenBounds();
@@ -1512,6 +1535,7 @@ private:
       }
       DocWindow& window;
       mp::ui::FullScreenCover cover;
+      juce::String place;  // of the last time, asked for once more
     } fullScreenSync_{*this};
    #endif
   };

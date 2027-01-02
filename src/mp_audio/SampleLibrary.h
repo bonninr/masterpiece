@@ -14,6 +14,7 @@
 // kept alive until retireOldGenerations() is called from the message thread
 // with audio stopped, because a voice may still hold a pointer into one.
 #pragma once
+#include "../mp_core/FlatIdMap.h"
 #include "../mp_core/OrganModel.h"
 #include "../mp_core/LoadProgress.h"
 #include "../mp_core/SparseLoading.h"
@@ -543,6 +544,15 @@ public:
   // Waits for the samples on their way in, or with `abandon` stops them
   // where they are, for another load or at quit.
   void finishFill(bool abandon);
+  // A render faster than real time: it reads the samples it plays itself
+  // (bring), and a cache being written does not wait for silence. Called once
+  // finishFill(false) is through. Any thread.
+  void setRendering(bool on) { rendering_.store(on); }
+  // Such a render, on its own thread: reads a sample left on the disk. The
+  // least used ones make room for it, those `reading` does not name. False
+  // when that is not enough, or the sample is damaged.
+  using Readers = std::function<void(std::unordered_set<const SampleBuffer*>&)>;
+  bool bring(Id sampleId, const Readers& reading);
   // Nothing more is read while `on`: the program is in the background on a
   // phone that ends an app busy there.
   void holdFill(bool on) { fillHeld_.store(on); }
@@ -678,6 +688,16 @@ public:
   // allocation-free: safe to call from the audio thread. Null for a sample
   // still on its way in, which it asks for.
   SampleProvider provider() const;
+  // A chord's recordings fetched into the processor's cache before the
+  // provider is asked for them: where each stands first, then the record.
+  void prefetchPlace(Id sampleId) const {
+    if (const Store* const store = live_.load(std::memory_order_acquire)) store->byId.prefetch(sampleId);
+  }
+  void prefetchSample(Id sampleId) const {
+    const Store* const store = live_.load(std::memory_order_acquire);
+    const SampleBuffer* const buf = store != nullptr ? store->byId.find(sampleId) : nullptr;
+    if (buf != nullptr) prefetchLines(buf, size_t{4} * 64);  // down to its loop
+  }
   // What a sample is, its frames in memory or still on their way.
   const SampleBuffer* describe(Id sampleId) const;
 
@@ -704,9 +724,12 @@ public:
 private:
   // One immutable generation of the sample set. Swapping the pointer is how a
   // reload becomes visible without ever mutating what the audio thread reads.
-  using Store = std::unordered_map<Id, std::shared_ptr<SampleBuffer>>;
+  struct Store : std::unordered_map<Id, std::shared_ptr<SampleBuffer>> {
+    // The same for the audio thread, filled as the generation goes live.
+    FlatIdMap<const SampleBuffer> byId;
+  };
 
-  void publish(std::shared_ptr<const Store> next);
+  void publish(std::shared_ptr<Store> next);
 
   // Everything that changes the resident bytes, in one string. If it differs,
   // the cache is not ours.
@@ -811,6 +834,11 @@ private:
   // The threads that stay with an organ larger than the memory.
   void keepMostUsed(Fill& fill, LoadRoom& work);
   bool makeRoom(Fill& fill, int64_t bytes);
+  bool letGoUnread(Fill& fill, int64_t bytes, const Readers& reading);
+  // One sample read and put in place, once `room` has let go of others for it.
+  enum class Came { Yes, NoRoom, Damaged };
+  Came bringIn(Fill& fill, size_t slot, LoadRoom& work, const std::function<bool(int64_t)>& room);
+  std::atomic<bool> rendering_{false};
   std::function<uint64_t()> blockCount_;
   std::function<void()> beforeFree_;
   // The samples still on their way, for the cache being written.
@@ -853,7 +881,8 @@ private:
   CachePace cachePace_;
   std::shared_ptr<Beside> beside_;  // the load's own, while it runs
   std::function<bool()> cacheBusy_, playing_;
-  bool playing() const { return playing_ ? playing_() : cacheBusy_ && cacheBusy_(); }
+  // Somebody plays, and the cache write waits; not for a render.
+  bool playing() const { return !rendering_.load() && (playing_ ? playing_() : cacheBusy_ && cacheBusy_()); }
 
 
   // Static, so everything it depends on arrives as an argument: `loadMono`
@@ -960,6 +989,7 @@ private:
   // The organ loading is defined in GrandOrgue's format: its files' loops
   // and cues are read by GrandOrgue's rules (usableLoops). Set by loadAll.
   bool grandOrgueLoops_ = false;
+  std::string loopsStamp_;  // the loops the definition states itself, for the fingerprint; empty when it states none
   bool streamReleases_ = false;
   bool licenceConfirmed_ = false;
   bool standIns_ = false;

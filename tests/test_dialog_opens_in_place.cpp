@@ -194,4 +194,84 @@ public:
 };
 static DialogReopensWhereLeftTest g_dialogReopensWhereLeft;
 
+// A settings window stands beside the console: the main window and a page on
+// another screen answer while it is open, to a finger as to the mouse (#1842).
+// A load closes it, and it knows the load is why: it asks for no other.
+class DialogBesideConsoleTest final : public mp::test::Test {
+public:
+  DialogBesideConsoleTest() : Test("functional.ui.dialog-beside-console", Category::Functional) {}
+
+  enum class Closed { No, ByPlayer, ByLoad };
+  struct Content final : juce::Component {
+    explicit Content(Closed& c) : closed(c) { setSize(400, 200); }
+    ~Content() override { closed = mp::ui::closingForLoad() ? Closed::ByLoad : Closed::ByPlayer; }
+    Closed& closed;
+  };
+
+  void run() override {
+    if (mp::ui::kMobile) return;
+    juce::MessageManager::getInstance();
+    if (!screenToShowOn()) return;
+    juce::ModalComponentManager::getInstance()->cancelAllModalComponents();
+
+    juce::DocumentWindow page("Right jamb", juce::Colours::black, juce::DocumentWindow::closeButton);
+    auto* console = new juce::Component();
+    console->setSize(300, 200);
+    page.setContentOwned(console, true);
+    page.setVisible(true);
+
+    Closed closed = Closed::No;
+    const auto open = [&closed](bool modal) {
+      closed = Closed::No;
+      juce::DialogWindow::LaunchOptions o;
+      o.dialogTitle = "Beside";
+      o.content.setOwned(new Content(closed));
+      o.useNativeTitleBar = true;
+      return juce::Component::SafePointer<juce::DialogWindow>(mp::ui::launchDialog(o, modal));
+    };
+
+    auto dialog = open(true);
+    MP_CHECK(console->isCurrentlyBlockedByAnotherModalComponent(), "a modal dialog takes the presses of the other windows");
+    delete dialog.getComponent();
+
+    mp::ui::setDialogCentre(console);
+    dialog = open(false);
+    mp::ui::setDialogCentre(nullptr);
+    MP_CHECK(dialog != nullptr && dialog->isVisible(), "the dialog is open beside the console");
+    MP_CHECK(!console->isCurrentlyBlockedByAnotherModalComponent(), "and the page on the other screen answers");
+    MP_CHECK(!dialog->isCurrentlyBlockedByAnotherModalComponent(), "as the dialog itself does");
+    // Where "above" is fixed when a window opens, above everything would put
+    // it over the file dialogs opened from it as well.
+    MP_CHECK(mp::ui::kLiveOnTop ? dialog->isAlwaysOnTop()
+                                : !dialog->isAlwaysOnTop() && dialog->getAssociatedComponent() == console,
+             "it stays above the console");
+    mp::ui::closeModelessDialogs(true);
+    MP_CHECK(dialog == nullptr && closed == Closed::ByLoad, "a load closes it and says so");
+    MP_CHECK(!mp::ui::closingForLoad(), "for that moment alone");
+
+    dialog = open(false);
+    mp::ui::closeModelessDialogs();
+    MP_CHECK(dialog == nullptr && closed == Closed::ByPlayer, "the padlock closes it without a load");
+
+    // A sound driver's own panel is an ordinary window: this one steps down.
+    dialog = open(false);
+    mp::ui::followFront(false);
+    const bool above = dialog->isAlwaysOnTop();
+    delete dialog.getComponent();
+    MP_CHECK(!mp::ui::kLiveOnTop || !above, "the dialog steps down at once when told to");
+
+    const int windows[2] = {};
+    const void *settings = &windows[0], *other = &windows[1];
+    mp::ui::DriverPanel panel;
+    MP_CHECK(!panel.isOpen(settings) && !panel.isOpen(nullptr), "no panel before one opens");
+    panel.opens(settings);
+    MP_CHECK(panel.isOpen(settings), "the button was pressed, and the panel is on its way");
+    MP_CHECK(panel.isOpen(nullptr), "the panel has the focus");
+    MP_CHECK(!panel.isOpen(settings) && !panel.isOpen(nullptr), "the focus is back: the panel is done with");
+    panel.opens(settings);
+    MP_CHECK(!panel.isOpen(other), "no panel came, and the player went on to another window");
+  }
+};
+static DialogBesideConsoleTest g_dialogBesideConsole;
+
 #endif  // MP_TEST_HAS_AUDIO

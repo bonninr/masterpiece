@@ -3,6 +3,7 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -66,7 +67,12 @@ public:
   int getInputLatencyInSamples() override { return inner_->getInputLatencyInSamples(); }
   juce::AudioWorkgroup getWorkgroup() const override { return inner_->getWorkgroup(); }
   bool hasControlPanel() const override { return inner_->hasControlPanel(); }
-  bool showControlPanel() override { return inner_->showControlPanel(); }
+  // Set by the program: called before the driver opens its own panel.
+  static inline std::function<void()> beforePanel;
+  bool showControlPanel() override {
+    if (beforePanel) beforePanel();
+    return inner_->showControlPanel();
+  }
   bool setAudioPreprocessingEnabled(bool enabled) override {
     return inner_->setAudioPreprocessingEnabled(enabled);
   }

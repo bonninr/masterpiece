@@ -22,6 +22,8 @@ The **Diagnostics** page also opens from **Help > Diagnostics...**. The organ's 
 
 The window is titled **Settings**, opens at 960 x 600 pixels and can be resized. The sections are the first row of tabs, and the pages of a section the second. Opened with no page named, it shows the page it was last closed on. The **?** button at the right end of the first row opens this manual at the page in front. The Esc key closes the window.
 
+In the standalone program the window stands beside the console. Stops and keys answer while it is open, on every screen. The window closes when an organ loads.
+
 Each page has a **Save** button at its top. Most settings act and are saved as they are changed, and the **Takes effect** column below says when; **Save** writes them at once and says **Saved**. A label beside it reads **All organs**: what is set here is the same on every organ. Two pages, **Sample loading** and **Combination buttons**, can also hold a copy for one organ, and have three buttons in place of the one; see [What a setting reaches](organ-settings.md#what-a-setting-reaches).
 
 ![The ? button at the end of the tab bar](../images/settings-help-button.png)
@@ -420,7 +422,7 @@ Shown in **Advanced**.
 | **Tremulants** | Applies the organ's tremulants. | On | On, off | At once |
 | **Enclosures (swell shades)** | Applies the organ's enclosures. | On | On, off | At once |
 | **Voicing** | Applies the level and tuning of the [Voicing](organ-settings.md#voicing) page. With the box off the organ plays as recorded; the adjustments stay in the voicing sets and apply again when the box is ticked. | On | On, off | At once, for the notes that start afterwards |
-| **Play at the original organ's pitch** | Plays each pipe at the pitch it had on the original instrument; with the box off, each pipe takes a tempered pitch derived from the keyboard. Pipes without that data always use the tempered pitch. | Off | On, off | At once, for the notes that start afterwards |
+| **Play at the original organ's pitch** | Plays each pipe at the pitch it had on the original instrument; with the box off, each pipe takes a tempered pitch derived from the keyboard. Pipes without that data always use the tempered pitch. A GrandOrgue organ has no such data: in its original temperament it sounds as recorded, with the box on or off. | Off | On, off | At once, for the notes that start afterwards |
 
 ### Memory and sound
 

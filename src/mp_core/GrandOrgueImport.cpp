@@ -257,10 +257,13 @@ bool parseColour(const std::string& text, int& r, int& g, int& b) {
   return true;
 }
 
-// Pitch in cents at one level: the tuning and the correction add.
+// Pitch in cents at one level. PitchCorrection is no part of it: GrandOrgue
+// takes it once another temperament is chosen, to place a pipe from the pitch
+// its file names. The engine here moves the recording as it sounds, and the
+// recording holds that difference already: added once more, a celeste beat
+// twice as fast and Norrfjarden played a semitone high (#1893).
 double centsAt(const Ini& ini, const std::string& section, const std::string& prefix = "") {
-  return ini.real(section, prefix + "PitchTuning", 0.0) +
-         ini.real(section, prefix + "PitchCorrection", 0.0);
+  return ini.real(section, prefix + "PitchTuning", 0.0);
 }
 
 // How many [SwitchNNN] drive an object, read as GrandOrgue reads them: none
@@ -498,13 +501,19 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   // pipe. So each sample is declared to BE its pipe's untuned pitch, which
   // makes the engine's ratio exactly the definition's tuning -- the same
   // playback GrandOrgue gives. A file shared by pipes of different pitch is
-  // a sample per pitch.
-  auto sampleFor = [&](const std::string& file, double pitchHz) {
-    std::string rel = file;
-    std::replace(rel.begin(), rel.end(), '\\', '/');
+  // a sample per pitch, and one with loops of the definition's own is a
+  // sample apart.
+  using Loops = std::vector<std::pair<int, int>>;  // the first and last frame of each
+  auto withSlashes = [](std::string file) {
+    std::replace(file.begin(), file.end(), '\\', '/');
+    return file;
+  };
+  auto sampleFor = [&](const std::string& file, double pitchHz, const Loops& loops = {}) {
+    const std::string rel = withSlashes(file);
     char tag[32];
     std::snprintf(tag, sizeof tag, "@%.4f", pitchHz);
-    const std::string key = rel + tag;
+    std::string key = rel + tag;
+    for (const auto& [first, last] : loops) key += "~" + std::to_string(first) + "-" + std::to_string(last);
     const auto it = sampleIds.find(key);
     if (it != sampleIds.end()) return it->second;
     const int id = static_cast<int>(sampleIds.size()) + 1;
@@ -515,6 +524,12 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     Emitter::set(s, "SampleFilename", rel);
     Emitter::set(s, "Pitch_SpecificationMethodCode", 4);
     Emitter::set(s, "Pitch_ExactSamplePitch", pitchHz);
+    for (const auto& [first, last] : loops) {
+      auto l = out.row("MasterpieceSampleLoop");
+      Emitter::set(l, "SampleID", id);
+      Emitter::set(l, "FirstFrame", first);
+      Emitter::set(l, "LastFrame", last);
+    }
     return id;
   };
 
@@ -656,6 +671,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         int minVelocity = 0;
         int maxRestMs = -1;  // GrandOrgue's MaxTimeSinceLastRelease; -1 any
         std::string prefix;
+        Loops loops;  // the definition's own; none for the file's
         int highestVelocity = 127;
         int minRestMs = 0;
       };
@@ -668,10 +684,14 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       };
       auto addAttack = [&](const std::string& prefix, const std::string& f) {
         if (f.empty() || !inThisTake(prefix)) return;
-        if (ini.num(sec, prefix + "LoopCount", 0) > 0)
-          note("loops declared in the definition are not used; each file's own loop is");
+        // Loops the definition states take the place of the file's own. A
+        // percussive pipe plays through its loops, whoever states them.
+        Loops loops;
+        for (int i = 1; !percussive && i <= ini.num(sec, prefix + "LoopCount", 0); ++i)
+          loops.emplace_back(ini.num(sec, prefix + "Loop" + n3(i) + "Start", 0),
+                             ini.num(sec, prefix + "Loop" + n3(i) + "End", 0));
         attacks.push_back({f, ini.num(sec, prefix + "AttackVelocity", 0),
-                           ini.num(sec, prefix + "MaxTimeSinceLastRelease", -1), prefix});
+                           ini.num(sec, prefix + "MaxTimeSinceLastRelease", -1), prefix, std::move(loops)});
       };
       addAttack(key, file);
       for (int a = 1; a <= ini.num(sec, key + "AttackCount", 0); ++a) {
@@ -701,7 +721,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
                                    : 0;
       }
       for (size_t i = 0; i < attacks.size(); ++i) {
-        const int sampleId = sampleFor(attacks[i].file, nominalHz);
+        const int sampleId = sampleFor(attacks[i].file, nominalHz, attacks[i].loops);
         const int highest = attacks[i].highestVelocity;
         auto at = out.row("Pipe_SoundEngine01_AttackSample");
         const int attackUid = nextUniqueId++;
@@ -735,7 +755,9 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         const std::string f = ini.str(sec, pre);
         if (f.empty() || !inThisTake(pre)) continue;
         auto rel = out.row("Pipe_SoundEngine01_ReleaseSample");
-        const int releaseSample = sampleFor(f, nominalHz);
+        const auto own = std::find_if(attacks.begin(), attacks.end(),
+                                      [&](const Attack& a) { return withSlashes(a.file) == withSlashes(f); });
+        const int releaseSample = sampleFor(f, nominalHz, own == attacks.end() ? Loops{} : own->loops);
         Emitter::set(rel, "UniqueID", nextUniqueId++);
         Emitter::set(rel, "LayerID", pipeId);
         Emitter::set(rel, "SampleID", releaseSample);
@@ -743,11 +765,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         // plays a release file from its release marker. From the head, the
         // whole attack and sustain sounded again after the key was let go
         // (Norrfjarden's long-press release, #834).
-        for (const auto& a : attacks)
-          if (sampleFor(a.file, nominalHz) == releaseSample) {
-            Emitter::set(rel, "LoadSampleRange_StartPositionTypeCode", 1);
-            break;
-          }
+        if (own != attacks.end()) Emitter::set(rel, "LoadSampleRange_StartPositionTypeCode", 1);
         Emitter::yn(rel, "PhaseAlignAutomatically", true);
         const int maxMs = ini.num(sec, pre + "MaxKeyPressTime", -1);
         if (maxMs >= 0) Emitter::set(rel, "ReleaseSelCriteria_LatestKeyReleaseTimeMs", maxMs);

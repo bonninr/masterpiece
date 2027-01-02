@@ -584,6 +584,29 @@ void followFront(bool front, const juce::Component* except) {
 }
 
 namespace {
+DriverPanel& driverPanel() {
+  static DriverPanel panel;
+  return panel;
+}
+
+const void* focusedWindow() {
+  for (int i = juce::ComponentPeer::getNumPeers(); --i >= 0;)
+    if (auto* peer = juce::ComponentPeer::getPeer(i); peer != nullptr && peer->isFocused()) return peer;
+  return nullptr;
+}
+}  // namespace
+
+bool floatsNow() {
+  const bool panel = driverPanel().isOpen(focusedWindow());
+  return !panel && juce::Process::isForegroundProcess();
+}
+
+void stepDownForDriverPanel() {
+  driverPanel().opens(focusedWindow());
+  followFront(false);
+}
+
+namespace {
 // The size and place each kind of dialog was last left at (#153, #637), one
 // "kind=w h x y" line each, beside the main window's own place. A line from
 // before places were kept has the size only.
@@ -677,6 +700,7 @@ public:
 class FrontFollower : public juce::ComponentListener, private juce::Timer {
 public:
   explicit FrontFollower(juce::Component& dialog) : dialog_(&dialog) {
+    dialog.getProperties().set(kFollowsFront, true);
     dialog.addComponentListener(this);
     startTimer(250);
   }
@@ -688,7 +712,7 @@ public:
 
 private:
   void timerCallback() override {
-    const bool front = juce::Process::isForegroundProcess();
+    const bool front = floatsNow();
     if (dialog_ != nullptr && dialog_->isAlwaysOnTop() != front) dialog_->setAlwaysOnTop(front);
   }
   juce::Component::SafePointer<juce::Component> dialog_;
@@ -850,7 +874,16 @@ juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, boo
     if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0) modal = true;
     if (!modal) {
       dialog->getProperties().set(kModeless, true);
-      dialog->setAlwaysOnTop(true);
+      if (kLiveOnTop) {
+        dialog->setAlwaysOnTop(true);
+      } else {
+        // Over the main window alone: a file dialog or a browser is another
+        // program's window on Linux, and it opens in front of this one. Set
+        // off the desktop, where no window is remade and shown too early.
+        dialog->removeFromDesktop();
+        dialog->setAssociatedComponent(dialogCentre());
+        dialog->addToDesktop();
+      }
       new DeleteWhenHidden(*dialog);
     }
     showInPlace(*dialog);
@@ -887,7 +920,14 @@ void saveCalloutExtra(const juce::String& kind, juce::Point<int> extra) {
   saveDialogBounds("callout:" + kind, {0, 0, std::max(0, extra.x), std::max(0, extra.y)});
 }
 
-void closeModelessDialogs() {
+namespace {
+bool closingForLoadNow = false;
+}
+
+bool closingForLoad() { return closingForLoadNow; }
+
+void closeModelessDialogs(bool forLoad) {
+  const juce::ScopedValueSetter<bool> why(closingForLoadNow, forLoad);
   auto& desktop = juce::Desktop::getInstance();
   juce::Array<juce::Component::SafePointer<juce::Component>> open;
   for (int i = desktop.getNumComponents(); --i >= 0;)

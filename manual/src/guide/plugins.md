@@ -156,7 +156,7 @@ The plugin takes the sample rate and the block size from the host. A rate change
 | Pages in their own windows | Any console page can open in a window of its own | Pages stay tabs in the plugin window |
 | Window position | Remembered in `window.txt` | Decided by the host |
 | `--virtual-midi`, JACK MIDI | Available on macOS and Linux | Not applicable |
-| Offline render (bounce) | | Sounds as live playing: the render starts once the room is in effect, and a render faster than real time waits for streamed samples from the disk |
+| Offline render (bounce) | | Sounds as live playing: the render starts once the room is in effect, and a render faster than real time waits for streamed samples from the disk. It waits for the pipes of an organ larger than the memory too, so the recording has them all |
 
 The recorder (**Window > Recorder**), the **Combinations** window (**Organ > Combinations**), the split keyboard, the on-screen keyboard and **Organ > Temperament and tuning...** work as in the standalone program. The audio recorder captures the plugin's output after the master fader.
 

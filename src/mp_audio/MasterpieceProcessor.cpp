@@ -164,6 +164,10 @@ MasterpieceProcessor::MasterpieceProcessor()
   // Memory given back with the organ playing (LoadOrder::keepMostUsed).
   samples_.setBlockCount([this] { return blocksBegun_.load(); });
   samples_.setBeforeFree([this] { voices_.dropWants(); });
+  // A bounce of an organ larger than the memory (#1466).
+  voices_.setSampleBringer([this](Id id) {
+    return samples_.bring(id, [this](std::unordered_set<const SampleBuffer*>& read) { voices_.samplesRead(read); });
+  });
   clockKeeper_.log = [](const std::string& line) { juce::Logger::writeToLog(juce::String(line)); };
   blockHints_.log = clockKeeper_.log;
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
@@ -7942,15 +7946,11 @@ void MasterpieceProcessor::resolveTuning() {
 void MasterpieceProcessor::armBake() {
   bakeOwners_.clear();
   bakeShelves_.clear();
-  if (graph_.engineSwitch.simpleWavOnly) {
-    samples_.setLoopFade({});
-    samples_.setBakeShelves({}, {});
-    samples_.setBake(0.0, {}, {});
-    return;
-  }
-  // Retuning at load is the player's choice; the pipes' shelves go into the
-  // samples it retunes, the ones that play at their pipe's own pitch (#1749).
-  const bool retune = tuneAtLoad_.load();
+  // Retuning at load is the player's choice, and off with all effects
+  // bypassed; the pipes' shelves go into the samples it retunes, the ones that
+  // play at their pipe's own pitch (#1749). The loops are lined up in any
+  // case: a voice fades at their join either way.
+  const bool retune = tuneAtLoad_.load() && !graph_.engineSwitch.simpleWavOnly;
   // A file at half the device's rate keeps its rate, for the voices to
   // render at it (#1591).
   samples_.setBakeKeepsHalfRate(featureOn("native-rate", nativeRate_));
@@ -9191,7 +9191,7 @@ void MasterpieceProcessor::shareChord(Chord& chord, void (*part)(void*, int), in
 
 // What each pipe of a part reads, asked for together, so no pipe waits alone
 // for memory: its name, the pipe, its place and its first layer, that layer's
-// recordings.
+// recordings, where the first of them stands and the recording itself.
 void MasterpieceProcessor::fetchPart(const Chord& chord, size_t first, size_t last) const {
   for (size_t k = first; k < last; ++k) prefetchLines(&chord.pipe(k), sizeof(NetworkPipe));
   for (size_t k = first; k < last; ++k) prefetchLines(chord.pipe(k).pipe, sizeof(Pipe));
@@ -9208,6 +9208,15 @@ void MasterpieceProcessor::fetchPart(const Chord& chord, size_t first, size_t la
     if (!pipe.layers.empty() && !pipe.layers.front().attacks.empty())
       prefetchLines(pipe.layers.front().attacks.data(), sizeof(AttackSample));
   }
+  std::array<Id, kPartPipes> samples;
+  size_t count = 0;
+  for (size_t k = first; k < last; ++k) {
+    const Pipe& pipe = *chord.pipe(k).pipe;
+    if (pipe.layers.empty() || pipe.layers.front().attacks.empty()) continue;
+    samples[count] = pipe.layers.front().attacks.front().sample.sampleId;
+    samples_.prefetchPlace(samples[count++]);
+  }
+  for (size_t i = 0; i < count; ++i) samples_.prefetchSample(samples[i]);
 }
 
 // A chord's pipes started (VoiceEngine::chordsTogether): which voices they
@@ -13901,6 +13910,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
       voices_.setFilling(false);
     }
   }
+  samples_.setRendering(offline);
   hostParams_->onBlock();
   readPluginBuses();
 
@@ -15818,6 +15828,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
                     " that has not been confirmed; they are left out");
     }
 
+    // The cache of the organ before, if it is still being written, is written
+    // with the settings that change from here on. The load stops it anyway.
+    samples_.finishCacheWrite(true);
     samples_.setCacheWhilePlaying(cacheWhilePlaying_.load());
     skipCacheSave_.store(false);
     // Sparse loading: the pipes that are not kept play a neighbour's samples,

@@ -67,7 +67,7 @@ const std::unordered_set<std::string>& knownTables() {
     // Masterpiece's own, written by the GrandOrgue import
     "MasterpieceRankWindchest", "MasterpieceSwitchDisplay", "MasterpieceGrandOrgueObject",
     "MasterpieceGrandOrgueRank", "MasterpieceGrandOrgueVoicing",
-    "MasterpieceGeneralCancel", "MasterpieceNoiseEffect",
+    "MasterpieceGeneralCancel", "MasterpieceNoiseEffect", "MasterpieceSampleLoop",
     // combinations
     "Combination", "CombinationElement",
     // physical modelling (parsed in M2/M3; recognised now so they don't warn)
@@ -775,6 +775,12 @@ bool OdfLoader::loadFromDocument(const pugi::xml_document& doc, const std::strin
     const Id rankId = fieldInt(row, "RankID", "a", 0);
     const std::string name = field(row, "Name", "b");
     if (rankId != 0 && !name.empty()) outModel.rankWindchests[rankId] = name;
+  });
+  // The loops a GrandOrgue definition states, in place of the files' own.
+  forEachRow(odfRoot, "MasterpieceSampleLoop", [&](pugi::xml_node row) {
+    const Id sampleId = fieldInt(row, "SampleID", "a", 0);
+    if (sampleId != 0)
+      outModel.statedLoops[sampleId].emplace_back(fieldInt(row, "FirstFrame", "b", -1), fieldInt(row, "LastFrame", "c", -1));
   });
   // A GrandOrgue set's noise effects: its ranks that take no retuning (#1161).
   forEachRow(odfRoot, "MasterpieceNoiseEffect", [&](pugi::xml_node row) {
